@@ -33,7 +33,7 @@ final class Match extends SavedData {
         Member(String name) { this.name = name; }
     }
     static final class State {
-        int schema = 1, mapVersion, cursor, difficulty = 1;
+        int schema = 1, mapVersion, buildVersion, cursor, difficulty = 1;
         String profile = "", variant = "normal", leader = "", founder="", deputy="";
         Phase phase = Phase.EMPTY;
         boolean paused, mobs, broken, combat;
@@ -92,6 +92,7 @@ final class Match extends SavedData {
         builder = new MapBuilder(map, 0);
         s.profile = profile;
         s.mapVersion = map.version();
+        s.buildVersion = MapBuilder.VERSION;
         s.variant = variant;
         s.difficulty = difficulty;
         s.mobs = mobs;
@@ -134,6 +135,10 @@ final class Match extends SavedData {
         if (s.phase == Phase.EMPTY) return;
         map = BattleMap.load(s.profile);
         if (s.mapVersion != map.version()) throw new IllegalStateException("Incorrect map version");
+        if (s.phase == Phase.BUILDING && s.buildVersion != MapBuilder.VERSION) {
+            s.cursor = 0;
+            s.buildVersion = MapBuilder.VERSION;
+        }
         builder = s.phase == Phase.BUILDING ? new MapBuilder(map, s.cursor) : null;
         mill = s.millData == null ? null : MillSession.load(s.millData);
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);

@@ -103,12 +103,16 @@ final class Drafting {
         gunId=guns.getFirst().id();
         return guns.getFirst();
     }
+    void focusGun(Board.Gun selected) {
+        gunId=selected.id();
+        var p=selected.plan();
+        map.tx=map.tz=-1;
+        map.lens.near(p.x()+110*p.forwardX(),p.z()+110*p.forwardZ(),460);
+    }
     void nextGun() {
         var guns=board.field().workshop().guns();
         if(guns.isEmpty())return;
-        gunId=guns.get((guns.indexOf(gun())+1)%guns.size()).id();
-        var p=gun().plan();
-        map.lens.near(p.x()+110*p.forwardX(),p.z()+110*p.forwardZ(),460);
+        focusGun(guns.get((guns.indexOf(gun())+1)%guns.size()));
     }
     String range(Board.Gun gun,int x,int z) {
         try {
@@ -132,6 +136,14 @@ final class Drafting {
         int tx=map.tx,tz=map.tz;
         if(tx<0 && map.inside(mx,my) && !map.overOverview(mx,my)){tx=map.wx(mx);tz=map.wz(my);}
         if(tx<0)return;
+        int targetX=map.sx(tx),targetZ=map.sy(tz);
+        if(map.inside(targetX,targetZ)){
+            int col=range(gun,tx,tz).isEmpty()?GOLD:RED;
+            for(int sign:new int[]{-1,1}){
+                box(g,targetX+(sign>0?6:-12),targetZ,7,1,col);
+                box(g,targetX,targetZ+(sign>0?6:-12),1,7,col);
+            }
+        }
         int dx=map.sx(tx)-cx,dz=map.sy(tz)-cz;
         double length=Math.hypot(dx,dz);
         int color=range(gun,tx,tz).isEmpty()?GOLD:RED;
@@ -145,6 +157,13 @@ final class Drafting {
         box(g,l,t,w,h,0x88000000|(tint&0xffffff));
         frame(g,l-1,t-1,w+2,h+2,0xd4162830);
         frame(g,l,t,w,h,tint);
+        if(b.kind().cut() && map.lens.scale()>=3 && tint!=RED && tint!=SOFT) {
+            int u=b.x()+b.forwardZ()*b.firingSide();
+            int v=b.z()-b.forwardX()*b.firingSide();
+            int px=map.sx(u),pz=map.sy(v);
+            box(g,px-2,pz-2,5,5,INK);
+            box(g,px-1,pz-1,3,3,GOLD);
+        }
         if(!arrow)return;
         int fx=b.forwardX(),fz=b.forwardZ();
         int a=(l+r)/2+fx*(w/2+6),c=(t+d)/2+fz*(h/2+6);

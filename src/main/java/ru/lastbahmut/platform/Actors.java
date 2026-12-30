@@ -1,6 +1,8 @@
 package ru.lastbahmut.platform;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.ListTag;
@@ -20,6 +22,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Block;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.simulation.Navigation;
 import java.util.*;
 
 /** World actors are replaceable views. Re-entering a chunk must not replay old damage or spawn a second squad. */
@@ -30,6 +33,28 @@ final class Actors {
     private final Map<String, Entity> props = new HashMap<>();
     private final Map<String, Integer> flags = new HashMap<>();
     private final WagonModels carts = new WagonModels();
+    private ServerLevel activeLevel;
+    private final Navigation.Probe survey=this::column;
+
+    /** Sample only loaded cells on the next step. A missing chunk uses the deterministic map plan. */
+    private int column(int x,int z) {
+        var level=activeLevel;
+        if (level==null) return -1;
+        var chunk=level.getChunkSource().getChunkNow(x>>4,z>>4);
+        if (chunk==null) return -1;
+        int mask=0;
+        var pos=new BlockPos.MutableBlockPos();
+        for (int i=0;i<6;i++) {
+            pos.set(x,61+i,z);
+            var state=chunk.getBlockState(pos);
+            if (state.isAir() || state.is(BlockTags.CLIMBABLE)) continue;
+            var shape=state.getCollisionShape(level,pos);
+            if (shape.isEmpty() || shape.max(Direction.Axis.Y)<=.125) continue;
+            mask|=1<<i;
+            if (i<3 && shape.max(Direction.Axis.Y)>=.5) mask|=1<<(i+6);
+        }
+        return mask;
+    }
 
     boolean canSee(long from,long to) {
         var a=soldiers.get(from);
@@ -53,6 +78,7 @@ final class Actors {
     }
 
     void clear() {
+        activeLevel=null;
         carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
@@ -77,6 +103,8 @@ final class Actors {
             return;
         }
         if (now % 10 != 0) return;
+        activeLevel=level;
+        m.campaign.navigation().probe(survey);
         shipments(level,m.campaign,players);
         var units = m.campaign.units();
         Set<Long> live = new HashSet<>();
@@ -85,7 +113,7 @@ final class Actors {
             if (!near(players,u.x(),u.z(), old == null ? 90 : 108) || !loaded(level,u.x(),u.z())) continue;
             live.add(u.id());
             if (old == null || !old.isAlive()) {
-                var spawned = soldier(level,u);
+                var spawned = soldier(level,u,m.campaign.navigation());
                 if (spawned != null) soldiers.put(u.id(),spawned);
             }
             Mob actor = soldiers.get(u.id());
@@ -121,15 +149,18 @@ final class Actors {
             mob.addTag(GENERAL);
             mob.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.GOLDEN_HELMET));
             mob.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.GOLDEN_CHESTPLATE));
-            mob.setCustomName(Component.literal("§6★ Генерал • " + u.squad()));
+            mob.setCustomName(Component.literal("§6★ Генерал • " + u.squad())
+                    .withStyle(s->s.withInsertion("lb.uniform.general")));
         } else if (campaign.isOfficer(u.id()) && !mob.getTags().contains(OFFICER)) {
             mob.addTag(OFFICER);
             mob.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.IRON_HELMET));
-            mob.setCustomName(Component.literal("§c✦ Офицер • " + u.squad()));
+            mob.setCustomName(Component.literal("§c✦ Офицер • " + u.squad())
+                    .withStyle(s->s.withInsertion("lb.uniform.officer")));
         }
     }
 
-    private Mob soldier(ServerLevel level, Campaign.Unit u) {
+    private Mob soldier(ServerLevel level, Campaign.Unit u, Navigation nav) {
+        if (!nav.canProject(u.role(),u.x(),u.z())) return null;
         Mob mob = u.human() ? EntityType.VINDICATOR.create(level) : switch (u.role()) {
             case "archer" -> EntityType.SKELETON.create(level);
             case "pillager", "gunner" -> EntityType.PILLAGER.create(level);
@@ -165,19 +196,19 @@ final class Actors {
         mob.goalSelector.removeAllGoals(g -> true);
         mob.targetSelector.removeAllGoals(g -> true);
         mob.goalSelector.addGoal(0, new FloatGoal(mob));
-        mob.setCustomName(Component.literal((u.human() ? "§b" : "§c") + "◆ " + u.squad()));
+        var title=Component.literal((u.human() ? "§b" : "§c") + "◆ " + u.squad());
+        title.withStyle(s->s.withInsertion(u.human() ? "lb.uniform.guard" : "lb.uniform.line"));
+        mob.setCustomName(title);
         mob.setCustomNameVisible(u.human());
         mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(20);
         mob.setHealth((float)u.health());
-        mob.moveTo(u.x(),64,u.z(), u.human() ? 0 : 180, 0);
-        if (!level.noCollision(mob)) {
-            boolean found = false;
-            for (int dy : new int[]{1,-1,-2,2}) {
-                mob.moveTo(u.x(),64+dy,u.z());
-                if (level.noCollision(mob)) { found = true; break; }
-            }
-            if (!found) return null;
-        }
+        double y=nav.floor(u.x(),u.z());
+        var at=BlockPos.containing(u.x(),y,u.z());
+        var carpet=level.getBlockState(at).getCollisionShape(level,at);
+        if (!carpet.isEmpty() && carpet.max(Direction.Axis.Y)<=.125) y+=carpet.max(Direction.Axis.Y);
+        mob.moveTo(u.x(),y,u.z(), u.human() ? 0 : 180, 0);
+        // A temporary collision must not cause a second spawn under the floor or above a roof.
+        if (!level.noCollision(mob)) return null;
         return level.addFreshEntity(mob) ? mob : null;
     }
     private void act(ServerLevel level, Mob mob, Campaign.Unit u, List<ServerPlayer> players, long tick, Campaign c) {
@@ -231,12 +262,14 @@ final class Actors {
             }
         } else if (target != null && !hold && !u.role().equals("sapper"))
             mob.getNavigation().moveTo(target,1.05*speed);
-        else if (mob.getNavigation().isDone() || (tick/10+u.id())%4 == 0) {
-            double dx = u.targetX()-mob.getX(), dz = u.targetZ()-mob.getZ();
-            double len = Math.hypot(dx,dz);
-            if (len < 1.2) mob.getNavigation().stop();
-            else mob.getNavigation().moveTo(mob.getX()+dx*Math.min(1,14/len),64,
-                    mob.getZ()+dz*Math.min(1,14/len),0.94*speed);
+        else {
+            var next=c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
+            if (next.y()==0 || Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ())<.35) {
+                mob.getNavigation().stop();
+                return;
+            }
+            if (mob.getNavigation().isDone() || (tick/10+u.id())%2 == 0)
+                mob.getNavigation().moveTo(next.x(),next.y(),next.z(),.94*speed);
         }
     }
 

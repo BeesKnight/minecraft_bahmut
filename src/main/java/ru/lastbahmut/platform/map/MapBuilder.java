@@ -15,6 +15,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.maps.MapPlan.Fill;
@@ -22,6 +25,7 @@ import ru.lastbahmut.maps.MapPlan.Tile;
 
 /** Server-thread adapter for the dedicated flat arena. Never invoke against a player's overworld. */
 public final class MapBuilder {
+    public static final int VERSION = 2;
     private static final int UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
     private static final int CHUNKS_PER_TICK = 4;
     private static final TicketType<ChunkPos> BUILD_TICKET = TicketType.create(
@@ -121,8 +125,75 @@ public final class MapBuilder {
         level.setBlock(new BlockPos(pos.x(),pos.y(),pos.z()),state(flag),UPDATE);
     }
 
-    private static BlockState state(Tile tile) {
+    private static Direction facing(Tile tile) {
+        return Direction.valueOf(tile.name().substring(tile.name().lastIndexOf('_') + 1));
+    }
+
+    public static BlockState state(Tile tile) {
         return switch(tile) {
+            case STONE_SLAB -> Blocks.STONE_BRICK_SLAB.defaultBlockState();
+            case TUFF_SLAB -> Blocks.TUFF_BRICK_SLAB.defaultBlockState();
+            case DEEPSLATE_SLAB -> Blocks.COBBLED_DEEPSLATE_SLAB.defaultBlockState();
+            case DEEPSLATE_TOP -> Blocks.DEEPSLATE_BRICK_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+            case BRICK_SLAB -> Blocks.BRICK_SLAB.defaultBlockState();
+            case MUD_SLAB -> Blocks.MUD_BRICK_SLAB.defaultBlockState();
+            case SPRUCE_SLAB -> Blocks.SPRUCE_SLAB.defaultBlockState();
+            case SPRUCE_TOP -> Blocks.SPRUCE_SLAB.defaultBlockState().setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+            case DARK_OAK_SLAB -> Blocks.DARK_OAK_SLAB.defaultBlockState();
+            case OAK_SLAB -> Blocks.OAK_SLAB.defaultBlockState();
+            case CUT_SANDSTONE_SLAB -> Blocks.CUT_SANDSTONE_SLAB.defaultBlockState();
+            case RED_SANDSTONE_SLAB -> Blocks.RED_SANDSTONE_SLAB.defaultBlockState();
+            case WEATHERED_COPPER -> Blocks.WEATHERED_CUT_COPPER.defaultBlockState();
+            case COPPER_GRATE -> Blocks.WEATHERED_COPPER_GRATE.defaultBlockState();
+            case POLISHED_ANDESITE -> Blocks.POLISHED_ANDESITE.defaultBlockState();
+            case SMOOTH_STONE -> Blocks.SMOOTH_STONE.defaultBlockState();
+            case CHISELED_TUFF -> Blocks.CHISELED_TUFF_BRICKS.defaultBlockState();
+            case CHISELED_DEEPSLATE -> Blocks.CHISELED_DEEPSLATE.defaultBlockState();
+            case CHAIN -> Blocks.CHAIN.defaultBlockState();
+            case HANGING_LIGHT -> Blocks.LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+            case HANGING_SOUL -> Blocks.SOUL_LANTERN.defaultBlockState().setValue(BlockStateProperties.HANGING,true);
+            case BROWN_WOOL -> Blocks.BROWN_WOOL.defaultBlockState();
+            case MOSS_CARPET -> Blocks.MOSS_CARPET.defaultBlockState();
+            case BROWN_CARPET -> Blocks.BROWN_CARPET.defaultBlockState();
+            case WHITE_CARPET -> Blocks.WHITE_CARPET.defaultBlockState();
+            case GREEN_CARPET -> Blocks.GREEN_CARPET.defaultBlockState();
+            case POLISHED_BLACKSTONE_SLAB -> Blocks.POLISHED_BLACKSTONE_SLAB.defaultBlockState();
+            case COMPOSTER -> Blocks.COMPOSTER.defaultBlockState();
+            case LECTERN -> Blocks.LECTERN.defaultBlockState();
+            case FLOWERS -> Blocks.POTTED_RED_TULIP.defaultBlockState();
+            case SMOKER -> Blocks.SMOKER.defaultBlockState();
+            case BLAST_FURNACE -> Blocks.BLAST_FURNACE.defaultBlockState();
+            case GRINDSTONE -> Blocks.GRINDSTONE.defaultBlockState();
+            case LIT_CANDLES -> Blocks.CANDLE.defaultBlockState().setValue(BlockStateProperties.CANDLES,3).setValue(BlockStateProperties.LIT,true);
+            case COBWEB -> Blocks.COBWEB.defaultBlockState();
+            case SPRUCE_BEAM_X -> Blocks.SPRUCE_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            case SPRUCE_BEAM_Z -> Blocks.SPRUCE_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+            case STRIPPED_BEAM_X -> Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            case STRIPPED_BEAM_Z -> Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+            case CHAIN_X -> Blocks.CHAIN.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            case CHAIN_Z -> Blocks.CHAIN.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+            case BASALT_X -> Blocks.POLISHED_BASALT.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            case BASALT_Z -> Blocks.POLISHED_BASALT.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Z);
+            case IRON_GRILLE_X -> Blocks.IRON_BARS.defaultBlockState().setValue(BlockStateProperties.EAST,true).setValue(BlockStateProperties.WEST,true);
+            case IRON_GRILLE_Z -> Blocks.IRON_BARS.defaultBlockState().setValue(BlockStateProperties.SOUTH,true).setValue(BlockStateProperties.NORTH,true);
+            case WOOD_RAIL_X -> Blocks.SPRUCE_FENCE.defaultBlockState().setValue(BlockStateProperties.EAST,true).setValue(BlockStateProperties.WEST,true);
+            case WOOD_RAIL_Z -> Blocks.SPRUCE_FENCE.defaultBlockState().setValue(BlockStateProperties.SOUTH,true).setValue(BlockStateProperties.NORTH,true);
+            case BARREL_X -> Blocks.BARREL.defaultBlockState().setValue(BlockStateProperties.FACING,Direction.EAST);
+            case BARREL_Z -> Blocks.BARREL.defaultBlockState().setValue(BlockStateProperties.FACING,Direction.SOUTH);
+            case LADDER_NORTH, LADDER_EAST, LADDER_SOUTH, LADDER_WEST ->
+                    Blocks.LADDER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile));
+            case WOOD_STAIRS_NORTH, WOOD_STAIRS_EAST, WOOD_STAIRS_SOUTH, WOOD_STAIRS_WEST ->
+                    Blocks.SPRUCE_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile));
+            case STONE_STAIRS_NORTH, STONE_STAIRS_EAST, STONE_STAIRS_SOUTH, STONE_STAIRS_WEST ->
+                    Blocks.STONE_BRICK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile));
+            case SLATE_STAIRS_NORTH, SLATE_STAIRS_EAST, SLATE_STAIRS_SOUTH, SLATE_STAIRS_WEST ->
+                    Blocks.DEEPSLATE_BRICK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile));
+            case RED_STAIRS_NORTH, RED_STAIRS_EAST, RED_STAIRS_SOUTH, RED_STAIRS_WEST ->
+                    Blocks.RED_SANDSTONE_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile));
+            case CORBEL_NORTH, CORBEL_EAST, CORBEL_SOUTH, CORBEL_WEST ->
+                    Blocks.STONE_BRICK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile)).setValue(BlockStateProperties.HALF, Half.TOP);
+            case SHUTTER_NORTH, SHUTTER_EAST, SHUTTER_SOUTH, SHUTTER_WEST ->
+                    Blocks.SPRUCE_TRAPDOOR.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing(tile)).setValue(BlockStateProperties.OPEN,true);
             case AIR -> Blocks.AIR.defaultBlockState();
             case BARRIER -> Blocks.BARRIER.defaultBlockState();
             case STONE_BRICKS -> Blocks.STONE_BRICKS.defaultBlockState();

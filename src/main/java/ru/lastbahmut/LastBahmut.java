@@ -11,6 +11,7 @@ public final class LastBahmut {
     public static final String ID = "lastbahmut";
 
     public LastBahmut(IEventBus modBus) {
+        ru.lastbahmut.platform.FieldBlocks.register(modBus);
         modBus.addListener(Link::register);
         MatchServer.register(NeoForge.EVENT_BUS);
     }

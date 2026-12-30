@@ -12,11 +12,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.engineering.Shell;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.platform.map.MapBuilder;
 import ru.lastbahmut.siege.BattleDamage;
 import ru.lastbahmut.siege.FixedFort;
 
@@ -41,6 +42,7 @@ final class SiegeBunkers {
                     || job.rebuild!=(health.get(job.id)==0) || job.until<0 || job.until>now+1800)
                 throw new IllegalArgumentException("Повреждён реестр ремонта фортов.");
         }
+        if (m.campaign!=null) m.campaign.navigation().bunkers(health);
     }
 
     boolean near(Match m,int x,int z) {
@@ -56,18 +58,9 @@ final class SiegeBunkers {
         });
     }
 
-    private static void build(ServerLevel level,List<FixedFort.Change> changes) {
+    private static void build(ServerLevel level,List<MapPlan.Change> changes) {
         for (var c : changes) {
-            Block block=switch(c.tile()) {
-                case TUFF -> Blocks.POLISHED_TUFF;
-                case BRICK -> Blocks.TUFF_BRICKS;
-                case ROOF -> Blocks.COBBLED_DEEPSLATE;
-                case MOSS -> Blocks.MOSS_BLOCK;
-                case CRACKED -> Blocks.CRACKED_STONE_BRICKS;
-                case AIR -> Blocks.AIR;
-                case RUBBLE -> Blocks.COBBLED_DEEPSLATE_SLAB;
-            };
-            level.setBlock(new BlockPos(c.x(),c.y(),c.z()),block.defaultBlockState(),
+            level.setBlock(new BlockPos(c.x(),c.y(),c.z()),MapBuilder.state(c.tile()),
                     Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
         }
     }
@@ -79,8 +72,9 @@ final class SiegeBunkers {
         if (old==0) return;
         int rest=Math.max(0,old-amount);
         health.put(id,rest);
+        m.campaign.navigation().bunkers(health);
         if (rest==0) jobs.removeIf(r -> r.id.equals(id));
-        build(level,FixedFort.changes(m.map,id,old,rest));
+        build(level,MapPlan.bunkerChanges(m.map,id,old,rest));
         var p=m.map.point(id);
         m.note("Бункер "+p.x()+" "+p.z()+" • "+(rest==0?"уничтожен":rest+"/1000"));
     }
@@ -124,8 +118,8 @@ final class SiegeBunkers {
             }
             if (!SiegeTerrain.ready(level,p.x(),p.z(),8)) continue;
             int old=health.get(job.id), restored=job.rebuild ? FixedFort.MAX : Math.min(old+100,FixedFort.MAX);
-            var cells=FixedFort.changes(arena,job.id,old,restored);
-            var box=new AABB(p.x()-7,64,p.z()-6,p.x()+8,69,p.z()+7);
+            var cells=MapPlan.bunkerChanges(arena,job.id,old,restored);
+            var box=new AABB(p.x()-7,64,p.z()-6,p.x()+8,74,p.z()+7);
             var occupants=level.getEntitiesOfClass(LivingEntity.class,box,e -> e.isAlive() && !e.isSpectator());
             if (occupants.stream().anyMatch(e -> cells.stream().anyMatch(c ->
                     e.getBoundingBox().intersects(new AABB(new BlockPos(c.x(),c.y(),c.z())))))) {
@@ -140,6 +134,7 @@ final class SiegeBunkers {
             build(level,cells);
             if (restored==FixedFort.MAX) health.remove(job.id);
             else health.put(job.id,restored);
+            m.campaign.navigation().bunkers(health);
             m.note("Бункер восстановлен до "+restored+"/1000.");
             m.s.revision++;
         }

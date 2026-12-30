@@ -10,6 +10,10 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import ru.lastbahmut.LastBahmut;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.engineering.Blueprint.Material;
+import ru.lastbahmut.platform.FieldBlocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import ru.lastbahmut.network.Link;
 import static ru.lastbahmut.client.Ink.*;
 
@@ -73,7 +77,42 @@ public final class FrontClient {
             working=false;board=null;TacticalMap.clear();Chart.release();radar.chart=null;
         });
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
+        NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered event)->{
+            if(!event.isUseItem() || event.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND)return;
+            var mc=Minecraft.getInstance();
+            var gun=aimedGun(mc);
+            if(gun==null || mc.player.isShiftKeyDown())return;
+            event.setSwingHand(false);
+            event.setCanceled(true);
+            var menu=new OperationsScreen();
+            menu.select(1);
+            menu.panel.page=2;
+            menu.focusGun=gun;
+            mc.setScreen(menu);
+        });
     }
+    private static Board.Gun aimedGun(Minecraft mc) {
+        if(board==null || mc.player==null || mc.level==null || mc.screen!=null
+                || !board.member() || !board.phase().equals("ACTIVE")
+                || !(mc.hitResult instanceof BlockHitResult hit) || hit.getType()!=HitResult.Type.BLOCK)return null;
+        var pos=hit.getBlockPos();
+        if(pos.getY()<64 || FieldBlocks.part(mc.level.getBlockState(pos))==null)return null;
+        for(var g:board.field().workshop().guns())if(g.plan().covers(pos.getX(),pos.getZ()))return g;
+        return null;
+    }
+
+    private static String tip(Minecraft mc){
+        var gun=aimedGun(mc);
+        if(gun!=null)return "ПКМ  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
+        if(mc.player==null || mc.level==null || mc.player.getY()>=64)return null;
+        var feet=mc.player.blockPosition();
+        if(FieldBlocks.part(mc.level.getBlockState(feet.below()))==Material.FIRE_STEP)
+            return mc.player.isShiftKeyDown()?"Встаньте для выстрела над упором":"Огневая ступень   •   Спуститесь на настил для укрытия";
+        if(FieldBlocks.part(mc.level.getBlockState(feet.below()))==Material.WALK)
+            return "В укрытии   •   Запрыгните на жёлтую ступень для стрельбы";
+        return null;
+    }
+
     static void overlay(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (mc.screen!=null || mc.options.hideGui || board==null || !board.member()) return;
@@ -85,6 +124,13 @@ public final class FrontClient {
             box(g,7,7,width,32,0xe0122024);box(g,7,7,2,32,GOLD);
             text(g,fit(header,width-14),15,12,GOLD);
             text(g,fit(board.detail(),width-14),15,25,PAPER);
+            String hint=tip(mc);
+            if(hint!=null) {
+                hint=fit(hint,g.guiWidth()-36);
+                int hw=len(hint)/2;
+                box(g,g.guiWidth()/2-hw-7,g.guiHeight()-83,hw*2+14,17,0xe0122024);
+                mid(g,hint,g.guiWidth()/2,g.guiHeight()-79,GOLD);
+            }
             if(!visible || board.width()==0 || !board.phase().equals("ACTIVE"))return;
             panel(g,u-2,6,size+4,size+29,DEEP,LINE);
             text(g,Board.title(board.profile()),u+3,10,PAPER);

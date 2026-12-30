@@ -15,13 +15,31 @@ import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import ru.lastbahmut.engineering.Blueprint;
+import ru.lastbahmut.engineering.Blueprint.Cell;
+import ru.lastbahmut.simulation.Navigation;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.world.level.block.Blocks;
 
 /** Keep only positions and assignments in the save. Villagers are views in loaded chunks. */
 final class ConstructionCrew {
     private static final class Builder {
         double x,z;
         int job;
-        boolean digging;
+        double y=64;
+        float yaw;
+        transient String phase;
+        transient long started;
+        transient int stalled;
+        void face(double dx,double dz) {
+            if(dx*dx+dz*dz>.0001)yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
+        }
+        void phase(ServerLevel level,String name) {
+            if(name.equals(phase))return;
+            phase=name;
+            started=level.getGameTime();
+        }
         Builder(double x,double z) {this.x=x;this.z=z;}
     }
     private final List<Builder> crew=new ArrayList<>();
@@ -59,52 +77,109 @@ final class ConstructionCrew {
         for(var unit:m.campaign.units())if(!unit.human() && Math.hypot(unit.x()-x,unit.z()-z)<18)return true;
         return false;
     }
-    boolean assign(int job,Blueprint plan,int x,int z,List<String> workers,Match m) {
+    /** Work from solid ground behind a trench, or from the nearest reachable side of a building. */
+    private double[] stand(Navigation nav,Blueprint plan,Cell active,Builder b) {
+        double best=Double.POSITIVE_INFINITY;
+        double[] target=null;
+        int l=plan.minX()-1,r=plan.maxX()+1,t=plan.minZ()-1,d=plan.maxZ()+1;
+        for(int x=l;x<=r;x++)for(int z=t;z<=d;z++){
+            if(x!=l && x!=r && z!=t && z!=d)continue;
+            double u=x+.5,v=z+.5;
+            double cost=Math.hypot(active.x()-x,active.z()-z)+Math.min(3,Math.hypot(b.x-u,b.z-v)*.28);
+            if(plan.kind().line()) {
+                int side=(x-plan.x())*plan.forwardX()+(z-plan.z())*plan.forwardZ();
+                if(side!=-1)cost+=4;
+            }
+            if(cost>=best || !nav.free(u,v) || nav.floor(u,v)!=64)continue;
+            boolean shared=false;
+            for(int i:assigned) {
+                var other=crew.get(i);
+                if(other!=b && Math.hypot(other.x-u,other.z-v)<.72){shared=true;break;}
+            }
+            if(!shared){best=cost;target=new double[]{u,v};}
+        }
+        return target;
+    }
+
+    private boolean move(Builder b,int index,Navigation nav,double x,double z,double speed) {
+        var next=nav.step(-1L-index,b.x,b.z,x,z,speed);
+        double dx=next.x()-b.x,dz=next.z()-b.z;
+        if(Math.hypot(dx,dz)<.001 && !next.arrived()) {
+            b.stalled++;
+            return false;
+        }
+        b.stalled=0;
+        b.face(dx,dz);
+        b.x=next.x();b.y=next.y();b.z=next.z();
+        return true;
+    }
+
+    boolean assign(ServerLevel level,int job,Blueprint plan,Cell cell,boolean digging,List<String> workers,Match m) {
         if(crew.isEmpty() || assigned.size()==crew.size() || workers.size()>=3)return false;
         int candidate=-1;
         double best=Double.POSITIVE_INFINITY;
         for(int i=0;i<crew.size();i++) {
             if(assigned.contains(i))continue;
             var b=crew.get(i);
-            double distance=Math.hypot(b.x-x,b.z-z);
+            double distance=Math.hypot(b.x-cell.x(),b.z-cell.z());
             if(b.job==job){candidate=i;break;}
             if(distance<best){candidate=i;best=distance;}
         }
         if(candidate<0)return false;
-        assigned.add(candidate);
         Builder b=crew.get(candidate);
+        var nav=m.campaign.navigation();
+        double[] target=stand(nav,plan,cell,b);
+        if(target==null)return false;
+        assigned.add(candidate);
         b.job=job;
-        b.digging=plan!=null && plan.kind().cut();
-        double tx=plan==null?x+6:plan.minX()-1.5,tz=z+.5;
-        double river=m.map.point("bridge").z();
-        if((b.z-river)*(tz-river)<0) {
-            var crossing=m.map.point(m.campaign.bridgeOpen()?"bridge":"westA");
-            if(Math.abs(b.x-crossing.x())>1 || Math.abs(b.z-river)>10) {
-                tx=crossing.x();tz=river+Math.copySign(9,b.z-river);
-            } else {tx=crossing.x();tz=river-Math.copySign(9,b.z-river);}
+        double distance=Math.hypot(target[0]-b.x,target[1]-b.z);
+        boolean close=distance<=.24 || distance<=1.55 && Math.hypot(cell.x()+.5-b.x,cell.z()+.5-b.z)<=2.65
+                && !plan.covers((int)b.x,(int)b.z) && b.y==64;
+        if(!close) {
+            boolean moving=move(b,candidate,nav,target[0],target[1],.18);
+            b.phase(level,moving?"walk":"idle");
+            if(b.stalled>=24){assigned.remove(candidate);return false;}
+            return true;
         }
-        double d=Math.hypot(tx-b.x,tz-b.z);
-        double speed=Math.min(.18,d);
-        if(d>0){b.x+=(tx-b.x)/d*speed;b.z+=(tz-b.z)/d*speed;}
-        if(d<=.2 && Math.hypot(b.x-x,b.z-z)<=9)workers.add("crew-"+candidate);
+        b.face(cell.x()+.5-b.x,cell.z()+.5-b.z);
+        b.phase(level,digging?"dig":"build");
+        workers.add("crew-"+candidate);
         return true;
     }
+
+    void strike(ServerLevel level,int job,Cell cell,boolean digging) {
+        for(var b:crew)if(b.job==job && Math.floorMod(level.getGameTime()-b.started,20)==12) {
+            var pos=new BlockPos(cell.x(),cell.y(),cell.z());
+            var dust=digging?Blocks.DIRT.defaultBlockState():FieldBlocks.state(cell);
+            level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK,dust),
+                    pos.getX()+.5,pos.getY()+.9,pos.getZ()+.5,9,.21,.17,.21,.065);
+            level.playSound(null,pos,digging?net.minecraft.sounds.SoundEvents.GRAVEL_HIT:
+                    net.minecraft.sounds.SoundEvents.WOOD_HIT,net.minecraft.sounds.SoundSource.BLOCKS,.58f,1.05f);
+        }
+    }
+
     void project(ServerLevel level,Match m) {
-        if(m.time()%4!=0 || crew.isEmpty())return;
+        if(m.time()%2!=0 || crew.isEmpty())return;
         var home=m.map.spawn(true);
+        var nav=m.campaign.navigation();
         for(int i=0;i<crew.size();i++){
             var b=crew.get(i);
             if(!assigned.contains(i)){
                 b.job=0;
-                if(danger(m,(int)b.x,(int)b.z)){
-                    double d=Math.max(1,Math.hypot(home.x()-b.x,home.z()-b.z));
-                    b.x+=(home.x()-b.x)*.8/d;
-                    b.z+=(home.z()-b.z)*.8/d;
-                }
+                boolean flee=danger(m,(int)b.x,(int)b.z);
+                boolean moving=flee && move(b,i,nav,home.x()+.5,home.z()+.5,.4);
+                b.phase(level,moving?"run":"idle");
             }
             var actor=actors.get(i);
+            if(!nav.free(b.x,b.z)){
+                var free=nav.nearestFree(b.x,b.z);
+                if(actor!=null)actors.remove(i).discard();
+                if(free!=null){b.x=free.x();b.y=free.y();b.z=free.z();}
+                continue;
+            }
+            b.y=nav.floor(b.x,b.z);
             if(level.getChunkSource().getChunkNow((int)b.x>>4,(int)b.z>>4)==null
-                    ||level.players().stream().noneMatch(p->p.distanceToSqr(b.x,64,b.z)<80*80)){
+                    ||level.players().stream().noneMatch(p->p.distanceToSqr(b.x,b.y,b.z)<80*80)){
                 if(actor!=null)actors.remove(i).discard();
                 continue;
             }
@@ -115,15 +190,23 @@ final class ConstructionCrew {
                 actor.addTag(Actors.ALLY);
                 actor.addTag("lb.builder");
                 actor.setNoAi(true);actor.setInvulnerable(true);actor.setSilent(true);
-                actor.setNoGravity(true);actor.noPhysics=true;
+                actor.setNoGravity(true);
                 actor.setCustomNameVisible(true);
-                actor.moveTo(b.x,64,b.z,0,0);
+                actor.moveTo(b.x,b.y,b.z,b.yaw,0);
                 if(!level.addFreshEntity(actor))continue;
                 actors.put(i,actor);
             }
-            actor.teleportTo(b.x,64,b.z);
-            actor.setCustomName(Component.literal(b.job==0?"Строитель":"Строитель · №"+b.job));
-            actor.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(b.digging?Items.IRON_SHOVEL:Items.IRON_AXE));
+            actor.teleportTo(b.x,b.y,b.z);
+            actor.setYRot(b.yaw);actor.setYBodyRot(b.yaw);actor.setYHeadRot(b.yaw);
+            String data="lastbahmut:builder:"+i+":"+b.phase+":"+b.started;
+            if(actor.getCustomName()==null || !data.equals(actor.getCustomName().getStyle().getInsertion())
+                    || !label(b).equals(actor.getCustomName().getString())) {
+                actor.setCustomName(Component.literal(label(b)).withStyle(s->s.withInsertion(data)));
+                var tool="dig".equals(b.phase)?Items.IRON_SHOVEL:"build".equals(b.phase)?Items.IRON_AXE:null;
+                actor.setItemSlot(EquipmentSlot.MAINHAND,tool==null?ItemStack.EMPTY:new ItemStack(tool));
+            }
         }
     }
+
+    private static String label(Builder b){return b.job==0?"Строитель":"Строитель · №"+b.job;}
 }

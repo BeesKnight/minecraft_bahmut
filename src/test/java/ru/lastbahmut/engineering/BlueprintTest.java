@@ -60,7 +60,7 @@ final class BlueprintTest {
         assertTrue(b.cells(450).stream().anyMatch(c->c.tile()==CRACKED));
         assertTrue(b.cells(300).stream().anyMatch(c->c.y()==67 && c.tile()==EMPTY));
         assertTrue(b.cells(150).stream().anyMatch(c->c.y()==64 && c.z()==17 && c.tile()==EMPTY));
-        assertTrue(b.cells(0).stream().allMatch(c->c.tile()==EMPTY));
+        assertTrue(b.cells(0).stream().allMatch(c->c.tile()==(c.y()<64?DIRT:EMPTY)));
     }
 
     @Test void shotChecksArcAndResumesSameFlightFromSavedState() {

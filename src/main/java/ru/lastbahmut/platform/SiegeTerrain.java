@@ -49,18 +49,12 @@ final class SiegeTerrain {
         for (var c : gun.cells(intact ? gun.kind().maxHealth : 0)) {
             var pos = new BlockPos(c.x(),c.y(),c.z());
             var previous=level.getBlockState(pos);
-            if (intact && !previous.isAir() && !previous.canBeReplaced()
+            if (intact && FieldBlocks.part(previous)==null && !previous.isAir() && !previous.canBeReplaced()
                     && !previous.is(Blocks.SPRUCE_PLANKS) && !previous.is(Blocks.IRON_BLOCK)
                     && !previous.is(Blocks.POLISHED_DEEPSLATE)) return false;
         }
         for (var c : gun.cells(intact ? gun.kind().maxHealth : 0)) {
-            Block block = switch (c.tile()) {
-                case TIMBER -> Blocks.SPRUCE_PLANKS;
-                case STEEL -> Blocks.IRON_BLOCK;
-                case BARREL -> Blocks.POLISHED_DEEPSLATE;
-                default -> Blocks.AIR;
-            };
-            level.setBlock(new BlockPos(c.x(),c.y(),c.z()),block.defaultBlockState(),WRITE);
+            level.setBlock(new BlockPos(c.x(),c.y(),c.z()),FieldBlocks.state(c),WRITE);
         }
         return true;
     }

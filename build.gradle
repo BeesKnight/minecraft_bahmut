@@ -7,6 +7,17 @@ version = mod_version
 group = "ru.lastbahmut"
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// Keep the procedural field models in source form. The mod only ships baked JSON.
+sourceSets { modelgen }
+def fieldModels = tasks.register('generateFieldModels', JavaExec) {
+    classpath = sourceSets.modelgen.runtimeClasspath
+    mainClass = 'FieldModels'
+    def destination = layout.buildDirectory.dir('generated/field-models')
+    outputs.dir(destination)
+    args destination.get().asFile.absolutePath
+}
+sourceSets.main.resources.srcDir(fieldModels)
+
 def smokeProfile = providers.gradleProperty('smoke').orNull
 if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
 jar {
@@ -66,8 +77,10 @@ neoForge {
 }
 
 dependencies {
+    modelgenImplementation 'com.google.code.gson:gson:2.10.1'
     compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.27'
     testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'org.joml:joml:1.10.5'
     testImplementation platform('org.junit:junit-bom:5.12.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

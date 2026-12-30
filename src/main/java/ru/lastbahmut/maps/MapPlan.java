@@ -1,12 +1,15 @@
 package ru.lastbahmut.maps;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeMap;
 
 import ru.lastbahmut.maps.BattleMap.Point;
 import ru.lastbahmut.maps.BattleMap.Site;
+import ru.lastbahmut.siege.FixedFort;
 
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
@@ -25,7 +28,37 @@ public final class MapPlan {
         LODESTONE, COAL_ORE, IRON_ORE, COAL_BLOCK, TARGET, BARREL, GREEN_WOOL, MOSS_BLOCK,
         RED_BANNER, WHITE_BANNER, BLUE_BANNER,
         BED_HEAD_EAST, BED_FOOT_EAST, BED_HEAD_WEST, BED_FOOT_WEST,
-        BED_HEAD_SOUTH, BED_FOOT_SOUTH, BED_HEAD_NORTH, BED_FOOT_NORTH
+        BED_HEAD_SOUTH, BED_FOOT_SOUTH, BED_HEAD_NORTH, BED_FOOT_NORTH,
+        STONE_SLAB, TUFF_SLAB, DEEPSLATE_SLAB, DEEPSLATE_TOP, BRICK_SLAB, MUD_SLAB,
+        SPRUCE_SLAB, SPRUCE_TOP, DARK_OAK_SLAB, OAK_SLAB, CUT_SANDSTONE_SLAB,
+        RED_SANDSTONE_SLAB, WEATHERED_COPPER, COPPER_GRATE,
+        POLISHED_ANDESITE, SMOOTH_STONE, CHISELED_TUFF, CHISELED_DEEPSLATE,
+        SPRUCE_BEAM_X, SPRUCE_BEAM_Z, STRIPPED_BEAM_X, STRIPPED_BEAM_Z,
+        BARREL_X, BARREL_Z, BASALT_X, BASALT_Z, IRON_GRILLE_X, IRON_GRILLE_Z,
+        WOOD_RAIL_X, WOOD_RAIL_Z, CHAIN_X, CHAIN_Z, CHAIN, HANGING_LIGHT, HANGING_SOUL,
+        BROWN_WOOL, MOSS_CARPET, BROWN_CARPET, WHITE_CARPET, GREEN_CARPET,
+        POLISHED_BLACKSTONE_SLAB, COMPOSTER, LECTERN, FLOWERS,
+        SMOKER, BLAST_FURNACE, GRINDSTONE, LIT_CANDLES, COBWEB,
+        LADDER_NORTH, LADDER_EAST, LADDER_SOUTH, LADDER_WEST,
+        WOOD_STAIRS_NORTH, WOOD_STAIRS_EAST, WOOD_STAIRS_SOUTH, WOOD_STAIRS_WEST,
+        STONE_STAIRS_NORTH, STONE_STAIRS_EAST, STONE_STAIRS_SOUTH, STONE_STAIRS_WEST,
+        SLATE_STAIRS_NORTH, SLATE_STAIRS_EAST, SLATE_STAIRS_SOUTH, SLATE_STAIRS_WEST,
+        RED_STAIRS_NORTH, RED_STAIRS_EAST, RED_STAIRS_SOUTH, RED_STAIRS_WEST,
+        CORBEL_NORTH, CORBEL_EAST, CORBEL_SOUTH, CORBEL_WEST,
+        SHUTTER_NORTH, SHUTTER_EAST, SHUTTER_SOUTH, SHUTTER_WEST;
+
+        /** Directional variants above follow the clockwise horizontal block-state order. */
+        private static final Tile[] ALL = values();
+        Tile rotated(int turns) {
+            int n = ordinal();
+            if (n >= LADDER_NORTH.ordinal()) {
+                int r = (n - LADDER_NORTH.ordinal()) & 3;
+                return ALL[n - r + ((r + turns) & 3)];
+            }
+            if ((turns & 1) != 0 && n >= SPRUCE_BEAM_X.ordinal() && n <= WOOD_RAIL_Z.ordinal())
+                return ALL[n + (((n - SPRUCE_BEAM_X.ordinal()) & 1) == 0 ? 1 : -1)];
+            return this;
+        }
     }
 
     /** Inclusive start, extents in blocks. Cuboids never span more than one chunk. */
@@ -70,6 +103,60 @@ public final class MapPlan {
         this.map = map;
         this.random = new Random(map.seed());
         deck(intact);
+    }
+
+    private MapPlan(BattleMap map, Site site) {
+        this.map = map;
+        this.random = new Random(map.seed());
+        new Structures(this,site).build();
+    }
+
+    public record Change(int x,int y,int z,Tile tile) {}
+
+    /** Rebuild from the actual template, not an approximation of its walls. A hit never
+     * touches the surrounding terrain or the empty central passage. */
+    public static List<Change> bunkerChanges(BattleMap map, String id, int before, int after) {
+        Site site = map.sites().stream().filter(s -> s.id().equals(id) && s.kind().equals("bunker"))
+                .findFirst().orElseThrow();
+        Map<Point,Tile> original = new LinkedHashMap<>();
+        for (Fill f : new MapPlan(map,site).fills())
+            for (int z=f.z; z<f.z+f.dz; z++) for (int x=f.x; x<f.x+f.dx; x++)
+                for (int y=Math.max(64,f.y); y<f.y+f.dy; y++) {
+                    Point point = new Point(x,y,z);
+                    if (f.tile == AIR) original.remove(point);
+                    else original.put(point,f.tile);
+                }
+        Map<Point,Tile> previous = damaged(map,site,original,before);
+        Map<Point,Tile> next = damaged(map,site,original,after);
+        var changes = new ArrayList<Change>();
+        next.forEach((point,tile) -> {
+            if (previous.get(point) != tile) changes.add(new Change(point.x(),point.y(),point.z(),tile));
+        });
+        return changes;
+    }
+
+    private static Map<Point,Tile> damaged(BattleMap map, Site site, Map<Point,Tile> original, int hp) {
+        var result = new LinkedHashMap<>(original);
+        for (var c : FixedFort.changes(map,site.id(),FixedFort.MAX,hp)) {
+            var pos = new Point(c.x(),c.y(),c.z());
+            if (!original.containsKey(pos)) continue;
+            result.put(pos,switch (c.tile()) {
+                case AIR -> AIR;
+                case CRACKED -> CRACKED_STONE_BRICKS;
+                case RUBBLE -> DEEPSLATE_SLAB;
+                default -> original.get(pos);
+            });
+        }
+        int orient = site.rotation()==2 ? -1 : 1;
+        result.replaceAll((point,tile) -> {
+            int side = (point.x()-site.at().x()) * orient;
+            int front = (point.z()-site.at().z()) * orient;
+            if (hp == 0 && point.y()>64) return AIR;
+            if (hp <= 500 && side>0 && point.y()>=67) return AIR;
+            if (hp <= 250 && side>=2 && side<=4 && front>=5) return AIR;
+            return tile;
+        });
+        return result;
     }
 
     public static List<Fill> bridge(BattleMap map, boolean intact) {
@@ -191,9 +278,32 @@ public final class MapPlan {
                 int edge=x+r*sign;
                 box(STONE_BRICKS,edge,64,Math.min(az,bz),edge,64,Math.max(az,bz));
                 box(POLISHED_DEEPSLATE,edge,61,az,edge,65,az);
-                set(LANTERN,edge,66,az);
-                post(edge,bz);
+                box(SPRUCE_LOG,edge,66,az,edge,68,az);
+                set(POLISHED_DEEPSLATE,edge,69,az);
+                set(LANTERN,edge,70,az);
+                box(TUFF_BRICKS,edge,61,bz,edge,65,bz);
+                box(SPRUCE_LOG,edge,66,bz,edge,69,bz);
+                set(CHISELED_DEEPSLATE,edge,65,bz);
+                set(LANTERN,edge,70,bz);
+                int outside=edge+sign;
+                box(POLISHED_TUFF,outside,61,bz,outside,64,bz);
+                set(STONE_SLAB,outside,65,bz);
+                box(IRON_GRILLE_Z,edge,65,Math.min(az,bz)+1,edge,65,Math.max(az,bz)-1);
+                box(SPRUCE_BEAM_Z,edge,68,Math.min(az,bz),edge,68,Math.max(az,bz));
+                for(int i=1;i<Math.abs(az-bz);i+=2)
+                    box(CHAIN,edge,66,az+s*i,edge,67,az+s*i);
+                set(STRIPPED_BEAM_Z,edge,64,az+s*3);
+                box(MUD_BRICKS,Math.min(edge,outside),63,bz+s,Math.max(edge,outside),63,bz+s);
+                set(sign>0?STONE_STAIRS_WEST:STONE_STAIRS_EAST,outside,64,bz+s);
             }
+            // Clearance below the truss is five blocks, including the two wagon lanes.
+            box(STRIPPED_BEAM_X,x-r,69,bz,x+r,69,bz);
+            box(SPRUCE_SLAB,x-r+1,70,bz,x+r-1,70,bz);
+            set(CORBEL_WEST,x-r+1,68,bz);
+            set(CORBEL_EAST,x+r-1,68,bz);
+            set(HANGING_LIGHT,x,68,bz);
+            box(STRIPPED_BEAM_X,x-r,63,bz,x+r,63,bz);
+            box(STRIPPED_BEAM_X,x-r,63,az,x+r,63,az);
         }
         deck(true);
     }
@@ -205,6 +315,11 @@ public final class MapPlan {
         for (int sign : new int[]{-1,1}) {
             int edge=x+r*sign;
             box(intact?DARK_OAK_PLANKS:AIR,edge,64,z-r,edge,64,z+r);
+            box(intact?IRON_GRILLE_Z:AIR,edge,65,z-r,edge,65,z+r);
+            for(int i : new int[]{-3,0,3}) {
+                set(intact?CHISELED_TUFF:AIR,edge,65,z+i);
+                set(intact?LANTERN:AIR,edge,66,z+i);
+            }
         }
     }
 
@@ -243,7 +358,7 @@ public final class MapPlan {
         }
     }
 
-    private Tile tileAt(int x,int y,int z) {
+    Tile tileAt(int x,int y,int z) {
         var list=chunks.get((z>>4)*1024+(x>>4));
         if (list!=null) for(int i=list.size()-1;i>=0;i--) {
             Fill f=list.get(i);
@@ -257,6 +372,12 @@ public final class MapPlan {
             List<Point> path=map.route(id);
             for(int i=1;i<path.size();i++) {
                 Point a=path.get(i-1),b=path.get(i);
+                for (Site site : map.sites()) if (site.kind().equals("farm")) {
+                    Rect field = new Rect(Math.min(a.x(),b.x()),Math.min(a.z(),b.z()),
+                            Math.max(a.x(),b.x()),Math.max(a.z(),b.z()));
+                    if (field.near(site.at().x(),site.at().z(),12))
+                        throw BattleMap.error(site.id(),site.at(),"field crosses a transport corridor");
+                }
                 int dx=Integer.signum(b.x()-a.x()),dz=Integer.signum(b.z()-a.z());
                 for(int s=0;s<=a.distance(b);s++) for (int lane=-2;lane<=2;lane++) {
                     int x=a.x()+s*dx+lane*dz,z=a.z()+s*dz+lane*dx;

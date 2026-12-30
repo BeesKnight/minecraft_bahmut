@@ -290,7 +290,7 @@ final class CommandPanel {
         String[] pages={"Чертёж","Бригада","Огонь"};
         for(int i=0;i<pages.length;i++){
             int tab=i;
-            tile(i,3,pages[i],page==i?ACTIVE:DEFAULT,()->{page=tab;screen.scroll=0;});
+            tile(i,3,pages[i],page==i?ACTIVE:DEFAULT,()->{page=tab;screen.scroll=0;if(tab==2 && screen.map.draft.gun()!=null)screen.map.draft.focusGun(screen.map.draft.gun());});
         }
         var state=board.field().workshop();
         var draft=screen.map.draft;
@@ -314,6 +314,8 @@ final class CommandPanel {
             boolean point=screen.map.tx>=0;
             String reason=gun==null?"Нет орудий":!point?"Укажите цель на карте":state.preparation()?"Идёт подготовка":
                     shots>gun.ammo()?"Недостаточно снарядов":draft.range(gun,screen.map.tx,screen.map.tz);
+            if(gun!=null && !point)wrap("Выберите точку между красной и золотой дугами. Сектор ±60°.",GOLD);
+            if(gun!=null && !gun.staffed())wrap("Встаньте в 6 блоках от орудия или подведите двух бойцов.",GOLD);
             if(gun!=null && point)line("До цели",Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
                     gun.plan().z()-screen.map.tz))+" бл.",PAPER);
             tile(0,1,reason.isEmpty()?"Огонь   ·   "+screen.target():reason,reason.isEmpty()?DANGER:LOCKED,
@@ -373,6 +375,8 @@ final class CommandPanel {
             boolean ok=state.canPlan() && draft.placed() && q!=null && q.accepted()>0;
             tile(0,1,!state.canPlan()?"Нет прав на утверждение":ok?"Утвердить  ·  "+q.accepted()+" секц.":"Утвердить",
                     ok?PRIMARY:LOCKED,()->send(draft.command()));
+            if(k.cut())wrap("Золотой квадрат — огневая ступень. Спрыгните в окоп, запрыгните на жёлтую отметку и стреляйте стоя.",GOLD);
+            if(k==Kind.GUN)wrap("Стрелка показывает направление ствола. ПКМ по готовой пушке открывает прицел.",GOLD);
             wrap("Бирюзовый — доступно. Красный — занято. Золотой — нехватка. ПКМ по секции исключает её из плана.",SOFT);
         } else {
             wrap("Выберите инструмент. Проведите линию или поставьте объект. Цену и свободные места увидите до утверждения.",SOFT);

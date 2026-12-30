@@ -249,6 +249,20 @@ public final class Atlas {
 
         private int feature(int i, int x, int z, Tile t) {
             int c = switch (t) {
+                case STONE_SLAB, TUFF_SLAB, POLISHED_ANDESITE, SMOOTH_STONE, CHISELED_TUFF,
+                        STONE_STAIRS_NORTH, STONE_STAIRS_SOUTH, STONE_STAIRS_WEST, STONE_STAIRS_EAST -> 0xaaa593;
+                case CHISELED_DEEPSLATE, DEEPSLATE_SLAB, DEEPSLATE_TOP, POLISHED_BLACKSTONE_SLAB,
+                        SLATE_STAIRS_EAST, SLATE_STAIRS_WEST, SLATE_STAIRS_NORTH, SLATE_STAIRS_SOUTH,
+                        IRON_GRILLE_X, IRON_GRILLE_Z, CHAIN_X, CHAIN_Z, CHAIN, BASALT_X, BASALT_Z -> 0x536064;
+                case SPRUCE_BEAM_X, SPRUCE_BEAM_Z, DARK_OAK_SLAB, WOOD_RAIL_X, WOOD_RAIL_Z -> 0x66442d;
+                case SPRUCE_SLAB, SPRUCE_TOP, WOOD_STAIRS_NORTH, WOOD_STAIRS_EAST, WOOD_STAIRS_SOUTH,
+                        WOOD_STAIRS_WEST, STRIPPED_BEAM_X, STRIPPED_BEAM_Z -> 0xa9774e;
+                case RED_SANDSTONE_SLAB, RED_STAIRS_NORTH, RED_STAIRS_EAST,
+                        RED_STAIRS_SOUTH, RED_STAIRS_WEST, BRICK_SLAB -> 0xaf5635;
+                case GREEN_CARPET, MOSS_CARPET -> 0x56744b;
+                case WEATHERED_COPPER, COPPER_GRATE -> 0x48776b;
+                case CUT_SANDSTONE_SLAB -> 0xcbb27b;
+                case HANGING_LIGHT, HANGING_SOUL, LIT_CANDLES -> 0xffdc87;
                 case OAK_LEAVES, SPRUCE_LEAVES -> 0x295940;
                 case WHITE_WOOL, WHITE_CONCRETE, WHITE_BANNER, WHITE_TERRACOTTA -> 0xf8efcd;
                 case RED_WOOL, RED_CONCRETE, RED_BANNER -> 0xb3412a;

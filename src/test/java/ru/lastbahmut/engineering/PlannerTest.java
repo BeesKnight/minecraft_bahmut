@@ -87,6 +87,8 @@ class PlannerTest {
         var old=new Gson().fromJson("{\"kind\":\"TRENCH\",\"x\":40,\"z\":65,\"forwardX\":0,\"forwardZ\":1}",Blueprint.class);
         assertEquals(6,old.cells(100).size());
         assertEquals(4,old.size());
-        assertEquals(8,new Stroke(TRENCH,38,65,2,4,0).plans().getFirst().cells(100).size());
+        var bay=new Stroke(TRENCH,38,65,2,4,0).plans().getFirst().cells(100);
+        assertEquals(12,bay.size());
+        assertEquals(4,bay.stream().filter(c->c.y()==61 && c.tile()==Blueprint.Material.WALK).count());
     }
 }

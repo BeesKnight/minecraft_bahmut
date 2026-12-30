@@ -13,6 +13,7 @@ import ru.lastbahmut.economy.Depot;
 import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.EnemyIndustry;
+import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.Rescue;
@@ -150,6 +151,13 @@ public final class Campaign {
         return sector.owner() == HUMAN && sector.supplied() && !sector.contested();
     }
     public boolean bridgeOpen() { return front.bridgeOpen(); }
+    public ru.lastbahmut.simulation.Navigation navigation() { return march.navigation(); }
+    /** World actors are checked by the building tool. Include virtual army members, not work crews. */
+    public boolean occupied(Blueprint plan) {
+        var cells=plan.cells(plan.kind().maxHealth);
+        for (Fighter f:army.fighters()) if (!f.local && navigation().intersects(cells,f.role,f.x,f.z)) return true;
+        return false;
+    }
     public void breach(BiPredicate<Integer,Integer> action) { breach = action; }
     public void shellDamage(BiPredicate<Double,Double> crater,BiPredicate<Double,Double> smoke) {
         march.terrain(crater,smoke);
@@ -273,6 +281,7 @@ public final class Campaign {
     public void bridge(boolean open) {
         if (finished()) return;
         front.bridge(open);
+        navigation().bridge(open);
         traffic.bridge(map,depot,open,this::message);
     }
 
@@ -647,6 +656,7 @@ public final class Campaign {
             || officers.stream().anyMatch(p -> !validPlayer(p))) throw new IllegalArgumentException("Версия карты или игроки");
         march = new March(map);
         front.validate(buildFront(), time);
+        navigation().bridge(front.bridgeOpen());
         army.validate(map.width(), map.length());
         command.validate(army,time);
         industry.validate(map);

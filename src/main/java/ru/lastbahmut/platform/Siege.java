@@ -286,7 +286,7 @@ final class Siege {
                     enemyAmmo--;
                     enemyReload=now+FireControl.RELOAD;
                 }
-                SiegeEffects.launch(level,shot);
+                SiegeEffects.launch(level,shot,order.gun());
             }
         }
         for (var shot : control.flights()) advance(level,m,shot,now);

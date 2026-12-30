@@ -83,26 +83,54 @@ public final class WorldTests {
         Orders.execute(level,player,m,"works crew 1");
         test.assertTrue(m.campaign.reserve()==reserve-1,"Builder was not hired");
         var online=java.util.List.of(new Campaign.Player(Match.id(player),104,153,true));
-        for(int i=0;i<2700;i++) {
+        for(int i=0;i<4400;i++) {
             m.s.works.tick(level,m);
             m.campaign.tick(online,java.util.List.of());
             if(i==1090)m.restore(m.bytes());
             if(m.s.works.queue(1).isEmpty())break;
         }
-        test.assertTrue(level.getBlockState(new BlockPos(x,65,z)).is(Blocks.POLISHED_DEEPSLATE),
+        test.assertTrue(FieldBlocks.part(level.getBlockState(new BlockPos(x,65,z)))==Blueprint.Material.TUBE,
                 "Cannon was not built by crew: "+m.s.works.queue(1));
         test.assertTrue(level.getBlockState(new BlockPos(107,62,164)).is(Blocks.LADDER)
                 && level.getBlockState(new BlockPos(107,63,164)).is(Blocks.LADDER)
-                && level.getBlockState(new BlockPos(108,62,164)).isAir(),"No exit from deep trench");
+                && FieldBlocks.part(level.getBlockState(new BlockPos(108,62,164)))==Blueprint.Material.SHORE,"No exit from deep trench");
         var junction=new BlockPos(108,64,165);
-        test.assertTrue(level.getBlockState(junction).is(Blocks.PACKED_MUD),"Missing parapet");
+        test.assertTrue(FieldBlocks.part(level.getBlockState(junction))==Blueprint.Material.BAG,"Missing parapet");
+        test.assertTrue(FieldBlocks.part(level.getBlockState(junction.east().north().below(2)))==Blueprint.Material.FIRE_STEP,
+                "No firing step");
+        var body=new net.minecraft.world.phys.AABB(109.2,63,164.2,109.8,64.8,164.8);
+        test.assertTrue(level.noCollision(body),"Firing position does not fit a standing player");
+        for(boolean raised:new boolean[]{false,true}) {
+            var arrow=new net.minecraft.world.entity.projectile.Arrow(net.minecraft.world.entity.EntityType.ARROW,level);
+            arrow.setPos(109.5,raised?64.52:63.52,raised?164.5:165.1);
+            arrow.setDeltaMovement(0,0,2.6);
+            arrow.setNoGravity(true);
+            arrow.tick();
+            test.assertTrue(raised?arrow.getZ()>167:arrow.getZ()<166.1,"Incorrect cover collision at "+arrow.position());
+            arrow.discard();
+        }
+        System.out.println("LB-TRENCH PASS cover + firing step + live arrows");
         Orders.execute(level,player,m,"plan trench 108 163 3 4 0 1");
-        for(int i=0;i<450 && !m.s.works.queue(1).isEmpty();i++) {
+        for(int i=0;i<850 && !m.s.works.queue(1).isEmpty();i++) {
             m.s.works.tick(level,m);
             m.campaign.tick(online,java.util.List.of());
         }
-        test.assertTrue(level.getBlockState(junction).isAir() && level.getBlockState(junction.east()).is(Blocks.PACKED_MUD),
+        test.assertTrue(level.getBlockState(junction).isAir() && FieldBlocks.part(level.getBlockState(junction.east()))==Blueprint.Material.BAGS_LOW,
                 "Crossing did not open just the shared section");
+        Orders.execute(level,player,m,"plan trench 107 176 2 4 0 1");
+        int removed=0;
+        for(int i=0;i<650 && removed==0;i++) {
+            m.s.works.tick(level,m);
+            m.campaign.tick(online,java.util.List.of());
+            for(int j=107;j<111;j++)if(level.getBlockState(new BlockPos(j,63,176)).isAir())removed++;
+        }
+        test.assertTrue(removed==1,"Expected one block to be dug before the other three");
+        m.restore(m.bytes());
+        Orders.execute(level,player,m,"works cancel");
+        for(int j=107;j<111;j++)for(int y=62;y<64;y++)
+            test.assertTrue(level.getBlockState(new BlockPos(j,y,176)).is(Blocks.DIRT),"Partial work did not roll back");
+        test.assertTrue(m.s.works.queue(1).isEmpty(),"Cancelled site still queued");
+        System.out.println("LB-STEPS PASS block-by-block + restore + undo");
         Orders.execute(level,player,m,"works crew 0");
         test.assertTrue(m.campaign.workersHired()==0,"Builders stuck after recall");
         m.campaign.skipPreparation();

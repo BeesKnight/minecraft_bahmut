@@ -1,6 +1,5 @@
 package ru.lastbahmut.engineering;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import ru.lastbahmut.maps.BattleMap;
@@ -50,8 +49,30 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ, int
         }
     }
 
-    public enum Material { EMPTY, BAG, CONCRETE, BRICK, CRACKED, STEEL, TIMBER, BARREL, LAMP }
-    public record Cell(int x,int y,int z, Material tile) {}
+    public enum Material {
+        EMPTY, DIRT, PATH, CONCRETE, BRICK, CRACKED, STEEL, TIMBER, BARREL, LAMP, DARK,
+        PLANK, LOG, SKIN, COPPER, LADDER, TILE, LANTERN,
+        BAG, FIRE_STEP, BAGS_LOW, SHORE, SHORE_LIT, SHORE_POST, WALK, BEAM, TOP,
+        PLATE, VENT, SILL, CRATE, DESK, SHELF, RADIO, SIGN, STRUT, ROOF_EDGE, RIDGE,
+        WHEEL, TRAIL, BED, BREECH, TUBE, MUZZLE, SHIELD, SHELLS, JACK, CASE;
+        public boolean custom() {return ordinal()>=BAG.ordinal();}
+        public boolean passable() {
+            return switch(this) {
+                case EMPTY, LADDER, SHORE, SHORE_LIT, SHORE_POST, SIGN -> true;
+                default -> false;
+            };
+        }
+        public boolean footing() {
+            return !passable() && switch(this) {
+                case SHIELD, WHEEL, TUBE, MUZZLE, STRUT, LANTERN, RADIO, SHELLS, BREECH -> false;
+                default -> true;
+            };
+        }
+    }
+    /** Quarter turns clockwise from south, the model's longitudinal +Z axis. */
+    public record Cell(int x,int y,int z, Material tile,int turns) {
+        public Cell with(Material next){return new Cell(x,y,z,next,turns);}
+    }
 
     public Blueprint {
         if(length<0 || length>4)throw new IllegalArgumentException("Секция длиной до четырёх блоков.");
@@ -72,6 +93,8 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ, int
 
     // The local side axis follows the line. Zero length preserves 0.2 field blueprints.
     public int size() {return length==0?4:length;}
+    /** Side offset of the raised bay. Kept in one place for the map, world and floor planner. */
+    public int firingSide() {return Math.min(2,size()-1)-size()/2;}
     public int depth() {return kind==Kind.DITCH || kind==Kind.ROOF?2:1;}
     private int edge(int forward,int side) {
         if(!kind.line())return forward!=0 && kind==Kind.WALL?0:kind.radius;
@@ -120,68 +143,11 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ, int
         return (workers>0?10:0)+(workers>1?6:0)+(workers>2?3:0)+Math.min(3,engineers)*3;
     }
 
-    private Cell cell(int side,int y,int front, Material material) {
-        return new Cell(x+front*forwardX+side*forwardZ,64+y,z+front*forwardZ-side*forwardX,material);
+    Cell cell(int side,int y,int front, Material material,int rotation) {
+        int base=forwardZ==1?0:forwardX==-1?1:forwardZ==-1?2:3;
+        return new Cell(x+front*forwardX+side*forwardZ,64+y,z+front*forwardZ-side*forwardX,material,(base+rotation)&3);
     }
 
-    /** Each cell occurs once. A hit can change only cells owned by the blueprint. */
-    public List<Cell> cells(int health) {
-        int ratio=health*100/kind.maxHealth;
-        var cells=new ArrayList<Cell>();
-        switch(kind) {
-            case TRENCH -> {
-                for(int s=-size()/2;s<size()-size()/2;s++) {
-                    cells.add(cell(s,-1,0,ratio<=0?Material.BAG:Material.EMPTY));
-                    if(length>0 || s==-1 || s==0) cells.add(cell(s,-2,0,ratio<=0?Material.BAG:Material.EMPTY));
-                }
-            }
-            case WALL -> {
-                for(int s=-3;s<=3;s++) {
-                    cells.add(cell(s,0,0,ratio<=0?Material.EMPTY:Material.BAG));
-                    if(Math.abs(s)!=2) cells.add(cell(s,1,0,ratio<=50?Material.EMPTY:Material.BAG));
-                }
-            }
-            case DITCH, ROOF -> {
-                for(int s=-size()/2;s<size()-size()/2;s++) for(int f=0;f<2;f++) {
-                    if(kind==Kind.ROOF) {
-                        cells.add(cell(s,1,f,ratio>0?Material.TIMBER:Material.EMPTY));
-                    } else {
-                        cells.add(cell(s,-1,f,ratio>0?Material.EMPTY:Material.BAG));
-                        cells.add(cell(s,-2,f,ratio>0?Material.EMPTY:Material.BAG));
-                        if(f==1)cells.add(cell(s,0,f,ratio>0?Material.BAG:Material.EMPTY));
-                    }
-                }
-            }
-            case BUNKER, FORT, STORE -> {
-                int r=kind.radius;
-                boolean store=kind==Kind.STORE;
-                for(int s=-r;s<=r;s++) for(int f=-r;f<=r;f++) {
-                    if(Math.abs(s)==r || Math.abs(f)==r) {
-                        for(int h=0;h<3;h++) {
-                            boolean door=(f==-r || store && f==r) && Math.abs(s)<=1 && h<2;
-                            boolean port=!store && h==1 && ((f==r && Math.abs(s)<=1) || (Math.abs(s)==r && f==0)
-                                    || kind==Kind.FORT && (f==r && Math.abs(s)==3 || Math.abs(s)==r && Math.abs(f)==3));
-                            if(door || port) continue;
-                            Material wall=ratio<=75?Material.CRACKED:store?Material.TIMBER:h==0?Material.BRICK:Material.CONCRETE;
-                            if(ratio<=0)wall=kind==Kind.FORT && h==0 && (s+f)%3==0?Material.BAG:Material.EMPTY;
-                            else if(ratio<=25 && f==r && Math.abs(s)<=1)wall=Material.EMPTY;
-                            cells.add(cell(s,h,f,wall));
-                        }
-                    } else if(store && Math.abs(s)==2)cells.add(cell(s,0,f,ratio>0?Material.BARREL:Material.EMPTY));
-                    Material roof=s==0 && f==0?Material.LAMP:store?Material.TIMBER:Material.BRICK;
-                    if(ratio<=0 || (ratio<=50 && s>0)) roof=Material.EMPTY;
-                    cells.add(cell(s,3,f,roof));
-                }
-            }
-            case GUN -> {
-                for (int s=-1;s<=1;s++) {
-                    cells.add(cell(s,0,0,ratio<=0?Material.EMPTY:s==0?Material.TIMBER:Material.STEEL));
-                    cells.add(cell(0,1,s,ratio<=0?Material.EMPTY:Material.BARREL));
-                }
-                cells.add(cell(0,0,-1,ratio<=0?Material.EMPTY:Material.TIMBER));
-                cells.add(cell(0,1,2,ratio<=0?Material.EMPTY:Material.BARREL));
-            }
-        }
-        return List.copyOf(cells);
-    }
+    /** Stable footprint across damage states. Coordinates are unique within each plan. */
+    public List<Cell> cells(int health) {return FieldLayout.cells(this,health);}
 }

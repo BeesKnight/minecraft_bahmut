@@ -30,7 +30,7 @@ final class Structures {
 
     private void box(Tile tile,int x1,int y1,int z1,int x2,int y2,int z2) {
         Point a=world(x1,y1,z1), b=world(x2,y2,z2);
-        plan.box(tile,Math.min(a.x(),b.x()),Math.min(a.y(),b.y()),Math.min(a.z(),b.z()),
+        plan.box(tile.rotated(site.rotation()),Math.min(a.x(),b.x()),Math.min(a.y(),b.y()),Math.min(a.z(),b.z()),
                 Math.max(a.x(),b.x()),Math.max(a.y(),b.y()),Math.max(a.z(),b.z()));
     }
 
@@ -61,10 +61,19 @@ final class Structures {
     }
 
     private void flag() {
+        box(POLISHED_ANDESITE,-3,-1,-3,3,-1,3);
+        shell(DEEPSLATE_BRICKS,3,-1,3,-1);
         box(ANDESITE,-2,-1,-2,2,-1,2);
+        box(STRIPPED_BEAM_Z,0,-1,-2,0,-1,2);
+        box(STRIPPED_BEAM_X,-2,-1,0,2,-1,0);
+        p(CHISELED_TUFF,0,-1,0);
         for(int s : new int[]{-1,1}) {
             p(SEA_LANTERN,s*2,-1,-2);
             p(SEA_LANTERN,s*2,-1,2);
+            for (int z : new int[]{-3,3}) {
+                p(CHISELED_DEEPSLATE,s*3,-1,z);
+                p(TUFF_SLAB,s*3,0,z);
+            }
         }
         p(WHITE_BANNER,0,0,0);
     }
@@ -74,11 +83,21 @@ final class Structures {
         box(POLISHED_DEEPSLATE,-4,-1,-4,4,-1,4);
         shell(color,3,-1,3,-1);
         for (int x : new int[]{-3,3}) for (int z : new int[]{-3,3}) {
-            box(CHISELED_STONE_BRICKS,x,0,z,x,1,z);
+            p(CHISELED_DEEPSLATE,x,0,z);
+            p(CHISELED_TUFF,x,1,z);
             p(SEA_LANTERN,x,2,z);
             p(color,x,3,z);
+            p(DEEPSLATE_SLAB,x,4,z);
+            p(STONE_SLAB,x+Integer.signum(x),0,z);
+            p(STONE_SLAB,x,0,z+Integer.signum(z));
         }
         box(IRON_BLOCK,-1,-1,-1,1,-1,1);
+        for (int s : new int[]{-1,1}) {
+            p(COPPER_GRATE,s*2,-1,0);
+            p(COPPER_GRATE,0,-1,s*2);
+            p(CHISELED_TUFF,s,-1,s);
+            p(CHISELED_TUFF,s,-1,-s);
+        }
         p(LODESTONE,0,0,0);
     }
 
@@ -130,6 +149,59 @@ final class Structures {
         box(STRIPPED_SPRUCE_LOG,-1,12,4,1,14,7);
         box(DARK_OAK_LOG,-1,12,8,1,14,8);
         p(IRON_BLOCK,0,13,9);
+        // Timber galleries, winding gear and three accessible milling floors.
+        for (int s : new int[]{-1,1}) {
+            box(WOOD_RAIL_X,-5,9,s*6,5,9,s*6);
+            box(WOOD_RAIL_Z,s*6,9,-5,s*6,9,5);
+            box(STRIPPED_BEAM_X,-4,7,s*5,4,7,s*5);
+            box(STRIPPED_BEAM_Z,s*5,7,-4,s*5,7,4);
+            for (int i : new int[]{-5,-2,2,5}) {
+                p(s>0?CORBEL_NORTH:CORBEL_SOUTH,i,7,s*6);
+                p(s>0?CORBEL_WEST:CORBEL_EAST,s*6,7,i);
+            }
+            for (int f : new int[]{-1,1}) {
+                p(SPRUCE_LOG,s*6,9,f*6);
+                p(LANTERN,s*6,10,f*6);
+                box(SPRUCE_LOG,s*5,1,f*5,s*5,7,f*5);
+                box(MOSSY_STONE_BRICKS,s*5,0,f*6,s*5,1,f*6);
+                p(s>0?STONE_STAIRS_WEST:STONE_STAIRS_EAST,s*6,0,f*5);
+                box(SPRUCE_BEAM_X,s*2,15,f*4,s*3,15,f*4);
+                p(WEATHERED_COPPER,s*4,16,f*4);
+                p(CHISELED_TUFF,s*2,13+f*2,8);
+            }
+            box(SPRUCE_LOG,s*2,0,6,s*2,3,6);
+            p(WOOD_STAIRS_NORTH,s*2,4,7);
+            box(SPRUCE_FENCE,s*2,0,-6,s*2,2,-6);
+            p(LANTERN,s*2,3,-6);
+            box(AIR,4*s,9,0,4*s,11,0);
+            box(STRIPPED_BEAM_X,s*3,13,0,s,13,0);
+            box(IRON_BLOCK,s*3,13,-1,s*3,13,1);
+        }
+        box(WOOD_STAIRS_NORTH,-1,4,7,1,4,7);
+        box(SPRUCE_PLANKS,-4,4,-4,4,4,4);
+        box(SPRUCE_PLANKS,-3,12,-3,3,12,3);
+        box(STRIPPED_SPRUCE_LOG,0,1,0,0,13,0);
+        box(STRIPPED_BEAM_Z,0,13,-3,0,13,4);
+        box(POLISHED_ANDESITE,-1,0,-1,1,0,1);
+        for (int y : new int[]{1,5,9}) {
+            for(int s : new int[]{-1,1}) {
+                p(STONE_SLAB,s,y,0);
+                p(STONE_SLAB,0,y,s);
+            }
+            p(BARREL_X,2,y,-2);
+            p(LANTERN,2,y+1,-2);
+        }
+        box(SPRUCE_LOG,-4,0,-2,-4,12,-2);
+        box(LADDER_EAST,-3,0,-2,-3,12,-2);
+        box(SPRUCE_BEAM_X,-4,3,-1,4,3,-1);
+        p(CHAIN,3,2,-1);
+        p(HANGING_LIGHT,3,1,-1);
+        p(GRINDSTONE,-2,0,2);
+        p(COMPOSTER,-3,0,3);
+        p(BARREL_Z,-4,0,3);
+        p(WEATHERED_COPPER,0,21,0);
+        p(IRON_BARS,0,22,0);
+        p(LANTERN,0,23,0);
     }
 
     private void bunker() {
@@ -152,6 +224,74 @@ final class Structures {
         p(BARREL,-4,0,-4);
         p(CARTOGRAPHY_TABLE,5,0,-4);
         p(CRAFTING_TABLE,4,0,-4);
+        // A clear three-block spine runs between the two doors. Side ports are kept open
+        // for the standing riflemen, including the evacuation scenario's western guard.
+        box(SPRUCE_PLANKS,-1,-1,-5,1,-1,5);
+        box(STRIPPED_BEAM_Z,0,-1,-5,0,-1,5);
+        for (int s : new int[]{-1,1}) {
+            box(POLISHED_ANDESITE,2*s,-1,-4,2*s,-1,4);
+            for (int z : new int[]{-3,3}) {
+                box(CHISELED_TUFF,s*5,0,z,s*5,2,z);
+                p(COPPER_GRATE,s*4,2,z);
+                p(TUFF_SLAB,s*4,0,z);
+                box(TUFF_BRICKS,s*7,0,z,s*7,2,z);
+                p(CHISELED_TUFF,s*7,1,z);
+            }
+            // Stagger the outer concrete skirt and the two ranks of sandbags.
+            box(PACKED_MUD,s*7,0,-2,s*7,0,2);
+            box(DEEPSLATE_TOP,s*7,2,-2,s*7,2,2);
+            for (int z : new int[]{-5,-4,4,5}) {
+                p(z*s>0 ? MUD_BRICKS : PACKED_MUD,s*7,0,z);
+                p(z%2==0 ? MUD_SLAB : TUFF_SLAB,s*7,1,z);
+            }
+            for(int f : new int[]{-1,1}) {
+                // Deep jambs with a striped warning sill and an overhead cap.
+                box(TUFF_BRICKS,2*s,0,5*f,2*s,2,5*f);
+                if (f>0) p(AIR,2*s,1,5);
+                p(CHISELED_TUFF,2*s,2,5*f);
+                p(YELLOW_CONCRETE,s,-1,5*f);
+                p(STONE_SLAB,s*2,3,6*f);
+                p(STRIPPED_BEAM_X,s*3,2,5*f);
+                p(STRIPPED_BEAM_X,s*4,2,5*f);
+            }
+            box(PACKED_MUD,3*s,0,-6,6*s,0,-6);
+            p(MUD_SLAB,4*s,1,-6);
+            p(CUT_SANDSTONE_SLAB,6*s,1,-6);
+            box(PACKED_MUD,5*s,0,6,6*s,0,6);
+            p(CUT_SANDSTONE_SLAB,6*s,1,6);
+            box(STRIPPED_BEAM_Z,s*3,3,-4,s*3,3,4);
+            p(SEA_LANTERN,s*3,3,0);
+            p(IRON_GRILLE_Z,s*3,3,1);
+            p(IRON_GRILLE_Z,s*3,3,-1);
+            p(BARREL_X,s*5,0,4);
+            p(BARREL_Z,s*4,0,4);
+            p(LANTERN,s*5,1,4);
+        }
+        box(STRIPPED_BEAM_X,-2,3,-5,2,3,-5);
+        box(STRIPPED_BEAM_X,-2,3,5,2,3,5);
+        // Moss and stone blend into a broken roofline around a shielded observation hatch.
+        for(int x=-6;x<=6;x++) for(int z=-5;z<=5;z++) {
+            int pattern = Math.floorMod(7*x + 5*z + x*z,17);
+            if (Math.abs(x)==6 || Math.abs(z)==5)
+                p(pattern<7 ? MUD_SLAB : pattern<12 ? TUFF_SLAB : MOSS_BLOCK,x,4,z);
+            else if (pattern < 4) p(pattern==0 && x!=0 ? MUD_BRICKS : GREEN_WOOL,x,4,z);
+            else if (pattern == 7) p(MOSS_CARPET,x,5,z);
+        }
+        box(AIR,-3,3,-4,-3,5,-4);
+        box(POLISHED_TUFF,-3,2,-5,-3,4,-5);
+        box(LADDER_SOUTH,-3,0,-4,-3,4,-4);
+        box(DEEPSLATE_SLAB,-5,5,-3,-3,5,-3);
+        box(TUFF_BRICKS,-5,5,-5,-5,5,-4);
+        p(IRON_BARS,-5,6,-5);
+        p(IRON_BARS,-5,7,-5);
+        p(SOUL_LANTERN,-5,8,-5);
+        box(POLISHED_ANDESITE,3,5,0,5,5,1);
+        box(COPPER_GRATE,3,6,0,5,6,1);
+        box(DEEPSLATE_SLAB,3,7,0,5,7,1);
+        p(LECTERN,3,0,-4);
+        p(LIT_CANDLES,5,1,-4);
+        p(BARREL_X,-4,1,-4);
+        p(COMPOSTER,-5,0,3);
     }
 
     private void hall() {
@@ -176,17 +316,84 @@ final class Structures {
         box(DARK_OAK_PLANKS,-a-1,5,-d-1,a+1,5,d+1);
         box(OAK_PLANKS,-a+1,5,-d+1,a-1,5,d-1);
         p(SHROOMLIGHT,0,5,0);
-        for(int y=1;y<=4;y++) {
-            int r=d+1-2*y;
-            Tile roof=hospital?RED_TERRACOTTA:smith?DEEPSLATE_BRICKS:SPRUCE_PLANKS;
-            if (r<0) {box(roof,-a-1,5+y,0,a+1,5+y,0);break;}
-            box(roof,-a-1,5+y,-r,a+1,5+y,r);
+        Tile roof=hospital?RED_TERRACOTTA:smith?DEEPSLATE_BRICKS:SPRUCE_PLANKS;
+        Tile slope=hospital?RED_STAIRS_NORTH:smith?SLATE_STAIRS_NORTH:WOOD_STAIRS_NORTH;
+        Tile ridge=hospital?RED_SANDSTONE_SLAB:smith?DEEPSLATE_SLAB:DARK_OAK_SLAB;
+        Tile plaster=hospital?WHITE_CONCRETE:smith?BRICKS:store?SPRUCE_PLANKS:WHITE_TERRACOTTA;
+        for(int s : new int[]{-1,1}) {
+            // Alternating stair and half-tile courses on a hollow, timber-framed gable.
+            for (int r=d+1;r>=1;r--) {
+                int y=6+(d+1-r)/2;
+                boolean lower=(d+1-r)%2==0;
+                box(lower?slope.rotated(s<0?2:0):roof,-a-1,y,s*r,a+1,y,s*r);
+                if (y>6) {
+                    for (int f : new int[]{-1,1})
+                        box(plaster,f*a,6,s*r,f*a,y-1,s*r);
+                }
+                p(lower?WOOD_STAIRS_NORTH.rotated(s<0?2:0):DARK_OAK_PLANKS,-a-1,y,s*r);
+                p(lower?WOOD_STAIRS_NORTH.rotated(s<0?2:0):DARK_OAK_PLANKS,a+1,y,s*r);
+            }
+            // Exterior wall plates, projecting sills and hinged wooden shutters.
+            box(STRIPPED_BEAM_X,-a,4,s*d,a,4,s*d);
+            box(STRIPPED_BEAM_Z,s*a,4,-d,s*a,4,d);
+            box(STRIPPED_BEAM_X,-a,0,s*d,a,0,s*d);
+            for (int i : new int[]{-3,2}) {
+                box(SPRUCE_TOP,s*(a+1),0,i,s*(a+1),0,i+1);
+                box(SPRUCE_SLAB,s*(a+1),3,i,s*(a+1),3,i+1);
+                Tile panel=s>0 ? SHUTTER_EAST : SHUTTER_WEST;
+                box(panel,s*(a+1),1,i-1,s*(a+1),2,i-1);
+                box(panel,s*(a+1),1,i+2,s*(a+1),2,i+2);
+                if (!smith && !store) p(FLOWERS,s*(a+1),1,i);
+            }
+            for (int f : new int[]{-1,1}) {
+                p(CHISELED_STONE_BRICKS,s*a,0,f*d);
+                box(SPRUCE_TOP,s*(a-2),0,f*(d+1),s*(a-3),0,f*(d+1));
+                box(SPRUCE_SLAB,s*(a-2),3,f*(d+1),s*(a-3),3,f*(d+1));
+                box(STRIPPED_SPRUCE_LOG,s*a,6,0,s*a,8,0);
+                p(GLASS,s*a,6,f);
+                p(GLASS,s*a,7,f);
+                p(OAK_PLANKS,s*a,6,f*2);
+                box(STRIPPED_BEAM_Z,s*2,5,-d+1,s*2,5,d-1);
+                p(CHAIN,s*2,4,f*3);
+                p(HANGING_LIGHT,s*2,3,f*3);
+            }
+            box(SPRUCE_LOG,s*2,0,d+1,s*2,3,d+1);
+            p(LANTERN,s*3,1,d+1);
+            p(TUFF_BRICKS,s*3,0,d+1);
+            box(CORBEL_NORTH,s*2,3,d+2,s*2,3,d+2);
         }
+        box(AIR,-1,0,d,1,2,d);
+        int peak=6+(d+1)/2;
+        box(roof,-a-1,peak,0,a+1,peak,0);
+        box(ridge,-a-1,peak+1,0,a+1,peak+1,0);
+        box(STRIPPED_BEAM_X,-2,3,d+1,2,3,d+1);
+        box(WOOD_STAIRS_NORTH,-3,4,d+2,3,4,d+2);
+        box(DARK_OAK_PLANKS,-3,4,d+1,3,4,d+1);
+        box(POLISHED_ANDESITE,-1,-1,d,1,-1,d+2);
+        box(STRIPPED_BEAM_X,-a+1,-1,0,a-1,-1,0);
+        box(STRIPPED_BEAM_Z,-1,-1,-d+1,1,-1,d-1);
+        // Attic opening and ladder backed by the rear wall, clear of the ward aisles.
+        box(LADDER_SOUTH,-2,0,-d+1,-2,5,-d+1);
+        p(LANTERN,0,6,0);
         if (hospital) {
             box(RED_CONCRETE,-1,3,d,1,3,d);
             box(RED_CONCRETE,0,3,d,0,4,d);
             box(RED_CONCRETE,-1,4,d+1,1,4,d+1);
             box(RED_CONCRETE,0,3,d+1,0,5,d+1);
+            box(WHITE_CONCRETE,-2,4,d+2,2,7,d+2);
+            box(RED_CONCRETE,0,4,d+2,0,6,d+2);
+            box(RED_CONCRETE,-1,5,d+2,1,5,d+2);
+            box(SPRUCE_SLAB,-2,8,d+2,2,8,d+2);
+            for(int s : new int[]{-1,1}) {
+                box(SMOOTH_STONE,3*s,0,-6,5*s,0,-6);
+                p(FLOWERS,3*s,1,-6);
+                p(LANTERN,5*s,1,-6);
+                for(int z : new int[]{-2,2}) {
+                    box(WHITE_WOOL,5*s,2,z,7*s,3,z);
+                    box(CHAIN,5*s,4,z,7*s,4,z);
+                    p(COLD_CAULDRON,7*s,0,z);
+                }
+            }
             for(int z : new int[]{-4,0,4}) for(int s : new int[]{-1,1}) {
                 int dir=(site.rotation()+(s<0?2:0))%4;
                 Tile foot=switch(dir) {
@@ -214,18 +421,50 @@ final class Structures {
                 p(BARREL,3,2,z);
                 box(HAY_BLOCK,-5,0,z,-3,1,z+1);
                 p(BARREL,-3,2,z+1);
+                p(BARREL_X,4,2,z);
+                p(BARREL_Z,4,3,z);
+                p(COMPOSTER,-4,2,z+1);
+                for (int s : new int[]{-1,1})
+                    box(STRIPPED_BEAM_X,3*s,4,z,5*s,4,z);
             }
+            p(CRAFTING_TABLE,-5,0,4);
+            p(LECTERN,2,0,4);
         } else if (smith) {
             box(BRICKS,3,0,-4,4,10,-3);
             box(FURNACE,3,0,-2,4,1,-2);
             p(ANVIL,1,0,-2);
             p(SMITHING_TABLE,-4,0,-2);
             p(COLD_CAULDRON,-3,0,-2);
+            box(CHISELED_STONE_BRICKS,3,10,-4,4,10,-3);
+            box(BRICK_SLAB,3,11,-4,4,11,-3);
+            p(BLAST_FURNACE,3,0,-2);
+            p(COPPER_GRATE,4,1,-2);
+            p(SHROOMLIGHT,4,1,-3);
+            p(GRINDSTONE,-4,0,2);
+            p(IRON_BLOCK,-5,0,2);
+            box(COAL_BLOCK,4,0,2,5,0,3);
+            p(BARREL_X,4,1,3);
+            p(CHAIN,1,3,-2);
+            p(CHAIN,1,4,-2);
+            p(HANGING_SOUL,1,2,-2);
         } else {
             box(BOOKSHELF,-4,0,-4,1,1,-4);
             p(CARTOGRAPHY_TABLE,-3,0,0);
             p(CRAFTING_TABLE,3,0,-4);
             box(OAK_PLANKS,3,0,0,4,0,2);
+            p(LIT_CANDLES,3,1,1);
+            p(WOOD_STAIRS_EAST,2,0,1);
+            p(WOOD_STAIRS_WEST,5,0,1);
+            p(FLOWERS,-3,1,0);
+            box(BROWN_WOOL,-5,0,2,-3,0,3);
+            box(WHITE_CARPET,-5,1,2,-5,1,3);
+            box(BROWN_CARPET,-4,1,2,-3,1,3);
+            p(BARREL,-4,0,0);
+            if(site.id().equals("bakery")) {
+                box(BRICKS,3,0,-4,4,10,-3);
+                box(SMOKER,3,0,-2,4,0,-2);
+                p(COMPOSTER,2,0,-3);
+            }
         }
     }
 
@@ -233,24 +472,85 @@ final class Structures {
         boolean enemy = !site.id().equals("fort");
         Tile wall = enemy ? DEEPSLATE_BRICKS : STONE_BRICKS;
         Tile trim = enemy ? RED_WOOL : BLUE_WOOL;
+        Tile trimStone = enemy ? CHISELED_DEEPSLATE : CHISELED_STONE_BRICKS;
+        Tile caps = enemy ? DEEPSLATE_SLAB : STONE_SLAB;
         for (int s : new int[]{-1,1}) {
             box(wall,s*40,0,-34,s*40,6,34);
             box(COBBLED_DEEPSLATE,s*40,0,-34,s*40,1,34);
-            for (int z=-33;z<=33;z+=3) box(wall,s*40,7,z,s*40,7,z+1);
+            box(POLISHED_TUFF,s*40,2,-33,s*40,2,33);
+            box(STRIPPED_BEAM_Z,s*38,6,-31,s*39,6,31);
+            box(WOOD_RAIL_Z,s*38,7,-30,s*38,7,30);
+            for (int z=-30;z<=30;z+=3) {
+                box(wall,s*40,7,z,s*40,7,z+1);
+                box(caps,s*40,8,z,s*40,8,z+1);
+                p(s>0?CORBEL_EAST:CORBEL_WEST,s*39,5,z);
+                if(z%6==0) {
+                    box(COBBLED_DEEPSLATE,s*41,0,z,s*41,1,z);
+                    box(TUFF_BRICKS,s*41,2,z,s*41,4,z);
+                    p(s>0?STONE_STAIRS_WEST:STONE_STAIRS_EAST,s*41,5,z);
+                    box(SPRUCE_LOG,s*39,0,z,s*39,4,z);
+                    p(trimStone,s*39,0,z);
+                    p(CHAIN,s*38,5,z);
+                    p(enemy ? HANGING_SOUL : HANGING_LIGHT,s*38,4,z);
+                }
+            }
             for (int sz : new int[]{-1,1}) {
                 int z=sz*34;
                 box(wall,6*s,0,z,40*s,6,z);
                 box(COBBLED_DEEPSLATE,6*s,0,z,40*s,1,z);
+                box(POLISHED_TUFF,6*s,2,z,40*s,2,z);
                 box(POLISHED_DEEPSLATE,6*s,6,z,40*s,6,z);
-                for (int i=6;i<40;i+=3) box(wall,s*i,7,z,s*(i+1),7,z);
+                box(STRIPPED_BEAM_X,s*12,6,z-2*sz,s*37,6,z-sz);
+                box(WOOD_RAIL_X,s*13,7,z-2*sz,s*36,7,z-2*sz);
+                for (int i=12;i<37;i+=3) {
+                    box(wall,s*i,7,z,s*(i+1),7,z);
+                    box(caps,s*i,8,z,s*(i+1),8,z);
+                    if(i%6==0) {
+                        box(COBBLED_DEEPSLATE,s*i,0,z+sz,s*i,1,z+sz);
+                        box(TUFF_BRICKS,s*i,2,z+sz,s*i,5,z+sz);
+                        p(sz>0?STONE_STAIRS_NORTH:STONE_STAIRS_SOUTH,s*i,6,z+sz);
+                        box(SPRUCE_LOG,s*i,0,z-sz,s*i,5,z-sz);
+                        p(CHAIN,s*i,5,z-2*sz);
+                        p(enemy ? HANGING_SOUL : HANGING_LIGHT,s*i,4,z-2*sz);
+                    }
+                }
+                // Twin pennants on both faces carry the garrison colours.
+                for(int face : new int[]{-1,1}) {
+                    box(trim,s*15,3,z+face,s*16,6,z+face);
+                    p(trim,s*16,2,z+face);
+                    box(WHITE_WOOL,s*15,5,z+face,s*16,5,z+face);
+                }
                 tower(40*s,z,10,enemy);
                 tower(9*s,z,11,enemy);
-                box(trim,s*16,3,z+sz,s*17,6,z+sz);
-                p(SHROOMLIGHT,6*s,3,z+sz);
+                // Buttressed gate throat, flanking sentry lamps and raised portcullis.
+                box(trimStone,s*5,0,z-2,s*5,1,z+2);
+                box(wall,s*5,2,z-2,s*5,5,z+2);
+                box(SPRUCE_LOG,s*5,1,z-1,s*5,5,z+1);
+                box(STRIPPED_BEAM_Z,s*4,4,z-2,s*4,5,z+2);
+                box(s>0?CORBEL_EAST:CORBEL_WEST,s*3,5,z-2,s*3,5,z+2);
+                box(IRON_GRILLE_X,s*3,6,z,s*4,6,z);
+                for(int f : new int[]{-1,1}) {
+                    box(CHAIN,s*5,3,z+3*f,s*5,5,z+3*f);
+                    p(HANGING_LIGHT,s*5,2,z+3*f);
+                    p(SPRUCE_BEAM_Z,s*5,6,z+3*f);
+                }
             }
-            box(wall,-6,6,s*34,6,7,s*34);
-            box(IRON_BARS,-5,5,s*34,5,5,s*34);
-            box(trim,-3,7,s*35,3,7,s*35);
+            int gate=s*34;
+            box(SPRUCE_PLANKS,-5,6,gate-2,5,6,gate+2);
+            box(IRON_GRILLE_X,-3,5,gate,3,5,gate);
+            box(STRIPPED_BEAM_X,-5,5,gate+1,5,5,gate+1);
+            box(STRIPPED_BEAM_X,-5,5,gate-1,5,5,gate-1);
+            for(int f : new int[]{-1,1}) {
+                int face=gate+2*f;
+                box(wall,-5,6,face,5,7,face);
+                box(caps,-5,8,face,5,8,face);
+                for(int x=-4;x<=4;x+=2) p(trimStone,x,8,face);
+                box(trim,-2,7,face+f,2,7,face+f);
+                p(IRON_BLOCK,0,7,face+f);
+                p(trim,0,6,face+f);
+                p(trimStone,0,5,face);
+            }
+            for (int lane : new int[]{-4,-3,3,4}) box(ANDESITE,lane,-1,gate-4,lane,-1,gate+4);
         }
     }
 
@@ -267,36 +567,149 @@ final class Structures {
                 p(stone,x+s*3,h+1,z+i);
             }
         }
+        box(POLISHED_ANDESITE,x-2,-1,z-2,x+2,-1,z+2);
         box(SPRUCE_PLANKS,x-2,h-4,z-2,x+2,h-4,z+2);
         box(stone,x-2,h,z-2,x+2,h,z+2);
-        box(AIR,x,0,z+3,x,2,z+3);
+        for (int s : new int[]{-1,1}) {
+            for (int f : new int[]{-1,1}) {
+                int cx=x+s*3, cz=z+f*3;
+                box(TUFF_BRICKS,cx,1,cz,cx,h-1,cz);
+                p(CHISELED_DEEPSLATE,cx,2,cz);
+                p(CHISELED_TUFF,cx,h-4,cz);
+                p(enemy?DEEPSLATE_SLAB:STONE_SLAB,cx,h+2,cz);
+            }
+            box(STRIPPED_BEAM_X,x-2,h-4,z+3*s,x+2,h-4,z+3*s);
+            box(STRIPPED_BEAM_Z,x+3*s,h-4,z-2,x+3*s,h-4,z+2);
+            // The exterior face of a gate tower stays closed until a siege breach.
+            if (h!=11 || z*s<0) box(AIR,x,0,z+3*s,x,2,z+3*s);
+            p(CHISELED_TUFF,x,3,z+3*s);
+            for(int i=-2; i<=2; i++) {
+                p(s>0?CORBEL_WEST:CORBEL_EAST,x+4*s,h-1,z+i);
+                p(s>0?CORBEL_NORTH:CORBEL_SOUTH,x+i,h-1,z+4*s);
+                p(DEEPSLATE_SLAB,x+4*s,h,z+i);
+                p(DEEPSLATE_SLAB,x+i,h,z+4*s);
+            }
+            if (h==11) {
+                // Only the two walls facing a gallery need a doorway.
+                box(AIR,x+s*3,7,z-1,x+s*3,8,z+1);
+                p(CHISELED_TUFF,x+s*3,9,z);
+            } else if (h==10) {
+                int insideZ=z-Integer.signum(z), insideX=x-Integer.signum(x);
+                if (s*x<0) box(AIR,x+s*3,7,insideZ,x+s*3,8,insideZ);
+                if (s*z<0) box(AIR,insideX,7,z+s*3,insideX,8,z+s*3);
+            }
+        }
+        if (h==10) box(SPRUCE_PLANKS,x-2,6,z-2,x+2,6,z+2);
+        if (h==11) {
+            box(AIR,x-2,7,z-2,x+2,7,z+2);
+            box(SPRUCE_PLANKS,x-2,6,z-2,x+2,6,z+2);
+        }
+        // The ladder has a full-height backing post. Its top opens directly onto the roof.
+        box(SPRUCE_LOG,x-2,0,z-2,x-2,h,z-2);
+        box(LADDER_EAST,x-1,0,z-2,x-1,h,z-2);
+        p(BARREL,x+2,0,z-2);
+        p(BARREL_Z,x+2,1,z-2);
+        p(CARTOGRAPHY_TABLE,x+2,0,z+1);
+        p(LANTERN,x+2,1,z+1);
+        p(LANTERN,x-2,h==9?6:7,z+2);
         p(SHROOMLIGHT,x,h-1,z);
         box(STRIPPED_SPRUCE_LOG,x,h+1,z,x,h+5,z);
         box(enemy?RED_WOOL:BLUE_WOOL,x+1,h+4,z,x+3,h+5,z);
+        p(WHITE_WOOL,x+2,h+4,z);
+        p(enemy?RED_WOOL:BLUE_WOOL,x+3,h+3,z);
         p(enemy?SOUL_LANTERN:LANTERN,x,h+6,z);
     }
 
     private void farm() {
         box(PODZOL,-10,-1,-9,10,-1,9);
         for(int z=-8;z<=8;z+=4) {
+            if (z==0) continue;
             box(COARSE_DIRT,-10,-1,z,10,-1,z);
-            for(int x=-9;x<=9;x+=5) box(HAY_BLOCK,x,0,z,x+1,0,z);
+            for(int x=-9;x<=9;x+=5) {
+                box(HAY_BLOCK,x,0,z,x+1,0,z);
+                if (Math.floorMod(x+z,3)==0) p(HAY_BLOCK,x,1,z);
+            }
         }
+        box(PACKED_MUD,-10,-1,-1,10,-1,1);
+        for(int s : new int[]{-1,1}) {
+            box(WOOD_RAIL_X,-9,0,s*10,9,0,s*10);
+            for(int f : new int[]{-1,1}) {
+                box(WOOD_RAIL_Z,s*10,0,f*4,s*10,0,f*9);
+                p(SPRUCE_LOG,s*10,0,f*10);
+                p(SPRUCE_LOG,s*10,0,f*3);
+                p(LANTERN,s*10,1,f*3);
+            }
+            box(COARSE_DIRT,-9,-1,s*6,10,-1,s*6);
+        }
+        // Gabled hay shelter and an open water trough without flowing fluid updates.
+        for(int x : new int[]{-9,-5}) for(int z : new int[]{-8,-4})
+            box(STRIPPED_SPRUCE_LOG,x,0,z,x,3,z);
+        for (int i=0;i<3;i++) {
+            box(WOOD_STAIRS_NORTH,-10,4+i,-4-i,-4,4+i,-4-i);
+            box(WOOD_STAIRS_SOUTH,-10,4+i,-8+i,-4,4+i,-8+i);
+        }
+        box(SPRUCE_BEAM_X,-10,6,-6,-4,6,-6);
+        box(DARK_OAK_SLAB,-10,7,-6,-4,7,-6);
         box(HAY_BLOCK,-9,0,-6,-7,1,-5);
         box(HAY_BLOCK,-8,2,-6,-8,2,-5);
+        box(COLD_CAULDRON,6,0,5,8,0,5);
+        p(BARREL,9,0,5);
+        p(COMPOSTER,9,0,-6);
+        // A straw figure with a crooked hat and outstretched wooden arms.
+        box(OAK_FENCE,4,0,-6,4,2,-6);
+        box(STRIPPED_BEAM_X,3,2,-6,5,2,-6);
+        p(GREEN_WOOL,4,2,-6);
+        p(HAY_BLOCK,4,3,-6);
+        p(DARK_OAK_SLAB,4,4,-6);
     }
 
     private void gun() {
+        box(COARSE_DIRT,-5,-1,-5,5,-1,6);
         box(ANDESITE,-3,-1,-4,3,-1,5);
+        box(SPRUCE_PLANKS,-2,-1,-4,2,-1,3);
+        // Field carriage with a split trail, iron tyres, hub caps and raised trunnions.
         for (int s : new int[]{-1,1}) {
-            box(DARK_OAK_LOG,s*2,0,-1,s*2,1,1);
-            p(IRON_BLOCK,s*2,1,0);
-            box(PACKED_MUD,3*s,0,3,3*s,1,5);
+            box(STRIPPED_BEAM_Z,s,0,-3,s,0,1);
+            box(SPRUCE_BEAM_Z,2*s,0,-4,2*s,0,-3);
+            p(POLISHED_BLACKSTONE_SLAB,2*s,1,-4);
+            box(DARK_OAK_LOG,s,1,-1,s,1,1);
+            for (int z : new int[]{-1,1}) {
+                p(DEEPSLATE_SLAB,2*s,0,z);
+                p(DEEPSLATE_BRICKS,2*s,1,z);
+                p(DEEPSLATE_SLAB,2*s,2,z);
+            }
+            p(POLISHED_DEEPSLATE,2*s,0,0);
+            p(STRIPPED_BEAM_X,2*s,1,0);
+            p(POLISHED_DEEPSLATE,2*s,2,0);
+            p(s>0?SHUTTER_EAST:SHUTTER_WEST,s*3,1,0);
+            p(WEATHERED_COPPER,s,2,0);
+            p(IRON_GRILLE_Z,s,2,1);
+            // Alternating full and half sacks; leave an open slot down the line of fire.
+            box(PACKED_MUD,4*s,0,-2,4*s,0,5);
+            box(MUD_BRICKS,2*s,0,5,4*s,0,5);
+            for (int z=-2; z<=5; z++) p(z%2==0?CUT_SANDSTONE_SLAB:MUD_SLAB,4*s,1,z);
+            box(CUT_SANDSTONE_SLAB,2*s,1,5,3*s,1,5);
+            p(BARREL_Z,s*4,0,-4);
+            p(BARREL_X,s*4,0,-3);
+            p(BARREL_X,s*4,1,-4);
+            p(LANTERN,s*4,2,-4);
+            p(CHISELED_DEEPSLATE,3*s,0,4);
+            p(BASALT,3*s,1,4);
+            p(POLISHED_BLACKSTONE_SLAB,3*s,2,4);
         }
-        box(OAK_PLANKS,-1,0,-3,1,0,1);
-        box(POLISHED_DEEPSLATE,-1,1,-1,1,2,1);
-        box(BASALT,0,2,2,0,2,4);
-        p(COAL_BLOCK,0,2,5);
+        box(STRIPPED_BEAM_X,-1,0,0,1,0,0);
+        p(ANVIL,0,1,-1);
+        p(POLISHED_DEEPSLATE,0,1,0);
+        box(BASALT_Z,0,2,-1,0,2,5);
+        p(CHISELED_DEEPSLATE,0,2,-2);
+        p(IRON_BLOCK,0,2,0);
+        p(POLISHED_DEEPSLATE,0,2,2);
+        p(POLISHED_DEEPSLATE,0,2,5);
+        p(COAL_BLOCK,0,2,6);
+        p(POLISHED_BLACKSTONE_SLAB,0,3,5);
+        p(GRINDSTONE,0,3,-1);
+        p(CHAIN_Z,0,1,-2);
+        p(CARTOGRAPHY_TABLE,-4,0,-5);
     }
 
     private void tent() {
@@ -306,7 +719,26 @@ final class Structures {
             box(SPRUCE_LOG,0,0,s*4,0,4,s*4);
             p(BARREL,s*2,0,-3);
         }
-        p(LANTERN,0,0,0);
+        box(STRIPPED_BEAM_Z,0,4,-5,0,4,5);
+        for (int s : new int[]{-1,1}) {
+            for (int z : new int[]{-4,0,4}) for(int i=1;i<=3;i++)
+                p(BROWN_WOOL,s*(4-i),i+1,z);
+            box(BROWN_WOOL,s*2,0,3,s*3,1,3);
+            p(BARREL_Z,s*3,0,-4);
+            p(OAK_SLAB,s*2,0,1);
+            box(WHITE_WOOL,s*2,0,-1,s*2,0,0);
+            p(GREEN_CARPET,s*2,1,-1);
+            p(SPRUCE_LOG,s*4,0,-4);
+            p(SPRUCE_LOG,s*4,0,4);
+            p(LANTERN,s*4,1,4);
+        }
+        box(CHAIN,0,3,0,0,3,0);
+        p(HANGING_LIGHT,0,2,0);
+        p(CARTOGRAPHY_TABLE,-1,0,-3);
+        p(CRAFTING_TABLE,1,0,-3);
+        p(LIT_CANDLES,1,1,-3);
+        box(AIR,0,0,4,0,2,4);
+        for(int s : new int[]{-1,1}) box(SPRUCE_FENCE,2*s,0,4,2*s,2,4);
     }
 
     private void ruin() {
@@ -320,6 +752,27 @@ final class Structures {
         box(CRACKED_STONE_BRICKS,7,0,-6,7,4,1);
         box(BASALT,-6,0,-5,-6,9,-5);
         box(BRICKS,6,0,2,6,1,5);
+        for(int s : new int[]{-1,1}) {
+            box(STRIPPED_SPRUCE_LOG,s*6,0,-4,s*6,3,-4);
+            box(CRACKED_STONE_BRICKS,s*7,0,4,s*7,1,5);
+            p(DEEPSLATE_SLAB,s*7,2,5);
+            box(SPRUCE_BEAM_Z,s*6,4,-5,s*6,4,-2);
+            p(COBWEB,s*6,3,-3);
+            box(MOSSY_STONE_BRICKS,s*3,0,5,s*5,0,5);
+            p(TUFF_SLAB,s*4,1,5);
+            p(STONE_SLAB,s*3,0,4);
+            p(MOSS_BLOCK,s*4,0,3);
+            p(OAK_LEAVES,s*4,1,3);
+        }
+        box(STRIPPED_BEAM_X,-6,4,-4,-1,4,-4);
+        box(SPRUCE_SLAB,-6,5,-5,-3,5,-3);
+        box(IRON_GRILLE_X,-5,1,-6,-3,2,-6);
+        box(COAL_BLOCK,-6,0,-5,-6,1,-5);
+        p(BARREL_X,5,0,-3);
+        p(SOUL_LANTERN,5,1,-3);
+        p(COBWEB,2,1,-5);
+        p(COAL_BLOCK,-2,0,1);
+        p(DEEPSLATE_SLAB,2,0,0);
     }
 
     private void pit() {
@@ -333,5 +786,31 @@ final class Structures {
         for(int x=-4;x<=4;x+=2) p(site.id().equals("coal")?COAL_ORE:IRON_ORE,x,-3,x/2);
         p(BARREL,6,-1,1);
         p(BARREL,6,-1,2);
+        for(int s : new int[]{-1,1}) {
+            box(WOOD_RAIL_Z,s*9,0,-6,s*9,0,5);
+            box(WOOD_RAIL_X,s*3,0,-7,s*8,0,-7);
+            for (int dz : new int[]{-7,6}) {
+                p(SPRUCE_LOG,s*9,0,dz);
+                p(LANTERN,s*9,1,dz);
+            }
+            box(STRIPPED_BEAM_Z,s*4,4,3,s*4,4,6);
+            box(SPRUCE_LOG,s*4,-1,3,s*4,3,3);
+            p(BARREL_X,s*4,5,6);
+            p(POLISHED_BLACKSTONE_SLAB,s*4,6,6);
+            p(LANTERN,s*4,5,3);
+            p(s>0 ? STONE_STAIRS_WEST : STONE_STAIRS_EAST,s*8,-1,4);
+            p(COBBLED_DEEPSLATE,s*6,-1,-5);
+            p(site.id().equals("coal")?COAL_ORE:IRON_ORE,s*7,-1,-5);
+            p(BARREL,s*7,-1,3);
+        }
+        box(SPRUCE_BEAM_X,-4,4,3,4,4,3);
+        box(DARK_OAK_SLAB,-5,5,3,5,5,3);
+        box(CHAIN,-2,1,3,-2,3,3);
+        p(BARREL,-2,0,3);
+        p(GRINDSTONE,3,5,3);
+        p(CRAFTING_TABLE,-6,-1,4);
+        box(LADDER_SOUTH,-1,-2,-4,-1,-2,-4);
+        p(STONE_STAIRS_SOUTH,0,-1,5);
+        p(STONE_STAIRS_SOUTH,0,-2,2);
     }
 }

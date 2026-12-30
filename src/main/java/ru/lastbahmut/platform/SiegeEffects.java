@@ -38,12 +38,13 @@ final class SiegeEffects {
         if (old!=null) old.discard();
     }
 
-    static void launch(ServerLevel level,Shot shot) {
+    static void launch(ServerLevel level,Shot shot,ru.lastbahmut.engineering.Blueprint gun) {
         var p=shot.path();
         SiegeTerrain.ready(level,p.targetX(),p.targetZ(),16);
-        level.sendParticles(ParticleTypes.FLASH,p.x()+.5,66.5,p.z()+.5,1,0,0,0,0);
-        level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,p.x()+.5,66.5,p.z()+.5,14,.45,.2,.45,.03);
-        level.sendParticles(ParticleTypes.FLAME,p.x()+.5,66.5,p.z()+.5,18,.4,.2,.4,.11);
+        double x=p.x()+.5+gun.forwardX()*2.75,z=p.z()+.5+gun.forwardZ()*2.75;
+        level.sendParticles(ParticleTypes.FLASH,x,65.5,z,1,0,0,0,0);
+        level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,x,65.5,z,14,.32,.2,.32,.03);
+        level.sendParticles(ParticleTypes.FLAME,x,65.5,z,18,.18,.18,.18,.11);
         level.playSound(null,p.x(),66,p.z(),SoundEvents.GENERIC_EXPLODE.value(),SoundSource.BLOCKS,4,.65f);
     }
 

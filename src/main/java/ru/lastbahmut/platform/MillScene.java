@@ -253,7 +253,8 @@ final class MillScene {
         actor.setHealth(fighter.health);
         actor.setItemSlot(EquipmentSlot.HEAD, new ItemStack(guard ? Items.IRON_HELMET : Items.CHAINMAIL_HELMET));
         actor.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(shoots(id) ? Items.BOW : guard ? Items.IRON_AXE : Items.STONE_SWORD));
-        actor.setCustomName(Component.literal(guard ? id < GUARDS + 3 ? "§bА · Бункер" : "§bБ · Заслон" : "§cРейд"));
+        actor.setCustomName(Component.literal(guard ? id < GUARDS + 3 ? "§bА · Бункер" : "§bБ · Заслон" : "§cРейд")
+                .withStyle(s->s.withInsertion(guard ? "lb.uniform.guard" : "lb.uniform.line")));
         actor.setCustomNameVisible(guard);
         actor.moveTo(fighter.x, fighter.y, fighter.z, guard ? 0 : 180, 0);
         if (!level.noCollision(actor)) {

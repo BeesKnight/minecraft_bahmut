@@ -11,7 +11,9 @@ import ru.lastbahmut.military.Army.Squad;
 
 /** Road waypoints are shared between live entities and the remote march. */
 public final class March {
-    private final int bridge, ford, road, width, length, radius;
+    private final int width, length;
+    private final Navigation navigation;
+    public Navigation navigation() { return navigation; }
     private BiPredicate<Double,Double> crater, smoke;
 
     public void terrain(BiPredicate<Double,Double> crater, BiPredicate<Double,Double> smoke) {
@@ -25,6 +27,7 @@ public final class March {
 
     /** Smoke can screen a unit anywhere along the ray. Adjacent fighters can still engage. */
     public boolean visible(double x,double z,double tx,double tz) {
+        if (!navigation.visible(x,z,tx,tz)) return false;
         if (smoke == null) return true;
         double d = Math.hypot(tx-x,tz-z);
         if (d <= 3) return true;
@@ -34,15 +37,14 @@ public final class March {
     }
 
     public March(BattleMap map) {
-        bridge = map.point("bridge").z();
-        ford = map.point("westA").x();
-        road = map.point("bridge").x();
+        navigation=new Navigation(map);
         width = map.width();
         length = map.length();
-        radius = map.riverRadius();
     }
 
     public void move(Army army, boolean open, boolean hungry) {
+        navigation.bridge(open);
+        navigation.advance();
         for (Squad s : army.squads()) {
             if (s.action.equals("patrol") && army.lead(s).distance2(s.patrolBack ? s.originX : s.x,
                     s.patrolBack ? s.originZ : s.z) < 9) s.patrolBack = !s.patrolBack;
@@ -58,44 +60,21 @@ public final class March {
                 // Stagger the formation, leaving all assault positions within capture distance.
                 double offsetX = slot % 5 - 2, offsetZ = (slot / 5 - 1) * (s.human ? -1 : 1);
                 slot++;
-                double side = Math.signum(f.z - bridge);
-                boolean cross = (tz - bridge) * side <= 0 || Math.abs(f.z - bridge) <= radius + 1;
-                if (cross && Math.abs(tz - bridge) > radius + 1) {
-                    double pathX = open ? road : ford;
-                    if (Math.abs(f.x - pathX) > 2.8 && Math.abs(f.z - bridge) > radius) {
-                        tx = pathX;
-                        tz = f.z;
-                        offsetZ = 0;
-                    } else {
-                        tx = pathX;
-                        tz = bridge + Math.signum(tz - bridge)*(radius + 8);
-                    }
-                } else if (Math.abs(f.z - tz) > 65) {
-                    // Follow the arterial road rather than cutting diagonally through the fortress wall.
-                    if (Math.abs(f.x - road) > 3.5) {
-                        tx = road;
-                        tz = f.z;
-                        offsetZ = 0;
-                    } else {
-                        tx = road;
-                        tz += Math.signum(f.z-tz) * 55;
-                    }
-                } else if (f.role.equals("spider") && Math.abs(f.z-tz) > 16) {
+                if (f.role.equals("spider") && Math.abs(f.z-tz) > 16 && Math.abs(f.z-tz) <= 65) {
                     // Fan out once clear of bridges and gates, then converge on the objective.
                     offsetX += (f.id%2 == 0 ? 1 : -1)*14;
-                } else if (f.archer() && f.arrows > 0 && s.assault() && Math.abs(f.z-tz) > 24) {
+                } else if (f.archer() && f.arrows > 0 && s.assault() && Math.abs(f.z-tz)>24 && Math.abs(f.z-tz)<=65) {
                     offsetZ += s.human ? -5 : 5;
                 }
                 f.targetX = Math.clamp(tx + offsetX, 1, width - 1);
                 f.targetZ = Math.clamp(tz + offsetZ, 1, length - 1);
                 if (f.local) continue; // the platform alone moves an active entity
-                double distance = Math.sqrt(f.distance2(f.targetX, f.targetZ));
-                if (distance == 0) continue;
+                if (f.distance2(f.targetX,f.targetZ)==0) continue;
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;
                 double speed = pace * (f.human && hungry ? .7 : 1) * movement(f.x,f.z);
-                double portion = Math.min(1, speed / distance);
-                f.x += (f.targetX - f.x) * portion;
-                f.z += (f.targetZ - f.z) * portion;
+                var next=navigation.step(f.id,f.x,f.z,f.targetX,f.targetZ,speed,f.role);
+                f.x=next.x();
+                f.z=next.z();
             }
         }
     }
