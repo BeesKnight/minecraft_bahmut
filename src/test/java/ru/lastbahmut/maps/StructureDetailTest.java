@@ -14,6 +14,21 @@ import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
 final class StructureDetailTest {
     @ParameterizedTest
+    @ValueSource(strings = {"blitz","normal","long"})
+    void twoStandardsRiseAboveTheCaptureZoneWithoutBlockingTheCentre(String id) {
+        var map=BattleMap.load(id);
+        var plan=new MapPlan(map);
+        for(var flag:map.flags()) {
+            assertEquals(WHITE_BANNER,plan.tileAt(flag.x(),flag.y(),flag.z()));
+            assertEquals(AIR,plan.tileAt(flag.x(),flag.y()+1,flag.z()));
+            for(int dx:new int[]{-3,3}) {
+                assertEquals(SPRUCE_FENCE,plan.tileAt(flag.x()+dx,flag.y()+3,flag.z()+3));
+                assertEquals(WHITE_BANNER,plan.tileAt(flag.x()+dx,flag.y()+4,flag.z()+3));
+            }
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"mill","blitz","normal","long"})
     void laddersAndLightsAreSupportedAndBothBridgeStatesCoverTheSameCells(String id) {
         var map = BattleMap.load(id);

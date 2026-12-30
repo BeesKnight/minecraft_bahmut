@@ -21,7 +21,7 @@ sourceSets.main.resources.srcDir(fieldModels)
 def smokeProfile = providers.gradleProperty('smoke').orNull
 if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
 jar {
-    exclude '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
+    exclude '**/SmokeAssault*.class', '**/SmokeBattleClient*.class', '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
     exclude 'data/lastbahmut/structure/stand.nbt'
 }
 tasks.register('playtestZip', Zip) {
@@ -94,7 +94,7 @@ if (smokeProfile != null) {
     def marker = layout.projectDirectory.file('run/smoke/lb-smoke-result.txt')
     tasks.named('runClient') {
         doFirst {
-            if (!(smokeProfile in ['blitz','mill'])) throw new GradleException('Select -Psmoke=mill or -Psmoke=blitz')
+            if (!(smokeProfile in ['blitz','mill','assault'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz or -Psmoke=assault')
             marker.asFile.parentFile.mkdirs()
             marker.asFile.text = 'RUNNING'
         }

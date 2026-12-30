@@ -5,6 +5,8 @@ import java.util.HashSet;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.particles.BlockParticleOption;
+import ru.lastbahmut.engineering.Blueprint;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.ListTag;
@@ -38,7 +40,7 @@ final class SiegeEffects {
         if (old!=null) old.discard();
     }
 
-    static void launch(ServerLevel level,Shot shot,ru.lastbahmut.engineering.Blueprint gun) {
+    static void launch(ServerLevel level,Shot shot,Blueprint gun) {
         var p=shot.path();
         SiegeTerrain.ready(level,p.targetX(),p.targetZ(),16);
         double x=p.x()+.5+gun.forwardX()*2.75,z=p.z()+.5+gun.forwardZ()*2.75;
@@ -113,6 +115,24 @@ final class SiegeEffects {
         return false;
     }
 
+    // Only emit on a structural threshold. Debris is cosmetic and never becomes a falling block.
+    static void collapse(ServerLevel level,Blueprint plan,boolean roof) {
+        double x=plan.x()+.5,z=plan.z()+.5;
+        int r=plan.kind().radius;
+        var stone=new BlockParticleOption(ParticleTypes.BLOCK,Blocks.CRACKED_STONE_BRICKS.defaultBlockState());
+        var timber=new BlockParticleOption(ParticleTypes.BLOCK,Blocks.SPRUCE_PLANKS.defaultBlockState());
+        for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){
+            if(roof && i<=0)continue;
+            double px=x+(i*plan.forwardZ()+j*plan.forwardX())*r*.8;
+            double pz=z+(-i*plan.forwardX()+j*plan.forwardZ())*r*.8;
+            double y=roof?67.6:65.7;
+            level.sendParticles((i+j)%3==0?timber:stone,px,y,pz,14,.62,.48,.62,.31);
+            level.sendParticles(ParticleTypes.POOF,px,y-.5,pz,7,.65,.38,.65,.12);
+            level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,px,y-1,pz,2,.48,.12,.48,.024);
+        }
+        level.playSound(null,x,65,z,SoundEvents.STONE_BREAK,SoundSource.BLOCKS,3,.6f);
+    }
+
     static void hit(ServerLevel level,Match m,BattleDamage ledger,Impact impact) {
         var pos=impact.at();
         double x=pos.x(),y=pos.y(),z=pos.z();
@@ -124,6 +144,9 @@ final class SiegeEffects {
             return;
         }
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,x,y,z,1,0,0,0,0);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE,x,y+.55,z,22,.55,.48,.55,.18);
+        level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK,Blocks.COARSE_DIRT.defaultBlockState()),
+                x,y+.32,z,32,.72,.26,.72,.36);
         level.playSound(null,x,y,z,SoundEvents.GENERIC_EXPLODE.value(),SoundSource.BLOCKS,3,1);
         boolean human=impact.shot().human();
         double radius=round.radius;

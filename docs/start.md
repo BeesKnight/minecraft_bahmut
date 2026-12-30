@@ -84,6 +84,8 @@
 
 Клиент создаёт отдельный проверочный мир в `run/smoke`. Признак успешного завершения в журнале — `LB-CHECK PASS` с именем профиля. Результат также попадает в `run/smoke/lb-smoke-result.txt`. Флаг `-PfastCheck` ускоряет симуляцию. Для оценки реального времени рейса запускайте без него.
 
+Для [штурма с 250 бойцами](assault.md) запустите `.\gradlew.bat runClient -Psmoke=assault`. Камера сама пройдёт вдоль батареи и окопов. После боя проверьте `RAID END` и `RAID CLIENT PASS` в журнале. Таблицы `assault-frames.csv` и `assault-ticks.csv` появятся в `run/smoke`. Следующий прогон заменит обе таблицы.
+
 Для проверки перезапуска выполните `.\gradlew.bat runServer -Psmoke=dedicated` дважды в одном каталоге `run/server-check`. На первом запуске в чистом профиле ожидается `LB-SERVER CHECKPOINT 195`, на следующем — `LB-SERVER RESTORED 195`. Тестовые автозапуски исключены из игрового JAR.
 
 Проект основан на [NeoForge MDK](https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle/tree/90b2b51b593c2dd1f03c6267000d2dd9c1f3cf66). [Лицензия шаблона](../TEMPLATE_LICENSE.txt) входит в репозиторий и архив для игры.

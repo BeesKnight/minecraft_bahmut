@@ -72,7 +72,12 @@ final class Structures {
             p(SEA_LANTERN,s*2,-1,2);
             for (int z : new int[]{-3,3}) {
                 p(CHISELED_DEEPSLATE,s*3,-1,z);
-                p(TUFF_SLAB,s*3,0,z);
+                if (z<0) p(TUFF_SLAB,s*3,0,z);
+                else {
+                    p(CHISELED_TUFF,s*3,0,z);
+                    box(SPRUCE_FENCE,s*3,1,z,s*3,3,z);
+                    p(WHITE_BANNER,s*3,4,z);
+                }
             }
         }
         p(WHITE_BANNER,0,0,0);

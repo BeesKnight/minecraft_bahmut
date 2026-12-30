@@ -524,6 +524,7 @@ final class FieldWorks {
             if(!site.complete || site.health<=0 || Math.abs(y-65)>5) continue;
             if(Math.hypot(site.plan.x()+0.5-x,site.plan.z()+0.5-z)>site.plan.kind().radius+3) continue;
             hit=true;
+            int before=site.health;
             site.health=Math.max(0,site.health-damage);
             if(site.health==0 && site.plan.kind().cut() && busy(level,site.plan)) site.health=1;
             if(site.health==0 && site.plan.kind()==Kind.GUN) site.ammunition=0;
@@ -533,6 +534,10 @@ final class FieldWorks {
                 jobs.removeIf(job->job.site==index);
             }
             Construction.project(level,site,sites);
+            var kind=site.plan.kind();
+            if ((kind==Kind.BUNKER || kind==Kind.FORT || kind==Kind.STORE)
+                    && (site.health==0 || before>kind.maxHealth/2 && site.health<=kind.maxHealth/2))
+                SiegeEffects.collapse(level,site.plan,site.health>0);
         }
         if(hit)m.s.revision++;
         return hit;

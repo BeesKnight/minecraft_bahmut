@@ -30,6 +30,15 @@ final class Actors {
     static final String ACTOR = "lb.actor", ALLY = "lb.ally", ENEMY = "lb.enemy";
     static final String GENERAL = "lb.general", OFFICER = "lb.officer";
     private final Map<Long, Mob> soldiers = new HashMap<>();
+    // Membership and orders are refreshed twice a second. Spread expensive LOS and path
+    // searches over that same interval, leaving attack cooldowns on the campaign clock.
+    private static final int THINK_PERIOD = 10;
+    private final List<List<Campaign.Unit>> turns = new ArrayList<>(THINK_PERIOD);
+
+    Actors() {
+        for (int i=0;i<THINK_PERIOD;i++) turns.add(new ArrayList<>());
+    }
+
     private final Map<String, Entity> props = new HashMap<>();
     private final Map<String, Integer> flags = new HashMap<>();
     private final WagonModels carts = new WagonModels();
@@ -82,6 +91,7 @@ final class Actors {
         carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
+        turns.forEach(List::clear);
         props.values().forEach(Entity::discard);
         props.clear();
     }
@@ -102,7 +112,16 @@ final class Actors {
             if (now % 2 == 0) carts.update(level, m.mill.view(), players);
             return;
         }
-        if (now % 10 != 0) return;
+        int phase=(int)(now % THINK_PERIOD);
+        if (phase==0) refresh(level,m,players);
+        for (var unit : turns.get(phase)) {
+            var mob=soldiers.get(unit.id());
+            if (mob!=null && mob.isAlive()) act(level,mob,unit,players,now,m.campaign);
+        }
+    }
+
+    private void refresh(ServerLevel level, Match m, List<ServerPlayer> players) {
+        turns.forEach(List::clear);
         activeLevel=level;
         m.campaign.navigation().probe(survey);
         shipments(level,m.campaign,players);
@@ -127,8 +146,7 @@ final class Actors {
             return true;
         });
         for (Campaign.Unit unit : units) {
-            var mob = soldiers.get(unit.id());
-            if (mob != null) act(level, mob, unit, players, now, m.campaign);
+            if (soldiers.containsKey(unit.id())) turns.get(Math.floorMod(unit.id(),THINK_PERIOD)).add(unit);
         }
         for (var obj : m.campaign.objectives()) {
             int side = obj.owner().equals("human") ? 1 : obj.owner().equals("mob") ? 2 : 0;
@@ -234,14 +252,17 @@ final class Actors {
         boolean archer = c.armed(u.id());
         boolean ravager = u.role().equals("ravager");
         if (c.withdrawing(u.id())) target = null;
-        if (target != null && (best < (ravager ? 10 : 5) || archer)) {
+        // Draw weapons while striking or shooting. Idle illagers can keep their cheap folded pose.
+        boolean attacking=target!=null && (best < (ravager ? 10 : 5) || archer);
+        if (mob instanceof net.minecraft.world.entity.monster.Vindicator) mob.setAggressive(attacking);
+        if (attacking) {
             if (archer && !hold && best < 7*7 && best > 1) {
                 double back = 4/Math.sqrt(best);
                 mob.getNavigation().moveTo(mob.getX()+(mob.getX()-target.getX())*back,mob.getY(),
                         mob.getZ()+(mob.getZ()-target.getZ())*back,speed);
             } else mob.getNavigation().stop();
             mob.getLookControl().setLookAt(target, 45, 45);
-            if ((tick / 10 + u.id()) % (archer ? 4 : 2) != 0) return;
+            if ((tick / THINK_PERIOD + u.id()) % (archer ? 4 : 2) != 0) return;
             mob.swing(InteractionHand.MAIN_HAND);
             if (!archer) {
                 target.hurt(level.damageSources().mobAttack(mob),switch(u.role()) {
@@ -268,7 +289,7 @@ final class Actors {
                 mob.getNavigation().stop();
                 return;
             }
-            if (mob.getNavigation().isDone() || (tick/10+u.id())%2 == 0)
+            if (mob.getNavigation().isDone() || (tick/THINK_PERIOD+u.id())%2 == 0)
                 mob.getNavigation().moveTo(next.x(),next.y(),next.z(),.94*speed);
         }
     }

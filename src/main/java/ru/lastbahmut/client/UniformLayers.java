@@ -1,5 +1,6 @@
 package ru.lastbahmut.client;
 
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -21,6 +22,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
@@ -51,10 +53,27 @@ public final class UniformLayers {
     // Otherwise every soldier flushes the shared buffer when the next mob switches textures.
     static final RenderType CLOTH=RenderType.entityCutout(ATLAS);
 
-    @SubscribeEvent
+    @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void registerBuffers(RegisterRenderBuffersEvent event) {
         event.registerRenderBuffer(CLOTH);
         event.registerRenderBuffer(RenderType.entityCutout(BuilderRenderer.ATLAS));
+        // A mixed column otherwise alternates the same opaque skin and helmet passes for each mob.
+        // Leave the ordering of translucent passes, glint and held items to Minecraft.
+        for (String skin : List.of("illager/vindicator","illager/pillager","zombie/zombie","skeleton/skeleton"))
+            batch(event,RenderType.entityCutoutNoCull(ResourceLocation.withDefaultNamespace("textures/entity/"+skin+".png")));
+        for (String helmet : List.of("iron","chainmail"))
+            batch(event,RenderType.armorCutoutNoCull(ResourceLocation.withDefaultNamespace("textures/models/armor/"+helmet+"_layer_1.png")));
+        batch(event,RenderType.entityCutout(ResourceLocation.withDefaultNamespace("textures/entity/projectiles/arrow.png")));
+    }
+
+    private static void batch(RegisterRenderBuffersEvent event, RenderType type) {
+        var buffer=new ByteBufferBuilder(type.bufferSize());
+        try {
+            event.registerRenderBuffer(type,buffer);
+        } catch (IllegalStateException alreadyRegistered) {
+            // Another renderer can already own this vanilla batch. NeoForge rejects duplicate keys.
+            buffer.close();
+        }
     }
 
     private static final Set<Direction> FACES=EnumSet.allOf(Direction.class);

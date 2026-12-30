@@ -32,7 +32,7 @@ public final class SmokeClient {
     }
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
-        if (PROFILE==null || stage==99) return;
+        if (PROFILE==null || PROFILE.equals("assault") || stage==99) return;
         var mc=Minecraft.getInstance();
         if (++ticks>5600) {
             System.err.println("LB-CHECK TIMEOUT stage="+stage+" screen="+mc.screen);

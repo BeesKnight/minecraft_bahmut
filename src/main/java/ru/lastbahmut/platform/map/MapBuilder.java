@@ -25,7 +25,7 @@ import ru.lastbahmut.maps.MapPlan.Tile;
 
 /** Server-thread adapter for the dedicated flat arena. Never invoke against a player's overworld. */
 public final class MapBuilder {
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     private static final int UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
     private static final int CHUNKS_PER_TICK = 4;
     private static final TicketType<ChunkPos> BUILD_TICKET = TicketType.create(
@@ -122,7 +122,16 @@ public final class MapBuilder {
             case 2 -> Tile.RED_BANNER;
             default -> throw new IllegalArgumentException("Unknown side " + side);
         };
-        level.setBlock(new BlockPos(pos.x(),pos.y(),pos.z()),state(flag),UPDATE);
+        var centre=new BlockPos(pos.x(),pos.y(),pos.z());
+        var colour=state(flag);
+        level.setBlock(centre,colour,UPDATE);
+        // Keep a crowded objective legible. Older maps have no elevated standards.
+        for(int dx:new int[]{-3,3}) {
+            var top=centre.offset(dx,4,3);
+            var old=level.getBlockState(top);
+            if (old.is(Blocks.WHITE_BANNER) || old.is(Blocks.BLUE_BANNER) || old.is(Blocks.RED_BANNER))
+                level.setBlock(top,colour,UPDATE);
+        }
     }
 
     private static Direction facing(Tile tile) {
