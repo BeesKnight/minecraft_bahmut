@@ -1,0 +1,250 @@
+package ru.lastbahmut.platform;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.living.*;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import ru.lastbahmut.LastBahmut;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.network.Link;
+import ru.lastbahmut.platform.map.MapBuilder;
+
+import java.util.*;
+
+public final class MatchServer {
+    public static final ResourceKey<Level> FRONT = ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+            ResourceLocation.fromNamespaceAndPath(LastBahmut.ID,"front"));
+    private static final Map<ServerPlayer,Integer> LAST_INPUT = new WeakHashMap<>();
+
+    public static void register(IEventBus bus) {
+        bus.addListener(MatchServer::commands);
+        bus.addListener(MatchServer::tick);
+        bus.addListener(MatchServer::stop);
+        bus.addListener(MatchServer::joinWorld);
+        bus.addListener(MatchServer::damage);
+        bus.addListener(MatchServer::death);
+        bus.addListener(MatchServer::connect);
+        bus.addListener(MatchServer::logout);
+        bus.addListener((LivingDropsEvent event) -> {
+            if (event.getEntity().getTags().contains(Actors.ACTOR)) event.setCanceled(true);
+        });
+        bus.addListener((PlayerInteractEvent.EntityInteract event) -> {
+            if (event.getTarget().getTags().contains(Actors.ACTOR)) event.setCanceled(true);
+        });
+        bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
+            if (event.getLevel().dimension().equals(FRONT)) event.setCanceled(true);
+        });
+    }
+
+    private static void commands(RegisterCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("lb").executes(ctx ->
+                run(ctx.getSource().getPlayerOrException(),"menu",null))
+                .then(Commands.argument("приказ", StringArgumentType.greedyString())
+                        .suggests((ctx,b) -> {
+                            for (String word : List.of("create mill","create mill close-entry","create mill break-bridge",
+                                    "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
+                                    "start","leave","status","save","pause","radio ","aid","spot","publish","stock","skip"))
+                                if (word.startsWith(b.getRemaining())) b.suggest(word);
+                            return b.buildFuture();
+                        }).executes(ctx -> run(ctx.getSource().getPlayerOrException(),
+                                StringArgumentType.getString(ctx,"приказ"),null))));
+    }
+    public static void input(ServerPlayer p, Link.Action action) {
+        int now = p.serverLevel().getServer().getTickCount();
+        if (LAST_INPUT.getOrDefault(p,-100) == now) return;
+        LAST_INPUT.put(p,now);
+        run(p,action.command(),action);
+    }
+
+    private static int run(ServerPlayer p, String line, Link.Action action) {
+        var level = p.serverLevel().getServer().getLevel(FRONT);
+        if (level == null) {
+            if (line.equals("leave")) Participants.leave(p);
+            tell(p,"Не загружено измерение lastbahmut:front. Проверьте набор данных.");
+            return 0;
+        }
+        var m = Match.of(level);
+        if (line.equals("menu") || line.equals("view")) {
+            Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
+            return 1;
+        }
+        if (line.equals("status") || line.equals("report")) {
+            var v = Views.forPlayer(p,m);
+            tell(p,v.headline()+" · "+v.detail());
+            for (var row : v.rows()) tell(p,row);
+            return 1;
+        }
+        if (line.length()>160 || line.isBlank()) return 0;
+        try {
+            UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
+            long rev = action == null ? m.s.revision : action.revision();
+            long before = m.s.revision;
+            String reply = m.s.requests.execute(p.getUUID(),id,rev,before,line,()->{
+                String outcome = Orders.execute(level,p,m,line);
+                m.s.revision++;
+                return outcome;
+            });
+            if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) m.checkpoint();
+            tell(p,reply);
+            if (action != null) p.displayClientMessage(Component.literal(reply),true);
+        } catch (IllegalArgumentException ex) {
+            tell(p,"Не удалось выполнить приказ. Проверьте аргументы команды.");
+        }
+        Link.send(p,Views.forPlayer(p,m),false);
+        return 1;
+    }
+
+    private static void tell(ServerPlayer p,String text) {
+        p.sendSystemMessage(Component.literal("§6[Бахмут] §r"+text));
+    }
+    private static void connect(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer p)) return;
+        var level = p.serverLevel().getServer().getLevel(FRONT);
+        if (level == null) return;
+        var m = Match.of(level);
+        if (Participants.enrolled(p) && (!m.s.team.containsKey(Match.id(p)) || p.serverLevel()!=level)) Participants.leave(p);
+        if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,"B или /lb — открыть штаб. /lb leave — вернуться.");
+        Link.send(p,Views.forPlayer(p,m),false);
+    }
+    private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
+        var m = Match.of(p.serverLevel());
+        if (m.s.team.containsKey(Match.id(p))) m.checkpoint();
+        LAST_INPUT.remove(p);
+    }
+    private static void stop(ServerStoppingEvent event) {
+        var level = event.getServer().getLevel(FRONT);
+        if (level == null) return;
+        var m = Match.of(level);
+        if (m.s.phase != Match.Phase.EMPTY) {
+            m.actors.clear();
+            m.scene.clear();
+            m.checkpoint();
+        }
+    }
+
+    private static void tick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        var level = server.getLevel(FRONT);
+        if (level == null) return;
+        var m = Match.of(level);
+        if (m.s.phase == Match.Phase.EMPTY) return;
+        int now = server.getTickCount();
+        if (m.builder != null) {
+            if (m.builder.tick(level,4096)) {
+                m.builder = null;
+                m.s.phase = Match.Phase.LOBBY;
+                m.s.revision++;
+                m.checkpoint();
+                for (var p : server.getPlayerList().getPlayers()) tell(p,"Карта готова! Нажмите B или введите /lb join.");
+            } else if (now % 100 == 0) m.setDirty();
+        } else if (m.active()) {
+            List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();
+            if (players.isEmpty() || m.s.paused) {
+                m.actors.freeze();
+                m.scene.freeze();
+                if (players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
+            } else advance(level,m,players);
+        }
+        if (now % 10 == 0) for (var p : server.getPlayerList().getPlayers()) {
+            if (m.s.team.containsKey(Match.id(p)) || m.lead(p)) Link.send(p,Views.forPlayer(p,m),false);
+        }
+    }
+
+    static void advance(ServerLevel level,Match m,List<ServerPlayer> players) {
+        Medics.tick(level,m,players);
+        boolean done;
+        if (m.mill != null) {
+            m.mill.tick();
+            m.scene.update(level,m.mill,m.s.combat);
+            boolean broken = m.mill.view().bridgeBroken();
+            if (broken != m.s.broken) {
+                MapBuilder.setBridge(level,m.map,!broken);
+                m.s.broken = broken;
+            }
+            done = m.mill.view().finished();
+        } else {
+            var c = m.campaign;
+            m.s.works.tick(level,m);
+            c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
+                    p.isAlive() && !p.isSpectator())).toList(),m.actors.presence());
+            for (String text : c.drainEvents()) {
+                m.note(text);
+                if (text.contains("магнетит") || text.contains("штурм")) players.forEach(p -> tell(p,text));
+            }
+            done = c.finished();
+        }
+        m.actors.update(level,m,players);
+        if (m.time()%20 == 0) m.s.intel.prune(m.time());
+        m.setDirty();
+        if (done) {
+            m.s.phase = Match.Phase.FINISHED;
+            m.s.revision++;
+            m.actors.clear();
+            m.scene.clear();
+            String report = m.mill != null ? m.mill.report() : m.campaign.status();
+            for (var p : players) {
+                tell(p,report);
+                Link.send(p,Views.forPlayer(p,m),true);
+            }
+        }
+        if (done || m.time()%1200 == 0) m.checkpoint();
+    }
+
+    private static void joinWorld(EntityJoinLevelEvent e) {
+        if (!(e.getLevel() instanceof ServerLevel level) || !level.dimension().equals(FRONT)) return;
+        if (e.getEntity() instanceof Mob && !e.getEntity().getTags().contains(Actors.ACTOR) ||
+                e.loadedFromDisk() && e.getEntity().getTags().contains(Actors.ACTOR)) e.setCanceled(true);
+    }
+
+    private static void damage(LivingIncomingDamageEvent e) {
+        if (!(e.getEntity().level() instanceof ServerLevel level) || !level.dimension().equals(FRONT)) return;
+        var m = Match.of(level);
+        Entity src = e.getSource().getEntity(), target = e.getEntity();
+        if (!m.active() || m.s.paused || (m.campaign!=null && m.campaign.preparationLeft()>0) ||
+                (src != null && sameTeam(src,target))) e.setCanceled(true);
+    }
+    private static boolean sameTeam(Entity a,Entity b) {
+        boolean friendly = a instanceof ServerPlayer || a.getTags().contains(Actors.ALLY);
+        if (friendly) return b instanceof ServerPlayer || b.getTags().contains(Actors.ALLY);
+        return a.getTags().contains(Actors.ENEMY) && b.getTags().contains(Actors.ENEMY);
+    }
+    private static void death(LivingDeathEvent e) {
+        if (!(e.getEntity().level() instanceof ServerLevel level) || !level.dimension().equals(FRONT)) return;
+        Match m = Match.of(level);
+        if (e.getEntity() instanceof ServerPlayer p) {
+            var member = m.s.team.get(Match.id(p));
+            if (member == null) return;
+            e.setCanceled(true);
+            p.setHealth(1);
+            p.setGameMode(GameType.SPECTATOR);
+            member.down = 600;
+            tell(p,"Вы ранены. До перевязки 30 секунд.");
+            for (var ally : level.players()) if (ally!=p)
+                tell(ally,member.name+" ранен у "+p.getBlockX()+", "+p.getBlockZ()+". Подойдите и нажмите H.");
+        } else if (e.getEntity().getTags().contains(Actors.ACTOR)) {
+            long id = e.getEntity().getPersistentData().getLong("lbUnit");
+            if (m.campaign != null) {
+                var tag = e.getEntity().getPersistentData();
+                if (tag.contains("lbConvoy")) m.campaign.destroyConvoy(tag.getLong("lbConvoy"));
+                else m.campaign.killed(id);
+            }
+            if (m.mill != null) m.scene.killed(id);
+        }
+    }
+}

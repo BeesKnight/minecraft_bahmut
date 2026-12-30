@@ -1,0 +1,95 @@
+package ru.lastbahmut.platform;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import ru.lastbahmut.maps.BattleMap;
+import java.util.List;
+
+final class Participants {
+    static final String HOME = "lastbahmut_return";
+    static boolean enrolled(ServerPlayer p) { return p.getPersistentData().contains(HOME, Tag.TAG_COMPOUND); }
+
+    static void enter(ServerLevel level, ServerPlayer player, Match m, Match.Member member) {
+        if (enrolled(player)) return;
+        player.closeContainer();
+        CompoundTag tag = new CompoundTag();
+        tag.putString("world", player.level().dimension().location().toString());
+        tag.putDouble("x", player.getX());
+        tag.putDouble("y", player.getY());
+        tag.putDouble("z", player.getZ());
+        tag.putFloat("yaw", player.getYRot());
+        tag.putFloat("pitch", player.getXRot());
+        tag.putInt("mode", player.gameMode.getGameModeForPlayer().getId());
+        tag.put("items", player.getInventory().save(new ListTag()));
+        tag.putFloat("health", player.getHealth());
+        tag.putInt("food", player.getFoodData().getFoodLevel());
+        player.getPersistentData().put(HOME, tag);
+        spawn(level, player, m.map.spawn(true), member);
+    }
+    static void spawn(ServerLevel level, ServerPlayer p, BattleMap.Point pos, Match.Member member) {
+        p.setGameMode(GameType.ADVENTURE);
+        p.teleportTo(level, pos.x()+0.5, pos.y(), pos.z()+0.5, 0, 0);
+        p.setHealth(p.getMaxHealth());
+        p.getFoodData().setFoodLevel(20);
+        member.down = 0;
+        member.respawn = 0;
+        member.fieldRevived = false;
+        equip(p, member.kit);
+    }
+    static void leave(ServerPlayer p) {
+        if (!enrolled(p)) return;
+        p.closeContainer();
+        CompoundTag home = p.getPersistentData().getCompound(HOME);
+        var server = p.serverLevel().getServer();
+        var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(home.getString("world"))));
+        if (level == null) {
+            var pos = server.overworld().getSharedSpawnPos();
+            p.teleportTo(server.overworld(), pos.getX()+0.5, pos.getY(), pos.getZ()+0.5, 0, 0);
+        } else p.teleportTo(level, home.getDouble("x"), home.getDouble("y"), home.getDouble("z"),
+                home.getFloat("yaw"), home.getFloat("pitch"));
+        p.setGameMode(GameType.byId(home.getInt("mode")));
+        p.getInventory().clearContent();
+        p.getInventory().load(home.getList("items", Tag.TAG_COMPOUND));
+        p.setHealth(Math.min(home.getFloat("health"), p.getMaxHealth()));
+        p.getFoodData().setFoodLevel(home.getInt("food"));
+        p.getPersistentData().remove(HOME);
+        p.inventoryMenu.broadcastChanges();
+    }
+
+    static void equip(ServerPlayer p, String kit) {
+        p.getInventory().clearContent();
+        boolean heavy = kit.equals("knight");
+        boolean viking = kit.equals("viking");
+        p.setItemSlot(EquipmentSlot.CHEST, new ItemStack(heavy ? Items.IRON_CHESTPLATE : viking ? Items.CHAINMAIL_CHESTPLATE : Items.LEATHER_CHESTPLATE));
+        p.setItemSlot(EquipmentSlot.HEAD, new ItemStack(heavy ? Items.IRON_HELMET : Items.LEATHER_HELMET));
+        p.setItemSlot(EquipmentSlot.LEGS, new ItemStack(heavy ? Items.IRON_LEGGINGS : Items.LEATHER_LEGGINGS));
+        p.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.LEATHER_BOOTS));
+        List<Item> tools = switch (kit) {
+            case "viking" -> List.of(Items.IRON_AXE, Items.SHIELD);
+            case "sniper" -> List.of(Items.BOW, Items.SPYGLASS);
+            case "archer" -> List.of(Items.CROSSBOW);
+            case "engineer" -> List.of(Items.IRON_SWORD, Items.IRON_SHOVEL, Items.IRON_AXE);
+            case "medic" -> List.of(Items.IRON_SWORD, Items.HONEY_BOTTLE);
+            case "scout" -> List.of(Items.STONE_SWORD, Items.SPYGLASS, Items.PAPER);
+            case "sapper" -> List.of(Items.IRON_SWORD, Items.IRON_SHOVEL, Items.FIRE_CHARGE);
+            case "officer" -> List.of(Items.IRON_SWORD, Items.COMPASS, Items.MAP);
+            default -> List.of(Items.IRON_SWORD, Items.SHIELD);
+        };
+        for (Item item : tools) p.getInventory().add(new ItemStack(item));
+        if (tools.contains(Items.BOW) || tools.contains(Items.CROSSBOW)) p.getInventory().add(new ItemStack(Items.ARROW,64));
+        p.getInventory().add(new ItemStack(Items.PAPER, kit.equals("medic") ? 8 : 2));
+        p.getInventory().add(new ItemStack(Items.BREAD,8));
+        p.inventoryMenu.broadcastChanges();
+    }
+}

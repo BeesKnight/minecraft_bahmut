@@ -1,0 +1,17 @@
+package ru.lastbahmut;
+
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import ru.lastbahmut.network.Link;
+import ru.lastbahmut.platform.MatchServer;
+
+@Mod(LastBahmut.ID)
+public final class LastBahmut {
+    public static final String ID = "lastbahmut";
+
+    public LastBahmut(IEventBus modBus) {
+        modBus.addListener(Link::register);
+        MatchServer.register(NeoForge.EVENT_BUS);
+    }
+}
