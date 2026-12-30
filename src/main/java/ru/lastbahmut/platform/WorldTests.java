@@ -1,6 +1,7 @@
 package ru.lastbahmut.platform;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
@@ -20,6 +21,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import ru.lastbahmut.LastBahmut;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.siege.FireControl;
+import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.evacuation.MillSession;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.platform.map.MapBuilder;
@@ -29,6 +32,101 @@ import ru.lastbahmut.platform.map.MapBuilder;
 @GameTestHolder(LastBahmut.ID)
 @PrefixGameTestTemplate(false)
 public final class WorldTests {
+    // These adapters require Minecraft types, so use the real NeoForge test classpath.
+    private static void siegeSave(GameTestHelper test) {
+        var gson=new com.google.gson.Gson();
+        var control=new FireControl();
+        var a=new Blueprint(Blueprint.Kind.GUN,250,100,0,1);
+        var b=new Blueprint(Blueprint.Kind.GUN,286,446,0,-1);
+        control.schedule(new FireControl.Station(a,6,0,true,true),"1",250,200,
+                FireControl.Round.SMOKE,3,10,10,true);
+        control.schedule(new FireControl.Station(b,6,0,true,true),FireControl.ENEMY,260,310,
+                FireControl.Round.HE,3,0,10,true);
+        var raw=gson.toJsonTree(new Siege()).getAsJsonObject();
+        raw.add("control",gson.toJsonTree(control));
+        var restored=gson.fromJson(raw,Siege.class);
+        var marks=new java.util.ArrayList<Board.Mark>();
+        restored.marks(marks);
+        test.assertTrue(marks.size()==1,"Siege report mixed up allied and enemy orders");
+        test.assertTrue(marks.getFirst().x()==250,"Siege report mixed up allied and enemy orders");
+        test.assertTrue(marks.getFirst().z()==200,"Siege report mixed up allied and enemy orders");
+        test.assertTrue(restored.report(15).size()==1,"Siege report mixed up allied and enemy orders");
+        test.assertTrue(restored.report(15).getFirst().contains("Дымовой"),"Missing allied battery or invalid default");
+        test.assertTrue(!(gson.toJson(restored).contains("models")),"Unexpected siege state");
+
+        var legacy=new com.google.gson.Gson().fromJson("{\"shells\":[],\"sites\":[],\"jobs\":[]}",FieldWorks.class);
+        test.assertTrue(legacy.siege!=null,"Missing siege defaults");
+        test.assertTrue(legacy.siege.report(1).isEmpty(),"Missing allied battery or invalid default");
+        test.assertTrue(!(legacy.siege.crater(250,110)),"Unexpected siege state");
+        test.assertTrue(!(legacy.siege.smoke(250,110)),"Unexpected siege state");
+
+    }
+
+    private static void buildAndFire(GameTestHelper test,Match m,FakePlayer player,FakePlayer ally) {
+        var level=test.getLevel();
+        int x=109,z=153;
+        // A flat fixture in the disposable GameTest world, entirely away from the evacuation corridor.
+        for(int dx=-3;dx<=3;dx++)for(int dz=-3;dz<=66;dz++)for(int y=62;y<83;y++)
+            level.setBlock(new BlockPos(x+dx,y,z+dz),(y<64?Blocks.DIRT:Blocks.AIR).defaultBlockState(),2);
+        for(int u=5;u<=8;u++)for(int v=8;v<=13;v++)level.getChunk(u,v);
+        int materials=m.campaign.materials(),reserve=m.campaign.reserve();
+        String cmd="plan gun 109 153 2 1 0 2";
+        player.setPos(x-5,64,z+.5);
+        Orders.execute(level,ally,m,cmd);
+        test.assertTrue(m.campaign.materials()==materials,"Scout spent the commander's materials");
+        String response=Orders.execute(level,player,m,cmd);
+        Orders.execute(level,player,m,cmd);
+        test.assertTrue(m.campaign.materials()==materials-16 && m.s.works.queue(8).size()==1,
+                "Duplicate plan or denied approval: "+response);
+        Orders.execute(level,player,m,"plan ditch 107 164 2 4 0 1");
+        test.assertTrue(m.s.works.queue(8).size()==2,"Second section missing");
+        Orders.execute(level,player,m,"works crew 1");
+        test.assertTrue(m.campaign.reserve()==reserve-1,"Builder was not hired");
+        var online=java.util.List.of(new Campaign.Player(Match.id(player),104,153,true));
+        for(int i=0;i<2700;i++) {
+            m.s.works.tick(level,m);
+            m.campaign.tick(online,java.util.List.of());
+            if(i==1090)m.restore(m.bytes());
+            if(m.s.works.queue(1).isEmpty())break;
+        }
+        test.assertTrue(level.getBlockState(new BlockPos(x,65,z)).is(Blocks.POLISHED_DEEPSLATE),
+                "Cannon was not built by crew: "+m.s.works.queue(1));
+        test.assertTrue(level.getBlockState(new BlockPos(107,62,164)).is(Blocks.LADDER)
+                && level.getBlockState(new BlockPos(107,63,164)).is(Blocks.LADDER)
+                && level.getBlockState(new BlockPos(108,62,164)).isAir(),"No exit from deep trench");
+        var junction=new BlockPos(108,64,165);
+        test.assertTrue(level.getBlockState(junction).is(Blocks.PACKED_MUD),"Missing parapet");
+        Orders.execute(level,player,m,"plan trench 108 163 3 4 0 1");
+        for(int i=0;i<450 && !m.s.works.queue(1).isEmpty();i++) {
+            m.s.works.tick(level,m);
+            m.campaign.tick(online,java.util.List.of());
+        }
+        test.assertTrue(level.getBlockState(junction).isAir() && level.getBlockState(junction.east()).is(Blocks.PACKED_MUD),
+                "Crossing did not open just the shared section");
+        Orders.execute(level,player,m,"works crew 0");
+        test.assertTrue(m.campaign.workersHired()==0,"Builders stuck after recall");
+        m.campaign.skipPreparation();
+        m.campaign.tick(online,java.util.List.of());
+        m.s.intel.record(Match.id(player),"range","Пехота",109,203,m.time());
+        String order=Orders.execute(level,player,m,"fire 109 203 smoke 2 1");
+        test.assertTrue(order.startsWith("Огневая задача"),"Failed to schedule battery: "+order);
+        for(int i=0;i<75;i++){
+            m.campaign.tick(online,java.util.List.of());
+            m.s.works.tick(level,m);
+            if(i==24) {
+                test.assertTrue(m.s.works.siege.summary().endsWith("полёте 1"),"No shell in flight");
+                m.s.works.clear();
+                m.restore(m.bytes());
+                Orders.execute(level,player,m,"fire cancel");
+            }
+        }
+        test.assertTrue(m.s.works.siege.smoke(109,203),"Restored shell did not land");
+        test.assertTrue(m.s.works.summary().contains("снаряды 5") && m.s.works.siege.report(m.time()).isEmpty(),
+                "Duplicate shot, or cancellation lost");
+        m.s.works.clear();
+        System.out.println("LB-BUILD PASS authorization + payment + crew + restore + flight + smoke + cancellation");
+    }
+
     private static void mail(GameTestHelper test, Match m, FakePlayer scout, FakePlayer medic) {
         var world=test.getLevel();
         var id=Match.id(scout);
@@ -43,6 +141,10 @@ public final class WorldTests {
         Recon.tick(world,m,java.util.List.of(medic,scout));
         test.assertTrue(m.s.intel.received(m.time())==1 && Views.forPlayer(medic,m).marks().stream().noneMatch(symbol),
                 "Letter was lost or published automatically");
+        test.assertTrue(Views.forPlayer(medic,m).field().mail().entries().stream().noneMatch(r->r.id()==mark.id()),
+                "Mail exposed outside front dimension");
+        test.assertTrue(Recon.mail(world,medic,m).entries().stream().anyMatch(r->r.id()==mark.id() && r.action()==2
+                && r.comment().equals("Мост")),"Reader cannot publish the delivered letter");
         Orders.execute(world,medic,m,"publish");
         test.assertTrue(Views.forPlayer(medic,m).marks().stream().filter(symbol).count()==1
                 && m.campaign.reports().size()==1,"Published mark missing, duplicated or absent from HQ forecast");
@@ -118,6 +220,7 @@ public final class WorldTests {
             for(int i=0;i<1200;i++) Medics.tick(world,m,players);
             test.assertTrue(ally.getHealth()==20 && !patient.fieldRevived && patient.down==0,"Hospital discharge failed");
         }
+        if(m.campaign!=null)buildAndFire(test,m,medic,ally);
         for (var player:players) {
             Orders.execute(world,player,m,"leave");
             test.assertTrue(!Participants.enrolled(player) && player.getInventory().countItem(Items.EMERALD)==7,
@@ -142,6 +245,7 @@ public final class WorldTests {
         } catch (java.io.IOException ex) {
             throw new java.io.UncheckedIOException(ex);
         }
+        siegeSave(test);
         var map = BattleMap.load("mill");
         var builder = new MapBuilder(map,0);
         var bridge = map.point("bridge");

@@ -26,8 +26,25 @@ public final class Dispatch {
     private final List<Spot> shared = new ArrayList<>();
     private final List<Spot> journal = new ArrayList<>();
     private final List<Flight> flights = new ArrayList<>();
+    // Keep the original root lists as the starting HQ so old worlds need no schema migration.
+    private final Map<Integer,List<Spot>> fieldMail = new HashMap<>();
+    private final Map<Integer,List<Spot>> fieldMaps = new HashMap<>();
+    private final PostOffice office = new PostOffice();
     private long next = 1;
     public final transient Observation focus = new Observation();
+
+    public record Publication(List<Spot> added, int relays) {}
+    public record Delivery(int address, String returnTo, List<Spot> items, boolean approved) {}
+
+    public PostOffice office() { return office; }
+
+    private List<Spot> letters(int address) {
+        return address == PostOffice.BASE ? mail : fieldMail.computeIfAbsent(address,id -> new ArrayList<>());
+    }
+
+    private List<Spot> board(int address) {
+        return address == PostOffice.BASE ? shared : fieldMaps.computeIfAbsent(address,id -> new ArrayList<>());
+    }
 
     public static long lifetime(String label) {
         return switch (label) {
@@ -68,37 +85,50 @@ public final class Dispatch {
     }
 
     private int reserved() {
-        return mail.size() + flights.stream().mapToInt(f -> f.copies.size()).sum();
+        return mail.size() + flights.stream().mapToInt(f -> f.copies.size()).sum() + office.reserved()
+                + fieldMail.values().stream().mapToInt(List::size).sum();
     }
 
     public int available(String author, long now) {
         long away = flights.stream().filter(f -> f.author.equals(author) && (f.home == 0 || f.home > now)).count();
         long legacy = mail.stream().filter(s -> s.author.equals(author) && s.arrival > now).count();
-        return Math.max(0,4 - (int)(away + legacy));
+        return Math.max(0,4 - (int)(away + legacy) - office.away(author));
     }
 
     public List<Spot> personal(String author, long now) {
         return journal.stream().filter(s -> s.author.equals(author) && !s.faded(now)).toList();
     }
 
-    /** Either every requested personal mark goes on one bird or none is consumed. */
+    /** Compatibility entry point for fixed-duration, single-address flights. */
     public int dispatch(String author, Set<Long> selected, String note, long now, double distance, boolean storm) {
+        long duration = journey(distance,storm);
+        var copies = pack(author,selected,note,now,now + duration);
+        flights.add(new Flight(author,copies,now + duration,duration,0));
+        return copies.size();
+    }
+
+    public int dispatch(String author, Set<Long> selected, String note, long now, PostOffice.Point at) {
+        var copies = pack(author,selected,note,now,now);
+        office.release(author,at,copies,now);
+        return copies.size();
+    }
+
+    /** Either every requested personal mark goes on one bird or none is consumed. */
+    private List<Spot> pack(String author, Set<Long> selected, String note, long now, long arrival) {
         if (note.length() > 80 || note.indexOf('§') >= 0 || note.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Комментарий до 80 символов без кодов цвета.");
         if (available(author,now) <= 0) throw new IllegalArgumentException("Все четыре голубя в пути.");
         List<Spot> copies = new ArrayList<>();
-        long duration = journey(distance,storm);
         for (Spot s : journal.reversed()) {
             if (!s.author.equals(author) || s.arrival >= 0 || s.expires <= now) continue;
-            if (selected.isEmpty() || selected.contains(s.id)) copies.add(s.copy(s.id,now + duration,note));
+            if (selected.isEmpty() || selected.contains(s.id)) copies.add(s.copy(s.id,arrival,note));
             if (selected.isEmpty()) break;
         }
         if (copies.isEmpty() || !selected.isEmpty() && copies.size() != selected.size())
             throw new IllegalArgumentException("Нужны свежие личные метки, ещё не отправленные в штаб.");
         if (copies.size() + reserved() > CAPACITY) throw new IllegalArgumentException("Почта штаба переполнена.");
         for (Spot s : copies) journal.set(indexOf(s.id),s);
-        flights.add(new Flight(author,copies,now + duration,duration,0));
-        return copies.size();
+        return copies;
     }
 
     private int indexOf(long id) {
@@ -128,43 +158,115 @@ public final class Dispatch {
     public String status(Spot s, long now) {
         if (now >= s.expires) return s.label.equals("Со слов") ? "Со слов" : "Устарело";
         if (s.arrival < 0) return "Личная";
+        String flying = office.status(s.id);
+        if (flying != null) return flying;
         for (Flight f : flights) for (Spot pending : f.copies) if (s.id == pending.id)
             return now < f.arrival ? "В пути " + ((f.arrival - now + 19) / 20) + " с" : "Ждёт штаб";
-        return shared.stream().anyMatch(p -> same(s,p) && p.seen >= s.seen) ? "На карте" : "Доставлено";
+        return board(office.address(s.author)).stream().anyMatch(p -> same(s,p) && p.seen >= s.seen)
+                ? "На карте" : "Доставлено";
     }
 
-    public List<Spot> inbox(long now) {
+    public List<Spot> inbox(long now) { return inbox(PostOffice.BASE,now); }
+
+    public List<Spot> inbox(int address, long now) {
         // Old serialized letters had no number. Give them one once, retaining seen/arrival.
-        mail.replaceAll(s -> s.id == 0 ? s.copy(next++,s.arrival,s.note) : s);
-        return mail.stream().filter(s -> s.arrival <= now && !s.faded(now)).toList();
+        var received = letters(address);
+        received.replaceAll(s -> s.id == 0 ? s.copy(next++,s.arrival,s.note) : s);
+        return received.stream().filter(s -> s.arrival <= now && !s.faded(now)).toList();
     }
 
-    public int received(long now) {
-        return (int)mail.stream().filter(s -> s.arrival <= now && s.expires > now).count();
+    public int received(long now) { return received(PostOffice.BASE,now); }
+
+    public int received(int address, long now) {
+        return (int)letters(address).stream().filter(s -> s.arrival <= now && s.expires > now).count();
     }
 
     public int publish(long now) { return publish(now,Set.of()).size(); }
 
     public List<Spot> publish(long now, Set<Long> selected) {
+        return publishAt(PostOffice.BASE,Set.of(PostOffice.BASE),now,selected).added();
+    }
+
+    /** Local publication and approved outbound copies are one atomic decision by the reader. */
+    public Publication publishAt(int source, Set<Integer> addresses, long now, Set<Long> selected) {
+        if (!office.lofts().isEmpty()) {
+            if (!office.get(source).active()) throw new IllegalArgumentException("Штаб закрыт.");
+            for (int id : addresses) if (!office.get(id).active())
+                throw new IllegalArgumentException("Голубятня №" + id + " закрыта.");
+        } else if (source != PostOffice.BASE || !addresses.equals(Set.of(PostOffice.BASE)))
+            throw new IllegalArgumentException("Адрес недоступен.");
+        if (addresses.isEmpty()) throw new IllegalArgumentException("Укажите штаб назначения.");
         prune(now);
-        List<Spot> ready = inbox(now).stream().filter(s -> s.expires > now &&
-                (selected.isEmpty() || selected.contains(s.id))).toList();
+        List<Spot> ready = new ArrayList<>();
+        for (Spot s : inbox(source,now)) if (s.expires > now &&
+                (selected.isEmpty() || selected.contains(s.id))) ready.add(s);
+        // A reader may forward an already-published mark explicitly by its original number.
+        boolean forwardPublished = selected.isEmpty() && ready.isEmpty()
+                && (addresses.size() > 1 || !addresses.contains(source));
+        if (forwardPublished || !selected.isEmpty()) for (Spot s : board(source))
+            if (s.expires > now && (forwardPublished || selected.contains(s.id))) ready.add(s);
         if (!selected.isEmpty() && ready.size() != selected.size())
             throw new IllegalArgumentException("Номер отсутствует среди свежих доставленных меток.");
+
+        List<Spot> latest = new ArrayList<>();
+        for (Spot s : ready) if (board(source).stream().noneMatch(p -> same(p,s) && p.seen > s.seen))
+            merge(latest,s);
+        Map<Integer,List<Spot>> routes = new LinkedHashMap<>();
+        for (int destination : addresses) if (destination != source) {
+            List<Spot> out = latest.stream().filter(s -> !office.pending(destination,s)
+                    && board(destination).stream().noneMatch(old -> same(old,s) && old.seen >= s.seen)).toList();
+            if (!out.isEmpty()) routes.put(destination,out);
+        }
+        if (office.relaying(source) + routes.size() > 4)
+            throw new IllegalArgumentException("Штабные голуби заняты. Дождитесь доставки и повторите.");
+        routes.forEach((destination,copies) -> office.relay(source,destination,copies,now));
+        if (!addresses.contains(source)) return new Publication(List.of(),routes.size());
+        letters(source).removeAll(ready);
+        return new Publication(apply(source,latest),routes.size());
+    }
+
+    private List<Spot> apply(int address, List<Spot> ready) {
+        var published = board(address);
         List<Spot> changed = new ArrayList<>();
         for (Spot s : ready) {
-            mail.remove(s);
-            if (shared.stream().anyMatch(old -> same(old,s) && old.seen >= s.seen)) continue;
-            shared.removeIf(old -> same(old,s));
+            if (published.stream().anyMatch(old -> same(old,s) && old.seen >= s.seen)) continue;
+            published.removeIf(old -> same(old,s));
             changed.removeIf(old -> same(old,s));
-            if (shared.size() >= CAPACITY) shared.removeFirst();
-            shared.add(s);
+            if (published.size() >= CAPACITY) published.removeFirst();
+            published.add(s);
             changed.add(s);
         }
         return List.copyOf(changed);
     }
 
-    private static boolean same(Spot a, Spot b) {
+    public List<Spot> published(int address,long now) {
+        return board(address).stream().filter(s -> !s.faded(now)).toList();
+    }
+
+    public List<Delivery> advance(long now, Map<String,PostOffice.Point> players, boolean storm) {
+        List<Delivery> deliveries = new ArrayList<>();
+        if (!flights.isEmpty()) {
+            var base = office.get(PostOffice.BASE);
+            int n = tick(now,base.active() && players.values().stream().anyMatch(base::near));
+            if (n > 0) deliveries.add(new Delivery(base.id(),"",List.copyOf(mail.subList(mail.size()-n,mail.size())),false));
+        }
+        for (var entry : office.advance(now,players,storm)) {
+            if (entry.destination() == 0) {
+                // A failed trip releases exactly those notes still present in the personal journal.
+                for (var s : entry.copies()) journal.replaceAll(j -> j.id == s.id ? j.copy(s.id,-1,s.note) : j);
+                deliveries.add(new Delivery(0,entry.author(),entry.copies(),false));
+                continue;
+            }
+            List<Spot> arrived = entry.copies().stream().filter(s -> !s.faded(now))
+                    .map(s -> s.copy(s.id,now,s.note)).toList();
+            if (entry.approved()) arrived = apply(entry.destination(),arrived);
+            else letters(entry.destination()).addAll(arrived);
+            if (!arrived.isEmpty()) deliveries.add(new Delivery(entry.destination(),"",arrived,entry.approved()));
+        }
+        return deliveries;
+    }
+
+    static boolean same(Spot a, Spot b) {
         if (!a.target.isEmpty() && !b.target.isEmpty()) return a.target.equals(b.target);
         return a.label.equals(b.label) && a.x == b.x && a.z == b.z;
     }
@@ -173,11 +275,13 @@ public final class Dispatch {
         mail.removeIf(s -> s.faded(now));
         shared.removeIf(s -> s.faded(now));
         journal.removeIf(s -> s.faded(now));
+        fieldMail.values().forEach(box -> box.removeIf(s -> s.faded(now)));
+        fieldMaps.values().forEach(map -> map.removeIf(s -> s.faded(now)));
     }
 
     public List<Spot> visible(String who, long now) {
         List<Spot> out = new ArrayList<>();
-        for (Spot s : shared) if (!s.faded(now)) out.add(s);
+        for (Spot s : board(office.address(who))) if (!s.faded(now)) out.add(s);
         for (Spot s : mail) if (s.author.equals(who) && !s.faded(now)) merge(out,s);
         for (Spot s : personal(who,now)) merge(out,s);
         return List.copyOf(out);

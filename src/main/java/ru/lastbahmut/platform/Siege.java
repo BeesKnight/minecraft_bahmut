@@ -1,0 +1,360 @@
+package ru.lastbahmut.platform;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.engineering.Blueprint;
+import ru.lastbahmut.engineering.Blueprint.Kind;
+import ru.lastbahmut.engineering.Shell;
+import ru.lastbahmut.intelligence.Observation;
+import ru.lastbahmut.platform.FieldWorks.Site;
+import ru.lastbahmut.siege.BattleDamage;
+import ru.lastbahmut.siege.FixedFort;
+import ru.lastbahmut.siege.FireControl;
+import ru.lastbahmut.siege.FireControl.Contact;
+import ru.lastbahmut.siege.FireControl.Order;
+import ru.lastbahmut.siege.FireControl.Round;
+import ru.lastbahmut.siege.FireControl.Shot;
+import ru.lastbahmut.siege.FireControl.Station;
+
+/** FieldWorks owns this persistent state. All commands, crew checks and damage run on the server. */
+final class Siege {
+    private static final String USAGE="fire X Z [he|siege|smoke] [1–6] [0–300 с], cancel [номер], status, clear.";
+    private final FireControl control=new FireControl();
+    private final BattleDamage terrain=new BattleDamage();
+    private final Map<Long,Long> checked=new HashMap<>();
+    private final SiegeBunkers bunkers=new SiegeBunkers();
+    private long enemyReload, lastReport=-1;
+    private int enemyHealth=Kind.GUN.maxHealth, enemyAmmo;
+    private boolean deployed;
+    private final transient SiegeEffects effects=new SiegeEffects();
+    private transient boolean attached;
+
+    void clear() { effects.clear(); }
+    boolean smoke(double x,double z) { return terrain.smoke(x,z); }
+    boolean crater(double x,double z) { return terrain.crater(x,z); }
+    boolean hostileGun() { return deployed && enemyHealth>0; }
+
+    /** A ram or sapper can assault the defenders' fortifications even outside an artillery mission. */
+    boolean breach(ServerLevel level,Match m,int x,int z) {
+        var pos=new Shell.Position(x+.5,65,z+.5);
+        var gate=BattleDamage.gate(m.map,pos.x(),pos.y(),pos.z());
+        if (gate!=null && Math.abs(z-m.map.spawn(true).z())<=38) {
+            if (!SiegeTerrain.ready(level,x,z,12)) return false;
+            int before=terrain.damage().size();
+            SiegeTerrain.strike(level,m,terrain,pos,Round.HE);
+            if (before==terrain.damage().size()) return false;
+        } else {
+            String id=FixedFort.nearest(m.map,pos.x(),pos.z());
+            if (id==null || !bunkers.near(m,x,z)) return false;
+            var p=m.map.point(id);
+            if (!id.equals("bunker") && !m.campaign.friendlyAt(p.x(),p.z())) return false;
+            if (!SiegeTerrain.ready(level,p.x(),p.z(),8)) return false;
+            bunkers.hit(level,m,pos,150);
+        }
+        m.s.revision++;
+        return true;
+    }
+
+    void validate(Match m) {
+        if (m.campaign==null) return;
+        long now=m.time();
+        control.validate(m.map.width(),m.map.length(),now);
+        terrain.validate(m.map,now);
+        bunkers.validate(m,now);
+        if (enemyAmmo<0 || enemyAmmo>FireControl.MAGAZINE || enemyHealth<0 || enemyHealth>Kind.GUN.maxHealth
+                || enemyReload<0 || enemyReload>now+FireControl.RELOAD || lastReport< -1 || lastReport>now
+                || checked.size()>control.airborne()) throw new IllegalArgumentException("Состояние батареи повреждено.");
+        for (Order o : control.orders()) {
+            if (o.human()) UUID.fromString(o.owner());
+            else if (!o.gun().equals(enemyGun(m.campaign))) throw new IllegalArgumentException("Неверное орудие осады.");
+        }
+        for (var repair : terrain.repairs()) UUID.fromString(repair.worker());
+        var known = new HashSet<Long>();
+        for (Shot shot : control.flights()) {
+            known.add(shot.id());
+            long tick=checked.getOrDefault(shot.id(),shot.path().launch());
+            if (tick<shot.path().launch() || tick>now || tick>=shot.path().arrival())
+                throw new IllegalArgumentException("Неверное время полёта.");
+        }
+        if (!known.containsAll(checked.keySet())) throw new IllegalArgumentException("Снаряд без траектории.");
+        attach(m.campaign);
+    }
+
+    private void attach(Campaign c) {
+        c.shellDamage(this::crater,this::smoke);
+        attached=true;
+    }
+
+    private static boolean viable(Site site) {
+        return site.plan.kind()==Kind.GUN && site.complete && site.health>0;
+    }
+
+    private static boolean operator(ServerPlayer p,Match m,Blueprint gun) {
+        if (p==null || !p.isAlive() || p.isSpectator()) return false;
+        var member=m.s.team.get(Match.id(p));
+        return member!=null && member.down==0 && member.respawn==0
+                && p.distanceToSqr(gun.x()+.5,64,gun.z()+.5)<=36;
+    }
+
+    /** A crew member cannot operate two neighbouring guns. Reserve only complete pairs. */
+    private static boolean pair(Blueprint plan,List<Campaign.Unit> units,Set<Long> taken,List<Long> enemy) {
+        long first=0;
+        for (var u : units) {
+            if (u.health()<=0 || taken.contains(u.id()) || (enemy==null ? !u.human() : u.human() || !enemy.contains(u.id()))) continue;
+            double dx=u.x()-plan.x()-.5, dz=u.z()-plan.z()-.5;
+            if (dx*dx+dz*dz>36) continue;
+            if (first==0) first=u.id();
+            else {
+                taken.add(first);
+                taken.add(u.id());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    List<Board.Gun> batteries(ServerPlayer p,Match m,List<Site> sites) {
+        var guns=sites.stream().filter(Siege::viable).sorted(Comparator.comparingDouble(s -> s.distance(p))).toList();
+        if(guns.isEmpty())return List.of();
+        var units=m.campaign.units();
+        return guns.stream().map(s->new Board.Gun(s.key,s.plan,s.ammunition,s.nextShot,
+                operator(p,m,s.plan) || pair(s.plan,units,new HashSet<>(),null))).toList();
+    }
+
+    private boolean confirmed(ServerLevel level,ServerPlayer p,Match m,int x,int z) {
+        long now=m.time();
+        if (m.s.intel.visible(Match.id(p),now).stream().anyMatch(spot -> !spot.label().startsWith("Со слов")
+                && spot.expires()>now && Math.abs(spot.x()-x)<=5 && Math.abs(spot.z()-z)<=5)) return true;
+        if (m.campaign.reports().stream().anyMatch(r -> r.patrol() && r.expires()>now
+                && Math.abs(r.x()-x)<=5 && Math.abs(r.z()-z)<=5)) return true;
+        Vec3 eye=p.getEyePosition(),target=new Vec3(x+.5,65.5,z+.5);
+        if (eye.distanceToSqr(target)>96*96 || !m.campaign.visible(eye.x,eye.z,x+.5,z+.5)
+                || Observation.loadedFraction(eye.x,eye.z,target.x-eye.x,target.z-eye.z,
+                (cx,cz)->level.getChunkSource().getChunkNow(cx,cz)!=null)<1) return false;
+        var sight=new ClipContext(eye,target,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p);
+        var hit=level.clip(sight);
+        return hit.getType()==HitResult.Type.MISS || hit.getLocation().distanceToSqr(target)<=2.25;
+    }
+
+    String execute(ServerLevel level,ServerPlayer p,Match m,String[] args,List<Site> sites) {
+        String id=Match.id(p);
+        if (args.length==1 || args.length==2 && args[1].equals("status")) {
+            var lines=new ArrayList<>(report(m.time()));
+            sites.stream().filter(Siege::viable).sorted(Comparator.comparingDouble(s -> s.distance(p))).limit(5)
+                    .forEach(s -> lines.add("Батарея "+s.plan.x()+" "+s.plan.z()+" • "+s.ammunition+"/6 • "
+                            +(s.nextShot>m.time()?"перезарядка "+Math.ceilDiv(s.nextShot-m.time(),20)+" с":"готова")));
+            return summary()+"\n"+String.join("\n",lines)+"\n"+USAGE;
+        }
+        if (args.length==2 && args[1].equals("clear")) {
+            if (!m.s.team.get(id).kit.equals("engineer")) return "Ремонт доступен инженеру.";
+            String result=bunkers.assign(p,m,terrain);
+            return result==null ? SiegeTerrain.assign(p,m,terrain) : result;
+        }
+        if (args.length>=2 && args[1].equals("cancel")) {
+            if (args.length>3) return USAGE;
+            long order=args.length==3 ? Long.parseLong(args[2]) : control.orders().stream()
+                    .filter(o -> o.owner().equals(id)).mapToLong(Order::id).findFirst().orElse(0);
+            if (!control.cancel(order,id,m.lead(p))) return "Нет такой задачи или недостаточно прав.";
+            String text="Отменена огневая задача №"+order+". Снаряды в полёте сохраняют курс.";
+            m.note(text);
+            return text;
+        }
+        if (args.length<3 || args.length>7) return USAGE;
+        if (m.campaign.preparationLeft()>0) return "До начала наступления огонь запрещён.";
+        int x=Integer.parseInt(args[1]), z=Integer.parseInt(args[2]);
+        if (!inside(m,x,z)) return "Цель за пределами карты.";
+        Round type=args.length>3 ? Round.parse(args[3]) : Round.HE;
+        int count=args.length>4 ? Integer.parseInt(args[4]) : 1;
+        int delay=args.length>5 ? Integer.parseInt(args[5]) : 0;
+        int selected=args.length>6?Integer.parseInt(args[6]):0;
+        boolean commander=m.lead(p) || m.s.team.get(id).kit.equals("officer");
+        var guns=sites.stream().filter(Siege::viable).sorted(Comparator.comparingDouble(s -> s.distance(p))).toList();
+        var units=m.campaign.units();
+        Site gun=null;
+        for (var s : guns) {
+            if(selected!=0 && s.key!=selected)continue;
+            if (operator(p,m,s.plan)) { gun=s; break; }
+            if (!commander || control.at(s.plan)!=null || !pair(s.plan,units,new HashSet<>(),null)) continue;
+            try { Shell.fire(s.plan,x,z,m.time()); }
+            catch (IllegalArgumentException outside) { continue; }
+            gun=s;
+            if (s.ammunition>=count) break;
+        }
+        if (gun==null) return commander ? "Нет батареи с двумя бойцами в нужном секторе. Подойдите к орудию на 6 блоков."
+                : "Подойдите к исправному орудию на 6 блоков.";
+        var mount=new Station(gun.plan,gun.ammunition,gun.nextShot,true,true);
+        var o=control.schedule(mount,id,x,z,type,count,delay,m.time(),confirmed(level,p,m,x,z));
+        String text="Огневая задача №"+o.id()+" • "+type.title+" × "+count+" по "+x+" "+z
+                +" • начало через "+Math.ceilDiv(Math.max(o.due(),gun.nextShot)-m.time(),20)+" с.";
+        m.note(text);
+        return text;
+    }
+
+    private static boolean inside(Match m,int x,int z) {
+        return x>=1 && z>=1 && x<m.map.width()-1 && z<m.map.length()-1;
+    }
+    private static Blueprint enemyGun(Campaign c) {
+        var pos=c.enemyBattery();
+        return new Blueprint(Kind.GUN,pos.x(),pos.z(),0,-1);
+    }
+
+    /** Only the enemy staff's delivered sightings are visible here. No reads of player positions. */
+    private void planAttack(Match m, Blueprint gun, List<Campaign.Unit> units) {
+        var c=m.campaign;
+        long now=m.time();
+        if (now%20!=0 || !hostileGun() || enemyReload>now || control.at(gun)!=null
+                || !pair(gun,units,new HashSet<>(),c.enemyGunners())) return;
+        var reports=c.enemyTargets().stream().filter(r -> inside(m,r.x(),r.z()))
+                .map(r -> new Contact(r.x(),r.z(),r.seen(),r.due(),r.expires(),r.strength())).toList();
+        var target=FireControl.target(gun,reports,now,lastReport);
+        if (target==null) return;
+        if (enemyAmmo==0) {
+            int amount=Math.min(FireControl.MAGAZINE,c.enemyShells());
+            if (amount<1 || !c.enemyFireMission(amount)) return;
+            enemyAmmo=amount;
+        }
+        Round type=bunkers.near(m,target.x(),target.z()) ? Round.SIEGE : Round.HE;
+        int count=Math.min(enemyAmmo,target.strength()>=5 ? 3 : 2);
+        control.schedule(new Station(gun,enemyAmmo,enemyReload,true,true),FireControl.ENEMY,
+                target.x(),target.z(),type,count,3,now,true);
+        lastReport=target.seen();
+    }
+
+    void tick(ServerLevel level, Match m, List<Site> sites, List<Shell> legacy) {
+        var c=m.campaign;
+        if (!attached) attach(c);
+        long now=m.time();
+        if (legacy!=null && !legacy.isEmpty()) {
+            // Version 0.2 has already checked every segment up to the preceding campaign tick.
+            long first=control.airborne();
+            control.migrate(legacy);
+            for (var shot : control.flights().stream().skip(first).toList())
+                checked.put(shot.id(),Math.clamp(now-1,shot.path().launch(),shot.path().arrival()-1));
+        }
+        terrain.expire(now);
+        SiegeEffects.drift(level,terrain,now);
+        SiegeTerrain.repair(level,m,terrain);
+        bunkers.tick(level,m);
+        var gun=enemyGun(c);
+        if (!deployed && enemyHealth>0 && now%20==0) deployed=SiegeTerrain.deploy(level,gun,true);
+        if (c.preparationLeft()==0 && (control.active()>0 || now%20==0)) {
+            var units=c.units();
+            planAttack(m,gun,units);
+            var taken=new HashSet<Long>();
+            var players=new HashSet<String>();
+            for (var order : control.orders()) {
+                Site site=null;
+                Station mount;
+                if (order.human()) {
+                    for (var s : sites) if (s.plan.equals(order.gun()) && viable(s)) { site=s; break; }
+                    if (site==null) {
+                        control.retire(order.gun());
+                        m.note("Огневая задача №"+order.id()+" снята. Орудие потеряно.");
+                        continue;
+                    }
+                    boolean operator=false;
+                    for (var p : level.players()) if (operator(p,m,site.plan) && players.add(Match.id(p))) {
+                        operator=true;
+                        break;
+                    }
+                    boolean crew=operator || pair(site.plan,units,taken,null);
+                    mount=new Station(site.plan,site.ammunition,site.nextShot,crew,true);
+                } else {
+                    mount=new Station(gun,enemyAmmo,enemyReload,pair(gun,units,taken,c.enemyGunners()),hostileGun());
+                }
+                var shot=control.step(order.id(),mount,now);
+                if (shot==null) continue;
+                if (site!=null) {
+                    site.ammunition--;
+                    site.nextShot=now+FireControl.RELOAD;
+                    m.note("Огонь №"+order.id()+" • "+(order.rounds()-order.left()+1)+"/"+order.rounds()
+                            +" • осталось "+site.ammunition+" сн.");
+                } else {
+                    enemyAmmo--;
+                    enemyReload=now+FireControl.RELOAD;
+                }
+                SiegeEffects.launch(level,shot);
+            }
+        }
+        for (var shot : control.flights()) advance(level,m,shot,now);
+    }
+
+    private void advance(ServerLevel level,Match m,Shot shot,long now) {
+        var path=shot.path();
+        long last=checked.getOrDefault(shot.id(),path.launch());
+        if (path.arrival()-now==20) SiegeTerrain.ready(level,path.targetX(),path.targetZ(),16);
+        while (last<now) {
+            var a=path.at(last);
+            var b=path.at(last+1);
+            // Generated arena structures end below y=84. Lower arcs need actual collision shapes.
+            if (Math.min(a.y(),b.y())<=84 && !SiegeTerrain.ready(level,a.x(),a.z(),3)) return;
+            var hit=FireControl.trace(shot,last+1,p -> p.y()<=84 && SiegeEffects.blocked(level,p));
+            if (hit!=null) {
+                var at=hit.at();
+                if (!SiegeTerrain.ready(level,at.x(),at.z(),16) || !control.claim(hit)) return;
+                checked.remove(shot.id());
+                effects.remove(shot.id());
+                SiegeEffects.hit(level,m,terrain,hit);
+                if (shot.round()!=Round.SMOKE) {
+                    bunkers.hit(level,m,at,shot.round().structure);
+                    var gun=enemyGun(m.campaign);
+                    if (hostileGun() && Math.abs(at.y()-65)<=5 && Math.hypot(at.x()-gun.x()-.5,at.z()-gun.z()-.5)<=5) {
+                        enemyHealth=Math.max(0,enemyHealth-shot.round().structure);
+                        if (enemyHealth==0) {
+                            control.retire(gun);
+                            enemyAmmo=0;
+                            SiegeTerrain.deploy(level,gun,false);
+                            m.note("Вражеская батарея уничтожена.");
+                        }
+                    }
+                }
+                return;
+            }
+            checked.put(shot.id(),++last);
+        }
+        effects.flight(level,shot,now);
+    }
+
+    String summary() {
+        return "огневые задачи "+control.orders().stream().filter(Order::human).count()+" · в полёте "
+                +control.flights().stream().filter(Shot::human).count();
+    }
+
+    List<String> report(long now) {
+        var lines=new ArrayList<String>();
+        for (var o : control.orders()) {
+            if (!o.human()) continue;
+            String status=switch(o.status()) {
+                case READY -> "готово";
+                case DELAYED -> "старт "+Math.max(0,Math.ceilDiv(o.due()-now,20))+" с";
+                case RELOADING -> "перезарядка";
+                case NO_CREW -> "нет расчёта";
+                case NO_AMMO -> "нет снарядов";
+                case DISABLED -> "неисправно";
+            };
+            lines.add("№"+o.id()+" "+o.round().title+" ×"+o.left()+" • "+o.x()+" "+o.z()+" • "+status);
+        }
+        return lines;
+    }
+
+    void marks(List<Board.Mark> marks) {
+        for (var o : control.orders()) if (o.human() && marks.size()<180)
+            marks.add(new Board.Mark(o.x(),o.z(),"Огонь №"+o.id(),0xffff9740,"work"));
+        for (var d : terrain.damage()) if (marks.size()<180)
+            marks.add(new Board.Mark(d.x(),d.z(),d.title(),0xffd6924e,"work"));
+        bunkers.marks(marks);
+    }
+}

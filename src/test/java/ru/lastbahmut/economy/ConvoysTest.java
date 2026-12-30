@@ -100,4 +100,43 @@ class ConvoysTest {
         assertEquals(24,traffic.strength(1500));
         assertEquals(16,traffic.weapons());
     }
+
+    @Test void aSecondLossMovesTheSameManifestAndOnlyItsNewRemainderCanBeCollected() {
+        int stone=depot.get(Depot.Item.STONE);
+        depot.assign("quarry",6);
+        for (int i=0;i<600;i++) depot.second(0,site -> true,true);
+        traffic.dispatch(map,depot,army,site -> true);
+        run(1800);
+        long id=traffic.view().getFirst().id();
+        traffic.destroy(id,depot,messages::add);
+        var first=traffic.wrecks().getFirst();
+        assertTrue(first.cargo().contains("камень × 60"));
+        traffic.recover(map,depot,first.x(),first.z());
+        run(1850);
+        assertTrue(traffic.wrecks().isEmpty());
+        traffic.validate(map,depot,true);
+        var recovery=traffic.view().getFirst();
+        assertTrue(recovery.boxes()>0);
+        traffic.destroy(recovery.id(),depot,messages::add);
+        var second=traffic.wrecks().getFirst();
+        assertEquals(id,second.id());
+        assertTrue(second.cargo().contains("камень × 30"));
+        traffic.recover(map,depot,second.x(),second.z());
+        run(4000);
+        assertEquals(stone+30,depot.get(Depot.Item.STONE));
+        assertTrue(traffic.wrecks().isEmpty());
+        assertEquals(0,traffic.active());
+    }
+
+    @Test void salvageFromABrokenReinforcementWagonCannotCreateNewSoldiers() {
+        int reserve=depot.reserve(),food=depot.get(Depot.Item.FOOD);
+        traffic.reinforcement(map,6);
+        traffic.destroy(traffic.view().getFirst().id(),depot,messages::add);
+        traffic.recover(map,depot,250,3);
+        run(450);
+        assertEquals(reserve,depot.reserve());
+        assertEquals(food+50,depot.get(Depot.Item.FOOD));
+        assertEquals(0,depot.delivered());
+        assertTrue(traffic.wrecks().isEmpty());
+    }
 }

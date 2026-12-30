@@ -16,6 +16,7 @@ import static ru.lastbahmut.client.Ink.*;
 @Mod(value = LastBahmut.ID, dist = Dist.CLIENT)
 public final class FrontClient {
     static Board board;
+    private static boolean working;
     static final KeyMapping OPEN = key("hq",GLFW.GLFW_KEY_B);
     static final KeyMapping MAP = key("map",GLFW.GLFW_KEY_M);
     static final KeyMapping WHEEL = key("orders",GLFW.GLFW_KEY_G);
@@ -58,12 +59,18 @@ public final class FrontClient {
             while (MAP.consumeClick()) toggle();
             while (WHEEL.consumeClick()) OrderWheel.open(Minecraft.getInstance());
             if (board == null || !board.member()) return;
+            var mc=Minecraft.getInstance();
+            var hand=mc.player.getMainHandItem();
+            boolean held=mc.screen==null && mc.options.keyUse.isDown() && !board.jobs().isEmpty()
+                    && (hand.is(net.minecraft.world.item.Items.IRON_AXE)||hand.is(net.minecraft.world.item.Items.IRON_SHOVEL));
+            if(working!=held || held && mc.player.tickCount%5==0) Link.command(-1,held?"labor":"release");
+            working=held;
             while (AID.consumeClick()) Link.command(board.revision(),"aid");
             while (SPOT.consumeClick()) Link.command(board.revision(),"spot");
             while (CARRY.consumeClick()) Link.command(board.revision(),"carry");
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
-            board=null;TacticalMap.clear();Chart.release();radar.chart=null;
+            working=false;board=null;TacticalMap.clear();Chart.release();radar.chart=null;
         });
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
     }

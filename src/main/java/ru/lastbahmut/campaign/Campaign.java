@@ -12,14 +12,17 @@ import java.util.function.BiPredicate;
 import ru.lastbahmut.economy.Depot;
 import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.EnemyIndustry;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.Rescue;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
+import ru.lastbahmut.military.EnemyCommand;
 import ru.lastbahmut.simulation.March;
 import ru.lastbahmut.strategy.General;
+import ru.lastbahmut.strategy.Recon;
 
 import static ru.lastbahmut.campaign.Profile.MINUTE;
 import static ru.lastbahmut.campaign.Profile.SECOND;
@@ -33,13 +36,14 @@ public final class Campaign {
     public record Presence(long id, double x, double z, double health) {}
     public record Report(int x, int z, long seen, long expires, String label, boolean patrol) {}
     public record Convoy(long id, boolean human, double x, double z, int boxes, String cargo) {}
+    public record Wreck(long id, boolean human, double x, double z, int boxes, String cargo) {}
     public record Unit(long id, boolean human, String role, long squad, double x, double z,
                        double health, double targetX, double targetZ) {}
     public record Objective(String id, boolean magnet, String owner, int x, int z, int progress,
                             int required, boolean disabled, boolean supplied) {}
 
     private static final Gson JSON = new Gson();
-    private static final int SCHEMA = 2;
+    private static final int SCHEMA = 3;
 
     private final int schema, mapVersion, difficulty, players;
     private final Profile profile;
@@ -49,11 +53,15 @@ public final class Campaign {
     private final Depot depot;
     private final Convoys traffic;
     private final General general;
+    private EnemyCommand command;
+    private EnemyIndustry industry = new EnemyIndustry();
     private Rescue rescue = new Rescue();
     private final Set<String> officers = new HashSet<>();
     private final List<String> events = new ArrayList<>();
     private transient BattleMap map;
     private transient March march;
+    private transient BiPredicate<Integer,Integer> breach;
+    private transient BiPredicate<Long,Long> sight;
     private boolean manualPause, emptyPause;
     private long time, nextBriefing;
     private int potential, spentLives;
@@ -81,6 +89,8 @@ public final class Campaign {
         int enemyGuard = Math.max(3, Profile.scale(profile.sectors + 6 + difficulty * 2, players));
         potential = profile.potential(players, difficulty) - enemyGuard;
         guards(enemyGuard, false);
+        command = new EnemyCommand(army);
+        assignGunners();
         message("При равном времени захвата приоритет у " + ((seed & 1) == 0 ? "людей" : "мобов"));
     }
 
@@ -128,9 +138,28 @@ public final class Campaign {
     public int enemyReserve() { return potential; }
     public int rations() { return depot.get(Item.FOOD); }
     public int materials() { return depot.get(Item.MATERIAL); }
+    public int reinforced() { return depot.get(Item.REINFORCED); }
+    public int workersHired() { return depot.builders(); }
+    public boolean fundWork(int basic,int reinforced) { return accepting() && depot.fund(basic,reinforced); }
+    public void refundWork(int basic,int reinforced) { depot.refund(basic,reinforced); }
+    public boolean hireWorkers(int count) { return accepting() && depot.hire(count); }
+    public void releaseWorkers(int count) { depot.releaseBuilders(count); }
+    public boolean friendlyAt(int x,int z) {
+        if (!inside(x,z)) return false;
+        var sector = front.flag(z/200*3 + (x < 160 ? 0 : x < 340 ? 1 : 2));
+        return sector.owner() == HUMAN && sector.supplied() && !sector.contested();
+    }
     public boolean bridgeOpen() { return front.bridgeOpen(); }
+    public void breach(BiPredicate<Integer,Integer> action) { breach = action; }
+    public void shellDamage(BiPredicate<Double,Double> crater,BiPredicate<Double,Double> smoke) {
+        march.terrain(crater,smoke);
+        traffic.craters(crater);
+    }
+    public boolean visible(double x,double z,double tx,double tz) { return march.visible(x,z,tx,tz); }
+    public double movement(double x,double z) { return march.movement(x,z); }
     public void sight(BiPredicate<Long,Long> npc) { sight(npc,null); }
     public void sight(BiPredicate<Long,Long> npc, BiPredicate<Long,String> player) {
+        sight = npc;
         general.sight(npc,player);
     }
     public Rescue rescue() { return rescue; }
@@ -138,7 +167,47 @@ public final class Campaign {
         return accepting() ? rescue.request(id,time,map,front.bridgeOpen(),depot,this::message) : "Сейчас нельзя";
     }
     private void connectMedics() {
-        army.onLoss(f -> { if (f.human) rescue.down(f,time,this::message); });
+        army.onLoss(f -> {
+            if (f.human) rescue.down(f,time,this::message);
+            else command.lost(f.id,time);
+        });
+    }
+
+    public boolean isGeneral(long fighterId) { return command.commands(fighterId); }
+    public boolean isOfficer(long fighterId) { return command.officer(fighterId); }
+    public boolean holdPosition(long fighterId) {
+        Fighter f = army.fighter(fighterId);
+        if (f == null) return true;
+        Squad group = army.squad(f.squad);
+        return group.pinned() || group.leader == 0 || group.retreating() || command.commands(fighterId);
+    }
+    public boolean healed(long fighterId) {
+        Fighter f = army.fighter(fighterId);
+        return time > 0 && f != null && f.healedAt == time;
+    }
+    public String commandReport() { return command.report(time) + " • операций " + general.operation(); }
+    public String enemyLogistics() { return traffic.enemyReport() + industry.report(); }
+    public boolean withdrawing(long fighterId) {
+        Fighter f = army.fighter(fighterId);
+        return f != null && army.squad(f.squad).retreating();
+    }
+    public BattleMap.Point enemyBattery() { return map.point("enemyBunker").offset(10,0,0); }
+    public List<Long> enemyGunners() { return command.gunners(); }
+    public int enemyShells() { return traffic.shells(); }
+    public List<Recon.Contact> enemyTargets() {
+        return command.active() && accepting() && preparationLeft() == 0 ? general.reports(time) : List.of();
+    }
+    public boolean enemyFireReady() {
+        return accepting() && preparationLeft() == 0 && command.active() && enemyGunners().size() == 2
+            && enemyShells() > 0 && ready("enemyStore",MOB);
+    }
+    public boolean enemyFireMission(int shots) { return enemyFireReady() && traffic.issueShells(shots); }
+    private void assignGunners() {
+        int count = Math.min(potential,command.replacements(time));
+        if (count > 0 && ready("enemyBarracks",MOB) && traffic.payCrew(count)) {
+            command.assign(army,map,enemyBattery(),count);
+            potential -= count;
+        }
     }
 
     public List<Report> reports() {
@@ -184,11 +253,21 @@ public final class Campaign {
 
     public String salvage(String player, double x, double z) {
         if (!accepting() || !validPlayer(player) || !inside(x,z)) return "Вывоз недоступен";
+        String recovery=traffic.recover(map,depot,x,z);
+        if (!recovery.isEmpty()) return recovery;
         return traffic.trophies().salvage(front,map,depot,traffic,x,z);
     }
 
+    public List<Wreck> wrecks() {
+        return traffic.wrecks().stream().map(w -> new Wreck(w.id(),w.human(),w.x(),w.z(),w.boxes(),w.cargo())).toList();
+    }
+
+    public String wreckAt(double x,double z) { return inside(x,z) ? traffic.wreckAt(x,z) : ""; }
+
     public String trophies(double x, double z) {
-        return inside(x,z) ? traffic.trophies().status(front,x,z) : "";
+        if (!inside(x,z)) return "";
+        String flag=traffic.trophies().status(front,x,z);
+        return flag.isEmpty() ? wreckAt(x,z) : flag;
     }
 
     public void bridge(boolean open) {
@@ -217,6 +296,7 @@ public final class Campaign {
     public boolean skipPreparation() {
         if (!accepting() || preparationLeft() == 0) return false;
         time = profile.preparation - 1;
+        command.tick(army,map,front,time);
         return true;
     }
 
@@ -227,7 +307,8 @@ public final class Campaign {
             + " • в строю " + army.count(true) + " • резерв " + reserve() + " • пайки " + rations();
         return finished() ? report + " • минут " + time / MINUTE + " • пополнений " + spentLives
             + " • потери " + losses(true) + " / " + losses(false) + " • пайков съедено " + depot.consumed()
-            + " • доставок " + traffic.arrivals() + " • обозов потеряно " + traffic.lost(true) : report;
+            + " • доставок " + traffic.arrivals() + " • обозов потеряно " + traffic.lost(true)
+            + " • " + commandReport() : report;
     }
 
     private static boolean validPlayer(String id) { return id != null && !id.isBlank() && id.length() <= 128 && !id.startsWith("@"); }
@@ -350,11 +431,16 @@ public final class Campaign {
 
     /** A committed shell impact. The level handles live entities; hit only their remote counterparts. */
     public void shell(double x, double z, Set<Long> projected) {
-        if (!accepting() || preparationLeft() > 0 || !inside(x,z)) return;
+        shell(x,z,projected,true,25,6);
+    }
+    public void shell(double x,double z,Set<Long> projected,boolean humanGun,double damage,double radius) {
+        if (!accepting() || preparationLeft() > 0 || !inside(x,z) || !(damage > 0 && radius > 0)
+                || !Double.isFinite(damage) || !Double.isFinite(radius)) return;
+        if (humanGun) industry.hit(map,x,z,damage,radius);
         for (Fighter f : List.copyOf(army.fighters())) {
-            if (f.human || f.local || projected.contains(f.id)) continue;
+            if (f.human == humanGun || f.local || projected.contains(f.id)) continue;
             double distance = Math.sqrt(f.distance2(x,z));
-            if (distance < 6 && (f.health -= 25 * (1 - distance / 6)) <= 0) killed(f.id);
+            if (distance < radius && (f.health -= damage * (1 - distance / radius)) <= 0) killed(f.id);
         }
     }
 
@@ -393,6 +479,9 @@ public final class Campaign {
 
     private boolean ready(String site) { return ready(site,HUMAN); }
     private boolean ready(String site, int side) {
+        return (side != MOB || industry.running(site)) && supplied(site,side);
+    }
+    private boolean supplied(String site, int side) {
         // The small battlefield combines the coal pit and the iron mine.
         if (site.equals("coal") && !map.points().containsKey(site)) site = "mine";
         var at = map.point(site);
@@ -431,6 +520,7 @@ public final class Campaign {
     }
 
     private void supplies() {
+        industry.second(site -> supplied(site,MOB));
         int before = rations();
         depot.second(army.count(true) + rescue.staff(), this::ready, true);
         if (before != 0 && rations() == 0) message("Пайки закончились. Отряды движутся медленнее");
@@ -439,7 +529,40 @@ public final class Campaign {
             message("Тыловая поставка вошла на карту");
         }
         if (time % (15*SECOND) == 0) traffic.dispatch(map,depot,army,this::ready);
-        if (time % (3*MINUTE) == 0) traffic.industrial(map,players,difficulty,site -> ready(site,MOB));
+        if (time % (3*MINUTE) == 0 && ready("enemyStore",MOB)) {
+            traffic.industrial(map,players,difficulty,site -> ready(site,MOB));
+            traffic.support(map,players,difficulty,site -> ready(site,MOB));
+        }
+    }
+
+    /** Medicine and demolition share the same decisions inside and outside ticking chunks. */
+    private void specialists() {
+        List<Long> spent = null;
+        for (Fighter f : army.fighters()) {
+            if (f.human) continue;
+            if (f.siege() && breach != null && time >= f.nextStrike && army.squad(f.squad).assault()
+                    && breach.test((int)f.x,(int)f.z)) {
+                f.nextStrike = time + 120;
+                if (f.sapper()) {
+                    if (spent == null) spent = new ArrayList<>();
+                    spent.add(f.id);
+                }
+            }
+            if (f.remedies == 0 || time%100 != 0) continue;
+            Fighter patient = null;
+            for (Fighter other : army.fighters()) {
+                if (other.human || other == f || other.health >= 20 || other.healedAt == time
+                        || f.distance2(other.x,other.z) > 144 || !march.visible(f.x,f.z,other.x,other.z)
+                        || (sight != null && !sight.test(f.id,other.id))) continue;
+                if (patient == null || other.health < patient.health) patient = other;
+            }
+            if (patient != null) {
+                patient.health = Math.min(20,patient.health+5);
+                patient.healedAt = time;
+                f.remedies--;
+            }
+        }
+        if (spent != null) spent.forEach(this::killed);
     }
 
     public void tick(List<Player> online, List<Presence> visible) {
@@ -449,15 +572,20 @@ public final class Campaign {
         synchronize(visible);
         rescue.tick(time,map,front.bridgeOpen(),ready("hospital"),army,depot,this::message);
         army.successors(time, this::message);
+        command.tick(army,map,front,time);
         escort(online);
         march.move(army, front.bridgeOpen(), rations() == 0);
         if (time % SECOND == 0) supplies();
+        traffic.receiving(ready("enemyStore",MOB));
         if (time < profile.preparation) {
             traffic.tick(time,map,depot,army,players,this::ready,this::message);
             return;
         }
         if (time == profile.preparation) message("Наступление началось");
-        if (time % SECOND == 0) March.combat(army, time, rations() == 0, this::message);
+        if (time % SECOND == 0) {
+            March.combat(army,time,rations() == 0,this::message,march);
+            specialists();
+        }
         for (Player p : online) if (p.active && inside(p.x,p.z)) front.present(p.x, p.z, true, true);
         for (Fighter f : army.fighters()) front.present(f.x, f.z, f.human, army.squad(f.squad).assault());
         front.advance(time, this::message);
@@ -468,14 +596,18 @@ public final class Campaign {
             var witnesses = new ArrayList<General.Witness>();
             for (var p : online) if (p.active && inside(p.x,p.z))
                 witnesses.add(new General.Witness(p.id,p.x,p.z));
+            general.conditions(march,ready("crossingTower2",MOB),command.active());
             general.observe(army, witnesses, map, time, front, this::message);
             brief();
         }
         if (time % 300 == 0) {
+            assignGunners();
+            boolean depotOpen = ready("enemyStore",MOB);
+            boolean workshop = ready(map.points().containsKey("siege") ? "siege" : "foundry",MOB);
             int allocated = general.plan(army, front, map, profile, difficulty, players,
-                traffic.strength(potential), traffic.weapons(), time, seed);
+                depotOpen ? traffic.available(potential) : 0, traffic.weapons(), time, seed,
+                command,traffic,workshop,ready("crossingTower2",MOB));
             potential -= allocated;
-            traffic.mobilize(allocated);
         }
     }
 
@@ -489,11 +621,14 @@ public final class Campaign {
                     "depot", "traffic", "general", "officers", "manualPause", "emptyPause", "events", "time", "potential", "spentLives"))
                 if (!raw.has(key) || raw.get(key).isJsonNull()) throw new IllegalArgumentException("Отсутствует " + key);
             Campaign c = JSON.fromJson(raw, Campaign.class);
-            if (c.schema == 1) {
-                // Schema 1 predates all flag caches. Upgrade the in-memory copy only.
+            if (c.schema == 1 || c.schema == 2) {
+                boolean legacyFlags = c.schema == 1;
                 raw.addProperty("schema",SCHEMA);
                 c = JSON.fromJson(raw, Campaign.class);
-                c.traffic.attach(c.front,true);
+                if (legacyFlags) c.traffic.attach(c.front,true);
+                c.depot.upgrade();
+                if (c.command == null) c.command = new EnemyCommand(c.army);
+                if (c.industry == null) c.industry = new EnemyIndustry();
             }
             c.validate();
             return c;
@@ -513,15 +648,19 @@ public final class Campaign {
         march = new March(map);
         front.validate(buildFront(), time);
         army.validate(map.width(), map.length());
+        command.validate(army,time);
+        industry.validate(map);
         if (rescue == null) rescue = new Rescue();
         rescue.validate(map,army,time);
         connectMedics();
         depot.validate();
         traffic.attach(front,false);
+        traffic.restore(players);
         traffic.validate(map,depot,front.bridgeOpen());
         general.validate(map,time);
         if ((long)potential + army.count(false) + army.losses(false) != profile.potential(players, difficulty)
-            || (long)reserve() + army.count(true) + army.losses(true) + spentLives + depot.workers() + depot.drivers() + depot.lostDrivers() + rescue.staff()
+            || (long)reserve() + army.count(true) + army.losses(true) + spentLives + depot.workers() + workersHired()
+                + depot.drivers() + depot.lostDrivers() + rescue.staff()
                 != profile.men(players) + depot.delivered() * Profile.scale(5, players))
             throw new IllegalArgumentException("Не сходится учёт бойцов");
     }

@@ -1,0 +1,144 @@
+package ru.lastbahmut.siege;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import ru.lastbahmut.maps.BattleMap;
+
+/** Damage is scoped to a finite set of original arena cells, never to arbitrary saved block data. */
+public final class BattleDamage {
+    public static final int REPAIR_TICKS = 200, SMOKE_TICKS = 300;
+    private static final int MAX_SITES = 256;
+    public enum Surface { ROAD, RUT, COBBLESTONE, STONE_BRICKS, DEEPSLATE, COBBLED_DEEPSLATE, BARS }
+    public record Cell(int x,int y,int z,Surface original) {}
+    public record Gate(int x,int z,int side) {}
+    public record Cloud(double x,double y,double z,long until) {}
+    public record Damage(long id, int x, int z, boolean gate, List<Cell> cells) {
+        public Damage { cells=List.copyOf(cells); }
+        public String title() { return gate ? "Пролом ворот" : "Воронка"; }
+        public double distance2(double atX,double atZ) {
+            double dx=atX-x-.5,dz=atZ-z-.5;
+            return dx*dx+dz*dz;
+        }
+    }
+    public record Repair(long damage, String worker, long due) {}
+
+    private final List<Cloud> clouds = new ArrayList<>();
+    private final List<Damage> breaches = new ArrayList<>();
+    private final List<Repair> repairs = new ArrayList<>();
+    private long next = 1;
+
+    public List<Cloud> clouds() { return List.copyOf(clouds); }
+    public List<Damage> damage() { return List.copyOf(breaches); }
+    public List<Repair> repairs() { return List.copyOf(repairs); }
+    public void obscure(double x,double y,double z,long now) {
+        clouds.add(new Cloud(x,y,z,now+SMOKE_TICKS));
+    }
+    public void expire(long now) { clouds.removeIf(c -> now>=c.until); }
+    public boolean smoke(double x,double z) {
+        for (var c : clouds) {
+            double dx=x-c.x,dz=z-c.z;
+            if (c.y<=71 && dx*dx+dz*dz<=64) return true;
+        }
+        return false;
+    }
+    public boolean crater(double x,double z) {
+        for (var d : breaches) if (!d.gate && d.distance2(x,z)<=12.25) return true;
+        return false;
+    }
+
+    public static boolean bridge(BattleMap map,double x,double y,double z) {
+        var at=map.point("bridge");
+        return Math.abs(x-at.x()-.5)<=5 && Math.abs(z-at.z()-.5)<=5 && Math.abs(y-64)<4;
+    }
+
+    /** Match the arch and gate towers at both ends of each campaign fortress. */
+    public static Gate gate(BattleMap map,double x,double y,double z) {
+        if (y<62 || y>73 || map.sectors()==0) return null;
+        for (boolean human : new boolean[]{true,false}) {
+            var at=map.spawn(human);
+            double dx=x-at.x()-.5, dz=z-at.z()-.5;
+            if (Math.abs(dx)<=11 && Math.abs(Math.abs(dz)-34)<=4)
+                return new Gate(at.x(),at.z()+(dz>0?34:-34),dx<0?-1:1);
+        }
+        return null;
+    }
+
+    public static boolean road(BattleMap map,int x,int z) {
+        if (map.sectors()==0 || x<2 || z<2 || x>=map.width()-2 || z>=map.length()-2) return false;
+        var crossing=map.point("bridge");
+        if (Math.abs(z-crossing.z())<=map.riverRadius()+2) return false;
+        // The labelled objectives and their foundations are never a source of road blocks.
+        for (var p : map.flags()) if (Math.abs(p.x()-x)<=3 && Math.abs(p.z()-z)<=3) return false;
+        for (boolean human : new boolean[]{true,false})
+            for (var p : map.magnets(human)) if (Math.abs(p.x()-x)<=5 && Math.abs(p.z()-z)<=5) return false;
+        if (Math.abs(x-crossing.x())<=3 && z>=map.spawn(true).z()-3 && z<=map.spawn(false).z()+3) return true;
+        var westA=map.point("westA");
+        var westB=map.point("westB");
+        if (x>=westA.x()-3 && x<=crossing.x()+3 && (Math.abs(z-westA.z())<=3 || Math.abs(z-westB.z())<=3))
+            return true;
+        if (Math.abs(x-westA.x())<=3 && z>=westA.z() && z<=westB.z()) return true;
+        if (x>=66 && x<=434 && Math.abs(z%200-100)<=2) return true;
+        return (Math.abs(x-70)<=2 || Math.abs(x-430)<=2) && z>=98 && z<=map.length()-98
+                && Math.abs(z-crossing.z())>=16;
+    }
+
+    public boolean mark(int x,int z,boolean gate,List<Cell> cells) {
+        if (cells.isEmpty() || breaches.size()>=MAX_SITES) return false;
+        for (Damage d : breaches) if (d.gate==gate && d.distance2(x+.5,z+.5)<=(gate?1:16)) return false;
+        breaches.add(new Damage(next++,x,z,gate,cells));
+        return true;
+    }
+
+    public Damage damage(long id) {
+        for (Damage d : breaches) if (d.id==id) return d;
+        return null;
+    }
+
+    public void assign(long id,String worker,long now) {
+        if (damage(id)==null || worker==null || worker.isBlank()) throw new IllegalArgumentException("Участок не найден.");
+        for (Repair r : repairs) {
+            if (worker.equals(r.worker)) throw new IllegalArgumentException("Вы уже заняты ремонтом.");
+            if (id==r.damage) throw new IllegalArgumentException("На этом участке уже работает инженер.");
+        }
+        repairs.add(new Repair(id,worker,now+REPAIR_TICKS));
+    }
+    public void interrupt(Repair repair) { repairs.remove(repair); }
+    public boolean finish(Repair repair,long now) {
+        if (now<repair.due || !repairs.remove(repair)) return false;
+        return breaches.removeIf(d -> d.id==repair.damage);
+    }
+
+    public void validate(BattleMap map,long now) {
+        require(next>0 && next<Long.MAX_VALUE && breaches.size()<=MAX_SITES && repairs.size()<=12 && clouds.size()<=1026);
+        var ids = new HashSet<Long>();
+        var positions = new HashSet<Long>();
+        for (Damage d : breaches) {
+            require(d.id>0 && d.id<next && ids.add(d.id) && !d.cells.isEmpty() && d.cells.size()<=96);
+            Gate gate = gate(map,d.x+.5,65,d.z+.5);
+            if (d.gate) require(gate!=null && d.x==gate.x+gate.side*7 && d.z==gate.z);
+            else require(road(map,d.x,d.z));
+            for (var c : d.cells) {
+                require(c.original!=null && c.x>=1 && c.z>=1 && c.x<map.width()-1 && c.z<map.length()-1
+                        && c.y>=63 && c.y<=69 && positions.add(((long)c.x<<32)+((long)c.z<<8)+c.y));
+                if (d.gate) {
+                    int dx=(c.x-gate.x)*gate.side;
+                    require(c.original!=Surface.ROAD && c.original!=Surface.RUT
+                            && ((dx>=6 && dx<=9 && Math.abs(c.z-gate.z)<=3 && c.y>=64 && c.y<=66)
+                            || (dx>=1 && dx<=5 && c.z==gate.z && c.y==69 && c.original==Surface.BARS)));
+                } else require(c.y==63 && (c.original==Surface.ROAD || c.original==Surface.RUT)
+                        && road(map,c.x,c.z) && d.distance2(c.x+.5,c.z+.5)<=9);
+            }
+        }
+        var workers = new HashSet<String>();
+        for (var r : repairs)
+            require(ids.remove(r.damage) && r.worker!=null && !r.worker.isBlank() && workers.add(r.worker)
+                    && r.due>=0 && r.due<=now+REPAIR_TICKS);
+        for (var c : clouds) require(c.x>=0 && c.x<map.width() && c.z>=0 && c.z<map.length()
+                && c.y>=63 && c.y<=104 && c.until>=now && c.until<=now+SMOKE_TICKS);
+    }
+
+    private static void require(boolean valid) {
+        if (!valid) throw new IllegalArgumentException("Повреждён реестр осады.");
+    }
+}

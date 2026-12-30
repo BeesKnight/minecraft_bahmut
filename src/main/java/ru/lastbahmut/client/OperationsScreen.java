@@ -50,8 +50,13 @@ final class OperationsScreen extends Screen {
             map.chart=null;
         }
     }
-    void feedback(String message){toast=message;until=System.currentTimeMillis()+3600;}
-    void select(int page){tab=page;scroll=0;focus=-1;layers=false;areas.clear();}
+    void feedback(String message){
+        if(message.startsWith("Принято секций"))map.draft.clear();
+        if(message.startsWith("Голубь отправлен"))panel.comment="";
+        toast=message;
+        until=System.currentTimeMillis()+3600;
+    }
+    void select(int page){tab=page;scroll=0;focus=-1;layers=false;panel.editing=false;areas.clear();}
     List<String> tabs(){
         if(board.member() && board.phase().equals("FINISHED"))return END;
         if(!board.member() || !board.phase().equals("ACTIVE"))return List.of();
@@ -174,6 +179,7 @@ final class OperationsScreen extends Screen {
         String help="ЛКМ  цель     Тянуть  сдвиг     Колесо  масштаб     ПКМ  метка";
         if(w>=760)help+="     "+FrontClient.MAP.getTranslatedKeyMessage().getString()+"  миникарта";
         if(w>=825 && !board.squads().isEmpty())help+="     "+FrontClient.WHEEL.getTranslatedKeyMessage().getString()+"  приказ";
+        if(map.draft.active && map.draft.tool!=null)help="ЛКМ  чертёж     ПКМ  секция     R  поворот     СКМ  сдвиг     Del  сброс";
         help=fit(help,w-(board.member()?205:24));
         text(g,help,12,h-13,SOFT);
         if(board.member()){
@@ -200,6 +206,10 @@ final class OperationsScreen extends Screen {
             frameTop();
             map.bounds(board.profile().isBlank()?panel.profile:board.profile(),10,top,split-14,bottom-top);
             map.selected=panel.squad>0 && panel.squad<=board.squads().size()?board.squads().get(panel.squad-1):0;
+            map.draft.active=board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
+                    && tab==1 && panel.page==0;
+            map.draft.aiming=board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
+                    && tab==1 && panel.page==2;
             map.paint(g,board,mx,my,scale);
             if(!layers && map.inside(mx,my) && !map.overOverview(mx,my))tip=map.hint;
             tools();
@@ -215,6 +225,7 @@ final class OperationsScreen extends Screen {
         g.pose().popPose();
     }
     @Override public boolean mouseClicked(double x,double y,int key) {
+        panel.editing=false;
         double u=x/scale,v=y/scale;
         if(layers && !hit(u,v,17,top+6,150,119)){
             layers=false;return true;
@@ -226,7 +237,7 @@ final class OperationsScreen extends Screen {
                 return true;
             }
         }
-        return map.lens!=null && map.press(u,v,key);
+        return !layers && map.lens!=null && map.press(u,v,key);
     }
     @Override public boolean mouseReleased(double x,double y,int key){return map.release(x/scale,y/scale);}
     @Override public boolean mouseDragged(double x,double y,int key,double dx,double dy){
@@ -239,7 +250,20 @@ final class OperationsScreen extends Screen {
         else scroll=Math.clamp(scroll-(int)Math.signum(dy)*27,0,scrollMax);
         return true;
     }
+    @Override public boolean charTyped(char ch,int mods) {
+        if(!panel.editing)return super.charTyped(ch,mods);
+        if(panel.comment.length()<80 && ch!='§' && !Character.isISOControl(ch) && !Character.isSurrogate(ch))
+            panel.comment+=ch;
+        return true;
+    }
     @Override public boolean keyPressed(int key,int scan,int mods){
+        if(panel.editing) {
+            if(key==GLFW.GLFW_KEY_ESCAPE || key==GLFW.GLFW_KEY_ENTER || key==GLFW.GLFW_KEY_TAB)
+                panel.editing=false;
+            if(key==GLFW.GLFW_KEY_BACKSPACE && !panel.comment.isEmpty())
+                panel.comment=panel.comment.substring(0,panel.comment.length()-1);
+            return true;
+        }
         if(key==GLFW.GLFW_KEY_ESCAPE&&layers){layers=false;return true;}
         if(FrontClient.OPEN.matches(key,scan)){onClose();return true;}
         if(FrontClient.MAP.matches(key,scan)){FrontClient.toggle();return true;}
@@ -249,6 +273,11 @@ final class OperationsScreen extends Screen {
         }
         if(key==GLFW.GLFW_KEY_ENTER && focus>=0 && focus<areas.size()){
             areas.get(focus).action.run();return true;
+        }
+        if(map.draft.active && map.draft.tool!=null){
+            if(key==GLFW.GLFW_KEY_R){map.draft.rotate();return true;}
+            if(key==GLFW.GLFW_KEY_DELETE){map.draft.clear();return true;}
+            if(key==GLFW.GLFW_KEY_ESCAPE){map.draft.stop();return true;}
         }
         switch(key) {
             case GLFW.GLFW_KEY_EQUAL,GLFW.GLFW_KEY_KP_ADD->keyZoom(1.3);

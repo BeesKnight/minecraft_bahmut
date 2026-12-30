@@ -126,6 +126,8 @@ final class Match extends SavedData {
         State loaded = JSON.fromJson(new String(data, StandardCharsets.UTF_8), State.class);
         if (loaded == null || loaded.schema != 1 || loaded.phase == null || loaded.team.size() > 12)
             throw new IllegalStateException("Unsupported or damaged Last Bahmut save");
+        Recon.clear(this);
+        s.works.clear();
         s = loaded;
         if(s.founder.isEmpty())s.founder=s.leader;
         scene = new MillScene(s.scene);
@@ -135,6 +137,9 @@ final class Match extends SavedData {
         builder = s.phase == Phase.BUILDING ? new MapBuilder(map, s.cursor) : null;
         mill = s.millData == null ? null : MillSession.load(s.millData);
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);
+        s.works.restore(this);
+        if(campaign!=null && s.works.builders()!=campaign.workersHired())
+            throw new IllegalStateException("Construction crew does not match the reserve");
         if ((active() || s.phase == Phase.FINISHED) && (mill == null) == (campaign == null))
             throw new IllegalStateException("Missing or duplicate simulation");
     }

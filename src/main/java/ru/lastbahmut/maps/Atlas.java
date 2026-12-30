@@ -10,6 +10,10 @@ import static ru.lastbahmut.maps.MapPlan.Tile.*;
 public final class Atlas {
     private final int width, height;
     private final int[] pixels;
+    private final java.util.BitSet ground=new java.util.BitSet();
+    public boolean clear(int x,int z) {
+        return x>=0 && z>=0 && x<width && z<height && ground.get(x+z*width);
+    }
 
     private Atlas(int width, int height) {
         this.width = width;
@@ -20,7 +24,13 @@ public final class Atlas {
     public static Atlas render(String profile) {
         BattleMap map = BattleMap.load(profile);
         Atlas page = new Atlas(map.width(), map.length());
-        new Survey(map).paint(page.pixels);
+        Survey survey=new Survey(map);
+        for(int i=0;i<page.pixels.length;i++) {
+            Tile t=survey.tile[i];
+            if(survey.top[i]==63 && (t==DIRT || t==PODZOL || t==COARSE_DIRT || t==SNOW_BLOCK))
+                page.ground.set(i);
+        }
+        survey.paint(page.pixels);
         return page;
     }
 

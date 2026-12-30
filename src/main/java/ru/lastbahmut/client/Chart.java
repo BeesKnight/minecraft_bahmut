@@ -24,6 +24,7 @@ final class Chart {
     final List<Mark> sites=new ArrayList<>();
     private CompletableFuture<Atlas> image;
     private ResourceLocation texture;
+    Atlas atlas;
     private Chart(String profile) {
         map=BattleMap.load(profile);
         image=CompletableFuture.supplyAsync(()->Atlas.render(profile));
@@ -54,7 +55,7 @@ final class Chart {
     boolean ready() {
         if(texture!=null) return true;
         if(!image.isDone()) return false;
-        Atlas data=image.join();
+        Atlas data=atlas=image.join();
         NativeImage pixels=new NativeImage(data.width(),data.height(),false);
         int[] rgb=data.pixels();
         for(int i=0;i<rgb.length;i++) {

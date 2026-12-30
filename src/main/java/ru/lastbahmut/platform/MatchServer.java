@@ -79,13 +79,21 @@ public final class MatchServer {
                             for (String word : List.of("create mill","create mill close-entry","create mill break-bridge",
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
-                                    "report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy "))
+                                    "report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
+                                    "plan ","works crew ","works load ","fire status","fire cancel","fire clear","fire "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
                         }).executes(ctx -> run(ctx.getSource().getPlayerOrException(),
                                 StringArgumentType.getString(ctx,"приказ"),null))));
     }
     public static void input(ServerPlayer p, Link.Action action) {
+        if(action.command().equals("labor") || action.command().equals("release")) {
+            if(p.serverLevel().dimension().equals(FRONT)){
+                var match=Match.of(p.serverLevel());
+                match.s.works.labor(p,match,action.command().equals("labor"));
+            }
+            return;
+        }
         int now = p.serverLevel().getServer().getTickCount();
         if (LAST_INPUT.getOrDefault(p,-100) == now) return;
         LAST_INPUT.put(p,now);
@@ -162,6 +170,7 @@ public final class MatchServer {
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
         var m = Match.of(p.serverLevel());
+        m.s.works.labor(p,m,false);
         if (m.s.team.containsKey(Match.id(p))) m.checkpoint();
         LAST_INPUT.remove(p);
     }
@@ -176,6 +185,8 @@ public final class MatchServer {
             Medics.clear(level,m);
             m.actors.clear();
             m.rescue.clear();
+            Recon.clear(m);
+            m.s.works.clear();
             m.scene.clear();
             m.checkpoint();
         }
@@ -204,6 +215,8 @@ public final class MatchServer {
                 Medics.hold(level,m);
                 m.actors.freeze();
                 m.rescue.clear();
+                Recon.clear(m);
+                m.s.works.clear();
                 m.scene.freeze();
                 if (players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
             } else advance(level,m,players);
@@ -251,6 +264,8 @@ public final class MatchServer {
             done = m.mill.view().finished();
         } else {
             var c = m.campaign;
+            c.breach((x,z)->m.s.works.impact(level,m,new ru.lastbahmut.engineering.Shell.Position(x+.5,65,z+.5),150)
+                    || m.s.works.siege.breach(level,m,x,z));
             c.sight(m.actors::canSee,m.actors::canSeePlayer);
             m.s.works.tick(level,m);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
@@ -272,6 +287,8 @@ public final class MatchServer {
             m.s.revision++;
             m.actors.clear();
             m.rescue.clear();
+            Recon.clear(m);
+            m.s.works.clear();
             m.scene.clear();
             String report = m.mill != null ? m.mill.report() : m.campaign.status();
             for (var p : players) {

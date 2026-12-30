@@ -10,6 +10,7 @@ import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
+import ru.lastbahmut.simulation.March;
 
 /** Decisions made in the field. Headquarters receives delayed observations, never this scan. */
 final class Sergeants {
@@ -29,6 +30,14 @@ final class Sergeants {
     private final Map<Long,State> orders = new LinkedHashMap<>();
     private transient BiPredicate<Long,Long> seeUnit;
     private transient BiPredicate<Long,String> seePlayer;
+    private transient March terrain;
+    private transient boolean relay = true, command = true;
+
+    void conditions(March terrain, boolean relay, boolean command) {
+        this.terrain = terrain;
+        this.relay = relay;
+        this.command = command;
+    }
 
     void sight(BiPredicate<Long,Long> npc, BiPredicate<Long,String> player) {
         seeUnit = npc;
@@ -139,6 +148,7 @@ final class Sergeants {
                     continue;
                 }
                 if (f.human == s.human || lead.distance2(f.x,f.z) > 32*32
+                        || (terrain != null && !terrain.visible(lead.x,lead.z,f.x,f.z))
                         || (seeUnit != null && !seeUnit.test(lead.id,f.id))) continue;
                 count++;
                 x += f.x;
@@ -150,6 +160,7 @@ final class Sergeants {
             for (var p : players) {
                 if (lead.distance2(p.x(),p.z()) > 32*32) continue;
                 if (s.human) { link = true; continue; }
+                if (terrain != null && !terrain.visible(lead.x,lead.z,p.x(),p.z())) continue;
                 if (seePlayer != null && !seePlayer.test(lead.id,p.id())) continue;
                 count++;
                 x += p.x();
@@ -162,6 +173,8 @@ final class Sergeants {
             boolean crossing = (river-lead.z)*direction > 0;
             int delay = Math.max(100, (int)Math.ceil(Math.sqrt(lead.distance2(home.x(),home.z()))*20/12));
             if (!link) delay += 600;
+            if (!s.human && !relay) delay += 300;
+            if (!s.human && !command) link = false;
             if (!open && crossing) delay += 300;
             if (count > 0) {
                 (s.human ? human : enemy).send((int)(x/count),(int)(z/count),count,danger,time,delay);

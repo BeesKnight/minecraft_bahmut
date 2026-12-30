@@ -2,6 +2,7 @@ package ru.lastbahmut.client;
 
 import net.minecraft.client.gui.GuiGraphics;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.engineering.Blueprint.Kind;
 import java.util.List;
 import net.minecraft.network.chat.Component;
 import static ru.lastbahmut.client.Ink.*;
@@ -12,15 +13,15 @@ final class CommandPanel {
     private static final String[] SIZES={"288 × 480","500 × 600","500 × 1200","500 × 2000"};
     private static final String[] SCENES={"Учения","Перекрытие","Обрыв моста","Оборона"};
     private static final String[] VARIANTS={"normal","close-entry","break-bridge","raid"};
-    private static final String[] JOBS={"farm","mill","bakery","lumber","quarry","coal","iron","smelter","workshop","smith","arrows"};
-    private static final String[] NAMES={"Ферма","Мельница","Пекарня","Лесопилка","Карьер","Уголь","Рудник","Печь","Мастерская","Кузница","Стрелы"};
-    private static final int[] MAX={6,3,3,4,6,6,8,4,4,4,4};
+    private static final String[] JOBS={"farm","mill","bakery","lumber","quarry","coal","iron","smelter","workshop","smith","arrows","reinforced"};
+    private static final String[] NAMES={"Ферма","Мельница","Пекарня","Лесопилка","Карьер","Уголь","Рудник","Печь","Мастерская","Кузница","Стрелы","Усиление"};
+    private static final int[] MAX={6,3,3,4,6,6,8,4,4,4,4,4};
     private static final String[] CHANS={"all","hq","intel","supply","engineer","guns","west","center","east","sos"};
     private static final String[] CHANNELS={"Общий","Штаб","Разведка","Снабжение","Инженеры","Артиллерия","Запад","Центр","Восток","Бедствие"};
     private final OperationsScreen screen;
     String profile="mill";
     int squad,limit;
-    private int scenario,difficulty=1,job,priority=3,sections=2,size=3;
+    private int scenario,difficulty=1,job,size=3;
     private boolean mobs;
     private int x,y,w,start,bottom;
     private GuiGraphics g;
@@ -280,19 +281,107 @@ final class CommandPanel {
             tile(0,1,"Распустить у казармы",DANGER,()->send("disband "+id));
         }
     }
+    int page;
+    private int ammo,shots=1,delay,entry;
+    private static final String[] TOOLS={"Окоп","Траншея","Перекрытие","Бруствер","Бункер","Бункер XL","Склад","Орудие"};
+    private static final Kind[] TYPES={Kind.TRENCH,Kind.DITCH,Kind.ROOF,Kind.WALL,Kind.BUNKER,Kind.FORT,Kind.STORE,Kind.GUN};
+    private static final String[] SHELLS={"he","siege","smoke"};
     private void work(){
-        label(board.detail(),SOFT);
-        key("Чертёж перед бойцом");
-        counter("Секций окопа",sections,()->sections=Math.max(1,sections-1),()->sections=Math.min(8,sections+1));
-        counter("Приоритет",priority,()->priority=Math.max(1,priority-1),()->priority=Math.min(5,priority+1));
-        cmd(0,2,"Окоп","build trench "+priority+" "+sections);cmd(1,2,"Стена","build wall "+priority);
-        cmd(0,2,"Бункер","build bunker "+priority);cmd(1,2,"Орудие","build gun "+priority);
-        cmd(0,2,"Ремонт","repair");tile(1,2,"Огонь по цели",screen.map.tx>=0?DANGER:LOCKED,()->send("fire "+screen.target()));
-        key("Очередь");
-        cmd(0,2,"Помочь рядом","works join");cmd(1,2,"Отмена своей","works cancel");
-        if(board.jobs().isEmpty())label("Незавершённых работ нет",SOFT);
-        for(var s:board.jobs())label(s,SOFT);
-        wrap("Работайте в радиусе 8 блоков. Высший приоритет — 1.",SOFT);
+        String[] pages={"Чертёж","Бригада","Огонь"};
+        for(int i=0;i<pages.length;i++){
+            int tab=i;
+            tile(i,3,pages[i],page==i?ACTIVE:DEFAULT,()->{page=tab;screen.scroll=0;});
+        }
+        var state=board.field().workshop();
+        var draft=screen.map.draft;
+        if(page==2){
+            var gun=draft.gun();
+            if(gun==null)wrap("Постройте орудие на вкладке «Чертёж».",GOLD);
+            else {
+                var p=gun.plan();
+                tile(0,1,"Батарея №"+gun.id()+"   ·   "+p.x()+" / "+p.z()+"    ›",ACTIVE,draft::nextGun);
+                line(gun.staffed()?"Расчёт на месте":"Нужен расчёт","Снаряды "+gun.ammo()+" / 6",gun.staffed()?SEA:GOLD);
+                if(gun.ready()>board.ticks())label("Перезарядка · "+Board.time(gun.ready()-board.ticks()),GOLD);
+            }
+            key("Боеприпасы");
+            String[] types={"Фугас","Осадный","Дым"};
+            for(int i=0;i<3;i++) {
+                int type=i;
+                tile(i,3,types[i],ammo==i?ACTIVE:DEFAULT,()->ammo=type);
+            }
+            counter("Выстрелов",shots,()->shots=Math.max(1,shots-1),()->shots=Math.min(6,shots+1));
+            counter("Задержка, с",delay,()->delay=Math.max(0,delay-5),()->delay=Math.min(300,delay+5));
+            boolean point=screen.map.tx>=0;
+            String reason=gun==null?"Нет орудий":!point?"Укажите цель на карте":state.preparation()?"Идёт подготовка":
+                    shots>gun.ammo()?"Недостаточно снарядов":draft.range(gun,screen.map.tx,screen.map.tz);
+            if(gun!=null && point)line("До цели",Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
+                    gun.plan().z()-screen.map.tz))+" бл.",PAPER);
+            tile(0,1,reason.isEmpty()?"Огонь   ·   "+screen.target():reason,reason.isEmpty()?DANGER:LOCKED,
+                    ()->send("fire "+screen.target()+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id()));
+            cmd(0,2,"Отмена огня","fire cancel");cmd(1,2,"Ремонт карты","fire clear");
+            key("Огневые задачи");
+            for(String s:state.battery())wrap(s,SOFT);
+            wrap("Дальность 40–240 блоков. Дальняя цель требует свежих разведданных. Перезарядка 12 с.",SOFT);
+            return;
+        }
+        if(page==1){
+            line("Строители  "+state.crew()+" / 6","Резерв  "+state.reserve(),SEA);
+            tile(0,2,"Отозвать",state.canPlan() && state.crew()>0?DEFAULT:LOCKED,()->send("works crew "+(state.crew()-1)));
+            tile(1,2,"Назначить",state.canPlan() && state.reserve()>0 && state.crew()<6?PRIMARY:LOCKED,
+                    ()->send("works crew "+(state.crew()+1)));
+            cmd(0,2,"Помочь рядом","works join");cmd(1,2,"Ремонт","repair");
+            cmd(0,1,"Окоп перед собой","build trench");
+            key("Задачи  ·  "+board.jobs().size());
+            if(!board.jobs().isEmpty()){
+                entry=Math.min(entry,board.jobs().size()-1);
+                var selected=board.jobs().get(entry);
+                var number=selected.substring(1,selected.indexOf(' '));
+                tile(0,1,selected+"  ›",ACTIVE,()->entry=(entry+1)%board.jobs().size());
+                cmd(0,3,"Помочь","works join "+number);
+                cmd(1,3,"Срочно","works priority "+number+" 1");
+                cmd(2,3,"Отменить","works cancel "+number);
+                for(String s:board.jobs())label(s,SOFT);
+            } else label("Участки свободны",SOFT);
+            wrap("Для работы встаньте в 8 блоках и держите ПКМ с лопатой. Для укрепления и ремонта нужен топор.",SOFT);
+            return;
+        }
+        Board.Storage stock=draft.stock();
+        tile(0,1,(stock.id()==0?"Тыл":"Склад №"+stock.id())+"  ·  "+stock.basic()+" обыч.  "+stock.steel()+" усил.  ›",
+                state.stores().size()>1?ACTIVE:DEFAULT,draft::cycle);
+        for(int i=0;i<TYPES.length;i++) {
+            Kind k=TYPES[i];
+            tile(i%2,2,TOOLS[i],draft.tool==k?ACTIVE:DEFAULT,()->{
+                if(draft.tool==k)draft.stop();else draft.choose(k);
+            });
+        }
+        if(draft.tool!=null) {
+            var k=draft.tool;
+            tile(0,2,draft.facing()+"   R",DEFAULT,draft::rotate);
+            tile(1,2,"Сбросить",DEFAULT,draft::clear);
+            counter("Приоритет",draft.priority,()->draft.priority=Math.max(1,draft.priority-1),
+                    ()->draft.priority=Math.min(5,draft.priority+1));
+            var q=draft.quote;
+            if(q!=null) {
+                line(draft.placed()?draft.dimensions():"Предпросмотр","Секций  "+q.accepted()+" / "+q.parts().size(),SEA);
+                line("Расход  "+q.basic()+" + "+q.steel()+" усил.","Работа  "+Board.time(q.ticks()),PAPER);
+                if(q.missingBasic()+q.missingSteel()>0)label("Нужно ещё  "+q.missingBasic()+" + "+q.missingSteel()+" усил.",GOLD);
+                if(!q.reason().isBlank())label(q.reason(),RED);
+            } else {
+                line(k.title,"Цена  "+k.cost+" + "+k.reinforced()+" усил.",GOLD);
+                label(k.line()?"Протяните линию по карте":"Укажите место на карте",PAPER);
+            }
+            boolean ok=state.canPlan() && draft.placed() && q!=null && q.accepted()>0;
+            tile(0,1,!state.canPlan()?"Нет прав на утверждение":ok?"Утвердить  ·  "+q.accepted()+" секц.":"Утвердить",
+                    ok?PRIMARY:LOCKED,()->send(draft.command()));
+            wrap("Бирюзовый — доступно. Красный — занято. Золотой — нехватка. ПКМ по секции исключает её из плана.",SOFT);
+        } else {
+            wrap("Выберите инструмент. Проведите линию или поставьте объект. Цену и свободные места увидите до утверждения.",SOFT);
+            line("Строители  "+state.crew(),"Резерв  "+state.reserve(),SEA);
+        }
+        if(stock.id()!=0){
+            key("Пополнить склад №"+stock.id());
+            cmd(0,2,"Обычные +5","works load "+stock.id()+" basic");cmd(1,2,"Усиленные +5","works load "+stock.id()+" steel");
+        }
     }
     private void supply(){
         String shift=JOBS[job]+" ";
@@ -314,22 +403,75 @@ final class CommandPanel {
         }
         key("Трофеи");
         cmd(0,2,"Осмотреть","inspect");cmd(1,2,"Вывезти","salvage");
-        wrap("Инженер осматривает трофеи у захваченного флага.",SOFT);
+        wrap("Инженер осматривает трофеи у флага. Подойдите к обломкам на 5 блоков для вывоза груза.",SOFT);
         if(board.rows().size()>3)wrap(board.rows().get(3),SEA);
+    }
+    boolean editing;
+    String comment="";
+    private int address;
+    private final java.util.Set<Long> outbound=new java.util.LinkedHashSet<>(),inbox=new java.util.LinkedHashSet<>();
+    private static String numbers(java.util.Set<Long> ids) {
+        return ids.isEmpty()?"":" "+String.join(",",ids.stream().map(Object::toString).toList());
+    }
+    private void selectLetter(Board.Letter letter) {
+        var ids=letter.action()==1?outbound:inbox;
+        if(!ids.remove(letter.id())) {
+            if(ids.size()>=8){screen.feedback("За раз можно выбрать до восьми меток.");return;}
+            ids.add(letter.id());
+        }
+    }
+    private void post(Board.Post post) {
+        key("Голубиная почта");
+        wrap(post.status(),SEA);
+        outbound.removeIf(id->post.entries().stream().noneMatch(r->r.id()==id && r.action()==1));
+        inbox.removeIf(id->post.entries().stream().noneMatch(r->r.id()==id && r.action()==2));
+        if(address>0 && !post.addresses().contains(address))address=0;
+        var options=new java.util.ArrayList<>(List.of(0,-1));
+        options.addAll(post.addresses());
+        String destination=address==0?"Этот штаб":address<0?"Все штабы":"Штаб №"+address;
+        tile(0,2,destination+"  ›",ACTIVE,()->address=options.get((options.indexOf(address)+1)%options.size()));
+        tile(1,2,"Опубликовать"+(inbox.isEmpty()?"":" · "+inbox.size()),post.atDesk()?DEFAULT:LOCKED,()->
+                send("publish"+(address==0?"":address<0?" all":" to "+address)+numbers(inbox)));
+        if(board.kit().equals("scout") || board.kit().equals("sniper")){
+            String note=comment.isEmpty() && !editing?"Комментарий к донесению":comment+(editing?"_":"");
+            if(editing && len(note)>w-10)note="…"+FONT.plainSubstrByWidth(note,w-20,true);
+            tile(0,1,note,editing?ACTIVE:DEFAULT,()->editing=true);
+            tile(0,1,"Отправить "+(outbound.isEmpty()?"последнюю метку":" · "+outbound.size()),PRIMARY,()->{
+                String ids=numbers(outbound);
+                if(ids.isEmpty())for(var r:post.entries())if(r.action()==1){ids=" "+r.id();break;}
+                if(ids.isEmpty()){screen.feedback("Нет свежих личных отметок.");return;}
+                String cmd="dispatch"+ids+" "+comment.trim();
+                if(cmd.length()>160){screen.feedback("Сократите комментарий или выберите меньше меток.");return;}
+                send(cmd.trim());
+            });
+        }
+        cmd(0,2,"Учебный полёт","loft train");
+        tile(1,2,"Со слов",screen.map.tx>=0?DEFAULT:LOCKED,()->send("spot word "+screen.target()));
+        if(post.entries().isEmpty())wrap("Разведчик или снайпер удерживает цель в подзорной трубе от 2 до 8 с.",SOFT);
+        else {
+            key("Письма  ·  "+post.entries().size());
+            for(var letter:post.entries()){
+                if(letter.action()==0)wrap(letter.title(),SOFT);
+                else {
+                    boolean checked=(letter.action()==1?outbound:inbox).contains(letter.id());
+                    tile(0,1,(checked?"✓  ":"")+letter.title(),checked?ACTIVE:DEFAULT,()->selectLetter(letter));
+                }
+                if(!letter.comment().isBlank())wrap(letter.comment(),GOLD);
+            }
+        }
+        key("Голубятни");
+        cmd(0,2,"Развернуть","loft build");cmd(1,2,"Приписаться","loft bind");
+        cmd(0,2,"Ремонт","loft repair");cmd(1,2,"Список","loft list");
     }
     private void intel(){
         key("Прогноз штаба");
         wrap(board.field().forecast(),PAPER);
-        key("Голубиная почта");
-        cmd(0,2,"Отправить","dispatch");cmd(1,2,"Опубликовать","publish");
-        tile(0,1,"Со слов · по выбранной цели",screen.map.tx>=0?DEFAULT:LOCKED,
-                ()->send("spot word "+screen.target()));
-        for(String row:board.field().mail())wrap(row,SOFT);
+        post(board.field().mail());
         key("Наблюдения");
         for(var m:board.marks())if(m.kind().equals("intel")||m.kind().equals("stale")){
             line(fit(m.label(),w-70),m.x()+" / "+m.z(),m.color());
         }
-        wrap("Разведчик и снайпер наблюдают через трубу. Полученные письма публикуются у штаба.",SOFT);
+        wrap("Отметьте письма и опубликуйте их у действующего штаба. Без выбора публикуется вся свежая почта.",SOFT);
     }
     private void medics(){
         key("Помощь рядом");
@@ -360,6 +502,7 @@ final class CommandPanel {
             cmd(1,2,"Передать штаб","lead "+name);
         }
         if(board.leader())cmd(0,1,"Сохранить кампанию","save");
+        if(board.profile().equals("mill"))post(board.field().mail());
     }
     private void journal(){
         if(board.journal().isEmpty())label("Пока нет событий.",SOFT);

@@ -110,6 +110,8 @@ final class Participants {
             default -> List.of(Items.IRON_SWORD, Items.SHIELD);
         };
         for (Item item : tools) p.getInventory().add(new ItemStack(item));
+        if(!tools.contains(Items.IRON_SHOVEL))p.getInventory().add(new ItemStack(Items.IRON_SHOVEL));
+        if(!tools.contains(Items.IRON_AXE))p.getInventory().add(new ItemStack(Items.IRON_AXE));
         if (tools.contains(Items.BOW) || tools.contains(Items.CROSSBOW)) p.getInventory().add(new ItemStack(Items.ARROW,64));
         p.getInventory().add(new ItemStack(Items.PAPER, kit.equals("medic") ? 8 : 2));
         if (kit.equals("medic")) p.getInventory().add(new ItemStack(Items.HONEY_BOTTLE,3));

@@ -44,6 +44,8 @@ final class Ink {
     }
     static void icon(GuiGraphics g,String id,int x,int y,int color) {
         int[] bits=switch(id) {
+            case "loft" -> new int[]{16,56,124,254,511,146,238,238,254};
+            case "pigeon" -> new int[]{0,6,14,415,242,126,60,224,0};
             case "base" -> new int[]{325,325,511,511,495,455,455,455,455};
             case "flag" -> new int[]{254,254,252,254,254,128,128,128,128};
             case "care","hospital" -> new int[]{56,56,56,511,511,511,56,56,56};

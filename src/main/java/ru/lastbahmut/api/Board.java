@@ -17,9 +17,20 @@ public record Board(String phase, String profile, String variant, int difficulty
         public int used() { return wounded*2+boxes+(gun?8:0); }
     }
     public record Arrow(long id,int x,int z,int toX,int toZ,String task) {}
+    public record Storage(int id,int basic,int steel,int x,int z) {}
+    public record Letter(long id,String title,String comment,int action) {}
+    public record Post(String status,boolean atDesk,List<Integer> addresses,List<Letter> entries) {
+        public static final Post EMPTY=new Post("",false,List.of(),List.of());
+    }
+    public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed) {}
+    public record Workshop(List<ru.lastbahmut.engineering.Planner.Plot> plots, List<Storage> stores,
+                           int crew, int reserve, int control, boolean canPlan, boolean preparation,List<String> battery,
+                           List<Gun> guns) {
+        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of());
+    }
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
-                           List<String> mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
-                           List<Arrow> arrows,List<String> roster,String leader,String deputy) {}
+                           Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
+                           List<Arrow> arrows,List<String> roster,String leader,String deputy,Workshop workshop) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

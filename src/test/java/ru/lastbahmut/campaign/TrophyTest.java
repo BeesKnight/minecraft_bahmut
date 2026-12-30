@@ -91,4 +91,27 @@ class TrophyTest {
         assertEquals(c.reserve(),upgraded.reserve());
         assertEquals(c.save(),upgraded.save());
     }
+
+    @Test void wreckTakesPrecedenceOverEmptyFlagUntilLoadedAndSurvivesReloadBothWays() {
+        var c=inspect();
+        int materials=c.materials();
+        c.salvage("engineer",258,300);
+        run(c,910);
+        long id=c.convoys().stream().filter(Campaign.Convoy::human).findFirst().orElseThrow().id();
+        c.destroyConvoy(id);
+        c=Campaign.load(c.save());
+        var w=c.wrecks().getFirst();
+        assertEquals(id,w.id());
+        assertTrue(c.salvage("engineer",w.x(),w.z()).contains("едет обоз"));
+        run(c,600);
+        c=Campaign.load(c.save());
+        assertEquals(1,c.wrecks().size());
+        run(c,470);
+        c=Campaign.load(c.save());
+        assertTrue(c.wrecks().isEmpty());
+        assertEquals(materials,c.materials());
+        run(c,920);
+        assertEquals(materials+25,c.materials());
+        assertEquals("Площадка пуста",c.salvage("engineer",258,300));
+    }
 }

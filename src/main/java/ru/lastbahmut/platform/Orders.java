@@ -119,6 +119,7 @@ final class Orders {
             Medics.clear(level,m);
             s.team.values().forEach(v -> { v.injury=new Medics.Injury(); v.ready=false; v.down=0; v.respawn=0; });
             s.departed.clear();
+            Recon.clear(m);
             s.intel=new ru.lastbahmut.intelligence.Dispatch();
             s.scene = new MillScene.State();
             m.scene = new MillScene(s.scene);
@@ -159,7 +160,7 @@ final class Orders {
         if ((me.down>0 || me.respawn>0) && !(lastReserve && (action.equals("order") || action.equals("disband"))))
             return "Вы временно выбыли из боя.";
         if (action.equals("aid")) return Medics.help(level,player,m,me);
-        if (action.equals("spot") || action.equals("dispatch") || action.equals("publish"))
+        if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish"))
             return Recon.execute(level,player,m,a);
         if (m.mill != null) {
             if (!lead) return "Изменять план эвакуации может командующий.";
@@ -194,7 +195,7 @@ final class Orders {
             case "work" -> lead ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
             case "stock" -> c.stock();
             case "rescue" -> c.rescue(a.length==1?0:number(a,1,1,Integer.MAX_VALUE));
-            case "build","fire","repair","works" -> s.works.execute(level,player,m,a);
+            case "plan","build","fire","repair","works" -> s.works.execute(level,player,m,a);
             case "inspect" -> me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";
             case "salvage" -> c.salvage(key,player.getX(),player.getZ());
             default -> "Нет такого приказа. Откройте штаб клавишей B.";

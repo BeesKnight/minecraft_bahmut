@@ -14,7 +14,8 @@ public final class WorkOrder {
     public int site, remaining;
     public List<String> workers=new ArrayList<>();
 
-    public int id, priority, total, cost, refill;
+    public int id, priority, total, cost, refill, steel;
+    public boolean rebuild;
     public String owner;
     public boolean paid;
     public transient String status;

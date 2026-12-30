@@ -1,0 +1,92 @@
+package ru.lastbahmut.engineering;
+
+import com.google.gson.Gson;
+import org.junit.jupiter.api.Test;
+import ru.lastbahmut.maps.BattleMap;
+import static org.junit.jupiter.api.Assertions.*;
+import static ru.lastbahmut.engineering.Blueprint.Kind.*;
+import static ru.lastbahmut.engineering.Planner.*;
+import java.util.List;
+
+class PlannerTest {
+    private static final BattleMap MAP=BattleMap.load("blitz");
+    private static final Stroke LINE=new Stroke(DITCH,105,153,2,14,0);
+    private Quote preview(Stroke s,int stock,List<Plot> sites){
+        return Planner.quote(s,MAP,sites,stock,20,b->null);
+    }
+
+    @Test void splitInEveryDirectionDoesNotLeaveGaps() {
+        var line=LINE;
+        for(int turn=0;turn<4;turn++) {
+            var plans=line.plans();
+            assertEquals(4,plans.size());
+            assertEquals(2,plans.getLast().size());
+            int columns=0;
+            for(var p:plans) {
+                columns+=(p.maxX()-p.minX()+1)*(p.maxZ()-p.minZ()+1);
+                for(var q:plans)if(p!=q)assertFalse(p.intersects(q));
+                for(var cell:p.cells(240))assertTrue(p.covers(cell.x(),cell.z()));
+            }
+            assertEquals(28,columns);
+            assertTrue(plans.getFirst().covers(line.x(),line.z()));
+            line=line.rotate();
+        }
+        assertEquals(LINE,line);
+        assertEquals(LINE,LINE.extend(118,154));
+    }
+    @Test void crossingPaysOnlyNewGroundEvenAfterRestoringAPlan() {
+        var crossing=new Stroke(DITCH,106,151,3,4,0).plans().getFirst();
+        var existing=new Plot(crossing,17,240,100,true);
+        assertEquals(14,preview(LINE,20,List.of()).basic());
+        var result=preview(LINE,20,List.of(new Gson().fromJson(new Gson().toJson(existing),Plot.class)));
+        assertEquals(12,result.basic());
+        assertEquals(1200,result.ticks());
+        var duplicate=preview(LINE,20,LINE.plans().stream().map(p->new Plot(p,10,0,20,false)).toList());
+        assertEquals(0,duplicate.accepted());
+        assertEquals(0,duplicate.basic());
+    }
+    @Test void skipObstructionAndFundOnlyAffordableParts() {
+        var quote=Planner.quote(LINE,MAP,List.of(),6,0,b->b.x()==111?"Препятствие":null);
+        assertEquals(2,quote.accepted());
+        assertEquals(6,quote.basic());
+        assertEquals(4,quote.missingBasic());
+        assertFalse(quote.parts().get(1).allowed());
+        assertTrue(quote.parts().get(2).missing());
+        assertTrue(quote.parts().get(3).allowed());
+        var partial=LINE.toggle(1);
+        assertEquals(10,preview(partial,20,List.of()).basic());
+        assertEquals(partial,parse(partial.command(3).split(" ")));
+        assertEquals(LINE,partial.toggle(1));
+    }
+    @Test void roofRequiresCompletedTrenchAndReinforcedStock() {
+        var roof=new Stroke(ROOF,105,153,2,4,0);
+        var trench=LINE.plans().getFirst();
+        assertEquals(0,preview(roof,100,List.of()).accepted());
+        assertEquals(0,preview(roof,100,List.of(new Plot(trench,10,0,5,false))).accepted());
+        var sites=List.of(new Plot(trench,10,240,100,true));
+        assertEquals(3,preview(roof,0,sites).steel());
+        assertEquals(1,quote(roof,MAP,sites,0,2,b->null).missingSteel());
+    }
+    @Test void rejectsBadPacketsAndProtectedGround() {
+        for(String invalid:List.of("plan ditch -1 1 1 2 0 2","plan fort 109 150 1 12 0 1",
+                "plan ditch 1 1 12 4 0 1","plan ditch 1 1 1 12 0 0","plan ditch 1 1 1 65 0 1",
+                "plan trench 1 1 1 5 4 1","plan wall 1 1 1 1 0 1 0 x"))
+            assertThrows(IllegalArgumentException.class,()->parse(invalid.split(" ")),invalid);
+        assertEquals(0,preview(new Stroke(STORE,250,51,0,1,0),100,List.of()).accepted());
+        assertEquals(0,preview(new Stroke(TRENCH,250,150,3,8,0),100,List.of()).accepted());
+    }
+    @Test void largeBunkerDamageDegradesRoofAndLeavesRubble() {
+        var p=new Blueprint(FORT,109,153,0,1);
+        assertEquals(1000,FORT.maxHealth);
+        assertTrue(p.cells(750).stream().anyMatch(c->c.tile()==Blueprint.Material.CRACKED));
+        assertTrue(p.cells(500).stream().anyMatch(c->c.y()==67 && c.tile()==Blueprint.Material.EMPTY));
+        assertTrue(p.cells(250).stream().anyMatch(c->c.y()==64 && c.z()==158 && c.tile()==Blueprint.Material.EMPTY));
+        assertTrue(p.cells(0).stream().anyMatch(c->c.tile()==Blueprint.Material.BAG));
+    }
+    @Test void legacySavesKeepTheirOriginalFootprint() {
+        var old=new Gson().fromJson("{\"kind\":\"TRENCH\",\"x\":40,\"z\":65,\"forwardX\":0,\"forwardZ\":1}",Blueprint.class);
+        assertEquals(6,old.cells(100).size());
+        assertEquals(4,old.size());
+        assertEquals(8,new Stroke(TRENCH,38,65,2,4,0).plans().getFirst().cells(100).size());
+    }
+}

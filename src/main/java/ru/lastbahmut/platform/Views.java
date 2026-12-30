@@ -21,7 +21,7 @@ final class Views {
         var wagons=new ArrayList<Board.Load>();
         var cards=new LinkedHashMap<Long,List<String>>();
         var arrows=new ArrayList<Board.Arrow>();
-        var orders=new ArrayList<String>();
+        var post=Board.Post.EMPTY;
         var rescue=new ArrayList<String>();
         int limit=20;
         boolean broken=false, closed=false;
@@ -117,13 +117,21 @@ final class Views {
                 marks.add(new Mark(o.x(),o.z(),name,color,o.magnet()?"magnet":"flag"));
             }
             rows.add("Магнетиты   наши "+human+"   враг "+enemy);
-            rows.add("Штаб   писем "+s.intel.received(c.ticks())+"    Канал "+me.channel);
+            rows.add("Штаб   писем "+Recon.received(p,m)+"    Канал "+me.channel);
             rows.add(s.works.summary());
-            String trophy = c.trophies(p.getX(),p.getZ());
+            String trophy=c.wreckAt(p.getX(),p.getZ());
+            if(trophy.isBlank())trophy=c.trophies(p.getX(),p.getZ());
+            for(var wreck:c.wrecks().stream().filter(w->Math.hypot(w.x()-p.getX(),w.z()-p.getZ())<=32
+                    && c.visible(p.getX(),p.getZ(),w.x(),w.z())).limit(12).toList())
+                marks.add(new Mark((int)wreck.x(),(int)wreck.z(),"Обломки №"+wreck.id()+" · "+wreck.boxes()+" ящ.",0xffffa669,"crate"));
             if (!trophy.isBlank()) rows.add(trophy);
             jobs.addAll(s.works.queue(16));
             ledger.addAll(Arrays.asList(c.stock().split(" • ")));
-            if (c.finished()) rows.addAll(Arrays.asList(c.status().split(" • ")));
+            if (c.finished()) {
+                rows.addAll(Arrays.asList(c.status().split(" • ")));
+                rows.add(c.commandReport());
+                rows.add(c.enemyLogistics());
+            }
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
             s.works.marks(marks,p.getBlockX(),p.getBlockZ());
             var plotted = new HashSet<Long>();
@@ -134,7 +142,8 @@ final class Views {
             for (int i=s.history.size()-1;i>=Math.max(0,s.history.size()-4);i--) rows.add(s.history.get(i));
         }
         if (member && m.map != null) {
-            orders.addAll(Recon.mail(p,m).stream().limit(32).toList());
+            Recon.marks(p,m,marks);
+            post=Recon.mail(p.serverLevel().getServer().getLevel(MatchServer.FRONT),p,m);
             var contacts=s.intel.visible(id,m.time());
             for (var contact : contacts.reversed().stream().limit(36).toList()) {
                 boolean fresh=m.time()<contact.expires();
@@ -157,8 +166,9 @@ final class Views {
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
-                new Board.Briefing(broken,closed,limit,wagons,forecast,orders,rescue,cards,arrows,
-                        s.team.values().stream().map(t->t.name).toList(),name(m,s.leader),name(m,s.deputy)));
+                new Board.Briefing(broken,closed,limit,wagons,forecast,post,rescue,cards,arrows,
+                        s.team.values().stream().map(t->t.name).toList(),name(m,s.leader),name(m,s.deputy),
+                        member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY));
     }
     private static String name(Match m,String id) {
         var member=m.s.team.get(id);

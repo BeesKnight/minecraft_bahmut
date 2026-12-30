@@ -5,11 +5,14 @@ import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.front.Front.Point;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.Army.Squad;
+import ru.lastbahmut.military.EnemyCommand;
+import ru.lastbahmut.simulation.March;
 
 /** Headquarters acts on delivered contact reports and its own supply, casualties and orders. */
 public final class General {
@@ -31,6 +34,10 @@ public final class General {
     public long nextOperation() { return nextOperation; }
     public int lane() { return lane; }
     public Recon friendly() { return friendly; }
+    public List<Recon.Contact> reports(long time) { return enemy.reports(time); }
+    public void conditions(March terrain, boolean relay, boolean command) {
+        staff.conditions(terrain,relay,command);
+    }
     public void sight(BiPredicate<Long,Long> npc, BiPredicate<Long,String> player) { staff.sight(npc,player); }
 
     public static boolean isDoctrine(String action) {
@@ -103,8 +110,8 @@ public final class General {
         failures++;
     }
 
-    private boolean shouldWithdraw(List<Squad> groups, Front front, int size, int difficulty, long time) {
-        if (size == 0 || (committed-size)*100 >= committed*(65+5*difficulty)) return true;
+    private boolean shouldWithdraw(List<Squad> groups, Front front, int size, int difficulty, long time, int temperament) {
+        if (size == 0 || (committed-size)*100 >= committed*(65+5*difficulty+5*temperament)) return true;
         int withdrawing = 0, requests = 0;
         boolean isolated = false;
         for (Squad s : groups) {
@@ -137,6 +144,14 @@ public final class General {
     /** Every 15 s choose a plan and return only the number of newly allocated fighters. */
     public int plan(Army army, Front front, BattleMap map, Profile profile, int difficulty, int players,
                     int reserve, int equipment, long time, long seed) {
+        return plan(army,front,map,profile,difficulty,players,reserve,equipment,time,seed,null,null,true,true);
+    }
+
+    public int plan(Army army, Front front, BattleMap map, Profile profile, int difficulty, int players,
+                    int reserve, int equipment, long time, long seed, EnemyCommand command, Convoys supplies,
+                    boolean siege, boolean relay) {
+        if (command != null && !command.active()) return 0;
+        int temperament = command == null ? 0 : command.temperament(seed);
         if (time < nextOperation) return 0;
         List<Squad> mobile = new ArrayList<>();
         int size = 0;
@@ -147,7 +162,7 @@ public final class General {
             mobile.add(s);
             size += s.members.size();
         }
-        if (operating && shouldWithdraw(mobile,front,size,difficulty,time)) {
+        if (operating && shouldWithdraw(mobile,front,size,difficulty,time,temperament)) {
             endOperation(mobile,army,front,map,profile,time,seed,Math.max(0,committed-size));
             return 0;
         }
@@ -179,20 +194,27 @@ public final class General {
         if (target == null) return 0;
         int spent = 0;
         if (time >= nextWave && committed < goal) {
-            int cap = starting ? Math.clamp(goal/4,3,8) : Math.clamp(goal/2,4,32);
+            int cap = starting ? Math.clamp(goal/4,3,8) : Math.clamp(goal*(5+temperament)/10,4,32);
             int wanted = Math.min(Math.min(reserve,goal-committed),cap);
             // Do not strand the last one or two soldiers in an unusable fragment.
             if (goal-committed-wanted < 3 && reserve >= goal-committed) wanted = goal-committed;
             var rear = map.spawn(false);
             while (wanted >= 3) {
+                // Earlier squads may already have issued the last spare kits to skeleton archers.
+                if (supplies != null) wanted = supplies.available(wanted);
+                if (wanted < 3) break;
                 int count = Math.min(wanted,16);
                 if (wanted > 16 && wanted-count < 3) count = wanted-3;
-                mobile.add(army.form(Army.ENEMY,count,rear.x(),rear.z(),spent+count <= equipment));
+                Squad formed = supplies == null
+                    ? army.form(Army.ENEMY,count,rear.x(),rear.z(),spent+count <= equipment)
+                    : supplies.muster(army,count,rear.x(),rear.z(),starting,siege);
+                mobile.add(formed);
+                if (command != null && count >= 8) command.nominate(army.lead(formed));
                 wanted -= count;
                 spent += count;
             }
             committed += spent;
-            nextWave = time + (starting ? 600 : 300);
+            nextWave = time + (starting ? 600 : 300) + (relay ? 0 : 300);
         }
         boolean posted = false;
         for (Squad s : mobile) {

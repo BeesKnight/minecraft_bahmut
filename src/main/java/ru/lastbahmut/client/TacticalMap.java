@@ -16,6 +16,7 @@ final class TacticalMap {
     private final List<int[]> labels=new ArrayList<>();
     private final List<Mark> shown=new ArrayList<>();
     private final boolean mini;
+    final Drafting draft=new Drafting(this);
     MapLens lens;
     Chart chart;
     int x,y,w,h,tx=-1,tz=-1;
@@ -31,7 +32,7 @@ final class TacticalMap {
         this.x=x;this.y=y;this.w=w;this.h=h;
         if(chart==null || !chart.map.id().equals(id)) {
             chart=Chart.get(id);lens=new MapLens(chart.map.width(),chart.map.length());
-            tx=tz=-1;fresh=true;
+            tx=tz=-1;fresh=true;draft.stop();
             dragging=overviewDrag=false;ow=0;
         }
         lens.resize(w,h);
@@ -70,6 +71,7 @@ final class TacticalMap {
             return true;
         }
         if(overOverview(mx,my)) {overviewDrag=true;overviewPoint(mx,my);return true;}
+        if(draft.press(mx,my,key))return true;
         if(key==1 && lens.contains(mx-x,my-y)) {
             if(!FrontClient.board.member())return true;
             int wx=wx(mx),wz=wz(my);
@@ -83,6 +85,7 @@ final class TacticalMap {
         px=mx;py=my;return true;
     }
     boolean drag(double mx,double my) {
+        if(draft.drag(mx,my))return true;
         if(overviewDrag){overviewPoint(mx,my);return true;}
         if(!dragging)return false;
         if(moved || Math.hypot(px-mx,py-my)>2) {
@@ -91,6 +94,7 @@ final class TacticalMap {
         return true;
     }
     boolean release(double mx,double my) {
+        if(draft.release())return true;
         if(!dragging && !overviewDrag) return false;
         if(dragging && !moved && inside(mx,my) && lens.contains(mx-x,my-y)) {
             tx=wx(mx);tz=wz(my);
@@ -126,6 +130,7 @@ final class TacticalMap {
             badge(g,sx(p.x()),sy(p.z()),mini?4:8,0xff842d28,RED);
             icon(g,"close",sx(p.x()),sy(p.z()),PAPER);
         }
+        if(!mini)draft.paint(g,mx,my);
         if(!mini && tx>=0) {
             int a=sx(tx),c=sy(tz);
             frame(g,a-7,c-7,15,15,DEEP);frame(g,a-8,c-8,17,17,GOLD);
@@ -142,10 +147,11 @@ final class TacticalMap {
         }
         for(var m:b.marks()) {
             boolean on=switch(m.kind()){
-                case "intel","stale" -> intel;
+                case "intel","stale","loft","pigeon" -> intel;
                 case "squad","wagon","friend","work" -> forces;
                 default -> true;
             };
+            if(draft.active && m.kind().equals("work") && lens.scale()>2)continue;
             if(on)shown.add(m);
         }
         if(b.member())shown.addAll(pins);

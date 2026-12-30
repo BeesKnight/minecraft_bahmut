@@ -8,7 +8,7 @@ import ru.lastbahmut.campaign.Profile;
 
 /** The rear ledger. All assignments (including production shifts) draw from one pool. */
 public final class Depot {
-    public enum Item { FOOD, GRAIN, FLOUR, TIMBER, STONE, COAL, ORE, IRON, MATERIAL, KIT, ARROWS }
+    public enum Item { FOOD, GRAIN, FLOUR, TIMBER, STONE, COAL, ORE, IRON, MATERIAL, KIT, ARROWS, REINFORCED }
     public enum Recipe {
         FARM(6, "farm", Item.GRAIN, 100),
         MILL(3, "mill", Item.FLOUR, 80, Item.GRAIN, 80),
@@ -20,7 +20,8 @@ public final class Depot {
         SMELTER(4, "workshop", Item.IRON, 40, Item.ORE, 40, Item.COAL, 10),
         WORKSHOP(4, "workshop", Item.MATERIAL, 40, Item.TIMBER, 40, Item.STONE, 20),
         SMITH(4, "workshop", Item.KIT, 8, Item.IRON, 16, Item.TIMBER, 8),
-        ARROWS(4, "workshop", Item.ARROWS, 128, Item.TIMBER, 16, Item.IRON, 4);
+        ARROWS(4, "workshop", Item.ARROWS, 128, Item.TIMBER, 16, Item.IRON, 4),
+        REINFORCED(4, "workshop", Item.REINFORCED, 10, Item.MATERIAL, 20, Item.IRON, 10);
 
         public final int team, quantity;
         public final String site;
@@ -51,7 +52,7 @@ public final class Depot {
         Job(Recipe type) { remaining = type.deposit(); }
     }
 
-    private int reserve, rationSeconds, drivers, lostDrivers;
+    private int reserve, rationSeconds, drivers, lostDrivers, builders;
     private long consumed, delivered;
     private final Map<Item,Integer> items = new EnumMap<>(Item.class);
     private final Map<Recipe,Job> jobs = new EnumMap<>(Recipe.class);
@@ -61,7 +62,8 @@ public final class Depot {
         for (Item item : Item.values()) items.put(item, 0);
         for (Recipe type : Recipe.values()) jobs.put(type, new Job(type));
         items.put(Item.FOOD, profile.material(profile.men * 4, players, difficulty));
-        items.put(Item.MATERIAL, profile.material(profile.men * 2, players, difficulty));
+        items.put(Item.MATERIAL, Math.max(50,profile.material(profile.men * 2, players, difficulty)));
+        items.put(Item.REINFORCED, Math.max(14,profile.material(profile.men/3, players, difficulty)));
         items.put(Item.KIT, profile.material(profile.men, players, difficulty));
         items.put(Item.ARROWS, profile.material(profile.men * 8, players, difficulty));
         items.put(Item.TIMBER, profile.material(128, players, difficulty));
@@ -71,6 +73,35 @@ public final class Depot {
     }
 
     public int reserve() { return reserve; }
+    public int builders() { return builders; }
+    public boolean hire(int count) {
+        if (!enlist(count,false)) return false;
+        builders += count;
+        return true;
+    }
+    public void releaseBuilders(int count) {
+        if (count < 0 || count > builders) throw new IllegalArgumentException("Число строителей");
+        if (count == 0) return;
+        releaseStaff(count);
+        builders -= count;
+    }
+    /** Validate both balances before touching either. A failed work order never consumes a partial cost. */
+    public boolean fund(int basic, int reinforced) {
+        if (basic < 0 || reinforced < 0 || basic > get(Item.MATERIAL) || reinforced > get(Item.REINFORCED)) return false;
+        items.put(Item.MATERIAL,get(Item.MATERIAL)-basic);
+        items.put(Item.REINFORCED,get(Item.REINFORCED)-reinforced);
+        return true;
+    }
+    public void refund(int basic, int reinforced) {
+        if (basic < 0 || reinforced < 0 || basic > CAPACITY || reinforced > CAPACITY)
+            throw new IllegalArgumentException("Возврат материалов");
+        give(Item.MATERIAL,basic);
+        give(Item.REINFORCED,reinforced);
+    }
+    public void upgrade() {
+        items.putIfAbsent(Item.REINFORCED,0);
+        jobs.putIfAbsent(Recipe.REINFORCED,new Job(Recipe.REINFORCED));
+    }
     public int drivers() { return drivers; }
     public int lostDrivers() { return lostDrivers; }
     public boolean driver() {
@@ -139,7 +170,7 @@ public final class Depot {
     }
 
     public void second(int soldiers, Predicate<String> available, boolean needsHaul) {
-        rationSeconds += soldiers + workers() + drivers;
+        rationSeconds += soldiers + workers() + drivers + builders;
         int due = Math.min(get(Item.FOOD), rationSeconds / 900);
         if (due > 0) {
             spend(Item.FOOD, due);
@@ -184,12 +215,21 @@ public final class Depot {
         return true;
     }
 
+    static Map<Item,Integer> supplies(int players) {
+        return Map.of(Item.FOOD,Profile.scale(100,players), Item.ARROWS,Profile.scale(256,players),
+            Item.TIMBER,Profile.scale(128,players), Item.IRON,Profile.scale(32,players),
+            Item.MATERIAL,Profile.scale(20,players));
+    }
+
+    boolean recover(Wreckage cargo) {
+        for (var line : cargo.goods.entrySet())
+            if (get(line.getKey())+line.getValue()>CAPACITY) return false;
+        cargo.goods.forEach(this::give);
+        return true;
+    }
+
     public void deliver(int players) {
-        give(Item.FOOD, Profile.scale(100, players));
-        give(Item.ARROWS, Profile.scale(256, players));
-        give(Item.TIMBER, Profile.scale(128, players));
-        give(Item.IRON, Profile.scale(32, players));
-        give(Item.MATERIAL, Profile.scale(20, players));
+        supplies(players).forEach(this::give);
         reserve += Profile.scale(5, players);
         delivered++;
     }
@@ -197,7 +237,8 @@ public final class Depot {
     public String report() {
         return "Резерв " + reserve + " • Рабочие " + workers() + " • Возницы " + drivers + " • Пайки " + get(Item.FOOD)
             + " • Комплекты " + get(Item.KIT) + " • Стрелы " + get(Item.ARROWS)
-            + " • Материалы " + get(Item.MATERIAL) + " • Дерево " + get(Item.TIMBER)
+            + " • Материалы " + get(Item.MATERIAL) + " • Усиленные " + get(Item.REINFORCED)
+            + " • Строители " + builders + " • Дерево " + get(Item.TIMBER)
             + " • Камень " + get(Item.STONE) + " • Уголь " + get(Item.COAL)
             + " • Руда " + get(Item.ORE) + " • Слитки " + get(Item.IRON)
             + " • Зерно " + get(Item.GRAIN) + " • Мука " + get(Item.FLOUR);
@@ -223,7 +264,7 @@ public final class Depot {
     }
 
     public void validate() {
-        if (reserve < 0 || drivers < 0 || lostDrivers < 0 || rationSeconds < 0 || rationSeconds >= 900 || consumed < 0 || delivered < 0)
+        if (reserve < 0 || builders < 0 || drivers < 0 || lostDrivers < 0 || rationSeconds < 0 || rationSeconds >= 900 || consumed < 0 || delivered < 0)
             throw new IllegalArgumentException("Повреждён резерв");
         for (Item i : Item.values()) if (get(i) < 0 || get(i) > CAPACITY)
             throw new IllegalArgumentException("Недопустимый остаток " + i);

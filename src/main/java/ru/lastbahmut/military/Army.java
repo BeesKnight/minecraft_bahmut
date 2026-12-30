@@ -13,7 +13,8 @@ import ru.lastbahmut.strategy.Retreat;
 public final class Army {
     public static final String GUARD = "@guard", ENEMY = "@enemy";
     public static final Set<String> ORDERS = Set.of("hold", "follow", "assault", "retreat", "patrol", "cover");
-    private static final Set<String> ROLES = Set.of("infantry", "archer", "heavy");
+    private static final Set<String> ROLES = Set.of("infantry", "archer", "heavy", "vindicator",
+        "pillager", "sapper", "spider", "witch", "ravager", "gunner");
 
     public static final class Fighter {
         public final long id, squad;
@@ -21,6 +22,9 @@ public final class Army {
         public final String role;
         public double x, z, health = 20;
         public int arrows = 24;
+        public int remedies;
+        public long nextStrike;
+        public transient long healedAt;
         public transient double targetX, targetZ;
         public transient boolean local;
 
@@ -29,13 +33,26 @@ public final class Army {
             this.squad = unit.id;
             this.human = unit.human;
             this.role = role;
+            if (role.equals("witch")) remedies = 5;
             this.x = targetX = x;
             this.z = targetZ = z;
         }
 
-        public boolean archer() { return role.equals("archer"); }
-        public boolean heavy() { return role.equals("heavy"); }
-        public double strength() { return health / 20 * (heavy() ? 1.5 : archer() && arrows == 0 ? .7 : 1); }
+        public boolean archer() { return role.equals("archer") || role.equals("pillager"); }
+        public boolean heavy() { return role.equals("heavy") || role.equals("ravager"); }
+        public boolean gunner() { return role.equals("gunner"); }
+        public boolean sapper() { return role.equals("sapper"); }
+        public boolean siege() { return sapper() || role.equals("ravager"); }
+        public double strength() {
+            double weight = switch (role) {
+                case "heavy" -> 1.5;
+                case "ravager" -> 2.5;
+                case "vindicator" -> 1.2;
+                case "archer", "pillager" -> arrows == 0 ? .7 : 1;
+                default -> 1;
+            };
+            return health / 20 * weight;
+        }
         public double distance2(double tx, double tz) {
             double dx = tx-x, dz = tz-z;
             return dx*dx + dz*dz;
@@ -100,11 +117,21 @@ public final class Army {
     public int losses(boolean human) { return human ? humanLosses : enemyLosses; }
 
     public Squad form(String owner, int count, double x, double z, boolean equipped) {
-        if (count < 1 || count > 16 || owner == null || owner.isBlank()) throw new IllegalArgumentException("Состав отряда");
+        if (count < 1 || count > 16) throw new IllegalArgumentException("Состав отряда");
+        List<String> roles = new ArrayList<>(count);
+        for (int i=0;i<count;i++)
+            roles.add(!equipped ? "infantry" : i % 4 == 0 ? "heavy" : i % 4 == 3 ? "archer" : "infantry");
+        return form(owner,roles,x,z);
+    }
+
+    public Squad form(String owner, List<String> roles, double x, double z) {
+        int count = roles.size();
+        if (count < 1 || count > 16 || owner == null || owner.isBlank() || !ROLES.containsAll(roles))
+            throw new IllegalArgumentException("Состав отряда");
         Squad s = new Squad(next++, owner, count, x, z);
         squads.put(s.id, s);
         for (int i = 0; i < count; i++) {
-            String role = !equipped ? "infantry" : i % 4 == 0 ? "heavy" : i % 4 == 3 ? "archer" : "infantry";
+            String role = roles.get(i);
             Fighter soldier = new Fighter(next++, s, role, x + (i % 5 - 2), z + i / 5 * (s.human ? 1 : -1));
             if (s.human) humans++;
             s.members.add(soldier.id);
@@ -165,6 +192,8 @@ public final class Army {
                 Fighter f = fighter(id);
                 if (f == null || f.id != id || id < 1 || id >= next || !known.add(id)
                         || f.human != s.human || f.squad != s.id || !ROLES.contains(f.role)
+                        || f.nextStrike < 0 || (f.nextStrike > 0 && !f.siege())
+                        || f.remedies < 0 || f.remedies > (f.role.equals("witch") ? 5 : 0)
                         || f.arrows < 0 || f.arrows > 24 || !(f.health > 0 && f.health <= 20)
                         || !(f.x >= 0 && f.x < width && f.z >= 0 && f.z < length))
                     throw new IllegalArgumentException("Повреждён боец " + id);

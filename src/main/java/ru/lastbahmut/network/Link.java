@@ -31,14 +31,14 @@ public final class Link {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         ru.lastbahmut.voice.RadioSwitch.register(event);
-        var channel = event.registrar("2");
+        var channel = event.registrar("3");
         channel.playToServer(Action.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(36), Action::id, ByteBufCodecs.VAR_LONG, Action::revision,
                 ByteBufCodecs.stringUtf8(160), Action::command, Action::new), (msg, ctx) -> {
             if (ctx.player() instanceof ServerPlayer player) MatchServer.input(player, msg);
         });
         channel.playToClient(Update.TYPE, StreamCodec.composite(
-                ByteBufCodecs.stringUtf8(100000), Update::json, ByteBufCodecs.BOOL, Update::open,
+                ByteBufCodecs.stringUtf8(220000), Update::json, ByteBufCodecs.BOOL, Update::open,
                 ByteBufCodecs.stringUtf8(2048),Update::message,Update::new), (msg, ctx) -> {
                     receive.accept(JSON.fromJson(msg.json(), Board.class), msg.open());
                     if (!msg.message().isEmpty()) notice.accept(msg.message());

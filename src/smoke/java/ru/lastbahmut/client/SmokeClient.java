@@ -74,6 +74,10 @@ public final class SmokeClient {
             case 2 -> { if (!board.phase().equals("LOBBY")) return; cmd="join"; }
             case 3 -> {
                 if (!board.member() || !mc.level.dimension().location().toString().equals("lastbahmut:front")) return;
+                if(PROFILE.equals("blitz") && !board.kit().equals("scout")) {
+                    Link.command(board.revision(),"kit scout");
+                    step(3);return;
+                }
                 shot(mc,"lobby");cmd="ready yes";
             }
             case 4 -> { if (!board.ready()) return; cmd="start"; }
@@ -116,11 +120,19 @@ public final class SmokeClient {
                 if(!PROFILE.equals("mill")){
                     s.map.lens.near(250,300,490);
                     s.select(3);
+                    s.panel.editing=true;
+                    for(char ch:"Западная переправа".toCharArray())s.charTyped(ch,0);
+                    s.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
+                    if(!s.panel.comment.equals("Западная переправа") || s.panel.editing)
+                        throw new IllegalStateException("Cannot enter letter text");
+                    Link.command(board.revision(),"spot word 73 323");
                     step(25);return;
                 }
                 step(27);return;
             }
             case 25 -> {
+                if(board.field().mail().entries().stream().noneMatch(r->r.title().contains("Со слов") && r.action()==0))
+                    throw new IllegalStateException("Missing private map note");
                 shot(mc,"intel");
                 if(!(mc.screen instanceof OperationsScreen s))return;
                 s.select(0);
@@ -151,6 +163,81 @@ public final class SmokeClient {
             }
             case 29 -> {
                 if(board.field().arrows().stream().noneMatch(a->a.task().equals("follow")))return;
+                mc.player.setYRot(0);
+                mc.player.setXRot(-12);
+            }
+            case 30 -> {
+                Link.command(board.revision(),"loft train");
+                step(31);wait=ticks+10;return;
+            }
+            case 31 -> {
+                shot(mc,"pigeon");
+                var server=mc.getSingleplayerServer();
+                int count=server.submit(()->{
+                    int parts=0;
+                    for(var e:server.getLevel(ru.lastbahmut.platform.MatchServer.FRONT).getAllEntities())
+                        if(e.getTags().contains("lb.pigeon"))parts++;
+                    return parts;
+                }).join();
+                if(count<4)throw new IllegalStateException("Missing visible field pigeon");
+                System.out.println("LB-PIGEON parts="+count);
+                step(32);wait=ticks+63;return;
+            }
+            case 32 -> {
+                shot(mc,"pigeon-return");
+                cmd="menu";
+            }
+            case 33 -> {
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                s.select(1);
+                s.panel.page=0;
+                s.map.draft.choose(ru.lastbahmut.engineering.Blueprint.Kind.DITCH);
+                s.map.lens.near(250,70,126);
+            }
+            case 34 -> {
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                var map=s.map;
+                int u=map.sx(224),v=map.sy(77),a=map.sx(272);
+                map.press(u,v,0);map.drag(a,v);map.release(a,v);
+                map.press(map.sx(232),v,1);
+            }
+            case 35 -> {
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                var draft=s.map.draft;
+                if(!draft.placed() || draft.quote==null || draft.quote.accepted()==0)
+                    throw new IllegalStateException("Cannot draw trench "+draft.quote);
+                shot(mc,"blueprint");
+                cmd=draft.command();
+            }
+            case 36 -> {
+                if(board.jobs().isEmpty())throw new IllegalStateException("Blueprint not approved by server");
+                cmd="works crew 2";
+            }
+            case 37 -> {
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                if(board.field().workshop().crew()!=2)throw new IllegalStateException("Missing builders");
+                s.panel.page=1;
+                cmd="plan gun 262 66 2 1 0 1";
+            }
+            case 38 -> {
+                shot(mc,"builders");
+                if(Boolean.getBoolean("lastbahmut.fastCheck")){
+                    var server=mc.getSingleplayerServer();
+                    server.execute(()->server.tickRateManager().requestGameToSprint(920));
+                }
+            }
+            case 39 -> {
+                if(board.field().workshop().plots().stream().noneMatch(p->p.plan().kind()==ru.lastbahmut.engineering.Blueprint.Kind.GUN))
+                    throw new IllegalStateException("Gun placement denied");
+                if(board.field().workshop().guns().isEmpty())return;
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                System.out.println("LB-WORKS built="+board.field().workshop().plots().stream().filter(p->p.ready()).count());
+                s.panel.page=2;
+                s.map.lens.near(250,177,500);
+                s.map.tx=275;s.map.tz=230;
+            }
+            case 40 -> {
+                shot(mc,"battery");
                 step(27);return;
             }
             case 27 -> {
