@@ -26,6 +26,8 @@ public final class Army {
         public long nextStrike;
         public transient long healedAt;
         public transient double targetX, targetZ;
+        public double shelterX, shelterZ;
+        public long shelterUntil;
         public transient boolean local;
 
         private Fighter(long id, Squad unit, String role, double x, double z) {
@@ -65,6 +67,7 @@ public final class Army {
         public final boolean human;
         public final List<Long> members = new ArrayList<>();
         public long leader, replaceAt, resumeAt;
+        public Approach approach;
         public String action = "hold";
         public double x, z, originX, originZ;
         public int initial;
@@ -86,6 +89,7 @@ public final class Army {
 
         public void issue(String order, double tx, double tz, Fighter at) {
             if (!ORDERS.contains(order)) throw new IllegalArgumentException("Неизвестный приказ");
+            approach=null;
             action = order;
             x = tx;
             z = tz;

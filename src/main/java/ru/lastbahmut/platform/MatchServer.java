@@ -57,6 +57,9 @@ public final class MatchServer {
         bus.addListener(MatchServer::stop);
         bus.addListener(MatchServer::joinWorld);
         bus.addListener(MatchServer::damage);
+        bus.addListener(Skirmish::block);
+        bus.addListener(Skirmish::before);
+        bus.addListener(Skirmish::after);
         bus.addListener(MatchServer::death);
         bus.addListener(MatchServer::connect);
         bus.addListener(MatchServer::logout);

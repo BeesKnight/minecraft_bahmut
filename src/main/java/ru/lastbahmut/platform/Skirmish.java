@@ -1,0 +1,111 @@
+package ru.lastbahmut.platform;
+
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
+import ru.lastbahmut.simulation.Engagement;
+
+/** Bound to a match. IDs are local to the live entities, so rejoining cannot inherit another fighter's hit. */
+final class Skirmish {
+    private final Map<Integer,Engagement> exchanges=new HashMap<>();
+    private final Map<Integer,Long> tips=new HashMap<>();
+
+    Engagement of(LivingEntity who) {
+        return exchanges.computeIfAbsent(who.getId(),k->new Engagement());
+    }
+    void clear() { exchanges.clear();tips.clear(); }
+    void discard(LivingEntity who) { exchanges.remove(who.getId()); }
+    void prune(ServerLevel level) {
+        exchanges.keySet().removeIf(id->!(level.getEntity(id) instanceof LivingEntity e) || !e.isAlive() || e.isSpectator());
+        tips.keySet().removeIf(id->!(level.getEntity(id) instanceof ServerPlayer));
+    }
+
+    private static boolean soldier(LivingEntity e) {
+        return e.getTags().contains(Actors.ACTOR) && e.getPersistentData().contains("lbUnit");
+    }
+
+    private static Match match(LivingEntity defender,DamageSource source) {
+        if(!(defender.level() instanceof ServerLevel level) || !level.dimension().equals(MatchServer.FRONT)
+                || !(source.getEntity() instanceof LivingEntity attacker)
+                || (source.getDirectEntity()!=attacker && !(source.getDirectEntity() instanceof AbstractArrow)))return null;
+        if(!(defender instanceof ServerPlayer || soldier(defender))
+                || !(attacker instanceof ServerPlayer || soldier(attacker))
+                || defender.isSpectator() || attacker.isSpectator())return null;
+        Match m=Match.of(level);
+        if(m.campaign==null || !m.active() || m.s.paused || m.campaign.preparationLeft()>0)return null;
+        return m;
+    }
+
+    private static Vec3 bearing(LivingEntity defender,DamageSource src) {
+        // Use the incoming projectile, not the current position of an archer who may have moved.
+        if(src.getDirectEntity() instanceof AbstractArrow arrow)return arrow.getDeltaMovement().reverse();
+        return src.getEntity().position().subtract(defender.position());
+    }
+
+    void warn(ServerPlayer p,long now,String text) {
+        if(now<tips.getOrDefault(p.getId(),0L))return;
+        p.displayClientMessage(Component.literal(text),true);
+        tips.put(p.getId(),now+35);
+    }
+
+    static void block(LivingShieldBlockEvent event) {
+        var defender=event.getEntity();
+        if(!event.getBlocked() || !soldier(defender)
+                || !(event.getDamageSource().getDirectEntity() instanceof LivingEntity attacker)
+                || !attacker.getMainHandItem().is(ItemTags.AXES)
+                || event.getOriginalBlockedDamage()<4)return;
+        var m=match(defender,event.getDamageSource());
+        if(m==null)return;
+        // The shield absorbs this blow. The next one has an opening.
+        m.actors.fight.of(defender).breakGuard(m.time());
+        defender.stopUsingItem();
+        defender.level().playSound(null,defender.blockPosition(),SoundEvents.SHIELD_BREAK,SoundSource.HOSTILE,.85f,1);
+        if(attacker instanceof ServerPlayer p)
+            p.displayClientMessage(Component.literal("§6Щит сбит  ·  2,5 с на удар"),true);
+    }
+
+    static void before(LivingDamageEvent.Pre event) {
+        if(event.getNewDamage()<=0)return;
+        var who=event.getEntity();
+        var src=event.getSource();
+        var m=match(who,src);
+        if(m==null)return;
+        var fight=m.actors.fight;
+        var state=fight.of(who);
+        var dir=bearing(who,src);
+        float damage=state.damage(event.getNewDamage(),src.getEntity().getId(),m.time(),dir.x,dir.z);
+        if(damage>event.getNewDamage()) {
+            event.setNewDamage(damage);
+            if(who instanceof ServerPlayer p)
+                p.displayClientMessage(Component.literal("§cУдар с фланга  ·  уйдите за укрытие"),true);
+            else if(src.getEntity() instanceof ServerPlayer p)
+                fight.warn(p,m.time(),"§6Удар с фланга  ·  дополнительный урон");
+        }
+    }
+
+    static void after(LivingDamageEvent.Post event) {
+        if(event.getNewDamage()<=0)return;
+        var who=event.getEntity();
+        var src=event.getSource();
+        var m=match(who,src);
+        if(m==null)return;
+        var state=m.actors.fight.of(who);
+        var dir=bearing(who,src);
+        if(state.hit(src.getEntity().getId(),m.time(),dir.x,dir.z)) {
+            who.stopUsingItem();
+            if(src.getEntity() instanceof ServerPlayer p)
+                m.actors.fight.warn(p,m.time(),"§6Выстрел сорван");
+        }
+    }
+}

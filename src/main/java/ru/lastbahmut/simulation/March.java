@@ -13,6 +13,7 @@ import ru.lastbahmut.military.Army.Squad;
 public final class March {
     private final int width, length;
     private final Navigation navigation;
+    public final Tactics tactics;
     public Navigation navigation() { return navigation; }
     private BiPredicate<Double,Double> crater, smoke;
 
@@ -38,6 +39,7 @@ public final class March {
 
     public March(BattleMap map) {
         navigation=new Navigation(map);
+        tactics=new Tactics(map,navigation);
         width = map.width();
         length = map.length();
     }
@@ -66,8 +68,11 @@ public final class March {
                 } else if (f.archer() && f.arrows > 0 && s.assault() && Math.abs(f.z-tz)>24 && Math.abs(f.z-tz)<=65) {
                     offsetZ += s.human ? -5 : 5;
                 }
-                f.targetX = Math.clamp(tx + offsetX, 1, width - 1);
-                f.targetZ = Math.clamp(tz + offsetZ, 1, length - 1);
+                f.targetX = tx+offsetX;
+                f.targetZ = tz+offsetZ;
+                tactics.position(s,f,offsetX,offsetZ);
+                f.targetX = Math.clamp(f.targetX, 1, width - 1);
+                f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
                 if (f.local) continue; // the platform alone moves an active entity
                 if (f.distance2(f.targetX,f.targetZ)==0) continue;
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;
@@ -87,7 +92,7 @@ public final class March {
     public static void combat(Army army, long time, boolean hungry, Consumer<String> message, March terrain) {
         Map<Long,Double> hits = new HashMap<>();
         for (Fighter f : army.fighters()) {
-            if (f.local) continue;
+            if (f.local || f.shelterUntil>time) continue;
             boolean shoot = f.archer() && f.arrows > 0;
             double range = shoot ? 24 * 24 : 4 * 4;
             Fighter target = null;
@@ -100,6 +105,7 @@ public final class March {
                 }
             }
             if (target == null) continue;
+            if (terrain!=null) terrain.tactics.contact(army.squad(f.squad),time);
             if (shoot) f.arrows--;
             double damage = shoot ? 3 : switch (f.role) {
                 case "ravager" -> 7;

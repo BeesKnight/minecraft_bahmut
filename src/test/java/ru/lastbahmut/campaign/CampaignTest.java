@@ -18,6 +18,44 @@ class CampaignTest {
         for (int i=0; i<ticks; i++) c.tick(players, List.of());
     }
 
+    @Test void liveApproachesAndShellCoverSurviveReloadAndAnOrderOverridesThem() {
+        var c=Campaign.start("blitz",1,6,4107);
+        c.recruit("alex",6);
+        long squad=c.squads("alex").getFirst();
+        c.skipPreparation();
+        c.tick(HERE,List.of());
+        var team=c.units().stream().filter(u->u.squad()==squad)
+                .map(u->new Presence(u.id(),80,455,20)).toList();
+        long first=team.getFirst().id();
+        c.order("alex",squad,"assault",80,500);
+        for(int i=0;i<12;i++)c.tick(HERE,team);
+        assertNotEquals(ru.lastbahmut.military.Approach.Task.MARCH,c.task(squad));
+        c.shell(82,455,Set.of(first),false,10,5);
+        assertTrue(c.sheltering(first));
+        var copy=Campaign.load(c.save());
+        assertEquals(c.task(squad),copy.task(squad));
+        assertTrue(copy.sheltering(first));
+        assertEquals(c.save(),copy.save());
+        copy.order("alex",squad,"retreat",80,430);
+        assertFalse(copy.sheltering(first));
+        assertEquals(ru.lastbahmut.military.Approach.Task.MARCH,copy.task(squad));
+        assertEquals(0,copy.pursuit(first));
+    }
+
+    @Test void commandsBoundHowFarInfantryCanBeDrawnFromTheirPost() {
+        var c=Campaign.start("blitz",1,6,4107);
+        c.recruit("alex",4);
+        long squad=c.squads("alex").getFirst();
+        long id=c.units().stream().filter(u->u.squad()==squad).findFirst().orElseThrow().id();
+        assertTrue(c.anchored(id));
+        c.order("alex",squad,"hold",250,65);
+        assertEquals(4,c.pursuit(id));
+        c.order("alex",squad,"cover",250,65);
+        assertEquals(7,c.pursuit(id));
+        c.order("alex",squad,"retreat",250,50);
+        assertEquals(0,c.pursuit(id));
+    }
+
     @Test void emptyFrontAllowsANewcomerButManualPauseStillHolds() {
         var c=Campaign.start("blitz",1,4,4107);
         c.tick(List.of(),List.of());

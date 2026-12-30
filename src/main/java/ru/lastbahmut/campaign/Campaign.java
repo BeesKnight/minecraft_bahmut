@@ -22,6 +22,7 @@ import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
 import ru.lastbahmut.military.EnemyCommand;
 import ru.lastbahmut.simulation.March;
+import ru.lastbahmut.military.Approach;
 import ru.lastbahmut.strategy.General;
 import ru.lastbahmut.strategy.Recon;
 
@@ -195,6 +196,36 @@ public final class Campaign {
     }
     public String commandReport() { return command.report(time) + " • операций " + general.operation(); }
     public String enemyLogistics() { return traffic.enemyReport() + industry.report(); }
+    public void contact(long squad) { march.tactics.contact(army.squad(squad),time); }
+    public Approach.Task task(long squad) {
+        Squad s=army.squad(squad);
+        return s==null?Approach.Task.MARCH:march.tactics.task(s);
+    }
+    public boolean sheltering(long fighter) {
+        Fighter f=army.fighter(fighter);
+        return f!=null && f.shelterUntil>time && !army.squad(f.squad).retreating();
+    }
+    public boolean anchored(long fighter) {
+        Fighter f=army.fighter(fighter);
+        if(f==null)return true;
+        Squad s=army.squad(f.squad);
+        return s.pinned() || s.action.equals("follow") || task(s.id)==Approach.Task.SECURE;
+    }
+    public double pursuit(long fighter) {
+        Fighter f=army.fighter(fighter);
+        if(f==null || f.gunner() || f.sapper() || command.commands(fighter) || sheltering(fighter))return 0;
+        Squad s=army.squad(f.squad);
+        if(s.leader==0 || s.retreating())return 0;
+        if(s.pinned())return s.action.equals("cover")?7:4;
+        if(s.action.equals("follow"))return 8;
+        if(s.action.equals("patrol"))return 10;
+        return switch(march.tactics.task(s)) {
+            case RESERVE -> 4;
+            case LEFT, RIGHT -> 5;
+            case SECURE -> 10;
+            default -> 13;
+        };
+    }
     public boolean withdrawing(long fighterId) {
         Fighter f = army.fighter(fighterId);
         return f != null && army.squad(f.squad).retreating();
@@ -379,7 +410,7 @@ public final class Campaign {
             "Здоровье " + Math.round(5*hp/count) + "% • ранено " + wounded,
             "Стрелы " + arrows + "/" + 24*archers + " • пайки тыла " + rations(),
             task + " (" + (int)s.x + ", " + (int)s.z + ") • риск " + s.morale.score(),
-            general.status(s,time));
+            general.status(s,time)+(march.tactics.task(s).label.isEmpty()?"":" • "+march.tactics.task(s).label));
     }
 
     public String recruit(String player, int size) {
@@ -445,6 +476,7 @@ public final class Campaign {
     public void shell(double x,double z,Set<Long> projected,boolean humanGun,double damage,double radius) {
         if (!accepting() || preparationLeft() > 0 || !inside(x,z) || !(damage > 0 && radius > 0)
                 || !Double.isFinite(damage) || !Double.isFinite(radius)) return;
+        march.tactics.burst(army,x,z,radius+3,time);
         if (humanGun) industry.hit(map,x,z,damage,radius);
         for (Fighter f : List.copyOf(army.fighters())) {
             if (f.human == humanGun || f.local || projected.contains(f.id)) continue;
@@ -583,6 +615,7 @@ public final class Campaign {
         army.successors(time, this::message);
         command.tick(army,map,front,time);
         escort(online);
+        if (time>=profile.preparation) march.tactics.update(army,time);
         march.move(army, front.bridgeOpen(), rations() == 0);
         if (time % SECOND == 0) supplies();
         traffic.receiving(ready("enemyStore",MOB));
@@ -658,6 +691,7 @@ public final class Campaign {
         front.validate(buildFront(), time);
         navigation().bridge(front.bridgeOpen());
         army.validate(map.width(), map.length());
+        march.tactics.validate(army,time);
         command.validate(army,time);
         industry.validate(map);
         if (rescue == null) rescue = new Rescue();

@@ -36,7 +36,6 @@ public final class SmokeAssault {
     private static final int[] guns={64,72,80,88,96};
     private static FireControl control;
     private static final List<Army.Squad> wave = new ArrayList<>();
-    private static final List<Army.Squad> reserve = new ArrayList<>();
     private static final Set<Long> tracked=new HashSet<>();
     private static final Set<Long> flying=new HashSet<>();
     private static long fightTick;
@@ -158,12 +157,11 @@ public final class SmokeAssault {
             int x=56+i*6,z=482;
             var roles=new ArrayList<String>();
             for(int j=0;j<(i==4?9:10);j++)roles.add(j==0?"vindicator":j==1?"pillager":j==2?"heavy":"infantry");
-            var sq=group(false,x,z,roles,"hold",x+.5,z+1.5);
+            var sq=group(false,x,z,roles,"cover",x+.5,z+1.5);
             for(int j=0;j<roles.size();j++){
                 var f=army.fighter(sq.members.get(j));f.x=x+.5+(j%5-2)*1.13;
                 f.z=j<5?481.55:491.35;
             }
-            reserve.add(sq);
         }
         m.s.works.tick(l,m);
         m.actors.update(l,m,List.of(p));
@@ -197,6 +195,57 @@ public final class SmokeAssault {
     @SubscribeEvent
     public static void damaged(LivingDamageEvent.Post e) {
         if(e.getEntity().getTags().contains(Actors.ACTOR) && frame>=0)hits++;
+    }
+
+    // Run after sampling, on the real observer in this disposable world. No inventory or match is imported.
+    private static void exchange(ServerLevel level,Match m,net.minecraft.server.level.ServerPlayer player) {
+        var guard=net.minecraft.world.entity.EntityType.VINDICATOR.create(level);
+        var second=net.minecraft.world.entity.EntityType.VINDICATOR.create(level);
+        for(var unit:List.of(guard,second)) {
+            unit.addTag(Actors.ACTOR);
+            unit.addTag(Actors.ENEMY);
+            unit.getPersistentData().putLong("lbUnit",Long.MAX_VALUE-unit.getId());
+            unit.setNoAi(true);
+            unit.setNoGravity(true);
+        }
+        player.setGameMode(GameType.ADVENTURE);
+        player.setHealth(20);
+        player.getInventory().clearContent();
+        var pos=player.position();
+        guard.moveTo(pos.x,pos.y,pos.z-1.6,0,0);
+        second.moveTo(pos.x+1.6,pos.y,pos.z,-90,0);
+        var slot=net.minecraft.world.entity.EquipmentSlot.OFFHAND;
+        guard.setItemSlot(slot,new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHIELD));
+        guard.startUsingItem(net.minecraft.world.InteractionHand.OFF_HAND);
+        for(int i=0;i<7;i++)guard.tick();
+        if(!guard.isBlocking())throw new IllegalStateException("Shield not raised");
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_AXE));
+        var strike=level.damageSources().playerAttack(player);
+        float initial=guard.getHealth();
+        guard.hurt(strike,7);
+        if(guard.getHealth()!=initial || m.actors.fight.of(guard).canBlock(m.time()))
+            throw new IllegalStateException("Axe did not open a frontal guard");
+        guard.invulnerableTime=0;
+        var state=m.actors.fight.of(guard);
+        state.start(player.getId(),m.time(),pos.x,pos.z);
+        guard.hurt(strike,4);
+        if(guard.getHealth()>=initial || state.aiming())throw new IllegalStateException("Draw test failed, hp="+guard.getHealth()+" aiming="+state.aiming());
+        player.invulnerableTime=0;
+        player.hurt(level.damageSources().mobAttack(guard),4);
+        float first=20-player.getHealth();
+        player.invulnerableTime=0;
+        player.hurt(level.damageSources().mobAttack(second),4);
+        float side=20-first-player.getHealth();
+        if(first<=0 || Math.abs(side-first*1.35f)>.01)
+            throw new IllegalStateException("Unexpected flank "+first+" / "+side);
+        System.out.println("RAID EXCHANGE PASS first="+first+" flank="+side+" guard opened, draw cancelled");
+        player.setHealth(20);
+        player.getInventory().clearContent();
+        player.setGameMode(GameType.SPECTATOR);
+        m.actors.fight.clear();
+        guard.discard();
+        second.discard();
     }
 
     private static void tally(ServerLevel l,Match m){
@@ -246,17 +295,19 @@ public final class SmokeAssault {
         }
         if(stage==2) {
             if(++frame<0)return;
-            tally(l,m);m.s.paused=false;
-            launch(m);stage=3;first=System.nanoTime();epoch=first;fightTick=server.getTickCount();return;
+            tally(l,m);
+            m.s.paused=false;
+            launch(m);
+            stage=3;first=System.nanoTime();epoch=first;fightTick=server.getTickCount();return;
         }
         int t=(int)(server.getTickCount()-fightTick);
         frame=t;
-        if(t==105)for(var s:reserve)if(!s.members.isEmpty()) {
-            double x=s.x;
-            s.issue("assault",x,475.5,army.lead(s));
-        }
-        if(t==355 || t==630 || t==900)for(var s:wave)if(!s.members.isEmpty()) {
-            s.issue("assault",80.5+(s.id%7-3)*1.8,498.5+s.id%5,army.lead(s));
+        // Only the opening order is scripted. Both sides react to contact on their own.
+        if(t%40==10 && t<=650) {
+            var tasks=new java.util.EnumMap<ru.lastbahmut.military.Approach.Task,Integer>(ru.lastbahmut.military.Approach.Task.class);
+            for(var s:wave)if(!s.members.isEmpty())tasks.merge(m.campaign.task(s.id),1,Integer::sum);
+            long displaced=tracked.stream().filter(m.campaign::sheltering).count();
+            System.out.println("RAID orders "+t+" "+tasks+" shelter="+displaced);
         }
         for(var shot:control.flights())if(flying.add(shot.id())) {
             fired++;
@@ -289,6 +340,7 @@ public final class SmokeAssault {
             }
             if (arrows==0 || hits==0 || fired==0 || sites.subList(5,8).stream().allMatch(s->s.health>0))
                 throw new IllegalStateException("Expected live combat, projectiles and a breach");
+            exchange(l,m,p);
             done=true;
         }
     }

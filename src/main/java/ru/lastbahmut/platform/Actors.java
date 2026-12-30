@@ -23,12 +23,14 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Block;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.simulation.Navigation;
+import ru.lastbahmut.simulation.Engagement;
 import java.util.*;
 
 /** World actors are replaceable views. Re-entering a chunk must not replay old damage or spawn a second squad. */
 final class Actors {
     static final String ACTOR = "lb.actor", ALLY = "lb.ally", ENEMY = "lb.enemy";
     static final String GENERAL = "lb.general", OFFICER = "lb.officer";
+    final Skirmish fight=new Skirmish();
     private final Map<Long, Mob> soldiers = new HashMap<>();
     // Membership and orders are refreshed twice a second. Spread expensive LOS and path
     // searches over that same interval, leaving attack cooldowns on the campaign clock.
@@ -91,6 +93,7 @@ final class Actors {
         carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
+        fight.clear();
         turns.forEach(List::clear);
         props.values().forEach(Entity::discard);
         props.clear();
@@ -123,6 +126,7 @@ final class Actors {
     private void refresh(ServerLevel level, Match m, List<ServerPlayer> players) {
         turns.forEach(List::clear);
         activeLevel=level;
+        if(m.time()%100==0)fight.prune(level);
         m.campaign.navigation().probe(survey);
         shipments(level,m.campaign,players);
         var units = m.campaign.units();
@@ -142,6 +146,7 @@ final class Actors {
         }
         soldiers.entrySet().removeIf(entry -> {
             if (live.contains(entry.getKey()) && entry.getValue().isAlive()) return false;
+            fight.discard(entry.getValue());
             entry.getValue().discard();
             return true;
         });
@@ -231,67 +236,139 @@ final class Actors {
     }
     private void act(ServerLevel level, Mob mob, Campaign.Unit u, List<ServerPlayer> players, long tick, Campaign c) {
         mob.setNoAi(false);
-        LivingEntity target = null;
-        double best = 24 * 24;
-        boolean hold = c.holdPosition(u.id());
-        double speed = c.movement(mob.getX(),mob.getZ());
-        if (c.preparationLeft()==0 && !u.human()) for (ServerPlayer p : players) {
-            double dist = mob.distanceToSqr(p);
-            if (!p.isSpectator() && p.isAlive() && dist < best
-                    && c.visible(mob.getX(),mob.getZ(),p.getX(),p.getZ()) && mob.hasLineOfSight(p)) {
-                target = p;
-                best = dist;
-            }
+        var duel=fight.of(mob);
+        boolean shelter=c.sheltering(u.id());
+        boolean archer=c.armed(u.id());
+        boolean post=c.holdPosition(u.id());
+        boolean heavy=u.role().equals("heavy");
+        double speed=c.movement(mob.getX(),mob.getZ());
+        if(shelter || c.withdrawing(u.id()) || c.preparationLeft()>0) {
+            lower(mob,duel);
+            advance(mob,u,c,speed);
+            return;
         }
-        if (c.preparationLeft()==0) for (var other : soldiers.values()) {
-            if (!other.isAlive() || other.getTags().contains(ALLY) == u.human()) continue;
-            double dist = mob.distanceToSqr(other);
-            if (dist < best && c.visible(mob.getX(),mob.getZ(),other.getX(),other.getZ())
-                    && mob.hasLineOfSight(other)) { best = dist; target = other; }
+        LivingEntity target=null;
+        double reach=u.role().equals("ravager")?10:5;
+        double chase=c.pursuit(u.id());
+        boolean bound=c.anchored(u.id());
+        double range=archer?24:heavy?18:Math.max(3.2,chase);
+        double best=range*range,score=best;
+        if(!u.human())for(ServerPlayer player:players) {
+            if(player.isSpectator() || !player.isAlive())continue;
+            double d=mob.distanceToSqr(player);
+            if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,player,chase)))continue;
+            // Keep a drawn bow on the same target. Close threats still outrank a distant runner.
+            double threat=d*(duel.aimingAt(player.getId())?.24:player.isSprinting()?.56:.8);
+            if(threat<score && visible(c,mob,player)) { score=threat;best=d;target=player; }
         }
-        boolean archer = c.armed(u.id());
-        boolean ravager = u.role().equals("ravager");
-        if (c.withdrawing(u.id())) target = null;
-        // Draw weapons while striking or shooting. Idle illagers can keep their cheap folded pose.
-        boolean attacking=target!=null && (best < (ravager ? 10 : 5) || archer);
-        if (mob instanceof net.minecraft.world.entity.monster.Vindicator) mob.setAggressive(attacking);
-        if (attacking) {
-            if (archer && !hold && best < 7*7 && best > 1) {
-                double back = 4/Math.sqrt(best);
-                mob.getNavigation().moveTo(mob.getX()+(mob.getX()-target.getX())*back,mob.getY(),
-                        mob.getZ()+(mob.getZ()-target.getZ())*back,speed);
-            } else mob.getNavigation().stop();
-            mob.getLookControl().setLookAt(target, 45, 45);
-            if ((tick / THINK_PERIOD + u.id()) % (archer ? 4 : 2) != 0) return;
+        for(var other:soldiers.values()) {
+            if(!other.isAlive() || other.getTags().contains(ALLY)==u.human())continue;
+            double d=mob.distanceToSqr(other);
+            if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,other,chase)))continue;
+            double threat=duel.aimingAt(other.getId())?d*.24:d;
+            if(threat<score && visible(c,mob,other)) { score=threat;best=d;target=other; }
+        }
+        if(target==null) {
+            lower(mob,duel);
+            advance(mob,u,c,speed);
+            return;
+        }
+        if(archer || best<chase*chase)c.contact(u.squad());
+        mob.getLookControl().setLookAt(target,55,45);
+        if(mob instanceof net.minecraft.world.entity.monster.Vindicator)mob.setAggressive(true);
+        if(archer) {
+            ranged(level,mob,u,tick,c,target,best,speed,post,duel);
+            return;
+        }
+        boolean strike=best<reach && (tick/THINK_PERIOD+u.id())%2==0;
+        // Front-facing guards alternate real blocking with attack windows, never both in the same tick.
+        boolean brace=heavy && !strike && duel.canBlock(tick) && (tick/THINK_PERIOD+u.id())%3!=0;
+        if(brace && !mob.isUsingItem())mob.startUsingItem(InteractionHand.OFF_HAND);
+        if(!brace && mob.isUsingItem())mob.stopUsingItem();
+        if(best<reach) {
+            mob.getNavigation().stop();
+            if(!strike)return;
             mob.swing(InteractionHand.MAIN_HAND);
-            if (!archer) {
-                target.hurt(level.damageSources().mobAttack(mob),switch(u.role()) {
-                    case "ravager" -> 7;
-                    case "heavy", "vindicator" -> 5;
-                    case "gunner", "witch", "sapper" -> 2;
-                    default -> 3;
-                });
-                if (ravager) target.knockback(.75,mob.getX()-target.getX(),mob.getZ()-target.getZ());
-            } else {
-                if (!c.shoot(u.id())) return;
-                Arrow arrow = new Arrow(level, mob, new ItemStack(Items.ARROW), mob.getMainHandItem());
-                arrow.addTag(ACTOR);
-                arrow.pickup = AbstractArrow.Pickup.DISALLOWED;
-                arrow.shoot(target.getX()-mob.getX(), target.getEyeY()-arrow.getY()+Math.sqrt(best)*0.12,
-                        target.getZ()-mob.getZ(),1.6f,3.0f);
-                level.addFreshEntity(arrow);
+            target.hurt(level.damageSources().mobAttack(mob),switch(u.role()) {
+                case "ravager" -> 7;
+                case "heavy", "vindicator" -> 5;
+                case "gunner", "witch", "sapper" -> 2;
+                default -> 3;
+            });
+            if(u.role().equals("ravager"))target.knockback(.75,mob.getX()-target.getX(),mob.getZ()-target.getZ());
+        } else if(best<chase*chase && (!bound || !outside(u,target,chase))) {
+            // Outside men turn around a player's guard instead of waiting behind the first sword.
+            if(target instanceof ServerPlayer player && best<64 && !heavy && u.id()%3!=0 && !post) {
+                double offset=u.id()%3==1?1.8:-1.8;
+                double x=player.getX()+offset*Math.cos(Math.toRadians(player.getYRot()));
+                double z=player.getZ()+offset*Math.sin(Math.toRadians(player.getYRot()));
+                if(c.navigation().free(x,z) && mob.getNavigation().moveTo(x,player.getY(),z,speed))return;
             }
-        } else if (target != null && !hold && !u.role().equals("sapper"))
-            mob.getNavigation().moveTo(target,1.05*speed);
-        else {
-            var next=c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
-            if (next.y()==0 || Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ())<.35) {
-                mob.getNavigation().stop();
-                return;
-            }
-            if (mob.getNavigation().isDone() || (tick/THINK_PERIOD+u.id())%2 == 0)
-                mob.getNavigation().moveTo(next.x(),next.y(),next.z(),.94*speed);
+            mob.getNavigation().moveTo(target,(brace?.81:1.05)*speed);
+        } else advance(mob,u,c,speed);
+    }
+
+    private static boolean outside(Campaign.Unit u,LivingEntity target,double radius) {
+        double x=u.targetX()-target.getX(),z=u.targetZ()-target.getZ();
+        return x*x+z*z>radius*radius;
+    }
+
+    private static boolean visible(Campaign c,Mob mob,LivingEntity target) {
+        return c.visible(mob.getX(),mob.getZ(),target.getX(),target.getZ()) && mob.hasLineOfSight(target);
+    }
+
+    private static void lower(Mob mob,Engagement state) {
+        state.lower();
+        if(mob.isUsingItem())mob.stopUsingItem();
+        if(mob.isAggressive())mob.setAggressive(false);
+    }
+
+    private void ranged(ServerLevel level,Mob mob,Campaign.Unit u,long tick,Campaign c,LivingEntity target,
+                        double best,double speed,boolean post,Engagement state) {
+        if(!state.aimingAt(target.getId()))lower(mob,state);
+        if(!post && best<49 && best>1) {
+            double back=4/Math.sqrt(best);
+            mob.getNavigation().moveTo(mob.getX()+(mob.getX()-target.getX())*back,mob.getY(),
+                    mob.getZ()+(mob.getZ()-target.getZ())*back,speed);
+        } else mob.getNavigation().stop();
+        if(!state.canAim(tick))return;
+        if(!state.aiming()) {
+            state.start(target.getId(),tick,target.getX(),target.getZ());
+            mob.setAggressive(true);
+            mob.startUsingItem(InteractionHand.MAIN_HAND);
+            if(target instanceof ServerPlayer p)fight.warn(p,tick,"§eПод прицелом  ·  щит или укрытие");
+            return;
         }
+        if(!state.due(target.getId(),tick))return;
+        double d=Math.sqrt(best);
+        mob.stopUsingItem();
+        state.shoot(tick);
+        if(!c.shoot(u.id()))return;
+        mob.swing(InteractionHand.MAIN_HAND);
+        Arrow arrow=new Arrow(level,mob,new ItemStack(Items.ARROW),mob.getMainHandItem());
+        arrow.addTag(ACTOR);
+        arrow.pickup=AbstractArrow.Pickup.DISALLOWED;
+        arrow.shoot(target.getX()-mob.getX()+state.leadX(target.getX(),d),
+                target.getEyeY()-arrow.getY()+d*.12,
+                target.getZ()-mob.getZ()+state.leadZ(target.getZ(),d),1.6f,2.4f);
+        level.addFreshEntity(arrow);
+        level.playSound(null,mob.blockPosition(),net.minecraft.sounds.SoundEvents.ARROW_SHOOT,
+                net.minecraft.sounds.SoundSource.HOSTILE,.5f,.9f+(u.id()%7)*.035f);
+    }
+
+    private static void advance(Mob mob,Campaign.Unit u,Campaign c,double speed) {
+        double dx=u.targetX()-mob.getX(),dz=u.targetZ()-mob.getZ();
+        if(dx*dx+dz*dz<.64) {
+            mob.getNavigation().stop();
+            return;
+        }
+        var next=c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
+        if(next.y()==0 || Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ())<.35) {
+            mob.getNavigation().stop();
+            return;
+        }
+        if(mob.getNavigation().isDone() || (c.ticks()/THINK_PERIOD+u.id())%2==0 || c.sheltering(u.id()))
+            mob.getNavigation().moveTo(next.x(),next.y(),next.z(),.94*speed);
     }
 
     /** Displays have no inventory. The signed-off manifest in Convoys owns every remaining item. */
