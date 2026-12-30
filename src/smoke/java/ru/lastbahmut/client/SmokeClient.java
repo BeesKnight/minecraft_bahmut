@@ -27,19 +27,18 @@ public final class SmokeClient {
         System.out.println("LB-CHECK stage="+stage+" tick="+ticks);
     }
     private static void shot(Minecraft mc,String suffix) {
-        Screenshot.grab(mc.gameDirectory,PROFILE+"-"+suffix+".png",mc.getMainRenderTarget(),
+        Screenshot.grab(mc.gameDirectory,PROFILE+"-"+suffix+"-check.png",mc.getMainRenderTarget(),
                 msg->System.out.println("LB-CHECK "+msg.getString()));
     }
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
         if (PROFILE==null || stage==99) return;
         var mc=Minecraft.getInstance();
-        if (++ticks>3600) {
+        if (++ticks>5600) {
             System.err.println("LB-CHECK TIMEOUT stage="+stage+" screen="+mc.screen);
             stage=99;
             if (mc.level!=null) mc.level.disconnect();
-            mc.stop();
-            return;
+            throw new IllegalStateException("Timed out during gameplay check");
         }
         if (ticks<wait || mc.getOverlay()!=null) return;
         if (stage==0 && mc.screen instanceof TitleScreen) {
@@ -65,7 +64,7 @@ public final class SmokeClient {
                 cmd="ready";
             }
             case 4 -> { if (!board.ready()) return; cmd="start"; }
-            case 5 -> { if (!board.phase().equals("ACTIVE")) return; cmd="menu"; }
+            case 5 -> { if (!board.phase().equals("ACTIVE") || board.ticks()<115) return; cmd="menu"; }
             case 6 -> {
                 if (!(mc.screen instanceof OperationsScreen)) return;
                 shot(mc,"hq");
@@ -78,13 +77,37 @@ public final class SmokeClient {
                 mc.player.setXRot(5);
             }
             case 8 -> {
-                if (board.ticks()<180) return;
+                if (board.ticks()<208) return;
                 shot(mc,"field");
+                if (PROFILE.equals("mill") && Boolean.getBoolean("lastbahmut.fastCheck")) {
+                    var server=mc.getSingleplayerServer();
+                    server.execute(()->server.tickRateManager().requestGameToSprint(2250));
+                }
                 cmd="save";
             }
-            case 9 -> cmd="leave";
+            case 9 -> {
+                if (PROFILE.equals("mill")) {
+                    if (!board.phase().equals("FINISHED")) return;
+                    if (board.ticks()!=2480 || !board.headline().contains("6/6") || !board.headline().contains("20/27"))
+                        throw new IllegalStateException("Unexpected end state "+board);
+                    System.out.println("LB-MILL RESULT "+board.ticks()+" "+board.headline());
+                }
+            }
             case 10 -> {
+                if (PROFILE.equals("mill")) {
+                    if (!(mc.screen instanceof OperationsScreen) || board.journal().isEmpty())
+                        throw new IllegalStateException("Missing results or transfer log");
+                    shot(mc,"result");
+                }
+                cmd="leave";
+            }
+            case 11 -> {
                 if (board.member() || !mc.player.isCreative() || !mc.level.dimension().equals(Level.OVERWORLD)) return;
+                try {
+                    java.nio.file.Files.writeString(mc.gameDirectory.toPath().resolve("lb-smoke-result.txt"),"PASS "+PROFILE);
+                } catch (java.io.IOException ex) {
+                    throw new java.io.UncheckedIOException(ex);
+                }
                 System.out.println("LB-CHECK PASS "+PROFILE);
                 stage=99;
                 mc.level.disconnect();

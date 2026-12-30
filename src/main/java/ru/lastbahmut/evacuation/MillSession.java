@@ -39,6 +39,8 @@ public final class MillSession {
 
     public record Plan(long revision, int boxesA, int boxesB, String priority, int estimatedLastTick) {}
     public record Handling(String patient, boolean unloading, double progress) {}
+    enum Stage { LOAD, DEPART, ROUTE, ROAD, ARRIVE, ADMIT, LOSS, ORDER, FINISH }
+    record Transit(int tick, Stage stage, String wagon, String detail) {}
 
     private enum Action { CLOSE, BREAK, REPAIR, LEAVE, SEND_A, SEND_B, CANCEL, RESUME, LIMIT, PRIORITY, COVER, RADIO, OPEN }
     private record Order(int at, Action action, int value) {}
@@ -50,6 +52,7 @@ public final class MillSession {
     private final MedicalStation hospital = new MedicalStation(6, 6, 0);
     private final MillCargo cargo = new MillCargo();
     private final List<Order> orders = new ArrayList<>();
+    private final List<Transit> transfers = new ArrayList<>();
     private final Cart a = new Cart("A", 14);
     private final Cart b = new Cart("B", 6);
     private final List<Cart> carts = List.of(a, b);
@@ -84,6 +87,15 @@ public final class MillSession {
     /** IDs are A, B, yard and ward. The returned list is immutable. */
     public List<CargoLedger.Batch> contents(String holder) { return cargo.contents(holder); }
     public List<MedicalStation.Patient> patients() { return hospital.roster(); }
+
+    // Recorded after the actual operation. Replay recreates this sequence without consulting wall time.
+    int transferCount() { return transfers.size(); }
+    int time() { return clock; }
+    Transit transfer(int index) { return transfers.get(index); }
+
+    private void record(Stage stage, String wagon, String detail) {
+        transfers.add(new Transit(clock, stage, wagon, detail));
+    }
 
     /** A stretcher team has one active patient and a separate loading clock per wagon. */
     public Handling handling(String wagon) {
@@ -168,11 +180,13 @@ public final class MillSession {
             case CLOSE -> {
                 if (entryClosed) return false;
                 entryClosed = true;
+                record(Stage.ROAD, "", "Въезд закрыт");
                 emergencyCheck();
             }
             case OPEN -> {
                 if (!entryClosed) return false;
                 entryClosed = false;
+                record(Stage.ROAD, "", "Въезд открыт");
             }
             case BREAK -> {
                 if (bridgeBroken) return false;
@@ -183,14 +197,17 @@ public final class MillSession {
                 if (!bridgeBroken) return false;
                 bridgeBroken = false;
                 for (Cart cart : carts) if (cart.road != null) cart.road.repairBridge();
+                record(Stage.ROAD, "", "Мост восстановлен");
             }
             case LEAVE -> {
                 if (!atYard()) return false;
+                record(Stage.ORDER, "", "Срочный выход колонны");
                 for (Cart cart : carts) if (cart.atYard()) cart.leave();
             }
             case SEND_A, SEND_B -> {
                 Cart selected = action == Action.SEND_A ? a : b;
                 if (!selected.atYard()) return false;
+                record(Stage.ORDER, selected.id, "Приказ на немедленный выход");
                 selected.leave();
             }
             case CANCEL, RESUME -> {
@@ -198,6 +215,7 @@ public final class MillSession {
                 paused = !paused;
                 for (Cart cart : carts) if (cart.atYard()) cart.work = 0;
                 reserve();
+                record(Stage.ORDER, "", paused ? "Погрузка остановлена" : "Погрузка возобновлена");
             }
             case LIMIT -> {
                 Plan plan = propose(value, priority.name());
@@ -230,7 +248,14 @@ public final class MillSession {
 
     private void collapseBridge() {
         bridgeBroken = true;
-        for (Cart cart : carts) if (cart.road != null) cart.road.breakBridge();
+        record(Stage.ROAD, "", "Пролёт моста разрушен");
+        for (Cart cart : carts) {
+            if (cart.road == null || cart.road.detour() || cart.done) continue;
+            cart.road.breakBridge();
+            if (cart.road.stranded()) record(Stage.ROUTE, cart.id, "Остановка на пролёте");
+            else if (cart.road.returning()) record(Stage.ROUTE, cart.id, "Разворот к развилке");
+            else if (cart.road.detour()) record(Stage.ROUTE, cart.id, "Переход на объезд");
+        }
     }
 
     /** Local crews retain the last confirmed safety rule even without radio contact. */
@@ -252,8 +277,11 @@ public final class MillSession {
 
         // Entry control changes before new departures. The box completed at t=40 still counts.
         if (clock == CLOSURE_TICK) {
-            if (scenario.equals("close-entry")) entryClosed = true;
-            if (scenario.equals("break-bridge")) collapseBridge();
+            if (scenario.equals("close-entry") && !entryClosed) {
+                entryClosed = true;
+                record(Stage.ROAD, "", "Въезд закрыт");
+            }
+            if (scenario.equals("break-bridge") && !bridgeBroken) collapseBridge();
         }
         for (Cart cart : carts) if (!paused && cart.atYard()) cart.load();
         emergencyCheck();
@@ -266,10 +294,12 @@ public final class MillSession {
             if (hospital.get(id).admittedAt() == clock) {
                 saved++;
                 lastArrival = clock;
+                record(Stage.ADMIT, id.substring(0, 1), "На койке " + id + " • спасено " + saved + "/6");
             }
         }
         if (clock == PATIENT_DEADLINE) {
             died = 6 - saved;
+            if (died > 0) record(Stage.LOSS, "", "Истёк срок помощи • погибло " + died);
             for (Cart cart : carts) {
                 cart.riders.clear();
                 if (cart.atYard()) cart.abandon();
@@ -277,6 +307,8 @@ public final class MillSession {
             }
         }
         finished = (saved + died == 6 && a.done && b.done) || clock == MAX_TICKS;
+        if (finished) record(Stage.FINISH, "", "Итог • спасено " + saved + "/6 • ящиков " + delivered
+                + " • " + (cargo.gunDelivered() ? "орудие доставлено" : "орудие не доставлено"));
     }
 
     public void advance(int ticks) {
@@ -385,17 +417,28 @@ public final class MillSession {
                     if (!hospital.board(patient, id)) throw new IllegalStateException("Patient already claimed");
                     riders.add(patient);
                     boarded++;
+                    record(Stage.LOAD, id, "На носилках погружен " + patient);
                     work = 0;
                 }
             } else if (loaded < target) {
                 if (++work == CRATE) {
-                    cargo.loadBox(id);
+                    var box = cargo.loadBox(id);
                     loaded++;
+                    String goods = switch (box.kind()) {
+                        case MEDICINE -> "Медикаменты";
+                        case SHELLS -> "Снаряды";
+                        case STONE -> "Камень";
+                        case RATIONS -> "Пайки";
+                        default -> box.kind().name();
+                    };
+                    record(Stage.LOAD, id, goods + " №" + box.id().substring(box.id().lastIndexOf('-') + 1)
+                            + " • ящиков на борту " + loaded);
                     work = 0;
                 }
             } else if (this == b && clock > FOLD_GUN && ++work == LOAD_GUN) {
                 cargo.loadGun();
                 gun = true;
+                record(Stage.LOAD, id, "Орудие погружено");
                 work = 0;
             }
             if (!Transport.WAGON.fits(loaded + (gun ? Kind.GUN.slots : 0), boarded))
@@ -407,6 +450,8 @@ public final class MillSession {
             target = loaded;
             departed = clock;
             road = new MillRoad(needsDetour());
+            record(Stage.DEPART, id, (road.detour() ? "Выезд по объезду" : "Выезд на мост")
+                    + " • раненых " + boarded + " • ящиков " + loaded + (gun ? " • орудие" : ""));
             work = 0;
             if (!MillSession.this.atYard()) {
                 paused = false;
@@ -425,12 +470,14 @@ public final class MillSession {
         void drive(List<String> unloaded) {
             if (done) return;
             if (arrived < 0) {
+                boolean returning = road.returning();
                 if (road.advance()) {
                     arrived = clock;
                     cargo.receiveAtWard(id);
                     delivered += loaded;
                     done = riders.isEmpty();
-                }
+                    record(Stage.ARRIVE, id, "У госпиталя • сдано ящиков " + loaded + (gun ? " • орудие" : ""));
+                } else if (returning && !road.returning()) record(Stage.ROUTE, id, "На развилке • западный объезд");
             } else if (riders.isEmpty()) done = true;
             else if (++work == STRETCHER) {
                 unloaded.add(riders.removeFirst());

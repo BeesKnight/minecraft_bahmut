@@ -8,11 +8,28 @@ group = "ru.lastbahmut"
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 def smokeProfile = providers.gradleProperty('smoke').orNull
-if (smokeProfile != null) {
-    sourceSets.main.java.srcDir 'src/smoke/java'
-    jar { exclude '**/SmokeClient*.class' }
+if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
+jar {
+    exclude '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
+    exclude 'data/lastbahmut/structure/stand.nbt'
 }
-repositories { mavenCentral() }
+tasks.register('playtestZip', Zip) {
+    archiveFileName = "lastbahmut-${project.version}-playtest.zip"
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from(tasks.named('jar')) { into 'mods' }
+    from('docs') { into 'docs' }
+    from('scenarios') { into 'scenarios' }
+    from 'README.md', 'TEMPLATE_LICENSE.txt'
+}
+tasks.named('assemble') { dependsOn 'playtestZip' }
+def serverFolder = smokeProfile == 'dedicated' ? 'run/server-check' : 'run/server'
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://maven.maxhenkel.de/repository/public'
+        content { includeGroup 'de.maxhenkel.voicechat' }
+    }
+}
 
 neoForge {
     version = project.neo_version
@@ -25,10 +42,12 @@ neoForge {
             client()
             gameDirectory = file(smokeProfile == null ? 'run/client' : 'run/smoke')
             if (smokeProfile != null) systemProperty 'lastbahmut.smoke', smokeProfile
+            if (project.hasProperty('fastCheck')) systemProperty 'lastbahmut.fastCheck', 'true'
         }
         server {
             server()
-            gameDirectory = file('run/server')
+            gameDirectory = file(serverFolder)
+            if (smokeProfile == 'dedicated') systemProperty 'lastbahmut.serverCheck', 'true'
             programArgument '--nogui'
         }
         gameTestServer {
@@ -46,6 +65,7 @@ neoForge {
 }
 
 dependencies {
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.27'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation platform('org.junit:junit-bom:5.12.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -53,6 +73,36 @@ dependencies {
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+// NeoForge userdev starts without authentication. Keep the dev instance on this machine.
+def devProperties = layout.projectDirectory.file(serverFolder + '/server.properties')
+if (smokeProfile != null) {
+    def marker = layout.projectDirectory.file('run/smoke/lb-smoke-result.txt')
+    tasks.named('runClient') {
+        doFirst {
+            if (!(smokeProfile in ['blitz','mill'])) throw new GradleException('Select -Psmoke=mill or -Psmoke=blitz')
+            marker.asFile.parentFile.mkdirs()
+            marker.asFile.text = 'RUNNING'
+        }
+        doLast {
+            if (marker.asFile.text != "PASS ${smokeProfile}") throw new GradleException('Client closed before the gameplay check finished.')
+        }
+    }
+}
+tasks.named('runServer') {
+    doFirst {
+        def file = devProperties.asFile
+        if (!file.exists()) {
+            file.parentFile.mkdirs()
+            file.text = 'server-ip=127.0.0.1\nview-distance=5\nsimulation-distance=5\n'
+        }
+        def config = new Properties()
+        file.withInputStream { config.load(it) }
+        if (config.getProperty('server-ip') != '127.0.0.1') {
+            throw new GradleException('Set server-ip=127.0.0.1 in run/server/server.properties for the dev server.')
+        }
+    }
+}
 
 processResources {
     def props = [mod_version: mod_version, minecraft_version: minecraft_version, neo_version: neo_version]

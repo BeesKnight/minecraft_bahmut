@@ -141,6 +141,10 @@ public final class General {
         if (target != null) {
             for (Squad s : mobile) {
                 if (operating && s.retreating()) continue;
+                // Allow the guards on the ground to finish their inspection before moving the line again.
+                if (operating && s.assault() && front.flags().stream().anyMatch(p ->
+                        p.x == s.x && p.z == s.z && p.owner() == Front.MOB
+                        && p.capturedAt() > 0 && time - p.capturedAt() < 300)) continue;
                 if (!s.assault() || s.x != target.x || s.z != target.z)
                     s.issue("assault", target.x, target.z, army.lead(s));
             }

@@ -47,10 +47,15 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ) {
         return new Blueprint(kind,playerX+distance*dx,playerZ+distance*dz,dx,dz);
     }
 
-    public int minX() { return x-span(forwardX); }
-    public int maxX() { return x+span(forwardX); }
-    public int minZ() { return z-span(forwardZ); }
-    public int maxZ() { return z+span(forwardZ); }
+    public int minX() { return x-span(forwardX)+(kind==Kind.TRENCH && forwardZ<0?1:0); }
+    public int maxX() { return x+span(forwardX)-(kind==Kind.TRENCH && forwardZ>0?1:0); }
+    public int minZ() { return z-span(forwardZ)+(kind==Kind.TRENCH && forwardX>0?1:0); }
+    public int maxZ() { return z+span(forwardZ)-(kind==Kind.TRENCH && forwardX<0?1:0); }
+    public Blueprint section(int index) {
+        if(index<0 || index>=8 || (index>0 && kind!=Kind.TRENCH))
+            throw new IllegalArgumentException("Линия окопов содержит от 1 до 8 секций.");
+        return new Blueprint(kind,x+forwardZ*index*4,z-forwardX*index*4,forwardX,forwardZ);
+    }
     private int span(int forward) {
         return forward!=0 && (kind==Kind.TRENCH || kind==Kind.WALL)?0:kind.radius;
     }

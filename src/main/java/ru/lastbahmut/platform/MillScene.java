@@ -26,6 +26,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import ru.lastbahmut.evacuation.MillSession;
+import ru.lastbahmut.evacuation.MillRunLog;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.MedicalStation;
 
@@ -52,6 +53,7 @@ final class MillScene {
 
     /** Only campaign facts belong in saved data. Minecraft entities are rebuilt on demand. */
     static final class State {
+        MillRunLog timings = new MillRunLog();
         Map<Long, Fighter> roster = new LinkedHashMap<>();
         List<String> log = new ArrayList<>();
         int contestedTicks;
@@ -123,6 +125,9 @@ final class MillScene {
         return state.log.isEmpty() ? "" : state.log.getLast();
     }
 
+    List<String> report(MillSession session) { return state.timings.report(session); }
+    List<String> journal() { return state.timings.entries(); }
+
     void killed(long id) {
         Fighter fighter = state.roster.get(id);
         if (fighter == null || fighter.dead) return;
@@ -132,6 +137,7 @@ final class MillScene {
     }
 
     void clear() {
+        state.timings.pause();
         observeUnits();
         units.values().forEach(Entity::discard);
         units.clear();
@@ -142,6 +148,7 @@ final class MillScene {
     }
 
     void freeze() {
+        state.timings.pause();
         for (Mob mob : units.values()) {
             mob.getNavigation().stop();
             mob.setNoAi(true);
@@ -170,15 +177,17 @@ final class MillScene {
             if (radio) state.note(clock, state.lastCover ? "Отряды возвращаются на рубеж." : "Прикрытие уходит к западной дороге.");
         }
         if (clock % 2 == 0) stretchers(level, session, view);
-        if (clock % AI_PERIOD != 0) return;
-        projectiles.removeIf(Entity::isRemoved);
-        if (state.roster.isEmpty()) muster(combat);
-        deploy(level, view, combat);
-        if (combat) checkRoad(level, session);
-        for (var entry : units.entrySet()) {
-            if (!entry.getValue().isAlive()) continue;
-            act(level, view, entry.getKey(), entry.getValue(), combat);
+        if (clock % AI_PERIOD == 0) {
+            projectiles.removeIf(Entity::isRemoved);
+            if (state.roster.isEmpty()) muster(combat);
+            deploy(level, view, combat);
+            if (combat) checkRoad(level, session);
+            for (var entry : units.entrySet()) {
+                if (!entry.getValue().isAlive()) continue;
+                act(level, view, entry.getKey(), entry.getValue(), combat);
+            }
         }
+        state.timings.observe(session, System.nanoTime());
     }
 
     private static boolean isGuard(long id) { return id < RAIDERS; }
@@ -379,7 +388,7 @@ final class MillScene {
     }
 
     private static Spot unloadingPath(int side, int number, double progress) {
-        Spot start = new Spot(WARD.x() + .5 + side * 1.35, WARD.z() + .5);
+        Spot start = new Spot(WARD.x() + .5 + side * 2.0, WARD.z() + .5);
         Spot door = new Spot(HOSPITAL.x() + .5 + side * .45, HOSPITAL.z() - 9);
         Spot end = bed(side, number);
         Spot aisle = new Spot(door.x(), end.z());
@@ -407,7 +416,7 @@ final class MillScene {
                                 handling.progress() >= .54 && handling.progress() < .82);
                     } else if (!handling.unloading() && yardVisible) {
                         var start = ground(side, number);
-                        var pad = new Spot(YARD.x() + .5 + side * 1.35, YARD.z() + .5);
+                        var pad = new Spot(YARD.x() + .5 + side * 2.0, YARD.z() + .5);
                         var fraction = Math.clamp((handling.progress() - .28) / .72, 0, 1);
                         var pos = start.blend(pad, fraction);
                         double lift = Math.min(1, fraction * 10) * .75;

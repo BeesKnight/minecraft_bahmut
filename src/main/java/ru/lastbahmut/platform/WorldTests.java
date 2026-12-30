@@ -1,6 +1,11 @@
 package ru.lastbahmut.platform;
 
 import net.minecraft.core.BlockPos;
+import com.mojang.authlib.GameProfile;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.common.util.FakePlayer;
+import java.util.UUID;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import com.google.gson.JsonParser;
@@ -21,6 +26,72 @@ import ru.lastbahmut.platform.map.MapBuilder;
 @GameTestHolder(LastBahmut.ID)
 @PrefixGameTestTemplate(false)
 public final class WorldTests {
+    private static void care(GameTestHelper test, Match m) {
+        var world = test.getLevel();
+        var medic = new FakePlayer(world,new GameProfile(UUID.randomUUID(),"Medic"));
+        var ally = new FakePlayer(world,new GameProfile(UUID.randomUUID(),"Ally"));
+        var players = java.util.List.<net.minecraft.server.level.ServerPlayer>of(ally,medic);
+        m.s.leader = Match.id(medic);
+        m.s.phase = Match.Phase.LOBBY;
+        for (var player:players) {
+            player.setPos(218.5,64,42.5);
+            world.addNewPlayer(player);
+            player.getInventory().add(new ItemStack(Items.EMERALD,7));
+            Orders.execute(world,player,m,"join");
+            test.assertTrue(Participants.enrolled(player),"Failed to enter match");
+        }
+        Orders.execute(world,medic,m,"kit medic");
+        Orders.execute(world,medic,m,"ready");
+        Orders.execute(world,medic,m,"start");
+        test.assertTrue(!m.active(),"Started with unready teammate");
+        Orders.execute(world,ally,m,"ready");
+        Orders.execute(world,medic,m,"start");
+        test.assertTrue(m.active(),"Failed to start co-op");
+        var patient=m.s.team.get(Match.id(ally));
+        Medics.wound(world,ally,m,patient);
+        test.assertTrue(ally.isSpectator() && patient.down>0,"Wounded player still in combat");
+        var paper=medic.getInventory().countItem(Items.PAPER);
+        var medicine=medic.getInventory().countItem(Items.HONEY_BOTTLE);
+        Orders.execute(world,medic,m,"aid");
+        for(int i=0;i<60;i++) Medics.tick(world,m,players);
+        test.assertTrue(medic.getInventory().countItem(Items.PAPER)==paper-1,"Bandage not consumed once");
+        Orders.execute(world,medic,m,"aid");
+        for(int i=0;i<160;i++) Medics.tick(world,m,players);
+        test.assertTrue(!ally.isSpectator() && patient.down==0 && patient.fieldRevived
+                && ally.getHealth()==8 && medic.getInventory().countItem(Items.HONEY_BOTTLE)==medicine-1,
+                "Field revival failed");
+        var ward=m.map.point("hospital");
+        medic.setPos(ward.x()+.5,64,ward.z()-9);
+        ally.setPos(ward.x()+.5,64,ward.z()-9);
+        Medics.wound(world,ally,m,patient);
+        Orders.execute(world,medic,m,"aid");
+        for(int i=0;i<60;i++) Medics.tick(world,m,players);
+        Orders.execute(world,medic,m,"aid");
+        test.assertTrue(patient.injury.care.helper()==null,"Repeated field revival accepted");
+        Orders.execute(world,medic,m,"carry");
+        test.assertTrue(patient.injury.care.lead()!=null,"Stretcher unavailable");
+        for (int z=-8;z<=-5 && patient.injury.care.bed()==null;z++) {
+            medic.setPos(ward.x()+.5,ward.y(),ward.z()+z+.5);
+            Medics.tick(world,m,players);
+        }
+        if (m.mill!=null) {
+            test.assertTrue(patient.injury.waitingForBed && patient.injury.care.bed()==null,
+                    "Mill patients lost their reserved beds");
+            Orders.execute(world,ally,m,"giveup");
+        } else {
+            test.assertTrue(patient.injury.care.bed()!=null,"Campaign hospital admission failed");
+            for(int i=0;i<1200;i++) Medics.tick(world,m,players);
+            test.assertTrue(ally.getHealth()==20 && !patient.fieldRevived && patient.down==0,"Hospital discharge failed");
+        }
+        for (var player:players) {
+            Orders.execute(world,player,m,"leave");
+            test.assertTrue(!Participants.enrolled(player) && player.getInventory().countItem(Items.EMERALD)==7,
+                    "Original inventory not restored");
+            world.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        }
+        System.out.println("LB-COOP PASS "+m.s.profile+" readiness + bandage + revival + carry + hospital + inventory");
+    }
+
     @GameTest(template = "stand", timeoutTicks = 24000)
     public static void evacuation(GameTestHelper test) {
         var world = test.getLevel();
@@ -40,7 +111,19 @@ public final class WorldTests {
         var builder = new MapBuilder(map,0);
         var bridge = map.point("bridge");
         var at = new BlockPos(bridge.x(),bridge.y()-1,bridge.z());
+        var training = new Match();
         test.onEachTick(()->{
+            if (training.active()) {
+                MatchServer.advance(world,training,java.util.List.of());
+                if (training.active()) return;
+                var result = training.mill.view();
+                test.assertTrue(training.s.phase == Match.Phase.FINISHED && result.tick()==2480
+                        && result.saved()==6 && result.boxesDelivered()==20 && result.gunDelivered(),
+                        "Unexpected training result: "+training.mill.report());
+                System.out.println("LB-MILL RESULT "+result.tick()+" "+training.mill.report());
+                test.succeed();
+                return;
+            }
             if (test.getTick()%2000==0) System.out.println("LB-MAP "+builder.cursor()+"/"+builder.total());
             if (!builder.tick(world,4096)) return;
             test.assertTrue(world.getBlockState(at).isSolid(),"Missing bridge deck");
@@ -61,7 +144,15 @@ public final class WorldTests {
             MillSession.View result = restored.mill.view();
             test.assertTrue(result.saved()==6 && result.boxesDelivered()==17 && result.lastArrivalTick()==3560,
                     "Incorrect result after restoring an evacuation");
-            test.succeed();
+            training.map = map;
+            training.s.mapVersion = map.version();
+            training.s.profile = "mill";
+            care(test,training);
+            var field = new Match();
+            field.map=BattleMap.load("blitz");
+            field.s.profile="blitz";
+            field.s.mapVersion=field.map.version();
+            care(test,field);
         });
     }
 }

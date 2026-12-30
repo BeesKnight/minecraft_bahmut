@@ -3,5 +3,7 @@
   "key.lastbahmut.hq": "Headquarters and map",
   "key.lastbahmut.aid": "Treat nearby casualty",
   "key.lastbahmut.spot": "Report contact",
+  "key.lastbahmut.radio": "Radio (hold with voice key)",
+  "key.lastbahmut.carry": "Pick up or put down a casualty",
   "dimension.lastbahmut.front": "Last Bahmut"
 }

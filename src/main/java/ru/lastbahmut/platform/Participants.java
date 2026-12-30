@@ -20,6 +20,29 @@ final class Participants {
     static final String HOME = "lastbahmut_return";
     static boolean enrolled(ServerPlayer p) { return p.getPersistentData().contains(HOME, Tag.TAG_COMPOUND); }
 
+    static void stash(ServerPlayer p, Match.Member member) {
+        p.closeContainer();
+        CompoundTag contents = new CompoundTag();
+        contents.put("items",p.getInventory().save(new ListTag()));
+        member.pausedKit = contents.toString();
+        member.pausedHealth = p.getHealth();
+        member.pausedFood = p.getFoodData().getFoodLevel();
+    }
+
+    static void unstash(ServerPlayer p, Match.Member member) {
+        if (member.pausedKit == null) return;
+        try {
+            var saved = net.minecraft.nbt.TagParser.parseTag(member.pausedKit);
+            p.getInventory().load(saved.getList("items",Tag.TAG_COMPOUND));
+            p.setHealth(Math.max(1,member.pausedHealth));
+            p.getFoodData().setFoodLevel(member.pausedFood);
+            member.pausedKit=null;
+            p.inventoryMenu.broadcastChanges();
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
+            throw new IllegalStateException("Cannot restore match inventory",ex);
+        }
+    }
+
     static void enter(ServerLevel level, ServerPlayer player, Match m, Match.Member member) {
         if (enrolled(player)) return;
         player.closeContainer();
@@ -89,6 +112,7 @@ final class Participants {
         for (Item item : tools) p.getInventory().add(new ItemStack(item));
         if (tools.contains(Items.BOW) || tools.contains(Items.CROSSBOW)) p.getInventory().add(new ItemStack(Items.ARROW,64));
         p.getInventory().add(new ItemStack(Items.PAPER, kit.equals("medic") ? 8 : 2));
+        if (kit.equals("medic")) p.getInventory().add(new ItemStack(Items.HONEY_BOTTLE,3));
         p.getInventory().add(new ItemStack(Items.BREAD,8));
         p.inventoryMenu.broadcastChanges();
     }

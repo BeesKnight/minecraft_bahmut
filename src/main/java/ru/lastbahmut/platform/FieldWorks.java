@@ -1,6 +1,8 @@
 package ru.lastbahmut.platform;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import ru.lastbahmut.engineering.WorkOrder;
 import java.util.List;
 
 import net.minecraft.core.BlockPos;
@@ -37,35 +39,30 @@ final class FieldWorks {
         }
     }
 
-    private static final class Job {
-        int site, remaining;
-        List<String> workers = new ArrayList<>();
-        Job(int site,int duration) {
-            this.site=site;
-            this.remaining=duration*10;
-        }
-    }
+    private int nextOrder;
 
     private final List<Site> sites = new ArrayList<>();
     private final List<Shell> shells = new ArrayList<>();
-    private final List<Job> jobs = new ArrayList<>();
+    private final List<WorkOrder> jobs = new ArrayList<>();
 
     String execute(ServerLevel level, ServerPlayer player, Match m, String[] args) {
         if (!m.active() || m.campaign==null || m.s.paused || m.campaign.paused() || m.campaign.finished())
             return "Полевые работы доступны в действующей кампании.";
         if (!available(level,player,m)) return "Строительство и огонь сейчас недоступны.";
+        prepareQueue();
         String kit=m.s.team.get(Match.id(player)).kit;
         if(args.length==0) return "Не указан вид работ.";
         try {
             return switch(args[0]) {
-                case "build" -> args.length==2 ? build(level,player,m,args[1],kit) : "Укажите trench, wall, bunker или gun.";
+                case "build" -> build(level,player,m,args,kit);
+                case "works" -> manage(player,m,args);
                 case "fire" -> args.length==3 ? fire(level,player,m,Integer.parseInt(args[1]),Integer.parseInt(args[2]))
                         : "Укажите координаты X Z.";
                 case "repair" -> args.length==1 ? repair(player,m,kit) : "Встаньте рядом с местом ремонта.";
                 default -> "Неизвестный приказ строителям.";
             };
         } catch (NumberFormatException e) {
-            return "Координаты должны быть целыми числами.";
+            return "Укажите целые числа.";
         } catch (IllegalArgumentException e) {
             return e.getMessage();
         }
@@ -77,35 +74,126 @@ final class FieldWorks {
         return member!=null && member.down==0 && member.respawn==0;
     }
 
-    private String build(ServerLevel level,ServerPlayer p,Match m,String type,String kit) {
+    private void prepareQueue() {
+        for(var job:jobs) if(job.id==0) {
+            Site site=job.site<0?null:sites.get(job.site);
+            job.migrate(++nextOrder,site==null?600:site.complete?REPAIR:site.plan.kind().duration);
+        }
+        for(int i=1;i<jobs.size();i++) if(WorkOrder.ORDER.compare(jobs.get(i-1),jobs.get(i))>0) {
+            jobs.sort(WorkOrder.ORDER);
+            break;
+        }
+    }
+
+    private String line(WorkOrder job) {
+        Site site=job.site<0?null:sites.get(job.site);
+        String label=site==null?"Мост":(site.complete?"Ремонт ":"")+site.plan.kind().title;
+        return "№"+job.id+" П"+job.priority+" "+label+" "+job.percent()+"% · "+
+                (job.status==null?"В очереди":job.status);
+    }
+
+    List<String> queue(int count) {
+        prepareQueue();
+        return jobs.stream().limit(count).map(this::line).toList();
+    }
+
+    private String manage(ServerPlayer p,Match m,String[] args) {
+        if(jobs.isEmpty()) return "Нет незавершённых работ.";
+        if(args.length==1 || args.length==2 && args[1].matches("[0-9]+")) {
+            int page=args.length==1?1:Integer.parseInt(args[1]);
+            int pages=(jobs.size()+5)/6;
+            if(page<1 || page>pages) return "Страницы от 1 до "+pages+".";
+            var out=new StringBuilder("Работы · "+page+"/"+pages);
+            for(var job:jobs.subList((page-1)*6,Math.min(jobs.size(),page*6))) {
+                var plan=job.site<0?null:sites.get(job.site).plan;
+                var bridge=m.map.point("bridge");
+                out.append("\n").append(line(job)).append(" · ").append(plan==null?bridge.x():plan.x())
+                        .append(" ").append(plan==null?bridge.z():plan.z());
+            }
+            return out.toString();
+        }
+        boolean assist=args[1].equals("join"), priority=args[1].equals("priority");
+        if(priority ? args.length!=4 : args.length>3 || !assist && !args[1].equals("cancel"))
+            return "works [страница], join [номер], cancel [номер], priority номер 1–5.";
+        int id=args.length>2?Integer.parseInt(args[2]):-1;
+        if(args.length>2 && id<1) return "Номер работы должен быть положительным.";
+        String player=Match.id(p);
+        WorkOrder selected=null;
+        double nearest=Double.POSITIVE_INFINITY;
+        for(var job:jobs) {
+            if(id!=-1 && id!=job.id) continue;
+            if(!assist) {
+                if(!job.canManage(player,id!=-1 && m.lead(p))) continue;
+                if(selected==null) selected=job;
+                if(player.equals(job.owner)) { selected=job; break; }
+            } else {
+                var bridge=m.map.point("bridge");
+                var site=job.site<0?null:sites.get(job.site);
+                double distance=site==null?p.distanceToSqr(bridge.x()+.5,64,bridge.z()+.5):site.distance(p);
+                String kit=m.s.team.get(player).kit;
+                if ((site==null || site.complete) ? !kit.equals("engineer") : !site.plan.kind().canBuild(kit)) continue;
+                if(id==-1 && job.workers.contains(player)) continue;
+                if(distance<nearest && distance<=(site==null?144:64)) {selected=job;nearest=distance;}
+            }
+        }
+        if(selected==null) return assist?"Нет подходящей работы рядом для вашего класса.":"Работа не найдена или нет прав.";
+        if(assist) return join(selected,p,m);
+        if(priority) {
+            selected.priority=WorkOrder.checkedPriority(Integer.parseInt(args[3]));
+            jobs.sort(WorkOrder.ORDER);
+            return "Приоритет изменён. "+line(selected);
+        }
+        boolean construction=selected.site>=0 && !sites.get(selected.site).complete;
+        if(!selected.cancel(jobs,sites,player,id!=-1 && m.lead(p),construction))
+            return "Эту работу уже завершили или отменили.";
+        String text="Отменена работа №"+selected.id+".";
+        m.note(text);
+        return text+(selected.paid?" Вложенные материалы израсходованы.":" Списаний нет.");
+    }
+
+    private String build(ServerLevel level,ServerPlayer p,Match m,String[] args,String kit) {
+        if(args.length<2 || args.length>4) return "Укажите trench, wall, bunker или gun.";
+        String type=args[1];
+        int priority=args.length>2?WorkOrder.checkedPriority(Integer.parseInt(args[2])):3;
+        int count=args.length>3?Integer.parseInt(args[3]):1;
         var direction=p.getDirection();
         var plan=Blueprint.ahead(type,p.getBlockX(),p.getBlockZ(),direction.getStepX(),direction.getStepZ());
         if (!plan.kind().canBuild(kit)) return plan.kind()==Kind.GUN?"Орудие строит инженер или сапёр.":"Для бункера нужен инженер.";
         if (!p.onGround() || p.getBlockY()!=64) return "Встаньте на ровную землю на высоте 64.";
+        if(count<1 || count>8 || (count>1 && plan.kind()!=Kind.TRENCH)) return "Только окоп строится линией до 8 секций.";
+        int accepted=0;
+        String reason="";
+        for(int i=0;i<count;i++) {
+            var section=plan.section(i);
+            String denied=checkSection(level,p,m,section,count==1);
+            if(denied!=null) {reason=denied; break;}
+            var job=new WorkOrder(++nextOrder,sites.size(),section.kind().duration,priority,section.kind().cost,Match.id(p));
+            jobs.add(job);
+            sites.add(new Site(section));
+            accepted++;
+        }
+        if(accepted==0) return reason;
+        jobs.sort(WorkOrder.ORDER);
+        m.note(plan.kind().title+" · в очереди "+accepted+" у "+plan.x()+" "+plan.z());
+        return "Добавлено "+accepted+"/"+count+" · П"+priority+". "+(reason.isEmpty()?"Работайте в радиусе 8 блоков.":reason);
+    }
+
+    private String checkSection(ServerLevel level,ServerPlayer p,Match m,Blueprint plan,boolean allowJoin) {
         if (plan.protects(m.map)) return "Нельзя перекрывать дорогу, цель, границу или вход.";
         if (m.campaign.preparationLeft()>0 && plan.maxZ()>=400) return "До наступления стройте в тылу.";
         for (int i=0;i<sites.size();i++) {
             Site existing=sites.get(i);
             if (!plan.intersects(existing.plan)) continue;
-            if (!existing.complete && existing.plan.kind()==plan.kind() && existing.distance(p)<=64) {
-                for (Job job:jobs) if (job.site==i) return join(job,p,m);
+            if (allowJoin && !existing.complete && existing.plan.kind()==plan.kind() && existing.distance(p)<=64) {
+                for (WorkOrder job:jobs) if (job.site==i) return join(job,p,m);
             }
             return "Чертёж пересекает другую секцию.";
         }
         if (sites.size()>=CAP) return "Достигнут предел полевых объектов.";
-        String reason=blocked(level,plan);
-        if (reason!=null) return reason;
-        int cost=plan.kind().cost;
-        if (cost>0 && !m.campaign.spendMaterial(cost)) return "Нужно материалов — "+cost+".";
-        var job=new Job(sites.size(),plan.kind().duration);
-        sites.add(new Site(plan));
-        jobs.add(job);
-        join(job,p,m);
-        m.note(plan.kind().title+" · начато строительство "+plan.x()+" "+plan.z());
-        return plan.kind().title+" · не отходите дальше 8 блоков. Вложено материалов — "+cost+".";
+        return blocked(level,plan);
     }
 
-    private String join(Job job,ServerPlayer p,Match m) {
+    private String join(WorkOrder job,ServerPlayer p,Match m) {
         String id=Match.id(p);
         if (job.workers.contains(id)) return "Вы уже работаете на этой секции.";
         // A missing teammate should not permanently consume one of the three work positions.
@@ -113,9 +201,8 @@ final class FieldWorks {
                 !available(p.serverLevel(),p.serverLevel().getServer().getPlayerList()
                         .getPlayer(java.util.UUID.fromString(worker)),m));
         if (job.workers.size()>=3) return "Участок уже занят тремя бойцами.";
-        for (var other:jobs) other.workers.remove(id);
         job.workers.add(id);
-        return "Вы помогаете бригаде. Материалы учтены.";
+        return "Вы в бригаде на работе №"+job.id+".";
     }
 
     private static boolean busy(ServerLevel level, Blueprint b) {
@@ -161,10 +248,10 @@ final class FieldWorks {
             var s=sites.get(selected);
             cost=s.health<s.plan.kind().maxHealth?1:6-s.ammunition;
         }
-        if (!m.campaign.spendMaterial(cost)) return "Нужно материалов — "+cost+".";
-        Job job=new Job(selected,selected==-1?600:REPAIR);
+        WorkOrder job=new WorkOrder(++nextOrder,selected,selected==-1?600:REPAIR,3,cost,Match.id(p));
+        if(selected>=0 && sites.get(selected).health==sites.get(selected).plan.kind().maxHealth) job.refill=cost;
         jobs.add(job);
-        join(job,p,m);
+        jobs.sort(WorkOrder.ORDER);
         return (selected==-1?"Восстанавливаем мост. ":"Обслуживаем объект. ")+"Оставайтесь рядом.";
     }
 
@@ -202,40 +289,68 @@ final class FieldWorks {
         if (m.campaign==null || !m.active() || m.s.paused || m.campaign.finished()) return;
         long now=m.time();
         shells.removeIf(shot -> advance(level,m,shot,now));
+        if(jobs.isEmpty()) return;
+        prepareQueue();
+        var assigned=new HashSet<String>();
         var it=jobs.iterator();
         while(it.hasNext()) {
-            Job job=it.next();
+            WorkOrder job=it.next();
             var bridge=m.map.point("bridge");
             Site site=job.site<0?null:sites.get(job.site);
             int x=site==null?bridge.x():site.plan.x(),z=site==null?bridge.z():site.plan.z();
-            int workers=0,engineers=0;
+            var available=new ArrayList<String>(3);
+            var engineers=new HashSet<String>();
             for (String id:job.workers) {
                 var p=level.getServer().getPlayerList().getPlayer(java.util.UUID.fromString(id));
                 if (!available(level,p,m) || p.distanceToSqr(x+0.5,64,z+0.5)>(site==null?144:64)) continue;
-                workers++;
-                if(m.s.team.get(id).kit.equals("engineer")) engineers++;
-                if(now%20==0) {
-                    int seconds=(job.remaining+199)/200;
-                    p.displayClientMessage(Component.literal("Работы · "+seconds+" с на одного бойца"),true);
+                available.add(id);
+                if(m.s.team.get(id).kit.equals("engineer")) engineers.add(id);
+            }
+            if(available.isEmpty()) {
+                job.status=job.workers.isEmpty()?"Нужна бригада":"Подойдите к участку";
+                continue;
+            }
+            available.removeIf(assigned::contains);
+            if(available.isEmpty()) {
+                job.status="Бригада занята";
+                continue;
+            }
+            if((!job.paid || job.remaining==0) && site!=null) {
+                var reason=site.complete?(busy(level,site.plan)?"Освободите участок":null):blocked(level,site.plan);
+                if(reason!=null) {
+                    job.status=reason;
+                    continue;
                 }
             }
-            if (workers==0) continue;
-            job.remaining=Math.max(0,job.remaining-Blueprint.labor(workers,engineers));
-            if (now%10==0) level.sendParticles(ParticleTypes.CRIT,x+0.5,64.5,z+0.5,4,0.4,0.4,0.4,0.1);
-            if(job.remaining>0) continue;
+            int before=job.remaining;
+            boolean finished=job.advance(available,engineers,assigned,m.campaign::spendMaterial);
+            if(before>job.remaining && now%10==0) {
+                level.sendParticles(ParticleTypes.CRIT,x+0.5,64.5,z+0.5,4,0.4,0.4,0.4,0.1);
+                if(now%20==0) for(String id:available) {
+                    var worker=level.getServer().getPlayerList().getPlayer(java.util.UUID.fromString(id));
+                    if(worker!=null) worker.displayClientMessage(Component.literal(line(job)),true);
+                }
+            }
+            if(!finished) continue;
             if(site==null) {
                 var area=new AABB(x-4,63,z-4,x+5,64,z+5);
-                if(!level.getEntitiesOfClass(LivingEntity.class,area,e->!e.isSpectator() && e.isAlive()).isEmpty()) continue;
+                if(!level.getEntitiesOfClass(LivingEntity.class,area,e->!e.isSpectator() && e.isAlive()).isEmpty()) {
+                    job.status="Освободите пролёт";
+                    continue;
+                }
                 MapBuilder.setBridge(level,m.map,true);
                 m.s.broken=false;
                 m.campaign.bridge(true);
                 m.note("Мост восстановлен.");
             } else {
-                if(site.complete ? busy(level,site.plan) : blocked(level,site.plan)!=null) continue;
+                String reason=site.complete?(busy(level,site.plan)?"Освободите участок":null):blocked(level,site.plan);
+                if(reason!=null) { job.status=reason; continue; }
                 if (!site.complete) {
                     site.complete=true;
                     site.health=site.plan.kind().maxHealth;
                     if (site.plan.kind()==Kind.GUN) site.ammunition=6;
+                } else if(job.refill>0) {
+                    site.ammunition=Math.min(6,site.ammunition+job.refill);
                 } else if (site.health<site.plan.kind().maxHealth) {
                     site.health=Math.min(site.health+100,site.plan.kind().maxHealth);
                 } else if(site.plan.kind()==Kind.GUN) site.ammunition=6;

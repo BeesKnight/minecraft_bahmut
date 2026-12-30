@@ -18,6 +18,22 @@ class CampaignTest {
         for (int i=0; i<ticks; i++) c.tick(players, List.of());
     }
 
+    @Test void emptyFrontAllowsANewcomerButManualPauseStillHolds() {
+        var c=Campaign.start("blitz",1,4,4107);
+        c.tick(List.of(),List.of());
+        int reserve=c.reserve();
+        c.pause(true);
+        assertFalse(c.admitReinforcement());
+        c.pause(false);
+        assertFalse(c.respawn());
+        assertTrue(c.admitReinforcement());
+        assertEquals(reserve-1,c.reserve());
+        assertEquals(0,c.ticks());
+        c=Campaign.load(c.save());
+        c.tick(HERE,List.of());
+        assertEquals(1,c.ticks());
+    }
+
     @Test void allProfilesAndBudgetsSurviveReload() {
         for (var profile : Profile.values()) for (int difficulty = 0; difficulty <= 3; difficulty++) {
             for (int size : List.of(1, 4, 6, 12)) {

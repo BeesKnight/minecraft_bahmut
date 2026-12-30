@@ -69,8 +69,12 @@ class ContractsTest {
         try (var files=Files.walk(root)) {
             for (Path source : files.filter(p->p.toString().endsWith(".java")).toList()) {
                 var group = root.relativize(source).getName(0).toString();
-                if (java.util.Set.of("platform","client","network","LastBahmut.java").contains(group)) continue;
                 String code = Files.readString(source);
+                if (!group.equals("client"))
+                    assertFalse(code.contains("net.minecraft.client.") || code.contains("net.neoforged.neoforge.client."),source.toString());
+                if (group.equals("voice") && java.util.Set.of("RadioPlugin.java","RadioSwitch.java")
+                        .contains(source.getFileName().toString())) continue;
+                if (java.util.Set.of("platform","client","network","LastBahmut.java").contains(group)) continue;
                 assertFalse(code.contains("net.minecraft.") || code.contains("net.neoforged.")
                         || code.contains("ru.lastbahmut.client.") || code.contains("ru.lastbahmut.platform."),source.toString());
             }

@@ -21,3 +21,10 @@ type="required"
 versionRange="[${minecraft_version}]"
 ordering="NONE"
 side="BOTH"
+
+[[dependencies.lastbahmut]]
+modId="voicechat_api"
+type="optional"
+versionRange="[2.6.27,)"
+ordering="AFTER"
+side="BOTH"

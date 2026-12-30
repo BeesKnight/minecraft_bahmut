@@ -36,6 +36,7 @@ final class Orders {
         }
         if (action.equals("leave")) {
             if (me != null) {
+                if (m.active() && Participants.enrolled(player)) Participants.stash(player,me);
                 s.team.remove(key);
                 me.ready = false;
                 s.departed.put(key,me);
@@ -51,12 +52,14 @@ final class Orders {
             if (s.team.size() >= 12) return "Все 12 мест заняты.";
             if (player.isPassenger() || player.isSleeping() || !player.isAlive()) return "Встаньте на землю перед входом.";
             var old = s.departed.remove(key);
-            if (old == null && m.campaign != null && !m.campaign.respawn()) return "Нет свободного резерва.";
+            if (old == null && m.campaign != null && !m.campaign.admitReinforcement())
+                return s.paused ? "Дождитесь снятия паузы." : "Нет свободного резерва.";
             me = old == null ? new Match.Member(player.getGameProfile().getName()) : old;
             s.team.put(key,me);
             int down = me.down, respawn = me.respawn;
             boolean revived = me.fieldRevived;
             Participants.enter(level, player, m, me);
+            if (m.active() && old != null) Participants.unstash(player,me);
             me.down = down;
             me.respawn = respawn;
             me.fieldRevived = revived;
@@ -86,7 +89,11 @@ final class Orders {
             return "Выбран класс «" + Board.ROLES.get(Board.KITS.indexOf(kit)) + "».";
         }
         if (action.equals("ready") && s.phase == Match.Phase.LOBBY) {
-            me.ready = !me.ready;
+            me.ready = a.length==1 ? !me.ready : switch (a[1]) {
+                case "yes" -> true;
+                case "no" -> false;
+                default -> throw new IllegalArgumentException("Invalid ready state");
+            };
             return me.ready ? "Готовность подтверждена." : "Готовность снята.";
         }
         if (action.equals("start") && lead && s.phase == Match.Phase.LOBBY) {
@@ -99,6 +106,9 @@ final class Orders {
             if (!VARIANTS.contains(variant)) return "Неизвестный сценарий.";
             m.actors.clear();
             m.scene.clear();
+            Medics.clear(level,m);
+            s.team.values().forEach(v -> { v.injury=new Medics.Injury(); v.ready=false; v.down=0; v.respawn=0; });
+            s.departed.clear();
             s.scene = new MillScene.State();
             m.scene = new MillScene(s.scene);
             s.combat = variant.equals("raid");
@@ -131,6 +141,8 @@ final class Orders {
             return "Передано в эфир.";
         }
         if (!m.active() || s.paused) return "Операция не идёт.";
+        if (action.equals("giveup")) return Medics.giveUp(level,player,m,me);
+        if (action.equals("carry")) return Medics.carry(level,player,m,me);
         if (me.down > 0 || me.respawn > 0) return "Вы временно выбыли из боя.";
         if (action.equals("aid")) return Medics.help(level,player,m,me);
         if (action.equals("spot")) return observe(level,player,m,me);
@@ -159,7 +171,8 @@ final class Orders {
             return changed ? "Приказ принят." : "Изменение недоступно. Проверьте связь и состояние колонны.";
         }
         var c = m.campaign;
-        if (action.equals("skip") && lead && (player.hasPermissions(2) || !level.getServer().isDedicatedServer())) {
+        if (action.equals("skip") && lead && !net.neoforged.fml.loading.FMLEnvironment.production
+                && (player.hasPermissions(2) || !level.getServer().isDedicatedServer())) {
             c.skipPreparation();
             return "Подготовка завершена.";
         }
@@ -170,7 +183,9 @@ final class Orders {
                     number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
             case "work" -> lead ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
             case "stock" -> c.stock();
-            case "build","fire","repair" -> s.works.execute(level,player,m,a);
+            case "build","fire","repair","works" -> s.works.execute(level,player,m,a);
+            case "inspect" -> me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";
+            case "salvage" -> c.salvage(key,player.getX(),player.getZ());
             default -> "Нет такого приказа. Откройте штаб клавишей B.";
         };
     }

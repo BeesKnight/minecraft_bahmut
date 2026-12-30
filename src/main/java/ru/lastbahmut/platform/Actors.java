@@ -1,8 +1,6 @@
 package ru.lastbahmut.platform;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -16,7 +14,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import ru.lastbahmut.campaign.Campaign;
-import ru.lastbahmut.evacuation.MillSession;
 import java.util.*;
 
 /** World actors are replaceable views. Re-entering a chunk must not replay old damage or spawn a second squad. */
@@ -25,6 +22,7 @@ final class Actors {
     private final Map<Long, Mob> soldiers = new HashMap<>();
     private final Map<String, Entity> props = new HashMap<>();
     private final Map<String, Integer> flags = new HashMap<>();
+    private final WagonModels carts = new WagonModels();
 
     List<Campaign.Presence> presence() {
         List<Campaign.Presence> result = new ArrayList<>();
@@ -35,6 +33,7 @@ final class Actors {
     }
 
     void clear() {
+        carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
         props.values().forEach(Entity::discard);
@@ -51,7 +50,7 @@ final class Actors {
     void update(ServerLevel level, Match m, List<ServerPlayer> players) {
         long now = m.time();
         if (m.mill != null) {
-            if (now % 2 == 0) wagons(level, m.mill.view(), players);
+            if (now % 2 == 0) carts.update(level, m.mill.view(), players);
             return;
         }
         if (now % 10 != 0) return;
@@ -198,52 +197,4 @@ final class Actors {
         });
     }
 
-    private void wagons(ServerLevel level, MillSession.View view, List<ServerPlayer> players) {
-        Set<String> seen = new HashSet<>();
-        for (var w : view.wagons()) {
-            if (!near(players,w.x(),w.z(),100) || !level.hasChunkAt(BlockPos.containing(w.x(),64,w.z()))) continue;
-            double offset = w.id().equals("A") ? -1.35 : 1.35;
-            boolean horizontal = w.detour() && w.x() > 44 && w.x() < 224;
-            double x = w.x()+0.5+(horizontal ? 0 : offset), z = w.z()+0.5+(horizontal ? offset : 0);
-            double dx = !horizontal ? 0 : w.z() < 200 ? -1 : 1;
-            double dz = horizontal ? 0 : w.state().equals("RETURNING") ? -1 : 1;
-            for (int i = -1; i <= 1; i++) {
-                String key = w.id()+i;
-                seen.add(key);
-                Entity e = props.get(key);
-                if (e == null || !e.isAlive()) {
-                    if (i == 1) {
-                        var horse = EntityType.HORSE.create(level);
-                        if (horse == null) continue;
-                        horse.setNoAi(true);
-                        horse.setPersistenceRequired();
-                        e = horse;
-                    } else {
-                        var display = EntityType.BLOCK_DISPLAY.create(level);
-                        if (display == null) continue;
-                        CompoundTag tag = display.saveWithoutId(new CompoundTag());
-                        tag.put("block_state",NbtUtils.writeBlockState((i == -1 ? Blocks.BARREL : Blocks.SPRUCE_PLANKS).defaultBlockState()));
-                        tag.putInt("teleport_duration",2);
-                        display.load(tag);
-                        e = display;
-                    }
-                    e.setInvulnerable(true);
-                    e.setNoGravity(true);
-                    e.addTag(ACTOR);
-                    e.moveTo(x,64,z);
-                    if (level.addFreshEntity(e)) props.put(key,e);
-                }
-                if (i == 1) {
-                    e.moveTo(x+dx*1.35,64,z+dz*1.35,(float)Math.toDegrees(Math.atan2(-dx,dz)),0);
-                    e.setCustomNameVisible(true);
-                    e.setCustomName(Component.literal("§6"+w.id()+"  §f"+w.patients()+" ран.  "+w.boxes()+" ящ."+(w.gun() ? "  ⚒" : "")));
-                } else e.moveTo(x-0.5+dx*i,64.22,z-0.5+dz*i);
-            }
-        }
-        props.entrySet().removeIf(entry -> {
-            if (seen.contains(entry.getKey())) return false;
-            entry.getValue().discard();
-            return true;
-        });
-    }
 }

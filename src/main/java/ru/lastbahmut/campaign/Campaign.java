@@ -36,7 +36,7 @@ public final class Campaign {
                             int required, boolean disabled, boolean supplied) {}
 
     private static final Gson JSON = new Gson();
-    private static final int SCHEMA = 1;
+    private static final int SCHEMA = 2;
 
     private final int schema, mapVersion, difficulty, players;
     private final Profile profile;
@@ -66,6 +66,7 @@ public final class Campaign {
         front = buildFront();
         depot = new Depot(profile, players, difficulty);
         traffic = new Convoys(players);
+        traffic.attach(front,true);
         army = new Army();
         general = new General(profile.preparation);
         int guard = Math.max(3, Profile.scale(profile.men * 8 / 100, players));
@@ -141,6 +142,20 @@ public final class Campaign {
         return accepting() ? depot.assign(recipe, workers) : "Нет действующей смены";
     }
 
+    public String inspect(String player, double x, double z) {
+        if (!accepting() || !validPlayer(player) || !inside(x,z)) return "Осмотр недоступен";
+        return traffic.trophies().inspect(front,player,x,z);
+    }
+
+    public String salvage(String player, double x, double z) {
+        if (!accepting() || !validPlayer(player) || !inside(x,z)) return "Вывоз недоступен";
+        return traffic.trophies().salvage(front,map,depot,traffic,x,z);
+    }
+
+    public String trophies(double x, double z) {
+        return inside(x,z) ? traffic.trophies().status(front,x,z) : "";
+    }
+
     public void bridge(boolean open) {
         if (finished()) return;
         front.bridge(open);
@@ -153,7 +168,12 @@ public final class Campaign {
     }
 
     public boolean respawn() {
-        if (!accepting() || !depot.enlist(1, false)) return false;
+        return accepting() && admitReinforcement();
+    }
+
+    /** The first newcomer can join a deserted front. The next occupied tick resumes its clock. */
+    public boolean admitReinforcement() {
+        if (manualPause || finished() || !depot.enlist(1, false)) return false;
         spentLives++;
         return true;
     }
@@ -337,14 +357,18 @@ public final class Campaign {
         escort(online);
         march.move(army, front.bridgeOpen(), rations() == 0);
         if (time % SECOND == 0) supplies();
-        traffic.tick(time,map,depot,army,players,this::ready,this::message);
-        if (time < profile.preparation) return;
+        if (time < profile.preparation) {
+            traffic.tick(time,map,depot,army,players,this::ready,this::message);
+            return;
+        }
         if (time == profile.preparation) message("Наступление началось");
         if (time % SECOND == 0) March.combat(army, time, rations() == 0, this::message);
         for (Player p : online) if (p.active && inside(p.x,p.z)) front.present(p.x, p.z, true, true);
         for (Fighter f : army.fighters()) front.present(f.x, f.z, f.human, army.squad(f.squad).assault());
         front.advance(time, this::message);
+        traffic.trophies().advance(front,map,traffic,army,online,this::message);
         if (finished()) return;
+        traffic.tick(time,map,depot,army,players,this::ready,this::message);
         if (time % 100 == 0) {
             var witnesses = new ArrayList<General.Scout>();
             for (var p : online) if (p.active && inside(p.x,p.z)) witnesses.add(new General.Scout(p.x,p.z));
@@ -368,6 +392,12 @@ public final class Campaign {
                     "depot", "traffic", "general", "officers", "manualPause", "emptyPause", "events", "time", "potential", "spentLives"))
                 if (!raw.has(key) || raw.get(key).isJsonNull()) throw new IllegalArgumentException("Отсутствует " + key);
             Campaign c = JSON.fromJson(raw, Campaign.class);
+            if (c.schema == 1) {
+                // Schema 1 predates all flag caches. Upgrade the in-memory copy only.
+                raw.addProperty("schema",SCHEMA);
+                c = JSON.fromJson(raw, Campaign.class);
+                c.traffic.attach(c.front,true);
+            }
             c.validate();
             return c;
         } catch (RuntimeException e) {
@@ -386,6 +416,7 @@ public final class Campaign {
         front.validate(buildFront(), time);
         army.validate(map.width(), map.length());
         depot.validate();
+        traffic.attach(front,false);
         traffic.validate(map,depot,front.bridgeOpen());
         general.validate();
         if ((long)potential + army.count(false) + army.losses(false) != profile.potential(players, difficulty)

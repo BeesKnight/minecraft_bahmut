@@ -173,6 +173,12 @@ public final class Depot {
         return true;
     }
 
+    boolean store(Trophies.Crate crate) {
+        if (get(crate.item) + crate.quantity > CAPACITY) return false;
+        give(crate.item, crate.quantity);
+        return true;
+    }
+
     public void deliver(int players) {
         give(Item.FOOD, Profile.scale(100, players));
         give(Item.ARROWS, Profile.scale(256, players));

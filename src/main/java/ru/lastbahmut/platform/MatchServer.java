@@ -21,6 +21,7 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import ru.lastbahmut.LastBahmut;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.core.Timings;
 import ru.lastbahmut.network.Link;
 import ru.lastbahmut.platform.map.MapBuilder;
 
@@ -30,10 +31,29 @@ public final class MatchServer {
     public static final ResourceKey<Level> FRONT = ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
             ResourceLocation.fromNamespaceAndPath(LastBahmut.ID,"front"));
     private static final Map<ServerPlayer,Integer> LAST_INPUT = new WeakHashMap<>();
+    private static volatile Map<UUID,String> channels = Map.of();
+    static Timings metrics = new Timings();
+
+    /** Audio callbacks may run off-thread. Never access a ServerLevel on that thread. */
+    public static String radio(UUID id) { return channels.getOrDefault(id,""); }
+
+    private static void updateChannels(ServerLevel level, Match m) {
+        var online = new HashMap<UUID,String>();
+        for (var player : level.players()) {
+            Match.Member member=m.s.team.get(Match.id(player));
+            if (member!=null && member.respawn==0 && !player.hasDisconnected())
+                online.put(player.getUUID(),member.channel);
+        }
+        channels = Map.copyOf(online);
+    }
 
     public static void register(IEventBus bus) {
         bus.addListener(MatchServer::commands);
-        bus.addListener(MatchServer::tick);
+        bus.addListener((ServerTickEvent.Pre e) -> metrics.begin());
+        bus.addListener((ServerTickEvent.Post e) -> {
+            try { tick(e); }
+            finally { metrics.end(); }
+        });
         bus.addListener(MatchServer::stop);
         bus.addListener(MatchServer::joinWorld);
         bus.addListener(MatchServer::damage);
@@ -58,7 +78,8 @@ public final class MatchServer {
                         .suggests((ctx,b) -> {
                             for (String word : List.of("create mill","create mill close-entry","create mill break-bridge",
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
-                                    "start","leave","status","save","pause","radio ","aid","spot","publish","stock","skip"))
+                                    "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
+                                    "report","journal","inspect","salvage","works","works join","works cancel","metrics","channel ","order ","recruit 3"))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
                         }).executes(ctx -> run(ctx.getSource().getPlayerOrException(),
@@ -83,29 +104,43 @@ public final class MatchServer {
             Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
             return 1;
         }
-        if (line.equals("status") || line.equals("report")) {
+        if (line.equals("metrics") && m.lead(p)) {
+            tell(p,metrics.report());
+            return 1;
+        }
+        if (line.equals("status") || line.equals("report") || line.equals("journal")) {
             var v = Views.forPlayer(p,m);
             tell(p,v.headline()+" · "+v.detail());
-            for (var row : v.rows()) tell(p,row);
+            for (var row : line.equals("journal") ? v.journal() : v.rows()) tell(p,row);
+            if (line.equals("report") && v.member() && m.mill!=null && m.active())
+                for (String row : v.ledger()) tell(p,row);
             return 1;
         }
         if (line.length()>160 || line.isBlank()) return 0;
+        long start = System.nanoTime();
         try {
             UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
-            long rev = action == null ? m.s.revision : action.revision();
+            // A teammate's independent lobby selection cannot invalidate my explicit choice.
+            boolean personal = m.s.phase==Match.Phase.LOBBY &&
+                    (line.equals("join") || line.startsWith("kit ") || line.equals("ready yes") || line.equals("ready no"));
+            long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
             String reply = m.s.requests.execute(p.getUUID(),id,rev,before,line,()->{
                 String outcome = Orders.execute(level,p,m,line);
                 m.s.revision++;
                 return outcome;
             });
-            if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) m.checkpoint();
+            if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) {
+                updateChannels(level,m);
+                m.checkpoint();
+            }
             tell(p,reply);
             if (action != null) p.displayClientMessage(Component.literal(reply),true);
         } catch (IllegalArgumentException ex) {
             tell(p,"Не удалось выполнить приказ. Проверьте аргументы команды.");
         }
         Link.send(p,Views.forPlayer(p,m),false);
+        metrics.order(System.nanoTime()-start);
         return 1;
     }
 
@@ -128,10 +163,14 @@ public final class MatchServer {
         LAST_INPUT.remove(p);
     }
     private static void stop(ServerStoppingEvent event) {
+        channels = Map.of();
+        LAST_INPUT.clear();
+        metrics = new Timings();
         var level = event.getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
         if (m.s.phase != Match.Phase.EMPTY) {
+            Medics.clear(level,m);
             m.actors.clear();
             m.scene.clear();
             m.checkpoint();
@@ -145,6 +184,7 @@ public final class MatchServer {
         var m = Match.of(level);
         if (m.s.phase == Match.Phase.EMPTY) return;
         int now = server.getTickCount();
+        if (now % 5 == 0) updateChannels(level,m);
         if (m.builder != null) {
             if (m.builder.tick(level,4096)) {
                 m.builder = null;
@@ -156,13 +196,15 @@ public final class MatchServer {
         } else if (m.active()) {
             List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();
             if (players.isEmpty() || m.s.paused) {
+                Medics.hold(level,m);
                 m.actors.freeze();
                 m.scene.freeze();
                 if (players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
             } else advance(level,m,players);
-        }
+        } else if (m.s.phase == Match.Phase.FINISHED) Medics.hold(level,m);
         if (now % 10 == 0) for (var p : server.getPlayerList().getPlayers()) {
-            if (m.s.team.containsKey(Match.id(p)) || m.lead(p)) Link.send(p,Views.forPlayer(p,m),false);
+            if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p))
+                Link.send(p,Views.forPlayer(p,m),false);
         }
     }
 
@@ -193,6 +235,7 @@ public final class MatchServer {
         if (m.time()%20 == 0) m.s.intel.prune(m.time());
         m.setDirty();
         if (done) {
+            Medics.clear(level,m);
             m.s.phase = Match.Phase.FINISHED;
             m.s.revision++;
             m.actors.clear();
@@ -231,12 +274,7 @@ public final class MatchServer {
             var member = m.s.team.get(Match.id(p));
             if (member == null) return;
             e.setCanceled(true);
-            p.setHealth(1);
-            p.setGameMode(GameType.SPECTATOR);
-            member.down = 600;
-            tell(p,"Вы ранены. До перевязки 30 секунд.");
-            for (var ally : level.players()) if (ally!=p)
-                tell(ally,member.name+" ранен у "+p.getBlockX()+", "+p.getBlockZ()+". Подойдите и нажмите H.");
+            Medics.wound(level,p,m,member);
         } else if (e.getEntity().getTags().contains(Actors.ACTOR)) {
             long id = e.getEntity().getPersistentData().getLong("lbUnit");
             if (m.campaign != null) {

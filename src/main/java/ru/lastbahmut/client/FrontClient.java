@@ -18,15 +18,18 @@ public final class FrontClient {
     static final KeyMapping OPEN = key("hq",GLFW.GLFW_KEY_B);
     private static final KeyMapping AID = key("aid",GLFW.GLFW_KEY_H);
     private static final KeyMapping SPOT = key("spot",GLFW.GLFW_KEY_J);
+    private static final KeyMapping CARRY = key("carry",GLFW.GLFW_KEY_K);
     private static KeyMapping key(String id,int key) {
         return new KeyMapping("key.lastbahmut."+id,key,"key.categories.lastbahmut");
     }
 
     public FrontClient(IEventBus modBus) {
+        RadioKey.register(modBus);
         modBus.addListener((RegisterKeyMappingsEvent event) -> {
             event.register(OPEN);
             event.register(AID);
             event.register(SPOT);
+            event.register(CARRY);
         });
         Link.receive = (update, open) -> {
             var mc = Minecraft.getInstance();
@@ -41,6 +44,7 @@ public final class FrontClient {
             if (board == null || !board.member()) return;
             while (AID.consumeClick()) Link.command(board.revision(),"aid");
             while (SPOT.consumeClick()) Link.command(board.revision(),"spot");
+            while (CARRY.consumeClick()) Link.command(board.revision(),"carry");
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> board=null);
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);

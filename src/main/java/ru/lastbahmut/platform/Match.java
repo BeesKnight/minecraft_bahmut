@@ -26,9 +26,10 @@ final class Match extends SavedData {
         String name, kit = "knight", channel = "all";
         boolean ready, fieldRevived;
         int down, respawn;
-        int aidTicks;
-        String aiding;
-        long lastShot = -1000;
+        Medics.Injury injury = new Medics.Injury();
+        String pausedKit;
+        float pausedHealth;
+        int pausedFood;
         Member(String name) { this.name = name; }
     }
     static final class State {
@@ -108,9 +109,11 @@ final class Match extends SavedData {
     void checkpoint() {
         setDirty();
         if (disk == null) return;
+        long start = System.nanoTime();
         s.generation++;
         try { disk.write(s.generation, bytes()); }
         catch (IOException ex) { throw new UncheckedIOException(ex); }
+        MatchServer.metrics.save(System.nanoTime()-start);
     }
     byte[] bytes() {
         if (builder != null) s.cursor = builder.cursor();

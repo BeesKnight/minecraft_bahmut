@@ -29,6 +29,7 @@ public final class Front {
         }
 
         public int owner() { return owner; }
+        public long capturedAt() { return captured; }
         public boolean disabled() { return disabled; }
         public boolean supplied() { return supplied; }
         public int progress() { return progress; }

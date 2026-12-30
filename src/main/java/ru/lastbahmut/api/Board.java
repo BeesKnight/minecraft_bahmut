@@ -6,7 +6,8 @@ import java.util.List;
 public record Board(String phase, String profile, String variant, int difficulty, long revision,
                     boolean leader, boolean member, boolean ready, String kit, int players, int readyCount,
                     long ticks, String headline, String detail, String advice, List<String> rows,
-                    int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused) {
+                    int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
+                    List<String> ledger, List<String> journal, List<String> jobs) {
     public record Mark(int x, int z, String label, int color) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");

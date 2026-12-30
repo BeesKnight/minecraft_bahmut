@@ -51,10 +51,11 @@ final class MillCargo {
         gunBooked = gun;
     }
 
-    void loadBox(String wagon) {
+    Batch loadBox(String wagon) {
         String id = queue.getFirst();
         load(wagon, id);
         queue.removeFirst();
+        return stock.get(id);
     }
 
     void loadGun() {

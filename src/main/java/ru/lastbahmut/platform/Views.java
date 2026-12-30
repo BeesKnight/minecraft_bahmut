@@ -13,6 +13,9 @@ final class Views {
         boolean member = me != null, lead = m.lead(p);
         int ready = (int)s.team.values().stream().filter(v->v.ready).count();
         List<String> rows = new ArrayList<>();
+        List<String> ledger = new ArrayList<>();
+        List<String> journal = new ArrayList<>();
+        List<String> jobs = new ArrayList<>();
         List<Mark> marks = new ArrayList<>();
         List<Long> squads = List.of();
         String headline = Board.title(s.profile);
@@ -63,9 +66,21 @@ final class Views {
             long arrival = v.finished() ? v.lastArrivalTick() : v.estimatedLastTick();
             rows.add("Последний раненый  "+(arrival<0?"—":Board.time(arrival))+" / 3:00");
             if (s.combat && !m.scene.event().isBlank()) rows.add(m.scene.event());
-            for (String key : List.of("yard","bridge","ward","westA","westB")) {
+            ledger.addAll(m.scene.report(m.mill));
+            if (v.finished()) rows.addAll(ledger);
+            var events = m.scene.journal();
+            for (int i=events.size()-1;i>=Math.max(0,events.size()-20);i--) journal.add(events.get(i));
+            for (String key : List.of("yard","bridge","ward","westA","westB","hospital","mill")) {
                 var point = m.map.point(key);
-                marks.add(new Mark(point.x(),point.z(),key, key.equals("bridge") && v.bridgeBroken()?0xffd25c43:0xff9aa9a5));
+                String name = switch(key) {
+                    case "yard" -> "Погрузка";
+                    case "bridge" -> "Мост";
+                    case "ward" -> "Приёмка";
+                    case "hospital" -> "Госпиталь";
+                    case "mill" -> "Мельница";
+                    default -> "Объезд";
+                };
+                marks.add(new Mark(point.x(),point.z(),name, key.equals("bridge") && v.bridgeBroken()?0xffd25c43:0xff9aa9a5));
             }
         } else if (m.campaign != null) {
             var c = m.campaign;
@@ -86,7 +101,24 @@ final class Views {
             rows.add("Магнетиты   наши "+human+"   враг "+enemy);
             rows.add("Штаб   писем "+s.intel.received(c.ticks())+"    Канал "+me.channel);
             rows.add(s.works.summary());
-            for (var unit : c.units()) if (unit.human() && marks.size()<120)
+            String trophy = c.trophies(p.getX(),p.getZ());
+            if (!trophy.isBlank()) rows.add(trophy);
+            jobs.addAll(s.works.queue(16));
+            ledger.addAll(Arrays.asList(c.stock().split(" • ")));
+            if (c.finished()) rows.addAll(Arrays.asList(c.status().split(" • ")));
+            for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
+            for (String key : List.of("bridge","hospital","store","barracks")) {
+                var point = m.map.point(key);
+                String name = switch(key) {
+                    case "bridge" -> "Мост";
+                    case "store" -> "Склад";
+                    case "hospital" -> "Госпиталь";
+                    default -> "Казарма";
+                };
+                marks.add(new Mark(point.x(),point.z(),name,0xff98c8ba));
+            }
+            var plotted = new HashSet<Long>();
+            for (var unit : c.units()) if (unit.human() && marks.size()<100 && plotted.add(unit.squad()))
                 marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff498ac9));
             for (var cart : c.convoys()) if (cart.human() && marks.size()<150)
                 marks.add(new Mark((int)cart.x(),(int)cart.z(),"Обоз · "+cart.boxes()+" ящ.",0xffffc45d));
@@ -96,11 +128,12 @@ final class Views {
             for (var contact : s.intel.visible(id,m.time()))
                 marks.add(new Mark(contact.x(),contact.z(),contact.label()+" "+Board.time(contact.seen()),
                         m.time()<contact.expires()?0xffed7159:0xff858585));
+            Medics.marks(m,marks);
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff));
             if (me.down>0 || me.respawn>0) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
-                rows,width,length,marks,squads,member?me.channel:"",s.paused);
+                rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs);
     }
 }
