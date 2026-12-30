@@ -18,6 +18,14 @@ final class Views {
         List<String> jobs = new ArrayList<>();
         List<Mark> marks = new ArrayList<>();
         List<Long> squads = List.of();
+        var wagons=new ArrayList<Board.Load>();
+        var cards=new LinkedHashMap<Long,List<String>>();
+        var arrows=new ArrayList<Board.Arrow>();
+        var orders=new ArrayList<String>();
+        var rescue=new ArrayList<String>();
+        int limit=20;
+        boolean broken=false, closed=false;
+        String forecast="";
         String headline = Board.title(s.profile);
         String detail = "", advice = "";
         int width = m.map == null ? 0 : m.map.width(), length = m.map == null ? 0 : m.map.length();
@@ -46,6 +54,9 @@ final class Views {
             for (var v : s.team.values()) rows.add((v.ready ? "✓ " : "· ")+v.name+"  "+Board.ROLES.get(Board.KITS.indexOf(v.kit)));
         } else if (m.mill != null) {
             var v = m.mill.view();
+            limit=v.boxLimit();
+            closed=v.entryClosed();
+            broken=v.bridgeBroken();
             headline = (v.finished() ? "Итог" : "Эвакуация")+"  "+v.saved()+"/6   Ящики "+v.boxesDelivered()+"/27";
             detail = v.finished() ? "Потери "+v.died()+"   Орудие "+(v.gunDelivered()?"спасено":"оставлено") :
                     (v.bridgeBroken()?"Мост разрушен":v.entryClosed()?"Въезд закрыт":"Проезд открыт")+"   Лимит "+v.boxLimit()+" ящ.";
@@ -60,7 +71,8 @@ final class Views {
                     default -> "на месте";
                 };
                 rows.add(w.id()+"  "+stage+"   "+w.patients()+" ран.  "+w.boxes()+" ящ."+(w.gun() ? " + орудие" : ""));
-                marks.add(new Mark((int)w.x(),(int)w.z(),w.id(),0xffffc45d));
+                marks.add(new Mark((int)w.x(),(int)w.z(),"Повозка "+w.id()+" · "+stage,0xffffc45d,"wagon"));
+                wagons.add(new Board.Load(w.id(),stage,w.patients(),w.boxes(),w.gun(),w.etaTick(),w.detour()));
             }
             rows.add("Прикрытие "+(v.cover()?"на месте":"ушло")+"   Связь "+(v.radio()?"есть":"потеряна"));
             long arrival = v.finished() ? v.lastArrivalTick() : v.estimatedLastTick();
@@ -70,21 +82,22 @@ final class Views {
             if (v.finished()) rows.addAll(ledger);
             var events = m.scene.journal();
             for (int i=events.size()-1;i>=Math.max(0,events.size()-20);i--) journal.add(events.get(i));
-            for (String key : List.of("yard","bridge","ward","westA","westB","hospital","mill")) {
-                var point = m.map.point(key);
-                String name = switch(key) {
-                    case "yard" -> "Погрузка";
-                    case "bridge" -> "Мост";
-                    case "ward" -> "Приёмка";
-                    case "hospital" -> "Госпиталь";
-                    case "mill" -> "Мельница";
-                    default -> "Объезд";
-                };
-                marks.add(new Mark(point.x(),point.z(),name, key.equals("bridge") && v.bridgeBroken()?0xffd25c43:0xff9aa9a5));
-            }
         } else if (m.campaign != null) {
             var c = m.campaign;
             squads = c.squads(id);
+            broken=!c.bridgeOpen();
+            forecast=c.forecast();
+            for(long number:squads) cards.put(number,c.squadInfo(id,number));
+            for(var a:c.assignments(id)) arrows.add(new Board.Arrow(a.id(),a.x(),a.z(),a.targetX(),a.targetZ(),a.action()));
+            for(var report:c.reports().stream().limit(16).toList()) {
+                // Player reports are plotted below from Dispatch, with the original author and expiry.
+                if(!report.patrol())continue;
+                boolean fresh=report.expires()>c.ticks();
+                marks.add(new Mark(report.x(),report.z(),report.label()+" · "+Board.time(report.seen()),
+                        fresh?0xfff4775d:0xff939e98,fresh?"intel":"stale"));
+            }
+            CampaignRescue.marks(c,marks);
+            rescue.addAll(CampaignRescue.report(c).stream().limit(16).toList());
             headline = c.finished() ? c.winner().equals("human") ? "Победа" : "Крепость потеряна" :
                     c.preparationLeft()>0 ? "Подготовка  "+ Board.time(c.preparationLeft()*20L) : "Бой за крепости";
             detail = "Резерв "+c.reserve()+"   Пайки "+c.rations()+"   Строймат. "+c.materials();
@@ -96,7 +109,12 @@ final class Views {
                 if (o.magnet()) { if (o.owner().equals("human")) human++; else enemy++; }
                 if (o.progress()>0) advice = "Захват "+o.x()+" "+o.z()+" · "+o.progress()*100/o.required()+"%";
                 int color = switch (o.owner()) {case "human" -> 0xff63c5ef; case "mob" -> 0xffed7159; default -> 0xffdad4b3;};
-                marks.add(new Mark(o.x(),o.z(),o.magnet()?"◆ "+o.id():o.id(),color));
+                String lane=o.x()<160?"Запад":o.x()<340?"Центр":"Восток";
+                String name=(o.magnet()?"Магнетит "+(o.x()<240?"I":o.x()<260?"II":"III"):lane+" "+(o.z()/200+1))+" · "+
+                        (o.owner().equals("human")?"наш":o.owner().equals("mob")?"вражеский":"свободен");
+                if(o.progress()>0) name+=" · "+o.progress()*100/o.required()+"%";
+                if(!o.magnet() && o.owner().equals("human") && !o.supplied()) name+=" · изолирован";
+                marks.add(new Mark(o.x(),o.z(),name,color,o.magnet()?"magnet":"flag"));
             }
             rows.add("Магнетиты   наши "+human+"   враг "+enemy);
             rows.add("Штаб   писем "+s.intel.received(c.ticks())+"    Канал "+me.channel);
@@ -107,33 +125,43 @@ final class Views {
             ledger.addAll(Arrays.asList(c.stock().split(" • ")));
             if (c.finished()) rows.addAll(Arrays.asList(c.status().split(" • ")));
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
-            for (String key : List.of("bridge","hospital","store","barracks")) {
-                var point = m.map.point(key);
-                String name = switch(key) {
-                    case "bridge" -> "Мост";
-                    case "store" -> "Склад";
-                    case "hospital" -> "Госпиталь";
-                    default -> "Казарма";
-                };
-                marks.add(new Mark(point.x(),point.z(),name,0xff98c8ba));
-            }
+            s.works.marks(marks,p.getBlockX(),p.getBlockZ());
             var plotted = new HashSet<Long>();
-            for (var unit : c.units()) if (unit.human() && marks.size()<100 && plotted.add(unit.squad()))
-                marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff498ac9));
-            for (var cart : c.convoys()) if (cart.human() && marks.size()<150)
-                marks.add(new Mark((int)cart.x(),(int)cart.z(),"Обоз · "+cart.boxes()+" ящ.",0xffffc45d));
+            for (var unit : c.units()) if (unit.human() && plotted.size()<40 && plotted.add(unit.squad()))
+                marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff68cdec,"squad"));
+            for (var cart : c.convoys().stream().filter(t->t.human()).limit(24).toList())
+                marks.add(new Mark((int)cart.x(),(int)cart.z(),"Обоз · "+cart.boxes()+" ящ.",0xffffc45d,"wagon"));
             for (int i=s.history.size()-1;i>=Math.max(0,s.history.size()-4);i--) rows.add(s.history.get(i));
         }
         if (member && m.map != null) {
-            for (var contact : s.intel.visible(id,m.time()))
-                marks.add(new Mark(contact.x(),contact.z(),contact.label()+" "+Board.time(contact.seen()),
-                        m.time()<contact.expires()?0xffed7159:0xff858585));
+            orders.addAll(Recon.mail(p,m).stream().limit(32).toList());
+            var contacts=s.intel.visible(id,m.time());
+            for (var contact : contacts.reversed().stream().limit(36).toList()) {
+                boolean fresh=m.time()<contact.expires();
+                var author=s.team.get(contact.author());
+                String label=contact.label()+" · "+(author==null?"Патруль":author.name)+" · "+Board.time(contact.seen());
+                if (!fresh && !contact.label().equals("Со слов")) label+=" · устарело";
+                int x=fresh?contact.x():contact.x()/20*20+10, z=fresh?contact.z():contact.z()/20*20+10;
+                marks.add(new Mark(Math.clamp(x,0,width-1),Math.clamp(z,0,length-1),label,
+                        fresh?0xffed7159:0xff929b96,fresh?"intel":"stale"));
+            }
+            for (var ally:p.serverLevel().players()) {
+                var unit=s.team.get(Match.id(ally));
+                if (ally!=p && unit!=null && unit.down==0 && unit.respawn==0)
+                    marks.add(new Mark(ally.getBlockX(),ally.getBlockZ(),unit.name,0xff65e3cf,"friend"));
+            }
             Medics.marks(m,marks);
-            marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff));
+            marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
             if (me.down>0 || me.respawn>0) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
-                rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs);
+                rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
+                new Board.Briefing(broken,closed,limit,wagons,forecast,orders,rescue,cards,arrows,
+                        s.team.values().stream().map(t->t.name).toList(),name(m,s.leader),name(m,s.deputy)));
+    }
+    private static String name(Match m,String id) {
+        var member=m.s.team.get(id);
+        return member==null?"—":member.name;
     }
 }

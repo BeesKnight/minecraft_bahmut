@@ -34,7 +34,7 @@ final class Match extends SavedData {
     }
     static final class State {
         int schema = 1, mapVersion, cursor, difficulty = 1;
-        String profile = "", variant = "normal", leader = "";
+        String profile = "", variant = "normal", leader = "", founder="", deputy="";
         Phase phase = Phase.EMPTY;
         boolean paused, mobs, broken, combat;
         MillScene.State scene = new MillScene.State();
@@ -54,6 +54,7 @@ final class Match extends SavedData {
     MillSession mill;
     Campaign campaign;
     final Actors actors = new Actors();
+    final CampaignRescue rescue = new CampaignRescue();
     MillScene scene = new MillScene(s.scene);
     private Checkpoint disk;
     private static final Factory<Match> FACTORY = new Factory<>(Match::new, Match::decodeTag);
@@ -94,7 +95,7 @@ final class Match extends SavedData {
         s.variant = variant;
         s.difficulty = difficulty;
         s.mobs = mobs;
-        s.leader = id(leader);
+        s.founder = s.leader = id(leader);
         s.phase = Phase.BUILDING;
     }
     void start() {
@@ -126,6 +127,7 @@ final class Match extends SavedData {
         if (loaded == null || loaded.schema != 1 || loaded.phase == null || loaded.team.size() > 12)
             throw new IllegalStateException("Unsupported or damaged Last Bahmut save");
         s = loaded;
+        if(s.founder.isEmpty())s.founder=s.leader;
         scene = new MillScene(s.scene);
         if (s.phase == Phase.EMPTY) return;
         map = BattleMap.load(s.profile);

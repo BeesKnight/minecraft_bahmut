@@ -3,8 +3,6 @@ package ru.lastbahmut.platform;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.projectile.ProjectileUtil;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.platform.map.MapBuilder;
 
@@ -40,7 +38,9 @@ final class Orders {
                 s.team.remove(key);
                 me.ready = false;
                 s.departed.put(key,me);
-                if (key.equals(s.leader) && !s.team.isEmpty()) s.leader = s.team.keySet().iterator().next();
+                if (key.equals(s.deputy)) s.deputy="";
+                if (key.equals(s.leader) && !s.team.isEmpty() && !m.active())
+                    s.leader=s.team.containsKey(s.deputy)?s.deputy:s.team.keySet().iterator().next();
             }
             Participants.leave(player);
             return "Вы вышли из отряда.";
@@ -72,10 +72,20 @@ final class Orders {
             if (m.campaign != null) m.campaign.pause(s.paused);
             return s.paused ? "Кампания на паузе." : "Кампания продолжается.";
         }
-        if (action.equals("lead") && lead) {
+        if ((action.equals("lead") || action.equals("deputy")) && lead) {
             for (var entry : s.team.entrySet()) if (entry.getValue().name.equalsIgnoreCase(arg(a,1))) {
+                if(action.equals("deputy")) {
+                    if(entry.getKey().equals(s.leader))return "Командующий уже руководит операцией.";
+                    s.deputy=entry.getKey();
+                    String text="Заместитель — "+entry.getValue().name;
+                    m.note(text);
+                    return text;
+                }
                 s.leader = entry.getKey();
-                return "Командование передано " + entry.getValue().name;
+                if(s.leader.equals(s.deputy))s.deputy="";
+                String text="Командование передано " + entry.getValue().name;
+                m.note(text);
+                return text;
             }
             return "Такого бойца нет в отряде.";
         }
@@ -109,6 +119,7 @@ final class Orders {
             Medics.clear(level,m);
             s.team.values().forEach(v -> { v.injury=new Medics.Injury(); v.ready=false; v.down=0; v.respawn=0; });
             s.departed.clear();
+            s.intel=new ru.lastbahmut.intelligence.Dispatch();
             s.scene = new MillScene.State();
             m.scene = new MillScene(s.scene);
             s.combat = variant.equals("raid");
@@ -143,14 +154,13 @@ final class Orders {
         if (!m.active() || s.paused) return "Операция не идёт.";
         if (action.equals("giveup")) return Medics.giveUp(level,player,m,me);
         if (action.equals("carry")) return Medics.carry(level,player,m,me);
-        if (me.down > 0 || me.respawn > 0) return "Вы временно выбыли из боя.";
+        boolean lastReserve=m.campaign!=null && m.campaign.reserve()==0 && me.respawn>0
+                && s.team.values().stream().noneMatch(v->v.down==0 && v.respawn==0);
+        if ((me.down>0 || me.respawn>0) && !(lastReserve && (action.equals("order") || action.equals("disband"))))
+            return "Вы временно выбыли из боя.";
         if (action.equals("aid")) return Medics.help(level,player,m,me);
-        if (action.equals("spot")) return observe(level,player,m,me);
-        if (action.equals("publish")) {
-            var hq = m.map.spawn(true);
-            if (player.distanceToSqr(hq.x(),hq.y(),hq.z()) > 16*16) return "Подойдите к штабу на старте.";
-            return "Опубликовано донесений — " + s.intel.publish(m.time());
-        }
+        if (action.equals("spot") || action.equals("dispatch") || action.equals("publish"))
+            return Recon.execute(level,player,m,a);
         if (m.mill != null) {
             if (!lead) return "Изменять план эвакуации может командующий.";
             var mill = m.mill;
@@ -183,6 +193,7 @@ final class Orders {
                     number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
             case "work" -> lead ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
             case "stock" -> c.stock();
+            case "rescue" -> c.rescue(a.length==1?0:number(a,1,1,Integer.MAX_VALUE));
             case "build","fire","repair","works" -> s.works.execute(level,player,m,a);
             case "inspect" -> me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";
             case "salvage" -> c.salvage(key,player.getX(),player.getZ());
@@ -190,20 +201,6 @@ final class Orders {
         };
     }
 
-    private static String observe(ServerLevel level, ServerPlayer player, Match m, Match.Member me) {
-        if (!me.kit.equals("scout") && !me.kit.equals("sniper")) return "Нужен разведчик или снайпер.";
-        var eye = player.getEyePosition();
-        var ray = player.getLookAngle().scale(96);
-        var result = ProjectileUtil.getEntityHitResult(player,eye,eye.add(ray),
-                player.getBoundingBox().expandTowards(ray).inflate(1.0),
-                e -> e instanceof LivingEntity && e.getTags().contains(Actors.ENEMY),96*96);
-        if (result == null || !player.hasLineOfSight(result.getEntity())) return "Наведите прицел на противника.";
-        var target = result.getEntity().blockPosition();
-        var home = m.map.spawn(true);
-        boolean sent = m.s.intel.send(Match.id(player),"Пехота",target.getX(),target.getZ(),m.time(),
-                Math.sqrt(player.distanceToSqr(home.x(),home.y(),home.z())),level.isThundering());
-        return sent ? "Голубь отправлен в штаб." : "Все голуби в пути или почтовый ящик полон.";
-    }
     private static String arg(String[] a, int i) {
         if (i >= a.length) throw new IllegalArgumentException("Недостаточно параметров.");
         return a[i];

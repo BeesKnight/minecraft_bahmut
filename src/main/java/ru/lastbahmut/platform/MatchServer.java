@@ -79,7 +79,7 @@ public final class MatchServer {
                             for (String word : List.of("create mill","create mill close-entry","create mill break-bridge",
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
-                                    "report","journal","inspect","salvage","works","works join","works cancel","metrics","channel ","order ","recruit 3"))
+                                    "report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
                         }).executes(ctx -> run(ctx.getSource().getPlayerOrException(),
@@ -118,6 +118,7 @@ public final class MatchServer {
         }
         if (line.length()>160 || line.isBlank()) return 0;
         long start = System.nanoTime();
+        String notice;
         try {
             UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
             // A teammate's independent lobby selection cannot invalidate my explicit choice.
@@ -135,11 +136,13 @@ public final class MatchServer {
                 m.checkpoint();
             }
             tell(p,reply);
+            notice=reply;
             if (action != null) p.displayClientMessage(Component.literal(reply),true);
         } catch (IllegalArgumentException ex) {
-            tell(p,"Не удалось выполнить приказ. Проверьте аргументы команды.");
+            notice="Не удалось выполнить приказ. Проверьте аргументы команды.";
+            tell(p,notice);
         }
-        Link.send(p,Views.forPlayer(p,m),false);
+        Link.send(p,Views.forPlayer(p,m),false,notice);
         metrics.order(System.nanoTime()-start);
         return 1;
     }
@@ -172,6 +175,7 @@ public final class MatchServer {
         if (m.s.phase != Match.Phase.EMPTY) {
             Medics.clear(level,m);
             m.actors.clear();
+            m.rescue.clear();
             m.scene.clear();
             m.checkpoint();
         }
@@ -195,9 +199,11 @@ public final class MatchServer {
             } else if (now % 100 == 0) m.setDirty();
         } else if (m.active()) {
             List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();
+            if(now%20==0 && !players.isEmpty()) succession(m,players);
             if (players.isEmpty() || m.s.paused) {
                 Medics.hold(level,m);
                 m.actors.freeze();
+                m.rescue.clear();
                 m.scene.freeze();
                 if (players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
             } else advance(level,m,players);
@@ -206,6 +212,29 @@ public final class MatchServer {
             if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p))
                 Link.send(p,Views.forPlayer(p,m),false);
         }
+    }
+
+    static void succession(Match m,List<ServerPlayer> players) {
+        var effective=new HashMap<String,ServerPlayer>();
+        for(var player:players) {
+            var member=m.s.team.get(Match.id(player));
+            if(member==null || member.down>0 || member.respawn>0 || player.isSpectator() || !player.isAlive())continue;
+            effective.put(Match.id(player),player);
+        }
+        var s=m.s;
+        if(effective.isEmpty() || effective.containsKey(s.leader))return;
+        var spawn=m.map.spawn(true);
+        String candidate=effective.containsKey(s.deputy)?s.deputy:effective.containsKey(s.founder)?s.founder:
+                s.team.keySet().stream().filter(id->effective.containsKey(id)
+                && effective.get(id).distanceToSqr(spawn.x(),spawn.y(),spawn.z())<=256).findFirst().orElse("");
+        if(candidate.isEmpty()) return;
+        s.leader=candidate;
+        if(candidate.equals(s.deputy))s.deputy="";
+        String text="Командование принял "+s.team.get(candidate).name+". Действующие приказы сохранены.";
+        m.note(text);
+        s.revision++;
+        m.checkpoint();
+        for(var player:players)tell(player,text);
     }
 
     static void advance(ServerLevel level,Match m,List<ServerPlayer> players) {
@@ -222,9 +251,11 @@ public final class MatchServer {
             done = m.mill.view().finished();
         } else {
             var c = m.campaign;
+            c.sight(m.actors::canSee,m.actors::canSeePlayer);
             m.s.works.tick(level,m);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator())).toList(),m.actors.presence());
+            m.rescue.update(level,c,players);
             for (String text : c.drainEvents()) {
                 m.note(text);
                 if (text.contains("магнетит") || text.contains("штурм")) players.forEach(p -> tell(p,text));
@@ -232,6 +263,7 @@ public final class MatchServer {
             done = c.finished();
         }
         m.actors.update(level,m,players);
+        Recon.tick(level,m,players);
         if (m.time()%20 == 0) m.s.intel.prune(m.time());
         m.setDirty();
         if (done) {
@@ -239,6 +271,7 @@ public final class MatchServer {
             m.s.phase = Match.Phase.FINISHED;
             m.s.revision++;
             m.actors.clear();
+            m.rescue.clear();
             m.scene.clear();
             String report = m.mill != null ? m.mill.report() : m.campaign.status();
             for (var p : players) {

@@ -84,6 +84,14 @@ public final class Army {
     private final Map<Long,Squad> squads = new LinkedHashMap<>();
     private long next = 1;
     private int humans, humanLosses, enemyLosses;
+    private transient Consumer<Fighter> onLoss;
+    public void onLoss(Consumer<Fighter> handler) { onLoss = handler; }
+    public boolean wasIssued(long id) { return id > 0 && id < next && fighter(id) == null && squad(id) == null; }
+    /** A validated hospital entry owns the ID until its single discharge. */
+    public void recover(long id) {
+        if (!wasIssued(id) || humanLosses == 0) throw new IllegalStateException("Нет раненого " + id);
+        humanLosses--;
+    }
     public Collection<Fighter> fighters() { return fighters.values(); }
     public Collection<Squad> squads() { return squads.values(); }
     public Squad squad(long id) { return squads.get(id); }
@@ -123,6 +131,7 @@ public final class Army {
             s.leader = 0;
             s.replaceAt = time + 100;
         }
+        if (onLoss != null) onLoss.accept(f);
     }
 
     public void successors(long time, Consumer<String> message) {

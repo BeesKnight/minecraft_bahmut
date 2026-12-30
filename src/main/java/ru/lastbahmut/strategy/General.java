@@ -2,90 +2,57 @@ package ru.lastbahmut.strategy;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import ru.lastbahmut.campaign.Profile;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.front.Front.Point;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
-import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
 
-/** Headquarters knows its own objectives, couriers' contact reports and losses, not player coordinates. */
+/** Headquarters acts on delivered contact reports and its own supply, casualties and orders. */
 public final class General {
     public record Scout(double x, double z) {}
-    private long nextOperation;
-    private int lane = 1, failures, number, committed, startLosses;
-    private boolean operating;
-    private final long[] seenAt = {-1,-1,-1};
-    private final double[] reported = {0,0,0};
+    public record Witness(String id, double x, double z) {}
+    private long nextOperation, nextWave, cutSince = -1;
+    private int lane = 1, failures, number, committed, startLosses, goal;
+    private boolean operating, bridgeAtStart, redirected;
+    private final long[] lastFailure = {-1,-1,-1};
+    private final int[] cost = {0,0,0};
+    private final Recon friendly = new Recon(), enemy = new Recon();
+    private final Sergeants staff = new Sergeants();
 
+    // Gson also uses this constructor when reading campaigns from before field reporting.
+    private General() {}
     public General(long start) { nextOperation = start; }
 
     public int operation() { return number; }
     public long nextOperation() { return nextOperation; }
     public int lane() { return lane; }
-    private static int laneOf(double x) { return x < 160 ? 0 : x < 340 ? 1 : 2; }
+    public Recon friendly() { return friendly; }
+    public void sight(BiPredicate<Long,Long> npc, BiPredicate<Long,String> player) { staff.sight(npc,player); }
 
-    /** Runs every five seconds. Only the sergeant samples nearby soldiers. */
+    public static boolean isDoctrine(String action) {
+        return "cautious".equals(action) || "laststand".equals(action) || "balanced".equals(action);
+    }
+    public void doctrine(Squad s, String action) {
+        if (!isDoctrine(action)) throw new IllegalArgumentException("Неизвестная доктрина");
+        staff.state(s).doctrine = action;
+    }
+    public String status(Squad s, long time) { return staff.status(s,time); }
+    public boolean canAssault(Squad s, Army army, long time) { return staff.canAssault(s,army,time); }
+
     public void observe(Army army, List<Scout> players, BattleMap map, long time, boolean open, Consumer<String> message) {
-        for (Squad s : army.squads()) {
-            if (s.guard() || s.retreating() || s.leader == 0) continue;
-            Fighter leader = army.lead(s);
-            double own = 0, enemy = 0;
-            int archers = 0, arrows = 0;
-            boolean reinforcement = false, threatened = false;
-            for (Fighter f : army.fighters()) {
-                double d = leader.distance2(f.x, f.z);
-                if (f.squad == s.id) {
-                    own += f.strength();
-                    if (f.archer()) { archers++; arrows += f.arrows; }
-                } else if (f.human != s.human && d <= 32*32) {
-                    enemy += f.strength();
-                    if ((f.z-leader.z) * (s.human ? -1 : 1) > 5) threatened = true;
-                } else if (s.human == f.human && d <= 60*60 && !army.squad(f.squad).retreating()) {
-                    reinforcement = true;
-                }
-            }
-            if (!s.human) {
-                for (Scout p : players) if (leader.distance2(p.x, p.z) < 32*32) enemy += 3;
-                int index = laneOf(leader.x);
-                reported[index] = enemy;
-                seenAt[index] = time;
-            }
-            Retreat.Decision decision = s.morale.assess(s.members.size(), s.initial, own, enemy,
-                archers > 0 && 5*arrows < 24*archers, threatened || !open, false,
-                reinforcement, false, true);
-            if (decision == Retreat.Decision.RETREAT) {
-                if (s.human) message.accept("Отряд №" + s.id + " отходит, угроза " + s.morale.score());
-                withdraw(s, army, map, time);
-            } else if (decision == Retreat.Decision.ASSIST && s.human && time >= s.resumeAt) {
-                message.accept("Отряд №" + s.id + " просит помощи, угроза " + s.morale.score());
-                s.resumeAt = time + 600;
-            }
-        }
+        var seen = players.stream().map(p -> new Witness("",p.x,p.z)).toList();
+        staff.observe(army,seen,map,time,open,null,friendly,enemy,message);
+    }
+    public void observe(Army army, List<Witness> players, BattleMap map, long time, Front front, Consumer<String> message) {
+        staff.observe(army,players,map,time,front.bridgeOpen(),front,friendly,enemy,message);
     }
 
-    private static void withdraw(Squad s, Army army, BattleMap map, long time) {
-        var rear = map.spawn(s.human);
-        s.issue("retreat", rear.x(), rear.z(), army.lead(s));
-        s.resumeAt = time + 1200;
-    }
-
-    private int bestLane(long time, boolean open) {
-        int chosen = 1;
-        double best = Double.POSITIVE_INFINITY;
-        for (int i = 0; i < 3; i++) {
-            double cost = (i == 1 ? 0 : 1) + (open || i == 0 ? 0 : 5);
-            if (seenAt[i] >= 0 && time - seenAt[i] < 2400) cost += reported[i];
-            if (failures >= 2 && i == lane) cost += 1000;
-            if (cost < best) { best = cost; chosen = i; }
-        }
-        return chosen;
-    }
-
-    private Point objective(Front front, int lane, int sectors) {
-        for (int sector = sectors - 2; sector >= 0; sector--) {
+    private static Point objective(Front front, int lane, int sectors) {
+        for (int sector = sectors - 1; sector >= 0; sector--) {
             Point flag = front.flag(3*sector + lane);
             if (flag.owner() != Front.MOB) return flag;
         }
@@ -93,61 +60,161 @@ public final class General {
         return null;
     }
 
-    /** Every 15 s, choose a plan and return only the number of newly allocated fighters. */
+    private int recent(int index, long time) {
+        if (lastFailure[index] < 0) return 0;
+        return (int)(cost[index] * Math.max(0,1.0-(time-lastFailure[index])/(20.0*Profile.MINUTE)));
+    }
+
+    private int bestLane(Front front, BattleMap map, long time, int available, int equipment) {
+        int chosen = lane;
+        double best = Double.POSITIVE_INFINITY;
+        var rear = map.spawn(false);
+        for (int i = 0; i < 3; i++) {
+            Point target = objective(front,i,map.sectors());
+            if (target == null || (failures >= 2 && i == lane)) continue;
+            boolean detour = !front.bridgeOpen() && target.z < map.point("bridge").z();
+            int entry = detour ? map.point("westA").x() : rear.x();
+            int distance = Math.abs(rear.x()-entry) + Math.abs(entry-target.x) + Math.abs(rear.z()-target.z);
+            double supplySeconds = distance/6.0;
+            double threat = enemy.defenders(i,target.z,time) / Math.max(1,available + .5*Math.min(equipment,available));
+            double priority = target.magnet ? 18 : target.z >= map.length()-200 ? 14 : 0;
+            // Keep a viable supply corridor. A broken bridge still leaves the western ford.
+            double score = supplySeconds / 20 + 20*threat + recent(i,time)*.2
+                + (!front.bridgeOpen() && i != 0 ? 4 : 0) - priority;
+            if (score < best || (score == best && recent(i,time) < recent(chosen,time))) {
+                best = score;
+                chosen = i;
+            }
+        }
+        return chosen;
+    }
+
+    private void endOperation(List<Squad> groups, Army army, Front front, BattleMap map, Profile profile,
+                              long time, long seed, int losses) {
+        for (Squad s : groups)
+            if (!s.retreating()) staff.withdraw(s,army,map,front,time,false);
+        cost[lane] = Math.addExact(recent(lane,time),losses);
+        lastFailure[lane] = time;
+        int spread = profile.maxPause - profile.minPause;
+        nextOperation = time + profile.minPause + Math.floorMod(seed + number * 8191L, spread+1)
+            + (front.lost(Front.MOB) >= 2 ? 200 : 0);
+        operating = false;
+        cutSince = -1;
+        failures++;
+    }
+
+    private boolean shouldWithdraw(List<Squad> groups, Front front, int size, int difficulty, long time) {
+        if (size == 0 || (committed-size)*100 >= committed*(65+5*difficulty)) return true;
+        int withdrawing = 0, requests = 0;
+        boolean isolated = false;
+        for (Squad s : groups) {
+            var v = staff.state(s);
+            if (s.retreating()) withdrawing++;
+            if (v.request >= 0 && time >= v.request && time-v.request <= 600) requests++;
+            // Only own posts can confirm the loss of their supply connection.
+            for (Point p : front.flags()) if (p.x == s.x && p.z == s.z && p.owner() == Front.MOB && !p.supplied()) {
+                isolated = true;
+                break;
+            }
+        }
+        if (!isolated) cutSince = -1;
+        else if (cutSince < 0) cutSince = time;
+        // A cut-off group carries three minutes of stores. Leave while two minutes remain.
+        return withdrawing == groups.size() || requests*2 >= groups.size()
+            || (cutSince >= 0 && time-cutSince > Profile.MINUTE);
+    }
+
+    private static int budget(int number, int difficulty, int players, int equipment) {
+        int full = switch (number) {
+            case 1 -> 12 + difficulty*4;
+            case 2,3 -> 30 + difficulty*8;
+            default -> Math.min(150,80 + (number-4)*5 + difficulty*10);
+        };
+        int requested = Math.max(3,Profile.scale(full,players));
+        return equipment < requested/2 ? Math.max(3,requested*2/3) : requested;
+    }
+
+    /** Every 15 s choose a plan and return only the number of newly allocated fighters. */
     public int plan(Army army, Front front, BattleMap map, Profile profile, int difficulty, int players,
                     int reserve, int equipment, long time, long seed) {
         if (time < nextOperation) return 0;
         List<Squad> mobile = new ArrayList<>();
-        int retreating = 0, size = 0;
-        for (Squad s : army.squads()) {
-            if (s.human || s.guard()) continue;
+        int size = 0;
+        for (Squad s : army.squads()) if (!s.human && !s.guard()) {
+            // A stranded detachment from an earlier operation cannot freeze every other front.
+            if (!operating && !staff.canAssault(s,army,time)) continue;
+            if (operating && s.retreating() && staff.state(s).operation != number) continue;
             mobile.add(s);
             size += s.members.size();
-            if (s.retreating()) retreating++;
         }
-        if (operating && (size == 0 || retreating * 2 >= mobile.size() ||
-                army.losses(false) - startLosses >= committed * .75)) {
-            for (Squad s : mobile) if (!s.retreating()) withdraw(s, army, map, time);
-            int spread = profile.maxPause - profile.minPause;
-            nextOperation = time + profile.minPause + Math.floorMod(seed + number * 8191L, spread+1)
-                + (front.lost(Front.MOB) >= 2 ? 200 : 0);
-            operating = false;
-            failures++;
+        if (operating && shouldWithdraw(mobile,front,size,difficulty,time)) {
+            endOperation(mobile,army,front,map,profile,time,seed,Math.max(0,committed-size));
             return 0;
         }
+        boolean starting = !operating;
+        int available = Math.min(reserve+size,starting ? budget(number+1,difficulty,players,equipment) : goal);
+        int preferred = bestLane(front,map,time,available,equipment);
+        if (starting) {
+            if (size == 0 && reserve < 3) return 0;
+            if (preferred != lane) failures = 0;
+            lane = preferred;
+            bridgeAtStart = front.bridgeOpen();
+            redirected = false;
+            goal = budget(++number,difficulty,players,equipment);
+            committed = size;
+            startLosses = army.losses(false);
+            nextWave = time;
+        } else {
+            Point current = objective(front,lane,profile.sectors);
+            boolean resistance = current != null && !current.magnet
+                && enemy.defenders(lane,current.z,time) >= Math.max(3,size*1.25);
+            if (preferred != lane && ((bridgeAtStart && !front.bridgeOpen()) || (resistance && !redirected))) {
+                lane = preferred;
+                failures = 0;
+                redirected = true;
+            }
+            bridgeAtStart = front.bridgeOpen();
+        }
+        Point target = objective(front,lane,profile.sectors);
+        if (target == null) return 0;
         int spent = 0;
-        if (!operating) {
+        if (time >= nextWave && committed < goal) {
+            int cap = starting ? Math.clamp(goal/4,3,8) : Math.clamp(goal/2,4,32);
+            int wanted = Math.min(Math.min(reserve,goal-committed),cap);
+            // Do not strand the last one or two soldiers in an unusable fragment.
+            if (goal-committed-wanted < 3 && reserve >= goal-committed) wanted = goal-committed;
             var rear = map.spawn(false);
-            if (mobile.stream().anyMatch(s -> s.retreating() && (time < s.resumeAt ||
-                    army.lead(s).distance2(rear.x(), rear.z()) > 144))) return 0;
-            int previous = lane;
-            lane = bestLane(time, front.bridgeOpen());
-            if (previous != lane) failures = 0;
-            number++;
-            int target = Math.max(3, Profile.scale((number == 1 ? 12 : 22 + Math.min(number, 8)*3) + difficulty*4, players));
-            int wanted = Math.min(reserve, target - size);
             while (wanted >= 3) {
-                int count = Math.min(wanted, 16);
-                Squad squad = army.form(Army.ENEMY, count, rear.x(), rear.z(), spent + count <= equipment);
-                mobile.add(squad);
+                int count = Math.min(wanted,16);
+                if (wanted > 16 && wanted-count < 3) count = wanted-3;
+                mobile.add(army.form(Army.ENEMY,count,rear.x(),rear.z(),spent+count <= equipment));
                 wanted -= count;
                 spent += count;
             }
-            if (mobile.isEmpty()) return 0;
-            committed = spent + size;
-            startLosses = army.losses(false);
+            committed += spent;
+            nextWave = time + (starting ? 600 : 300);
         }
-        Point target = objective(front, lane, profile.sectors);
-        if (target != null) {
-            for (Squad s : mobile) {
-                if (operating && s.retreating()) continue;
-                // Allow the guards on the ground to finish their inspection before moving the line again.
-                if (operating && s.assault() && front.flags().stream().anyMatch(p ->
-                        p.x == s.x && p.z == s.z && p.owner() == Front.MOB
-                        && p.capturedAt() > 0 && time - p.capturedAt() < 300)) continue;
-                if (!s.assault() || s.x != target.x || s.z != target.z)
-                    s.issue("assault", target.x, target.z, army.lead(s));
+        boolean posted = false;
+        for (Squad s : mobile) {
+            if (!starting && s.retreating()) continue;
+            staff.state(s).operation = number;
+            // Everyone waits through inspection. One real squad covers the captured flag for a minute.
+            if (!starting && s.assault()) {
+                boolean stay = false;
+                for (Point p : front.flags()) {
+                    if (p.x != s.x || p.z != s.z || p.owner() != Front.MOB || p.capturedAt() == 0) continue;
+                    if (!p.supplied() || time-p.capturedAt() < 300) stay = true;
+                    else if (!posted && mobile.size()>1 && time-p.capturedAt() < Profile.MINUTE
+                            && army.lead(s).distance2(p.x,p.z) <= 144) {
+                        posted = true;
+                        stay = true;
+                    }
+                    break;
+                }
+                if (stay) continue;
             }
+            if (!s.assault() || s.x != target.x || s.z != target.z)
+                s.issue("assault",target.x,target.z,army.lead(s));
         }
         operating = true;
         return spent;
@@ -155,7 +222,19 @@ public final class General {
 
     public void validate() {
         if (nextOperation < 0 || lane < 0 || lane > 2 || failures < 0 || number < 0
-                || startLosses < 0 || committed < 0 || seenAt.length != 3 || reported.length != 3)
+                || startLosses < 0 || committed < 0 || committed > 36000 || goal < 0 || goal > 36000
+                || nextWave < 0 || cutSince < -1 || lastFailure.length != 3 || cost.length != 3
+                || friendly == null || enemy == null || staff == null)
             throw new IllegalArgumentException("Повреждён план операции");
+    }
+
+    public void validate(BattleMap map, long time) {
+        validate();
+        if (cutSince > time) throw new IllegalArgumentException("Время потери связи");
+        for (int i=0;i<3;i++) if (lastFailure[i] < -1 || lastFailure[i] > time || cost[i] < 0 || cost[i] > 36000)
+            throw new IllegalArgumentException("Потери на направлении");
+        staff.validate(map,time);
+        friendly.validate(map,time);
+        enemy.validate(map,time);
     }
 }

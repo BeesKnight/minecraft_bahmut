@@ -109,6 +109,11 @@ public final class Depot {
         reserve -= count;
         return true;
     }
+    /** Orderlies and drivers do not take weapon kits from the armory. */
+    public void releaseStaff(int count) {
+        if (count < 1) throw new IllegalArgumentException("Число работников");
+        reserve = Math.addExact(reserve, count);
+    }
     public void release(int count, int arrows) {
         if (count < 1 || arrows < 0) throw new IllegalArgumentException("Численность отряда");
         reserve = Math.addExact(reserve, count);

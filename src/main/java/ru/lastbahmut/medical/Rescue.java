@@ -1,0 +1,401 @@
+package ru.lastbahmut.medical;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import ru.lastbahmut.economy.Depot;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.military.Army;
+
+/** One casualty record per missing soldier, never a second active army unit. */
+public final class Rescue {
+    public enum Phase { BLEEDING, STABLE, CARRIED, RIDING, QUEUED, IN_BED }
+    public enum Leg { OUT, FETCH, CARRY, LOAD, RETURN, UNLOAD }
+    public record Patient(long id, long squad, Phase phase, long deadline, double x, double z, int bed, int cart) {}
+    public record Wagon(int id, Leg leg, double x, double z, float yaw, int aboard,
+                        double teamX, double teamZ, int reserved, long unloading) {}
+    public record Dressing(long id, String player, double x, double z) {}
+    private static final int CAPACITY = 3, FLEET = 2, BEDS = 6;
+
+    private static final class Wound {
+        long id, squad, deadline, helper, ready;
+        int bed = -1, cart, arrows;
+        double x,z;
+        Phase phase = Phase.BLEEDING;
+        String player;
+        boolean available() { return cart == 0 && (phase == Phase.BLEEDING || phase == Phase.STABLE); }
+    }
+
+    private static final class Trip {
+        int id, work;
+        double x,z,teamX,teamZ,stop;
+        float yaw;
+        Leg leg = Leg.OUT;
+        final List<Long> pickups = new ArrayList<>(), aboard = new ArrayList<>();
+    }
+
+    private final Map<Long,Wound> roster = new LinkedHashMap<>();
+    private final List<Trip> trips = new ArrayList<>();
+    private int saved, lost;
+    private transient int playerBeds;
+
+    public int staff() { return trips.size() * 3; }
+    public int saved() { return saved; }
+    public int lost() { return lost; }
+    public int wounded() { return roster.size(); }
+    public boolean busy(String player) {
+        return roster.values().stream().anyMatch(w -> player.equals(w.player));
+    }
+    public List<Dressing> dressings() {
+        return roster.values().stream().filter(w -> w.player != null)
+                .map(w -> new Dressing(w.id,w.player,w.x,w.z)).toList();
+    }
+    public boolean aid(long id, String player, boolean medic, long now) {
+        Wound w = roster.get(id);
+        if (w == null || w.phase != Phase.BLEEDING || w.player != null || player == null || player.isBlank()
+                || player.length() > 128 || busy(player)) return false;
+        // A volunteer may take over an NPC's dressing before any supplies are consumed.
+        w.player = player;
+        w.helper = 0;
+        w.ready = now + (medic ? 60 : 100);
+        return true;
+    }
+    /** Returns true exactly once, when a real bandage must leave the helper's inventory. */
+    public boolean continueAid(Dressing d, boolean reachable, long now) {
+        Wound w = roster.get(d.id);
+        if (w == null || w.player == null || !w.player.equals(d.player)) return false;
+        if (!reachable || now > w.deadline) {
+            w.player = null;
+            w.ready = 0;
+            return false;
+        }
+        if (now < w.ready) return false;
+        stabilize(w,now);
+        return true;
+    }
+    private static void stabilize(Wound w, long now) {
+        w.phase = Phase.STABLE;
+        w.deadline = now + MedicalStation.EVACUATION_TICKS;
+        w.player = null;
+        w.helper = w.ready = 0;
+    }
+    public void playerBeds(Set<String> occupied) {
+        playerBeds = 0;
+        for (int i=0; i<BEDS; i++) if (occupied.contains("hospital/"+i)) playerBeds |= 1<<i;
+    }
+    public void reserveBeds(Set<String> occupied, long next) {
+        for (var w : roster.values()) if (w.phase == Phase.IN_BED && w.deadline > next)
+            occupied.add("hospital/" + w.bed);
+    }
+    public List<Patient> patients() {
+        return roster.values().stream().map(w -> new Patient(w.id,w.squad,w.phase,w.deadline,w.x,w.z,w.bed,w.cart))
+                .sorted(Comparator.comparingLong(Patient::deadline).thenComparingLong(Patient::id)).toList();
+    }
+    public List<Wagon> wagons() {
+        return trips.stream().map(t -> new Wagon(t.id,t.leg,t.x,t.z,t.yaw,t.aboard.size(),
+                t.teamX,t.teamZ,t.pickups.size(),t.leg == Leg.UNLOAD && t.work > 0 && !t.aboard.isEmpty()
+                        ? t.aboard.getFirst() : 0)).toList();
+    }
+
+    public void down(Army.Fighter f, long time, Consumer<String> message) {
+        if (!f.human || roster.containsKey(f.id)) return;
+        var w = new Wound();
+        w.id = f.id;
+        w.squad = f.squad;
+        w.x = f.x;
+        w.z = f.z;
+        w.arrows = f.archer() ? f.arrows : 0;
+        w.deadline = time + MedicalStation.DOWN_TICKS;
+        roster.put(w.id,w);
+        message.accept("✚ №" + w.id + " ранен у " + (int)w.x + " " + (int)w.z + " • /lb rescue " + w.id);
+    }
+
+    public String request(long id, long now, BattleMap map, boolean bridge, Depot depot, Consumer<String> message) {
+        if (trips.size() >= FLEET) return "Обе санитарные повозки в рейсе";
+        var candidates = roster.values().stream().filter(Wound::available)
+                .sorted(Comparator.comparingLong((Wound w) -> w.deadline).thenComparingLong(w -> w.id)).toList();
+        var first = id == 0 && !candidates.isEmpty() ? candidates.getFirst() : roster.get(id);
+        if (first == null || !first.available()) return "Нет свободной заявки на эвакуацию";
+        if (!depot.enlist(3,false)) return "Нужны два носильщика и возница из резерва";
+        var trip = new Trip();
+        trip.id = trips.isEmpty() || trips.getFirst().id != 1 ? 1 : 2;
+        trip.x = map.point("hospital").x() + (trip.id == 1 ? -2 : 2);
+        trip.z = map.point("hospital").z() - 11;
+        trip.teamX = trip.x;
+        trip.teamZ = trip.z;
+        double river = map.point("bridge").z();
+        trip.stop = Math.abs(first.z - river) > map.riverRadius()+2 ? first.z
+                : river + (first.z <= river ? -1 : 1) * (map.riverRadius()+3);
+        trips.add(trip);
+        trip.pickups.add(first.id);
+        first.cart = trip.id;
+        for (var w : candidates) {
+            if (trip.pickups.size() >= CAPACITY) break;
+            if (w != first && Math.hypot(w.x-first.x,w.z-first.z) <= 12
+                    && (first.z - river)*(w.z - river) >= 0) {
+                trip.pickups.add(w.id);
+                w.cart = trip.id;
+            }
+        }
+        double road = map.point("bridge").x();
+        int extra = !bridge && trip.stop > river ? 2*(int)(road-map.point("westA").x()) : 0;
+        double distance = Math.abs(trip.x-road) + Math.abs(trip.z-trip.stop) + extra;
+        double foot = Math.hypot(road-first.x,trip.stop-first.z);
+        int eta = (int)Math.ceil(distance/3 + foot/4 + foot/2.5 + 12);
+        String order = "Санитарная повозка " + trip.id + " выехала за " + trip.pickups
+                + " • первый рейс от " + eta + " с"
+                + (now + eta*20 > first.deadline ? first.phase == Phase.BLEEDING
+                        ? " • нужна перевязка на месте" : " • срок под угрозой" : "");
+        message.accept(order);
+        return order;
+    }
+
+    public void tick(long now, BattleMap map, boolean bridge, boolean hospital, Army army, Depot depot,
+                     Consumer<String> message) {
+        if (roster.isEmpty() && trips.isEmpty()) return;
+        dress(now,army,depot,message);
+        for (var iter = trips.iterator(); iter.hasNext();) {
+            if (advance(iter.next(),map,bridge,now,message)) {
+                depot.releaseStaff(3);
+                iter.remove();
+            }
+        }
+
+        int beds = playerBeds;
+        List<Wound> waiting = new ArrayList<>();
+        for (var iter = roster.values().iterator(); iter.hasNext();) {
+            Wound w = iter.next();
+            if (w.phase == Phase.QUEUED) waiting.add(w);
+            if (w.phase != Phase.IN_BED) continue;
+            if (now < w.deadline) beds |= 1 << w.bed;
+            else {
+                army.recover(w.id);
+                depot.release(1,w.arrows);
+                saved++;
+                message.accept("✚ №" + w.id + " выписан, вернулся в резерв");
+                iter.remove();
+            }
+        }
+        if (hospital && !waiting.isEmpty()) {
+            waiting.sort(Comparator.comparingLong((Wound w) -> w.deadline).thenComparingLong(w -> w.id));
+            for (var w : waiting) {
+                int bed = Integer.numberOfTrailingZeros(~beds);
+                if (bed >= BEDS || !depot.spend(Depot.Item.MATERIAL,2)) break;
+                w.bed = bed;
+                beds |= 1 << bed;
+                w.phase = Phase.IN_BED;
+                w.deadline = now + MedicalStation.TREATMENT_TICKS;
+                w.x = map.point("hospital").x() + (bed < 3 ? -5.5 : 5.5);
+                w.z = map.point("hospital").z() + (bed % 3 - 1) * 4;
+                message.accept("✚ №" + w.id + " • койка " + (bed+1) + ", лечение 60 с");
+            }
+        }
+        // Admit before expiring: reaching the last free bed on the last tick is successful.
+        for (var iter = roster.values().iterator(); iter.hasNext();) {
+            Wound w = iter.next();
+            if (w.deadline > now) continue;
+            for (var t : trips) {
+                if (!t.pickups.isEmpty() && t.pickups.getFirst() == w.id) {
+                    if (t.leg == Leg.CARRY || t.leg == Leg.LOAD) t.leg = Leg.FETCH;
+                    t.work = 0;
+                }
+                if (!t.aboard.isEmpty() && t.aboard.getFirst() == w.id) t.work = 0;
+                t.pickups.remove(Long.valueOf(w.id));
+                t.aboard.remove(Long.valueOf(w.id));
+            }
+            lost++;
+            message.accept("№" + w.id + " скончался до госпитализации");
+            iter.remove();
+        }
+    }
+
+    private void dress(long now, Army army, Depot depot, Consumer<String> message) {
+        var engaged = new HashSet<Long>();
+        for (var w : roster.values()) {
+            if (w.helper > 0) {
+                var f = army.fighter(w.helper);
+                if (f != null && f.distance2(w.x,w.z) <= 36) engaged.add(w.helper);
+                else w.helper = w.ready = 0;
+            }
+        }
+        for (var w : roster.values()) {
+            if (w.phase != Phase.BLEEDING || w.player != null) continue;
+            if (w.helper == 0 && now % 5 == 0) {
+                for (var f : army.fighters()) if (f.human && f.distance2(w.x,w.z) <= 16 && engaged.add(f.id)) {
+                    w.helper = f.id;
+                    w.ready = now + 100;
+                    break;
+                }
+            }
+            if (w.helper != 0 && now >= w.ready && depot.spend(Depot.Item.MATERIAL,1)) {
+                stabilize(w,now);
+                message.accept("✚ №" + w.id + " перевязан • "
+                        + (w.cart == 0 ? "/lb rescue " + w.id : "обоз в пути"));
+            } else if (w.helper != 0 && now == w.ready) {
+                message.accept("Нет материала для бинта №" + w.id + " • подойдите с бумагой и нажмите H");
+            }
+        }
+    }
+
+    /** March the cart at six blocks/s. Route changes always start at its current position. */
+    private static boolean drive(Trip t, BattleMap map, boolean bridge, boolean home) {
+        double road = map.point("bridge").x(), river = map.point("bridge").z();
+        double west = map.point("westA").x(), a = map.point("yard").z(), b = map.point("ward").z();
+        double endX = home ? map.point("hospital").x() + (t.id == 1 ? -2 : 2) : road;
+        double endZ = home ? map.point("hospital").z()-11 : t.stop;
+        double x = road, z = t.z;
+        boolean north = endZ < river;
+        double entry = north ? b : a, exit = north ? a : b;
+        if (t.z == endZ && (t.x == road || home && t.z != a && t.z != b)) {
+            x = endX;
+        } else if (t.x == west && t.z >= a && t.z <= b && t.z != exit) {
+            x = west;
+            z = exit;
+        } else if (!bridge && t.x == road && Math.abs(t.z-river) <= map.riverRadius()+1) {
+            z = entry; // The cart is still on the span. Withdraw before taking the west road.
+        } else if (!bridge && (t.z <= river) != (endZ <= river) && (t.x == road || t.z == entry)) {
+            if (t.z == entry) x = west;
+            else z = entry;
+        } else if (t.x == road) z = endZ;
+        double dx = x-t.x, dz = z-t.z, d = Math.hypot(dx,dz);
+        if (d > 0) {
+            t.yaw = (float)Math.toDegrees(Math.atan2(-dx,dz));
+            t.x = d <= .3 ? x : t.x + dx*.3/d;
+            t.z = d <= .3 ? z : t.z + dz*.3/d;
+        }
+        t.teamX = t.x;
+        t.teamZ = t.z;
+        return t.x == endX && t.z == endZ;
+    }
+
+    private static boolean walk(Trip t, double x, double z, double speed) {
+        double dx = x-t.teamX, dz = z-t.teamZ, d = Math.hypot(dx,dz);
+        t.teamX = d <= speed ? x : t.teamX + dx*speed/d;
+        t.teamZ = d <= speed ? z : t.teamZ + dz*speed/d;
+        return d <= speed;
+    }
+
+    private boolean advance(Trip t, BattleMap map, boolean bridge, long now, Consumer<String> message) {
+        Wound w = t.pickups.isEmpty() ? null : roster.get(t.pickups.getFirst());
+        if (w == null && t.leg != Leg.RETURN && t.leg != Leg.UNLOAD) {
+            if (!walk(t,t.x,t.z,.2)) return false;
+            t.leg = Leg.RETURN;
+        }
+        switch (t.leg) {
+            case OUT -> {
+                if (drive(t,map,bridge,false)) t.leg = Leg.FETCH;
+            }
+            case FETCH -> {
+                if (!walk(t,w.x,w.z,.2)) return false;
+                if (w.phase == Phase.BLEEDING) {
+                    if (w.player == null && w.helper != -t.id && (w.helper == 0 || w.ready > now+60)) {
+                        w.helper = -t.id;
+                        w.ready = now + 60;
+                    }
+                    return false;
+                }
+                w.phase = Phase.CARRIED;
+                t.leg = Leg.CARRY;
+            }
+            case CARRY -> {
+                if (walk(t,t.x,t.z,.125)) t.leg = Leg.LOAD;
+                w.x = t.teamX;
+                w.z = t.teamZ;
+            }
+            case LOAD -> {
+                if (++t.work < 120) return false;
+                t.work = 0;
+                w.phase = Phase.RIDING;
+                t.aboard.add(t.pickups.removeFirst());
+                t.leg = t.pickups.isEmpty() ? Leg.RETURN : Leg.FETCH;
+                message.accept("✚ №" + w.id + " погружен в санитарную повозку " + t.id);
+            }
+            case RETURN -> {
+                if (drive(t,map,bridge,true)) t.leg = Leg.UNLOAD;
+                for (long id : t.aboard) {
+                    Wound passenger = roster.get(id);
+                    passenger.x = t.x;
+                    passenger.z = t.z;
+                }
+            }
+            case UNLOAD -> {
+                if (t.aboard.isEmpty()) return true;
+                var p = roster.get(t.aboard.getFirst());
+                // A six-second handoff carries the litter through the front door and back.
+                double f = Math.min(1,++t.work/60.0);
+                var ward = map.point("hospital");
+                p.x = t.x + (ward.x()-t.x)*Math.min(1,f*3);
+                p.z = t.z + (ward.z()-t.z)*f;
+                double team = Math.min(f,(120-t.work)/60.0);
+                t.teamX = t.x + (ward.x()-t.x)*Math.min(1,team*3);
+                t.teamZ = t.z + (ward.z()-t.z)*team;
+                if (t.work < 120) return false;
+                t.work = 0;
+                p.phase = Phase.QUEUED;
+                p.cart = 0;
+                t.aboard.removeFirst();
+                t.teamX = t.x;
+                t.teamZ = t.z;
+                message.accept("✚ №" + p.id + " доставлен к приёмному покою");
+                return t.aboard.isEmpty();
+            }
+        }
+        return false;
+    }
+
+    public void validate(BattleMap map, Army army, long now) {
+        require(trips.size() <= FLEET && lost >= 0 && saved >= 0 && (long)lost+roster.size() <= army.losses(true));
+        Set<Integer> carts = new HashSet<>(), beds = new HashSet<>();
+        Set<Long> assigned = new HashSet<>(), helpers = new HashSet<>();
+        Set<String> players = new HashSet<>();
+        for (var t : trips) {
+            require(t.id >= 1 && t.id <= FLEET && carts.add(t.id) && t.leg != null
+                    && t.work >= 0 && t.work < 120 && Float.isFinite(t.yaw)
+                    && t.stop >= 0 && t.stop < map.length() && inside(map,t.x,t.z) && inside(map,t.teamX,t.teamZ)
+                    && t.aboard.size()+t.pickups.size() <= CAPACITY);
+            for (long id : t.aboard) {
+                var w = roster.get(id);
+                require(assigned.add(id) && w != null && w.cart == t.id && w.phase == Phase.RIDING);
+            }
+            for (long id : t.pickups) {
+                var w = roster.get(id);
+                require(assigned.add(id) && w != null && w.cart == t.id
+                        && (w.phase == Phase.BLEEDING || w.phase == Phase.STABLE || w.phase == Phase.CARRIED));
+                boolean carrying = (t.leg == Leg.CARRY || t.leg == Leg.LOAD) && t.pickups.getFirst() == id;
+                require((w.phase == Phase.CARRIED) == carrying);
+            }
+            if (t.leg == Leg.RETURN || t.leg == Leg.UNLOAD) require(t.pickups.isEmpty());
+        }
+        for (var w : roster.values()) {
+            require(w == roster.get(w.id) && army.wasIssued(w.id) && w.squad > 0 && w.squad < w.id
+                    && w.arrows >= 0 && w.arrows <= 24 && inside(map,w.x,w.z) && w.phase != null
+                    && (w.cart != 0) == assigned.contains(w.id) && w.deadline > now);
+            int limit = switch (w.phase) {
+                case BLEEDING -> MedicalStation.DOWN_TICKS;
+                case IN_BED -> MedicalStation.TREATMENT_TICKS;
+                default -> MedicalStation.EVACUATION_TICKS;
+            };
+            require(w.deadline <= now+limit);
+            if (w.phase == Phase.RIDING || w.phase == Phase.CARRIED) require(w.cart > 0);
+            if (w.phase == Phase.IN_BED) require(w.bed >= 0 && w.bed < BEDS && beds.add(w.bed));
+            else require(w.bed == -1);
+            if (w.helper != 0 || w.player != null) {
+                require(w.phase == Phase.BLEEDING && w.ready > 0 && w.ready <= now+100);
+                if (w.player != null) require(w.helper == 0 && !w.player.isBlank() && w.player.length() <= 128 && players.add(w.player));
+                else require(helpers.add(w.helper) && (w.helper > 0 || w.helper == -w.cart));
+            }
+        }
+    }
+
+    private static boolean inside(BattleMap map, double x, double z) {
+        return x >= 0 && x < map.width() && z >= 0 && z < map.length();
+    }
+    private static void require(boolean valid) {
+        if (!valid) throw new IllegalArgumentException("Повреждён реестр санитарных рейсов");
+    }
+}

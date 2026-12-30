@@ -1,0 +1,382 @@
+package ru.lastbahmut.client;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.api.Board.Mark;
+import ru.lastbahmut.maps.*;
+import java.util.*;
+import static ru.lastbahmut.client.Ink.*;
+
+final class TacticalMap {
+    static boolean sites=true, forces=true, intel=true, routes=true, grid=true;
+    static final List<Mark> pins=new ArrayList<>();
+    static String campaign="";
+    static void clear() { pins.clear(); campaign=""; }
+    private final List<int[]> labels=new ArrayList<>();
+    private final List<Mark> shown=new ArrayList<>();
+    private final boolean mini;
+    MapLens lens;
+    Chart chart;
+    int x,y,w,h,tx=-1,tz=-1;
+    long selected;
+    private int ox,oy,ow,oh;
+    String hint="";
+    private boolean fresh;
+    private boolean dragging, moved,overviewDrag;
+    private double px,py;
+    TacticalMap(boolean mini) { this.mini=mini; }
+
+    void bounds(String id,int x,int y,int w,int h) {
+        this.x=x;this.y=y;this.w=w;this.h=h;
+        if(chart==null || !chart.map.id().equals(id)) {
+            chart=Chart.get(id);lens=new MapLens(chart.map.width(),chart.map.length());
+            tx=tz=-1;fresh=true;
+            dragging=overviewDrag=false;ow=0;
+        }
+        lens.resize(w,h);
+    }
+    void focus(Board b) {
+        var spawn=chart.map.spawn(true);
+        var player=Minecraft.getInstance().player;
+        boolean self=b.member() && player!=null;
+        double cx=self?player.getX():spawn.x(), cz=self?player.getZ():spawn.z();
+        if(mini) lens.near(cx,cz,128);
+        else lens.near(cx,cz,Math.min(190,chart.map.width()));
+    }
+    void region(Board b) {
+        int length=chart.map.length(), width=chart.map.width();
+        var player=Minecraft.getInstance().player;
+        double z=b.member() && player!=null ? player.getZ() : 50;
+        if(length==480 && z<90) lens.near(width/2.,Math.min(133,16+width*.5*h/w),width);
+        else lens.near(width/2.,z,Math.min(width,Math.max(285,225.*w/h)));
+    }
+    int sx(double wx) { return x+lens.u(wx+.5); }
+    int sy(double wz) { return y+lens.v(wz+.5); }
+    int wx(double mx) {return (int)Math.floor(lens.worldX(mx-x));}
+    int wz(double my) {return (int)Math.floor(lens.worldZ(my-y));}
+    boolean inside(double mx,double my) {return hit(mx,my,x,y,w,h);}
+    boolean overOverview(double mx,double my) {return ow>0 && hit(mx,my,ox,oy,ow,oh);}
+    void zoom(double mx,double my,double factor) {lens.zoom(mx-x,my-y,factor);}
+    void overviewPoint(double mx,double my) {
+        lens.center((mx-ox)*chart.map.width()/ow,(my-oy)*chart.map.length()/oh);
+    }
+    boolean press(double mx,double my,int key) {
+        if(!inside(mx,my)) return false;
+        if(key==0 && lens.overview() && mx<x+lens.u(0) && lens.u(0)>=58 && sy(0)<=my && my<sy(chart.map.length())) {
+            int slice=chart.map.length()/Math.max(3,chart.map.sectors());
+            double at=(wz(my)/slice+.5)*slice;
+            lens.near(chart.map.width()/2.,at,Math.min(chart.map.width(),Math.max(260,220.*w/h)));
+            return true;
+        }
+        if(overOverview(mx,my)) {overviewDrag=true;overviewPoint(mx,my);return true;}
+        if(key==1 && lens.contains(mx-x,my-y)) {
+            if(!FrontClient.board.member())return true;
+            int wx=wx(mx),wz=wz(my);
+            if(!pins.removeIf(p->Math.hypot(p.x()-wx,p.z()-wz)*lens.scale()<10)) {
+                if(pins.size()==8) pins.removeFirst();
+                pins.add(new Mark(wx,wz,"Личная метка",GOLD,"pin"));
+            }
+            return true;
+        }
+        dragging=key==0 || key==2;moved=key!=0;
+        px=mx;py=my;return true;
+    }
+    boolean drag(double mx,double my) {
+        if(overviewDrag){overviewPoint(mx,my);return true;}
+        if(!dragging)return false;
+        if(moved || Math.hypot(px-mx,py-my)>2) {
+            moved=true;lens.pan(mx-px,my-py);px=mx;py=my;
+        }
+        return true;
+    }
+    boolean release(double mx,double my) {
+        if(!dragging && !overviewDrag) return false;
+        if(dragging && !moved && inside(mx,my) && lens.contains(mx-x,my-y)) {
+            tx=wx(mx);tz=wz(my);
+        }
+        dragging=overviewDrag=false;
+        return true;
+    }
+    void paint(GuiGraphics g, Board b, int mx,int my,float scale) {
+        if(fresh){region(b);fresh=false;}
+        if(mini)focus(b);
+        var map=chart.map;
+        hint="";labels.clear();shown.clear();
+        clip(g,x,y,w,h,scale);
+        box(g,x,y,w,h,DEEP);
+        int l=x+lens.u(0), t=y+lens.v(0), r=x+lens.u(map.width()), d=y+lens.v(map.length());
+        if(!mini && (l>x || t>y)) {
+            for(int i=0;i<w;i+=12) box(g,x+i,y,1,h,0x151f817b);
+            for(int i=0;i<h;i+=12) box(g,x,y+i,w,1,0x151f817b);
+        }
+        if(!chart.ready()) {
+            if(!mini)mid(g,"Составляем карту…",x+w/2,y+h/2,SOFT);
+            unclip(g);return;
+        }
+        chart.draw(g,l,t,r-l,d-t);
+        box(g,l,t,r-l,d-t,0x15111e22);
+        if(!mini && grid) grid(g,l,t,r,d);
+        if(!mini && lens.overview())directory(g,b,mx,my,l,t,r);
+        if(!mini && routes) roads(g,b);
+        if(!mini && routes && forces) for(var order:b.field().arrows())
+            if((selected==0||order.id()==selected) && !order.task().equals("follow")) order(g,order);
+        if(b.field().broken()){
+            var p=map.point("bridge");
+            badge(g,sx(p.x()),sy(p.z()),mini?4:8,0xff842d28,RED);
+            icon(g,"close",sx(p.x()),sy(p.z()),PAPER);
+        }
+        if(!mini && tx>=0) {
+            int a=sx(tx),c=sy(tz);
+            frame(g,a-7,c-7,15,15,DEEP);frame(g,a-8,c-8,17,17,GOLD);
+            box(g,a-12,c,25,1,GOLD);box(g,a,c-12,1,25,GOLD);
+        }
+        if(!mini) {
+            hud(g);
+            if(!lens.overview()) overview(g); else ow=0;
+        }
+        if(sites) for(var m:chart.sites) {
+            if(m.kind().equals("bridge")&&b.field().broken())continue;
+            if(mini && !m.kind().equals("hospital") && !m.kind().equals("bridge")) continue;
+            shown.add(m);
+        }
+        for(var m:b.marks()) {
+            boolean on=switch(m.kind()){
+                case "intel","stale" -> intel;
+                case "squad","wagon","friend","work" -> forces;
+                default -> true;
+            };
+            if(on)shown.add(m);
+        }
+        if(b.member())shown.addAll(pins);
+        // Place the top priority symbols first, keeping a clear ring around each.
+        shown.sort(Comparator.comparingInt(m->switch(m.kind()) {
+            case "player"->0;
+            case "pin","care","intel","wagon","friend"->1;
+            case "magnet","flag","hospital","bridge"->2;
+            case "squad","stale","work","base","mill"->3;
+            default->4;
+        }));
+        double best=110;
+        record Symbol(Mark mark,int x,int y){}
+        List<Symbol> large=new ArrayList<>();
+        for(var m:shown) {
+            int a=sx(m.x()), c=sy(m.z());
+            if(!hit(a,c,x,y,w,h))continue;
+            if(!mini && overOverview(a,c))continue;
+            double distance=Math.pow(mx-a,2)+Math.pow(my-c,2);
+            if(distance<best) {best=distance;hint=m.label()+"   X "+m.x()+"   Z "+m.z();}
+            if(m.kind().equals("player")) {
+                if(!mini) labels.add(new int[]{a-9,c-9,19,19});
+                continue;
+            }
+            int ink=m.color();
+            if(mini) {
+                int radius=m.kind().equals("flag")||m.kind().equals("magnet")?3:2;
+                box(g,a-radius-1,c-radius-1,radius*2+3,radius*2+3,INK);
+                box(g,a-radius,c-radius,radius*2+1,radius*2+1,ink);
+                continue;
+            }
+            int radius=7;
+            boolean compact= lens.scale()<.62 && !m.kind().equals("intel") && !m.kind().equals("pin")
+                    && !m.kind().equals("care") && !m.kind().equals("wagon");
+            if(!available(a-radius,c-radius,15,15) && (m.kind().equals("wagon")||m.kind().equals("care"))) {
+                for(int[] offset:new int[][]{{0,20},{-21,0},{21,0},{0,-20},{-21,20},{21,20}}) {
+                    int dx=offset[0],dy=offset[1];
+                    if(!available(a+dx-7,c+dy-7,15,15)) continue;
+                    box(g,Math.min(a,a+dx),c,Math.abs(dx)+1,1,INK);
+                    box(g,a+dx,Math.min(c,c+dy),1,Math.abs(dy)+1,INK);
+                    a+=dx;c+=dy;
+                    if(hit(mx,my,a-7,c-7,15,15))hint=m.label()+"   X "+m.x()+"   Z "+m.z();
+                    break;
+                }
+            }
+            if(compact || !available(a-radius,c-radius,15,15)) {
+                if(available(a-2,c-2,5,5)) {
+                    badge(g,a,c,3,ink,DEEP);
+                    labels.add(new int[]{a-3,c-3,7,7});
+                }
+                continue;
+            }
+            badge(g,a,c,radius,INK,ink);
+            icon(g,m.kind(),a,c,ink);
+            labels.add(new int[]{a-7,c-7,15,15});large.add(new Symbol(m,a,c));
+        }
+        if(!mini) for(var symbol:large) {
+            var m=symbol.mark();
+            String name=m.label();
+            int dot=name.indexOf(" · ");
+            if(dot>=0)name=name.substring(0,dot);
+            if(lens.scale()<1 && m.kind().equals("point"))continue;
+            tag(g,name,symbol.x(),symbol.y(),m.color());
+        }
+        if(b.member() && Minecraft.getInstance().player!=null) {
+            var p=Minecraft.getInstance().player;
+            int a=sx(p.getX()-.5), c=sy(p.getZ()-.5);
+            if(mini||!overOverview(a,c)) heading(g,a,c,p.getYRot(),mini?5:7);
+        }
+
+        unclip(g);
+        frame(g,x,y,w,h,EDGE);
+    }
+    /** In overview the side margins are a sector index, never valid order coordinates. */
+    private void directory(GuiGraphics g,Board b,int mx,int my,int left,int top,int right) {
+        int margin=left-x;
+        if(margin<58)return;
+        var m=chart.map;
+        int count=m.sectors()>0?m.sectors():3;
+        int slice=m.length()/count;
+        int dx=Math.min(margin-7,112);
+        int xx=left-dx-3;
+        for(int i=0;i<count;i++){
+            int row=top+lens.v((i+.5)*slice)-lens.v(0);
+            boolean hover=mx<left && mx>=xx && Math.abs(my-row)<11;
+            String name=m.sectors()==0?List.of("Погрузка","Переправа","Госпиталь").get(i):"Сектор "+(i+1);
+            int color=hover?GOLD:PAPER;
+            if(hover)box(g,xx,row-10,dx-3,21,SURFACE);
+            if(dx>89) {
+                text(g,name,xx+4,row-6,color);
+                int u=xx+4;
+                for(var mark:b.marks()) if(mark.kind().equals("flag") && mark.z()/200==i){
+                    box(g,u,row+4,13,3,mark.color());u+=15;
+                }
+                end(g,""+(i*slice+slice/2),left-10,row-5,SOFT);
+                box(g,left-8,row,8,1,EDGE);
+            } else end(g,fit(name,dx-6),left-6,row-4,color);
+        }
+        if(margin>=84 && h>190) {
+            int u=right+10,v=y+50;
+            String[] keys={"friend","flag","wagon","hospital","work","intel","pin"};
+            String[] names={"Союзник","Рубеж","Обоз","Госпиталь","Стройка","Разведка","Метка"};
+            int[] colors={SEA,BLUE,GOLD,SEA,SOFT,RED,GOLD};
+            for(int i=0;i<keys.length;i++){
+                icon(g,keys[i],u+4,v+4,colors[i]);text(g,names[i],u+16,v,SOFT);v+=17;
+            }
+        }
+        if(hit(mx,my,x,y,margin,h))hint="Нажмите, чтобы приблизить участок";
+    }
+    /** A dashed sight line denotes an order, not a pathfinder or a reported enemy trace. */
+    private void order(GuiGraphics g, Board.Arrow a) {
+        int x0=sx(a.x()), y0=sy(a.z()), x1=sx(a.toX()), y1=sy(a.toZ());
+        double dist=Math.hypot(x1-x0,y1-y0);
+        if(dist<15)return;
+        double vx=(x1-x0)/dist,vy=(y1-y0)/dist;
+        int tint=a.task().equals("assault")?RED:0xff9affed;
+        for(double k=6;k<dist-9;k+=7) {
+            int u=(int)Math.round(x0+vx*k),v=(int)Math.round(y0+vy*k);
+            if(!hit(u,v,x,y,w,h))continue;
+            box(g,u-2,v-2,4,4,0xc4123339);box(g,u-1,v-1,2,2,tint);
+        }
+        frame(g,x1-10,y1-10,21,21,INK);
+        frame(g,x1-9,y1-9,19,19,tint);
+    }
+    private boolean available(int x,int y,int w,int h) {
+        if(x<this.x+2 || y<this.y+2 || x+w>this.x+this.w-2 || y+h>this.y+this.h-2)return false;
+        for(var a:labels) if(x<a[0]+a[2]+2 && x+w+2>a[0] && y<a[1]+a[3]+2 && y+h+2>a[1])return false;
+        return true;
+    }
+    private void tag(GuiGraphics g,String name,int a,int c,int color) {
+        int width=len(name)+8;
+        int[][] options={{a+10,c-6},{a-width-10,c-6},{a-width/2,c+10},{a-width/2,c-22}};
+        for(var option:options) {
+            int u=option[0],v=option[1];
+            if(!available(u,v,width,12))continue;
+            labels.add(new int[]{u,v,width,12});
+            box(g,u,v,width,12,0xe2132126);
+            box(g,u,v,1,12,color);text(g,name,u+4,v+2,PAPER);
+            return;
+        }
+    }
+    private static void heading(GuiGraphics g,int a,int c,float yaw,int size) {
+        g.pose().pushPose();g.pose().translate(a,c,0);
+        g.pose().mulPose(com.mojang.math.Axis.ZP.rotationDegrees(yaw+180));
+        for(int i=-size;i<=size;i++) {
+            int k=(i+size)/3;
+            box(g,-k-1,i-1,k*2+3,3,DEEP);
+        }
+        for(int i=-size;i<=size;i++) {
+            int k=(i+size)/3;
+            box(g,-k,i,2*k+1,1,PAPER);
+            if(i>=size-2) box(g,i-size,i,2*(size-i)+1,1,INK);
+        }
+        g.pose().popPose();
+    }
+
+    private void grid(GuiGraphics g,int l,int t,int r,int d) {
+        int step=gridStep(48);
+        int start=Math.max(0,wx(x)/step*step), end=Math.min(chart.map.width(),wx(x+w)+1);
+        for(int i=start;i<=end;i+=step) {
+            int a=sx(i);
+            box(g,a,t,1,d-t,0x3821393c);
+            if(a>x+15 && a<x+w-42) mid(g,""+i,a,Math.max(y,t)+4,0xff364544);
+        }
+        for(int j=Math.max(0,wz(y)/step*step);j<=Math.min(chart.map.length(),wz(y+h)+1);j+=step) {
+            int b=sy(j);
+            box(g,l,b,r-l,1,0x3821393c);
+            if(b>y+18 && b<y+h-27)text(g,""+j,Math.max(x,l)+4,b-4,0xff364544);
+        }
+    }
+    private int gridStep(int min) {
+        for(int k:new int[]{5,10,20,25,50,100,200,250,500})if(k*lens.scale()>=min)return k;
+        return 1000;
+    }
+    private void roads(GuiGraphics g, Board b) {
+        boolean bad=b.field().broken()||b.field().closed();
+        for(String route:List.of("detour","main")){
+            boolean primary=route.equals("main");
+            var list=chart.map.route(route);
+            for(int i=1;i<list.size();i++){
+                var a=list.get(i-1);var c=list.get(i);
+                if(!primary && Math.min(a.z(),c.z())<chart.map.point("yard").z() ||
+                        !primary && Math.max(a.z(),c.z())>chart.map.point("ward").z())continue;
+                int color=primary ? (bad?RED:GOLD) : (bad?GOLD:0xffe6f4f3);
+                boolean vertical=a.x()==c.x();
+                int start=vertical?Math.min(sy(a.z()),sy(c.z())):Math.min(sx(a.x()),sx(c.x()));
+                int stop=vertical?Math.max(sy(a.z()),sy(c.z())):Math.max(sx(a.x()),sx(c.x()));
+                int edge=vertical?sx(a.x()):sy(a.z());
+                if(vertical ? (edge<x || edge>=x+w) : (edge<y || edge>=y+h))continue;
+                int size=primary!=bad?9:5;
+                for(int v=start;v<stop;v+=13) {
+                    if(v<(vertical?y:x)-13 || v>(vertical?y+h:x+w))continue;
+                    int u=vertical?edge:v,t=vertical?v:edge,k=Math.min(size,stop-v);
+                    box(g,u-1,t-1,vertical?4:k+2,vertical?k+2:4,0xae222f2d);
+                    box(g,u,t,vertical?2:k,vertical?k:2,color);
+                }
+            }
+        }
+    }
+    private void overview(GuiGraphics g) {
+        oh=Math.min(h/3,120); ow=Math.max(19,oh*chart.map.width()/chart.map.length());
+        ox=x+w-ow-9;oy=y+h-oh-9;
+        panel(g,ox-3,oy-3,ow+6,oh+6,INK,SOFT);
+        chart.draw(g,ox,oy,ow,oh);
+        int a=ox+(int)Math.round(Math.max(0,lens.worldX(0))*ow/chart.map.width());
+        int c=oy+(int)Math.round(Math.max(0,lens.worldZ(0))*oh/chart.map.length());
+        int r=ox+(int)Math.round(Math.min(chart.map.width(),lens.worldX(w))*ow/chart.map.width());
+        int d=oy+(int)Math.round(Math.min(chart.map.length(),lens.worldZ(h))*oh/chart.map.length());
+        box(g,ox,oy,ow,c-oy,0x990c161b);box(g,ox,d,ow,oy+oh-d,0x990c161b);
+        box(g,ox,c,a-ox,d-c,0x990c161b);box(g,r,c,ox+ow-r,d-c,0x990c161b);
+        frame(g,a,c,Math.max(3,r-a),Math.max(3,d-c),GOLD);
+        labels.add(new int[]{ox-4,oy-4,ow+8,oh+8});
+    }
+    private void hud(GuiGraphics g) {
+        int a=x+w-19,c=y+26;
+        box(g,a-11,c-19,23,36,0xd9132126);
+        mid(g,"С",a,c-16,GOLD);
+        for(int i=0;i<11;i++) {
+            int k=i/2;
+            box(g,a-k,c-5+i,k+1,1,PAPER);box(g,a+1,c-5+i,k,1,GOLD);
+            box(g,a-k,c+14-i,2*k+1,1,0xff839c95);
+        }
+        box(g,a-8,c+4,17,1,SOFT);
+        labels.add(new int[]{a-12,c-19,25,37});
+        int step=gridStep(32);
+        int length=(int)(step*lens.scale()), v=y+h-17;
+        int width=length+len(step+" бл.")+18;
+        box(g,x+7,v-4,width,15,0xe0122024);
+        box(g,x+12,v+4,length,2,PAPER); box(g,x+12,v+4,length/2,2,GOLD);
+        box(g,x+12,v,1,6,GOLD);box(g,x+11+length,v,1,6,PAPER);
+        text(g,step+" бл.",x+length+18,v,PAPER);
+        labels.add(new int[]{x+7,v-4,width,15});
+    }
+}

@@ -45,6 +45,16 @@ final class FieldWorks {
     private final List<Shell> shells = new ArrayList<>();
     private final List<WorkOrder> jobs = new ArrayList<>();
 
+    void marks(List<ru.lastbahmut.api.Board.Mark> out,int x,int z) {
+        sites.stream().filter(s->s.plan!=null).sorted(java.util.Comparator.comparingDouble(s ->
+                Math.hypot(s.plan.x()-x,s.plan.z()-z))).limit(36).forEach(s -> {
+            var plan=s.plan;
+            String label=plan.kind().title+(s.complete?" · "+s.health+" прочн.":" · план");
+            out.add(new ru.lastbahmut.api.Board.Mark(plan.x(),plan.z(),label,
+                    s.complete?0xff86d3d5:0xfff3cf80,"work"));
+        });
+    }
+
     String execute(ServerLevel level, ServerPlayer player, Match m, String[] args) {
         if (!m.active() || m.campaign==null || m.s.paused || m.campaign.paused() || m.campaign.finished())
             return "Полевые работы доступны в действующей кампании.";
@@ -266,7 +276,8 @@ final class FieldWorks {
         if (gun.ammunition==0) return "Нет снарядов. Инженер пополнит их командой repair.";
         var shell=Shell.fire(gun.plan,x,z,m.time());
         boolean reported=m.s.intel.visible(Match.id(p),m.time()).stream().anyMatch(spot ->
-            spot.expires()>m.time() && Math.abs(spot.x()-x)<=5 && Math.abs(spot.z()-z)<=5);
+            !spot.label().startsWith("Со слов") && spot.expires()>m.time()
+                    && Math.abs(spot.x()-x)<=5 && Math.abs(spot.z()-z)<=5);
         if (!reported && !observed(level,p,x,z)) return "Нужна прямая видимость до 96 блоков или актуальная разведка.";
         shells.add(shell);
         gun.ammunition--;

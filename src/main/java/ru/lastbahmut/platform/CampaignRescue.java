@@ -1,0 +1,150 @@
+package ru.lastbahmut.platform;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.entity.npc.VillagerProfession;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.medical.Rescue.Leg;
+import ru.lastbahmut.medical.Rescue.Phase;
+
+/** Rebuildable projections only. The campaign owns casualties, assignments and timers. */
+final class CampaignRescue {
+    private final Map<String,Entity> actors = new HashMap<>();
+    private final WagonModels carts = new WagonModels();
+    private final Set<String> seen = new HashSet<>();
+
+    static List<String> report(Campaign campaign) {
+        var rescue = campaign.rescue();
+        var result = new ArrayList<String>();
+        result.add("Ранены " + rescue.wounded() + " • спасены " + rescue.saved() + " • погибли " + rescue.lost());
+        for (var t : rescue.wagons()) result.add("Обоз " + t.id() + " • " + stage(t.leg())
+                + " • " + t.aboard() + "/3, ждут " + t.reserved());
+        for (var p : rescue.patients()) {
+            String where = p.cart() != 0 ? " • обоз " + p.cart() : " • " + (int)p.x() + " " + (int)p.z();
+            result.add(label(p,campaign.ticks()) + where);
+        }
+        return result;
+    }
+
+    static void marks(Campaign campaign, List<Board.Mark> marks) {
+        for (var t : campaign.rescue().wagons())
+            marks.add(new Board.Mark((int)t.x(),(int)t.z(),"✚ " + t.id() + " • " + stage(t.leg()),0xff66e5af,"wagon"));
+        for (var p : campaign.rescue().patients()) {
+            if (marks.size() >= 180) break;
+            if (p.phase() == Phase.RIDING || p.phase() == Phase.IN_BED) continue;
+            marks.add(new Board.Mark((int)p.x(),(int)p.z(),label(p,campaign.ticks()),
+                    p.phase() == Phase.BLEEDING ? 0xffff776e : 0xff81edd5,"care"));
+        }
+    }
+
+    private static String label(Rescue.Patient p,long tick) {
+        String what = switch (p.phase()) {
+            case BLEEDING -> "бинт";
+            case STABLE -> "стабилен";
+            case CARRIED -> "носилки";
+            case RIDING -> "в пути";
+            case QUEUED -> "очередь";
+            case IN_BED -> "койка " + (p.bed()+1);
+        };
+        return "№" + p.id() + " • " + what + " " + Board.time(p.deadline()-tick+19);
+    }
+
+    private static String stage(Leg stage) {
+        return switch (stage) {
+            case OUT -> "на вызов";
+            case FETCH -> "поиск";
+            case CARRY -> "носилки";
+            case LOAD -> "погрузка";
+            case RETURN -> "в госпиталь";
+            case UNLOAD -> "приёмка";
+        };
+    }
+
+    void clear() {
+        carts.clear();
+        actors.values().forEach(Entity::discard);
+        actors.clear();
+        seen.clear();
+    }
+
+    void update(ServerLevel level, Campaign campaign, List<ServerPlayer> players) {
+        if ((campaign.ticks() & 1) != 0) return;
+        var rescue = campaign.rescue();
+        var wagons = rescue.wagons();
+        carts.ambulances(level,wagons,players);
+        seen.clear();
+        for (var t : wagons) {
+            if (t.leg() == Leg.OUT || t.leg() == Leg.RETURN || !near(players,t.teamX(),t.teamZ())) continue;
+            for (int direction : new int[]{-1,1}) {
+                boolean aisle = t.leg() == Leg.UNLOAD;
+                double x = t.teamX()+.5+(aisle ? 0 : direction*1.25);
+                double z = t.teamZ()+.5+(aisle ? direction : 0);
+                actor(level,"team"+t.id()+"/"+direction,x,64,z,"§a✚ Санитар",true);
+            }
+        }
+        for (var p : rescue.patients()) {
+            if (p.phase() == Phase.RIDING && wagons.stream().noneMatch(w -> w.unloading() == p.id())) continue;
+            if (!near(players,p.x(),p.z())) continue;
+            double x = p.x()+.5, z = p.z()+.5;
+            double y = 64 + switch (p.phase()) {
+                case CARRIED, RIDING -> .82;
+                case IN_BED -> .58;
+                default -> .08;
+            };
+            if (p.phase() != Phase.IN_BED) actor(level,"pad"+p.id(),x,y,z,null,false);
+            String color = p.phase() == Phase.BLEEDING ? "§c" : "§a";
+            actor(level,"patient"+p.id(),x+.86,y+.31,z,color+"✚ "+label(p,campaign.ticks()),false);
+        }
+        actors.entrySet().removeIf(entry -> {
+            if (seen.contains(entry.getKey()) && entry.getValue().isAlive()) return false;
+            entry.getValue().discard();
+            return true;
+        });
+    }
+
+    private static boolean near(List<ServerPlayer> players, double x, double z) {
+        for (var p : players) if (p.distanceToSqr(x,64,z) <= 80*80) return true;
+        return false;
+    }
+
+    private void actor(ServerLevel level, String key, double x, double y, double z, String label, boolean porter) {
+        if (!level.isPositionEntityTicking(BlockPos.containing(x,y,z)) || !seen.add(key)) return;
+        Entity entity = actors.get(key);
+        boolean spawn = entity == null || !entity.isAlive();
+        if (spawn) {
+            entity = label == null ? WagonModels.stretcher(level) : EntityType.VILLAGER.create(level);
+            if (entity == null) return;
+            entity.addTag(Actors.ACTOR);
+            entity.setInvulnerable(true);
+            entity.setNoGravity(true);
+            entity.noPhysics = true;
+            if (entity instanceof Villager mob) {
+                mob.setNoAi(true);
+                mob.setPersistenceRequired();
+                mob.setSilent(true);
+                mob.setCanPickUpLoot(false);
+                mob.setCustomNameVisible(true);
+                if (porter) mob.setVillagerData(mob.getVillagerData().setProfession(VillagerProfession.LIBRARIAN));
+            }
+        }
+        if (label != null && (entity.getCustomName() == null || !label.equals(entity.getCustomName().getString())))
+            entity.setCustomName(Component.literal(label));
+        if (!porter && label != null) entity.setPose(Pose.SLEEPING);
+        entity.moveTo(x,y,z,0,0);
+        if (spawn && level.addFreshEntity(entity)) actors.put(key,entity);
+    }
+}

@@ -24,6 +24,19 @@ final class Actors {
     private final Map<String, Integer> flags = new HashMap<>();
     private final WagonModels carts = new WagonModels();
 
+    boolean canSee(long from,long to) {
+        var a=soldiers.get(from);
+        var b=soldiers.get(to);
+        return a==null || b==null || a.hasLineOfSight(b);
+    }
+
+    boolean canSeePlayer(long from,String id) {
+        var a=soldiers.get(from);
+        if (a==null) return true;
+        var p=a.level().getPlayerByUUID(UUID.fromString(id));
+        return p!=null && !p.isSpectator() && p.isAlive() && a.hasLineOfSight(p);
+    }
+
     List<Campaign.Presence> presence() {
         List<Campaign.Presence> result = new ArrayList<>();
         soldiers.forEach((id, mob) -> {

@@ -29,6 +29,7 @@ import net.minecraft.world.phys.Vec3;
 import ru.lastbahmut.evacuation.MillSession;
 import ru.lastbahmut.evacuation.MillSession.Wagon;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.medical.Rescue;
 
 /** One transient model per wagon, shared by all nearby observers. Cargo and progress belong to MillSession. */
 final class WagonModels {
@@ -63,6 +64,27 @@ final class WagonModels {
             if (!seen.add(wagon.id())) continue;
             var cart=carts.computeIfAbsent(wagon.id(),id -> new Cart(id.equals("A")));
             cart.update(level,wagon,nearest);
+        }
+        carts.entrySet().removeIf(entry -> {
+            if (seen.contains(entry.getKey())) return false;
+            entry.getValue().clear();
+            return true;
+        });
+    }
+
+    void ambulances(ServerLevel level,List<Rescue.Wagon> wagons,List<ServerPlayer> players) {
+        Set<String> seen = new HashSet<>();
+        for (var wagon : wagons) {
+            double nearest = Double.MAX_VALUE;
+            for (var player : players)
+                nearest = Math.min(nearest,player.distanceToSqr(wagon.x(),Y,wagon.z()));
+            if (nearest > 96*96 || level.getChunkSource().getChunkNow((int)wagon.x()>>4,(int)wagon.z()>>4)==null) continue;
+            String id = "medical-" + wagon.id();
+            if (!seen.add(id)) continue;
+            var cart = carts.computeIfAbsent(id,ignored -> new Cart(wagon.id()==1));
+            int passengers = wagon.aboard() - (wagon.unloading() > 0 ? 1 : 0);
+            cart.update(level,new Pose(wagon.x()+.5,wagon.z()+.5,wagon.yaw()),nearest,
+                    passengers,0,false,"§a✚ " + wagon.id() + "  §f" + passengers + "/3");
         }
         carts.entrySet().removeIf(entry -> {
             if (seen.contains(entry.getKey())) return false;
@@ -156,7 +178,11 @@ final class WagonModels {
         }
 
         void update(ServerLevel level,Wagon wagon,double nearest) {
-            Pose at=pose(wagon);
+            update(level,pose(wagon),nearest,wagon.patients(),wagon.boxes(),wagon.gun(),
+                    (first?"§bА":"§6Б")+"  §f"+wagon.patients()+" ран.  "+wagon.boxes()+" ящ."+(wagon.gun()?"  ⚒":""));
+        }
+
+        void update(ServerLevel level,Pose at,double nearest,int patients,int boxes,boolean gun,String name) {
             if (previous!=null) {
                 float turn=Mth.wrapDegrees(at.yaw-previous.yaw);
                 // When the span falls, turn the team around instead of flipping it in a single frame.
@@ -165,7 +191,7 @@ final class WagonModels {
             }
             boolean moved=!at.equals(previous);
             int detailDistance=load!=null && load.close?52:44;
-            Load current=new Load(wagon.patients(),wagon.boxes(),wagon.gun(),nearest<=detailDistance*detailDistance);
+            Load current=new Load(patients,boxes,gun,nearest<=detailDistance*detailDistance);
             if (!current.equals(load)) {
                 var wanted=geometry(first,current);
                 var keys=new HashSet<>(wanted);
@@ -176,7 +202,7 @@ final class WagonModels {
                 });
                 for (Part part:wanted) parts.putIfAbsent(part,null);
                 load=current;
-                label=(first?"§bА":"§6Б")+"  §f"+wagon.patients()+" ран.  "+wagon.boxes()+" ящ."+(wagon.gun()?"  ⚒":"");
+                label=name;
                 if (horse!=null) horse.setCustomName(Component.literal(label));
             }
             // Only a changed load/LOD creates or removes parts. Parked displays receive no motion packets.
@@ -229,6 +255,10 @@ final class WagonModels {
         entity.setInvulnerable(true);
         entity.setNoGravity(true);
         entity.noPhysics=true;
+    }
+
+    static Display.BlockDisplay stretcher(ServerLevel level) {
+        return new Part(Blocks.WHITE_WOOL,0,.065,0,2.06,.13,.86,0,0,false).spawn(level);
     }
 
     /**

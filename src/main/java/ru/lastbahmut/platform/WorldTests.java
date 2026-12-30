@@ -6,6 +6,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import com.google.gson.JsonParser;
@@ -17,6 +18,8 @@ import java.nio.charset.StandardCharsets;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import ru.lastbahmut.LastBahmut;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.evacuation.MillSession;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.platform.map.MapBuilder;
@@ -26,6 +29,26 @@ import ru.lastbahmut.platform.map.MapBuilder;
 @GameTestHolder(LastBahmut.ID)
 @PrefixGameTestTemplate(false)
 public final class WorldTests {
+    private static void mail(GameTestHelper test, Match m, FakePlayer scout, FakePlayer medic) {
+        var world=test.getLevel();
+        var id=Match.id(scout);
+        var mark=m.s.intel.record(id,"test-patrol","Пехота",221,314,m.time());
+        Predicate<Board.Mark> symbol=p -> p.kind().equals("intel") && p.x()==221 && p.z()==314;
+        test.assertTrue(Views.forPlayer(scout,m).marks().stream().anyMatch(symbol)
+                && Views.forPlayer(medic,m).marks().stream().noneMatch(symbol),"Private observation leaked");
+        Orders.execute(world,scout,m,"dispatch "+mark.id()+" Мост");
+        test.assertTrue(m.s.intel.available(id,m.time())==3,"Letter did not leave");
+        var online=java.util.List.of(new Campaign.Player(id,scout.getX(),scout.getZ(),true));
+        for(int i=0;i<5;i++)m.campaign.tick(online,java.util.List.of());
+        Recon.tick(world,m,java.util.List.of(medic,scout));
+        test.assertTrue(m.s.intel.received(m.time())==1 && Views.forPlayer(medic,m).marks().stream().noneMatch(symbol),
+                "Letter was lost or published automatically");
+        Orders.execute(world,medic,m,"publish");
+        test.assertTrue(Views.forPlayer(medic,m).marks().stream().filter(symbol).count()==1
+                && m.campaign.reports().size()==1,"Published mark missing, duplicated or absent from HQ forecast");
+        System.out.println("LB-MAIL PASS private + flight + inbox + publish + forecast");
+    }
+
     private static void care(GameTestHelper test, Match m) {
         var world = test.getLevel();
         var medic = new FakePlayer(world,new GameProfile(UUID.randomUUID(),"Medic"));
@@ -34,13 +57,15 @@ public final class WorldTests {
         m.s.leader = Match.id(medic);
         m.s.phase = Match.Phase.LOBBY;
         for (var player:players) {
-            player.setPos(218.5,64,42.5);
+            var home=m.map.spawn(true);
+            player.setPos(home.x()+.5,home.y(),home.z()+.5);
             world.addNewPlayer(player);
             player.getInventory().add(new ItemStack(Items.EMERALD,7));
             Orders.execute(world,player,m,"join");
             test.assertTrue(Participants.enrolled(player),"Failed to enter match");
         }
         Orders.execute(world,medic,m,"kit medic");
+        if(m.s.profile.equals("blitz"))Orders.execute(world,ally,m,"kit scout");
         Orders.execute(world,medic,m,"ready");
         Orders.execute(world,medic,m,"start");
         test.assertTrue(!m.active(),"Started with unready teammate");
@@ -48,7 +73,17 @@ public final class WorldTests {
         Orders.execute(world,medic,m,"start");
         test.assertTrue(m.active(),"Failed to start co-op");
         var patient=m.s.team.get(Match.id(ally));
+        Orders.execute(world,medic,m,"deputy Ally");
+        test.assertTrue(m.s.deputy.equals(Match.id(ally)),"Deputy assignment failed");
+        MatchServer.succession(m,java.util.List.of(ally));
+        test.assertTrue(m.s.leader.equals(Match.id(ally)),"Command was lost on disconnect");
+        var home=m.map.spawn(true);
+        medic.setPos(home.x()+.5,home.y(),home.z()+.5);
+        ally.setPos(home.x()+.5,home.y(),home.z()+.5);
+        if(m.campaign!=null)mail(test,m,ally,medic);
         Medics.wound(world,ally,m,patient);
+        MatchServer.succession(m,players);
+        test.assertTrue(m.s.leader.equals(Match.id(medic)),"No fallback to HQ on injury");
         test.assertTrue(ally.isSpectator() && patient.down>0,"Wounded player still in combat");
         var paper=medic.getInventory().countItem(Items.PAPER);
         var medicine=medic.getInventory().countItem(Items.HONEY_BOTTLE);

@@ -57,24 +57,107 @@ public final class SmokeClient {
         if (board==null) return;
         String cmd=null;
         switch (stage) {
-            case 1 -> { if (!board.phase().equals("EMPTY")) return; cmd="create "+PROFILE; }
+            case 1 -> {
+                if (!board.phase().equals("EMPTY")) return;
+                Link.command(board.revision(),"menu");
+                step(20);return;
+            }
+            case 20 -> {
+                if (!(mc.screen instanceof OperationsScreen s) || s.map.chart==null || !s.map.chart.ready())return;
+                s.panel.profile=PROFILE;
+            }
+            case 21 -> {
+                shot(mc,"setup");
+                Link.command(board.revision(),"create "+PROFILE);
+                step(2);return;
+            }
             case 2 -> { if (!board.phase().equals("LOBBY")) return; cmd="join"; }
             case 3 -> {
                 if (!board.member() || !mc.level.dimension().location().toString().equals("lastbahmut:front")) return;
-                cmd="ready";
+                shot(mc,"lobby");cmd="ready yes";
             }
             case 4 -> { if (!board.ready()) return; cmd="start"; }
             case 5 -> { if (!board.phase().equals("ACTIVE") || board.ticks()<115) return; cmd="menu"; }
             case 6 -> {
-                if (!(mc.screen instanceof OperationsScreen)) return;
+                if (!(mc.screen instanceof OperationsScreen s) || s.map.chart==null || !s.map.chart.ready()) return;
                 shot(mc,"hq");
+                if(s.panel.limit!=board.field().limit())throw new IllegalStateException("Cargo limit mismatch");
+                double u=s.map.x+s.map.w*.4,v=s.map.y+s.map.h*.6;
+                int wx=s.map.wx(u),wz=s.map.wz(v);
+                s.map.zoom(u,v,1.5);
+                s.map.press(u,v,0);
+                s.map.release(u,v);
+                if (Math.abs(s.map.tx-wx)>1 || Math.abs(s.map.tz-wz)>1)
+                    throw new IllegalStateException("Map target moved during zoom");
+                s.map.press(u+30,v+15,1);
+                if(TacticalMap.pins.size()!=1)throw new IllegalStateException("Personal mark not created");
+                s.select(1);
                 if (!PROFILE.equals("mill")) cmd="recruit 3";
             }
             case 7 -> {
                 if (!PROFILE.equals("mill") && board.squads().isEmpty()) return;
+                if (!(mc.screen instanceof OperationsScreen s)) return;
+                shot(mc,"zoom");
+                s.map.lens.all();
+                s.select(0);
+                if(!PROFILE.equals("mill"))s.panel.squad=1;
+                step(24);return;
+            }
+            case 24 -> {
+                shot(mc,"overview");
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                if(s.map.lens.u(0)>=58) {
+                    int z=PROFILE.equals("mill")?240:300;
+                    int oldX=s.map.tx,oldZ=s.map.tz;
+                    s.map.press(s.map.x+20,s.map.sy(z),0);
+                    if(s.map.lens.overview() || Math.abs(s.map.lens.z()-z)>1 || s.map.tx!=oldX || s.map.tz!=oldZ)
+                        throw new IllegalStateException("Sector navigation changed the target or moved to the wrong sector");
+                }
+                if(!PROFILE.equals("mill")){
+                    s.map.lens.near(250,300,490);
+                    s.select(3);
+                    step(25);return;
+                }
+                step(27);return;
+            }
+            case 25 -> {
+                shot(mc,"intel");
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                s.select(0);
+                s.map.lens.near(250,285,500);
+                int u=s.map.sx(258),v=s.map.sy(300);
+                s.map.press(u,v,0);
+                s.map.release(u,v);
+                if(Math.abs(s.map.tx-258)>1 || Math.abs(s.map.tz-300)>1)
+                    throw new IllegalStateException("Could not select the order target on the map");
+                Link.command(board.revision(),"order 0 hold "+s.target());
+            }
+            case 26 -> {
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                if(board.field().squads().isEmpty())throw new IllegalStateException("Missing squad card");
+                if(board.field().arrows().stream().noneMatch(a->a.toX()==s.map.tx && a.toZ()==s.map.tz))return;
+                shot(mc,"command");
+                mc.setScreen(null);
+                OrderWheel.open(mc);
+                step(28);return;
+            }
+            case 28 -> {
+                if(!(mc.screen instanceof OrderWheel wheel))throw new IllegalStateException("Missing order wheel");
+                shot(mc,"wheel");
+                wheel.mouseScrolled(0,0,0,1);
+                wheel.mouseClicked(wheel.width*.5,wheel.height*.5,0);
+                wheel.mouseClicked(wheel.width*.5,wheel.height*.5-Math.min(88,wheel.height*.25),0);
+                step(29);return;
+            }
+            case 29 -> {
+                if(board.field().arrows().stream().noneMatch(a->a.task().equals("follow")))return;
+                step(27);return;
+            }
+            case 27 -> {
                 mc.setScreen(null);
                 mc.player.setYRot(PROFILE.equals("mill") ? -37 : 0);
                 mc.player.setXRot(5);
+                step(8);return;
             }
             case 8 -> {
                 if (board.ticks()<208) return;

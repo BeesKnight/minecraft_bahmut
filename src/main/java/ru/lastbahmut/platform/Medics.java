@@ -115,8 +115,20 @@ final class Medics {
     static String help(ServerLevel level, ServerPlayer player, Match match, Match.Member me) {
         if (me.down > 0 || me.respawn > 0 || player.isSpectator()) return "Вы временно выбыли из боя.";
         String id = Match.id(player);
-        if (assignment(match, id) != null) return "Вы уже помогаете бойцу.";
+        if (assignment(match, id) != null || match.campaign != null && match.campaign.rescue().busy(id))
+            return "Вы уже помогаете бойцу.";
         Match.Member patient = nearest(level, player, match, false);
+        if (patient == null && match.campaign != null) {
+            var rescue = match.campaign.rescue();
+            for (var npc : rescue.patients()) {
+                if (npc.phase() != ru.lastbahmut.medical.Rescue.Phase.BLEEDING ||
+                        !npcReachable(level,player,npc.x(),npc.z())) continue;
+                if (slot(player,Items.PAPER) < 0) return "Нужен бинт (бумага).";
+                boolean skilled = me.kit.equals("medic");
+                if (rescue.aid(npc.id(),id,skilled,match.time()))
+                    return "Перевязка №" + npc.id() + " • " + (skilled ? 3 : 5) + " с. Оставайтесь рядом.";
+            }
+        }
         if (patient == null) return "Подойдите к раненому на четыре блока без преград.";
         var care = patient.injury.care;
         if (care.helper() != null || care.lead() != null) return "Бойцу уже помогают.";
@@ -135,6 +147,8 @@ final class Medics {
         if (me.down > 0 || me.respawn > 0 || player.isSpectator()) return "Вы временно выбыли из боя.";
         String id = Match.id(player);
         FieldCare work = assignment(match, id);
+        if (match.campaign != null && match.campaign.rescue().busy(id))
+            return "Сначала закончите перевязку или отойдите.";
         if (work != null) {
             if (id.equals(work.helper())) return "Сначала закончите перевязку или отойдите.";
             work.release(id);
@@ -223,6 +237,29 @@ final class Medics {
         return false;
     }
 
+    private static boolean npcReachable(ServerLevel level, ServerPlayer player, double x, double z) {
+        var target = new Injury();
+        target.x = x;
+        target.y = 64;
+        target.z = z;
+        return reachable(level,player,target);
+    }
+
+    private static void npcCare(ServerLevel level, Match match, Set<String> beds) {
+        var rescue = match.campaign.rescue();
+        long next = match.time()+1;
+        rescue.reserveBeds(beds,next);
+        for (var action : rescue.dressings()) {
+            var player = online(level,match,action.player());
+            int bandage = npcReachable(level,player,action.x(),action.z()) ? slot(player,Items.PAPER) : -1;
+            if (rescue.continueAid(action,bandage >= 0,next)) {
+                player.getInventory().removeItem(bandage,1);
+                player.inventoryMenu.broadcastChanges();
+                message(player,"№" + action.id() + " перевязан. Вызовите обоз через /lb rescue " + action.id());
+            } else if (bandage < 0) message(player,"Перевязка прервана.");
+        }
+    }
+
     static void tick(ServerLevel level, Match match, List<ServerPlayer> players) {
         var patients = roster(match).filter(entry -> entry.getValue().down > 0)
                 .sorted(Comparator.<Map.Entry<String, Match.Member>>comparingInt(e -> e.getValue().down)
@@ -233,6 +270,7 @@ final class Medics {
             // A bed due for discharge is available for a last-tick admission in the same frame.
             if (care != null && care.bed() != null && entry.getValue().down > 1) beds.add(care.bed());
         }
+        if (match.campaign != null) npcCare(level,match,beds);
         if (match.mill != null && !patients.isEmpty()) {
             for (var scripted : match.mill.patients()) {
                 if (scripted.state() != MedicalStation.State.ACTIVE && scripted.state() != MedicalStation.State.DEAD) {
@@ -266,6 +304,7 @@ final class Medics {
         }
         for (var entry : patients)
             advance(level, match, entry.getValue(), online(level, match, entry.getKey()), beds);
+        if (match.campaign != null) match.campaign.rescue().playerBeds(beds);
     }
 
     private static void advance(ServerLevel level, Match match, Match.Member member,
