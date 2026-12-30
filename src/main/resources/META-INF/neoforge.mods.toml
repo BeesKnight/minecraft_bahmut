@@ -1,0 +1,23 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="lastbahmut"
+version="${mod_version}"
+displayName="Последний Бахмут (Last Bahmut)"
+description="""Кооперативная кампания. Удерживайте рубежи, командуйте отрядами и выводите раненых с передовой."""
+
+[[dependencies.lastbahmut]]
+modId="neoforge"
+type="required"
+versionRange="[${neo_version},21.2)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.lastbahmut]]
+modId="minecraft"
+type="required"
+versionRange="[${minecraft_version}]"
+ordering="NONE"
+side="BOTH"
