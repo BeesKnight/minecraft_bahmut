@@ -1,0 +1,19 @@
+[
+  {
+    "id": "main",
+    "via": [
+      "yard",
+      "ward"
+    ],
+    "gate": "bridge"
+  },
+  {
+    "id": "detour",
+    "via": [
+      "yard",
+      "westA",
+      "westB",
+      "ward"
+    ]
+  }
+]

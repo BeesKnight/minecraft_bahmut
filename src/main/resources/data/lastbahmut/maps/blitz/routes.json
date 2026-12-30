@@ -1,0 +1,23 @@
+[
+  {
+    "id": "main",
+    "via": [
+      "spawn",
+      "yard",
+      "ward",
+      "enemySpawn"
+    ],
+    "gate": "bridge"
+  },
+  {
+    "id": "detour",
+    "via": [
+      "spawn",
+      "yard",
+      "westA",
+      "westB",
+      "ward",
+      "enemySpawn"
+    ]
+  }
+]

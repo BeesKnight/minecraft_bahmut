@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "map": "lastbahmut:mill",
+  "mapVersion": 1,
+  "seed": 4107,
+  "ticksPerSecond": 20,
+  "startingBoxes": 27,
+  "patients": 6,
+  "capacity": 20,
+  "deadlineTick": 3600,
+  "runs": [
+    {"scenario":"normal", "departA":920, "departB":760, "wardA":2120, "wardB":1960, "saved":6, "boxes":20, "left":7, "gun":true, "lastAdmission":2480},
+    {"scenario":"close-entry", "eventTick":800, "departA":800, "departB":760, "wardA":3200, "wardB":1960, "saved":6, "boxes":17, "left":10, "gun":true, "lastAdmission":3560},
+    {"scenario":"break-bridge", "eventTick":800, "departA":800, "departB":760, "wardA":3200, "wardB":3240, "saved":6, "boxes":17, "left":10, "gun":true, "lastAdmission":3600}
+  ]
+}

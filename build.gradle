@@ -7,6 +7,11 @@ version = mod_version
 group = "ru.lastbahmut"
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+def smokeProfile = providers.gradleProperty('smoke').orNull
+if (smokeProfile != null) {
+    sourceSets.main.java.srcDir 'src/smoke/java'
+    jar { exclude '**/SmokeClient*.class' }
+}
 repositories { mavenCentral() }
 
 neoForge {
@@ -18,7 +23,8 @@ neoForge {
     runs {
         client {
             client()
-            gameDirectory = file('run/client')
+            gameDirectory = file(smokeProfile == null ? 'run/client' : 'run/smoke')
+            if (smokeProfile != null) systemProperty 'lastbahmut.smoke', smokeProfile
         }
         server {
             server()
@@ -40,6 +46,7 @@ neoForge {
 }
 
 dependencies {
+    testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation platform('org.junit:junit-bom:5.12.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

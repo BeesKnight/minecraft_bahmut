@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "lastbahmut:mill",
+  "version": 1,
+  "kind": "test",
+  "seed": 4107,
+  "sizeXZ": [
+    288,
+    480
+  ],
+  "origin": [0, 64, 0]
+}

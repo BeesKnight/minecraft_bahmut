@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "lastbahmut:blitz",
+  "version": 1,
+  "kind": "campaign",
+  "seed": 4108,
+  "sizeXZ": [
+    500,
+    600
+  ],
+  "origin": [0, 64, 0]
+}

@@ -1,0 +1,138 @@
+package ru.lastbahmut.engineering;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import ru.lastbahmut.maps.BattleMap;
+
+/** Local footprint transformed to world coordinates once per projection. All timing is in campaign ticks. */
+public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ) {
+    public enum Kind {
+        TRENCH("Окоп",0,160,100,2),
+        WALL("Бруствер",4,240,200,3),
+        BUNKER("Бункер",30,800,600,3),
+        GUN("Орудие",16,480,300,2);
+
+        public final String title;
+        public final int cost, duration, maxHealth, radius;
+        Kind(String title,int cost,int duration,int maxHealth,int radius) {
+            this.title=title;
+            this.cost=cost;
+            this.duration=duration;
+            this.maxHealth=maxHealth;
+            this.radius=radius;
+        }
+        public boolean canBuild(String kit) {
+            return switch (this) {
+                case TRENCH, WALL -> true;
+                case BUNKER -> kit.equals("engineer");
+                case GUN -> kit.equals("engineer") || kit.equals("sapper");
+            };
+        }
+    }
+
+    public enum Material { EMPTY, BAG, CONCRETE, BRICK, CRACKED, STEEL, TIMBER, BARREL, LAMP }
+    public record Cell(int x,int y,int z, Material tile) {}
+
+    public Blueprint {
+        if (kind==null || !((forwardX == 0 && (forwardZ == -1 || forwardZ == 1))
+                || (forwardZ == 0 && (forwardX == -1 || forwardX == 1))))
+            throw new IllegalArgumentException("Неверное направление чертежа.");
+    }
+    public static Blueprint ahead(String type, int playerX,int playerZ, int dx, int dz) {
+        Kind kind;
+        try { kind=Kind.valueOf(type.toUpperCase(Locale.ROOT)); }
+        catch(IllegalArgumentException ex) { throw new IllegalArgumentException("Ожидается trench, wall, bunker или gun."); }
+        int distance=kind==Kind.BUNKER?5:3;
+        return new Blueprint(kind,playerX+distance*dx,playerZ+distance*dz,dx,dz);
+    }
+
+    public int minX() { return x-span(forwardX); }
+    public int maxX() { return x+span(forwardX); }
+    public int minZ() { return z-span(forwardZ); }
+    public int maxZ() { return z+span(forwardZ); }
+    private int span(int forward) {
+        return forward!=0 && (kind==Kind.TRENCH || kind==Kind.WALL)?0:kind.radius;
+    }
+
+    public boolean intersects(Blueprint other) {
+        return minX()<=other.maxX() && maxX()>=other.minX() && minZ()<=other.maxZ() && maxZ()>=other.minZ();
+    }
+
+    public boolean protects(BattleMap map) {
+        if(minX()<=1 || minZ()<=1 || maxX()>=map.width()-2 || maxZ()>=map.length()-2) return true;
+        for(var site:map.points().entrySet()) {
+            int radius=site.getKey().startsWith("flag")?5:site.getKey().equals("bridge")?12:8;
+            var at=site.getValue();
+            if (at.x()>=minX()-radius && at.x()<=maxX()+radius &&
+                    at.z()>=minZ()-radius && at.z()<=maxZ()+radius) return true;
+        }
+        // Keep both transport corridors open even if the primary crossing has been destroyed.
+        for(String route: List.of("main","detour")) {
+            var path=map.route(route);
+            for (int i=1;i<path.size();i++) {
+                var a=path.get(i-1);
+                var b=path.get(i);
+                if (Math.min(a.x(),b.x())<=maxX()+4 && Math.max(a.x(),b.x())>=minX()-4
+                        && Math.min(a.z(),b.z())<=maxZ()+4 && Math.max(a.z(),b.z())>=minZ()-4) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 100%, 60%, 30% for the first three workers. Units are tenths of one worker-tick. */
+    public static int labor(int workers,int engineers) {
+        if(workers<0 || engineers<0 || engineers>workers) throw new IllegalArgumentException("Invalid workers");
+        return (workers>0?10:0)+(workers>1?6:0)+(workers>2?3:0)+Math.min(3,engineers)*3;
+    }
+
+    private Cell cell(int side,int y,int front, Material material) {
+        return new Cell(x+front*forwardX+side*forwardZ,64+y,z+front*forwardZ-side*forwardX,material);
+    }
+
+    /** Each cell occurs once. A hit can change only cells owned by the blueprint. */
+    public List<Cell> cells(int health) {
+        int ratio=health*100/kind.maxHealth;
+        var cells=new ArrayList<Cell>();
+        switch(kind) {
+            case TRENCH -> {
+                for(int s=-2;s<2;s++) {
+                    cells.add(cell(s,-1,0,ratio<=0?Material.BAG:Material.EMPTY));
+                    if(s==-1 || s==0) cells.add(cell(s,-2,0,ratio<=0?Material.BAG:Material.EMPTY));
+                }
+            }
+            case WALL -> {
+                for(int s=-3;s<=3;s++) {
+                    cells.add(cell(s,0,0,ratio<=0?Material.EMPTY:Material.BAG));
+                    if(Math.abs(s)!=2) cells.add(cell(s,1,0,ratio<=50?Material.EMPTY:Material.BAG));
+                }
+            }
+            case BUNKER -> {
+                for(int s=-3;s<=3;s++) for(int f=-3;f<=3;f++) {
+                    if(Math.abs(s)==3 || Math.abs(f)==3) {
+                        for(int h=0;h<3;h++) {
+                            boolean door=f==-3 && Math.abs(s)<=1 && h<2;
+                            boolean port=h==1 && ((f==3 && Math.abs(s)<=1) || (Math.abs(s)==3 && f==0));
+                            if(door || port) continue;
+                            Material wall=ratio<=75?Material.CRACKED:h==0?Material.BRICK:Material.CONCRETE;
+                            if(ratio<=0 || (ratio<=25 && f==3 && Math.abs(s)<=1)) wall=Material.EMPTY;
+                            cells.add(cell(s,h,f,wall));
+                        }
+                    }
+                    Material roof=s==0 && f==0?Material.LAMP:Material.BRICK;
+                    if(ratio<=0 || (ratio<=50 && s>0)) roof=Material.EMPTY;
+                    cells.add(cell(s,3,f,roof));
+                }
+            }
+            case GUN -> {
+                for (int s=-1;s<=1;s++) {
+                    cells.add(cell(s,0,0,ratio<=0?Material.EMPTY:s==0?Material.TIMBER:Material.STEEL));
+                    cells.add(cell(0,1,s,ratio<=0?Material.EMPTY:Material.BARREL));
+                }
+                cells.add(cell(0,0,-1,ratio<=0?Material.EMPTY:Material.TIMBER));
+                cells.add(cell(0,1,2,ratio<=0?Material.EMPTY:Material.BARREL));
+            }
+        }
+        return List.copyOf(cells);
+    }
+}
