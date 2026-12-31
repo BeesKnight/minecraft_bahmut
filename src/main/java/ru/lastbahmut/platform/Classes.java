@@ -128,6 +128,7 @@ final class Classes {
         var level=p.serverLevel();
         var m=Match.of(level);
         var at=e.getPos();
+        if(m.campaign!=null && ru.lastbahmut.maps.Workstations.at(m.map,at.getX(),at.getY(),at.getZ())!=null)return;
         if(active(p,m,"sapper")==null || !p.canInteractWithBlock(at,1) || Math.abs(at.getY()-65)>5)return;
         if(m.s.works.siege.breach(level,m,at.getX(),at.getZ(),true)) {
             e.getItemStack().shrink(1);

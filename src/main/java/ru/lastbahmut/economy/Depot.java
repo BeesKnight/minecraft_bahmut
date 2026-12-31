@@ -59,6 +59,7 @@ public final class Depot {
     private static final int CYCLE = 600;
     static final int CAPACITY = 128000;
     private static final class Job {
+        String location;
         int team, work, remaining, waiting, recipient, limit, completed, priority=3;
         boolean reserved;
         Job(Recipe type) { remaining = type.deposit(); }
@@ -213,6 +214,18 @@ public final class Depot {
     }
 
     int recipient(Recipe type) { return jobs.get(type).recipient; }
+    String location(Recipe type) {
+        var selected=jobs.get(type).location;
+        return selected==null?type.site:selected;
+    }
+
+    boolean relocate(Recipe type,String site,int workers,int target,int batches,int priority) {
+        var job=jobs.get(type);
+        if(!site.equals(location(type)) && (job.waiting!=0 || job.reserved))return false;
+        if(!order(type,workers,target,batches,priority))return false;
+        job.location=site.equals(type.site)?null:site;
+        return true;
+    }
 
     int earmarked(int destination,Item item) {
         for (var entry:jobs.entrySet()) if (entry.getKey().product==item) {
@@ -248,7 +261,7 @@ public final class Depot {
         if (job.limit>0 && job.completed>=job.limit) return "заказ выполнен";
         if (job.remaining<type.quantity) return "истощено";
         if (job.team==0) return "нет рабочих";
-        if (!available.test(type.site)) return "нет снабжения";
+        if (!available.test(location(type))) return "нет снабжения";
         if (!room(type,job)) return "склад закрыт или заполнен";
         if (!job.reserved) for (var material : type.inputs.entrySet())
             if (get(material.getKey())<material.getValue()) return "нужны "+Logistics.name(material.getKey());
@@ -277,7 +290,7 @@ public final class Depot {
         rationSeconds %= 900;
         for (Recipe type : production()) {
             Job job = jobs.get(type);
-            if (job.team == 0 || job.remaining < type.quantity || !available.test(type.site)) continue;
+            if (job.team == 0 || job.remaining < type.quantity || !available.test(location(type))) continue;
             if (job.waiting > 0 || job.limit>0 && job.completed>=job.limit || !room(type,job)) continue;
             if (!job.reserved) {
                 if (type.inputs.entrySet().stream().anyMatch(e -> get(e.getKey()) < e.getValue())) continue;
@@ -286,7 +299,7 @@ public final class Depot {
             }
             job.work += job.team;
             if (job.work >= CYCLE * type.team) {
-                if (job.recipient!=0 || needsHaul && !type.site.equals("workshop") && !type.site.equals("bakery"))
+                if (job.recipient!=0 || needsHaul && !location(type).equals("workshop") && !location(type).equals("bakery"))
                     job.waiting = type.quantity;
                 else give(type.product, type.quantity);
                 job.completed++;

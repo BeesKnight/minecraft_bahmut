@@ -330,6 +330,30 @@ public final class Logistics {
     public boolean production(Recipe type,int workers,int target,int batches,int priority) {
         return sites.containsKey(target) && depot.order(type,workers,target,batches,priority);
     }
+    /** One shift and one deposit per recipe. A remote plant uses its own supply line and collection point. */
+    public static boolean produces(BattleMap map,String site,Recipe type) {
+        if(!map.points().containsKey(site))return false;
+        if(site.equals(type.site))return true;
+        return switch(type.site) {
+            case "workshop" -> switch(site) {
+                case "foundry","cityForge","ironworks","siege" -> true;
+                default -> false;
+            };
+            case "farm" -> site.equals("farmEast");
+            case "mine" -> site.equals("passMine");
+            case "coal" -> site.equals("mine") && !map.points().containsKey("coal");
+            case "sawmill" -> site.equals("largeSawmill");
+            default -> false;
+        };
+    }
+    public String location(Recipe type) {
+        String at=depot.location(type);
+        return at.equals("coal") && !map.points().containsKey(at)?"mine":at;
+    }
+    public boolean productionAt(String site,Recipe type,int workers,int target,int batches,int priority) {
+        if(!produces(map,site,type) || !open(target))return false;
+        return depot.relocate(type,site.equals("mine") && type==Recipe.COAL?"coal":site,workers,target,batches,priority);
+    }
     public List<Depot.Shift> shifts(Predicate<String> available) { return depot.shiftsView(available); }
     public void threat(int x,int z,long seen) { if (inside(x,z)) freight.threat(x,z,seen); }
     public int order(Mode mode,int source,int target,Item item,int minimum,int goal,int priority,

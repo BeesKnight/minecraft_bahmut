@@ -1,0 +1,244 @@
+package ru.lastbahmut.platform;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.api.Facility;
+import ru.lastbahmut.api.Facility.Entry;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.FacilityBook;
+import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.maps.Workstations;
+import ru.lastbahmut.maps.Workstations.Stop;
+import ru.lastbahmut.network.FacilityLink;
+import ru.lastbahmut.network.Link;
+import ru.lastbahmut.platform.map.MapBuilder;
+
+/** No client-provided command text is forwarded. Build the allowed actions anew on each click. */
+final class Facilities {
+    private static boolean accessible(ServerPlayer p,Match m,Stop stop) {
+        var member=m.s.team.get(Match.id(p));
+        if(m.campaign==null || !m.active() || m.campaign.finished() || m.s.paused || m.campaign.paused()
+                || member==null || member.down>0 || member.respawn>0 || member.needsRestore
+                || !p.isAlive() || p.isSpectator() || !Participants.enrolled(p)
+                || p.serverLevel().dimension()!=MatchServer.FRONT || p.containerMenu!=p.inventoryMenu)return false;
+        var level=p.serverLevel();
+        var pos=new BlockPos(stop.x(),stop.y(),stop.z());
+        var eye=p.getEyePosition();
+        var center=Vec3.atCenterOf(pos);
+        if(eye.distanceToSqr(center)>36 || !level.hasChunkAt(pos)
+                || !level.getBlockState(pos).is(MapBuilder.state(stop.tile()).getBlock()))return false;
+        var hit=level.clip(new ClipContext(eye,center,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p));
+        return hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(pos);
+    }
+
+    static boolean open(ServerLevel level,ServerPlayer p,Match m,BlockPos pos) {
+        if(level!=p.serverLevel() || m.map==null || m.campaign==null)return false;
+        Stop at=Workstations.at(m.map,pos.getX(),pos.getY(),pos.getZ());
+        if(at==null)return false;
+        if(!accessible(p,m,at))return true;
+        var s=FacilityLink.start(p,m.s.campaignId,at);
+        Link.send(p,Views.forPlayer(p,m),false);
+        FacilityLink.send(p,new Facilities(m,p,at).view(s.token()),true);
+        return true;
+    }
+
+    static void refresh(ServerPlayer p,Match m) {
+        var s=FacilityLink.session(p);
+        if(s==null)return;
+        if(!s.campaign().equals(m.s.campaignId) || !accessible(p,m,s.station())) {
+            FacilityLink.send(p,null,false);
+            return;
+        }
+        FacilityLink.send(p,new Facilities(m,p,s.station()).view(s.token()),false);
+    }
+
+    static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
+        var session=FacilityLink.session(p);
+        if(a.length<3 || session==null || !session.token().equals(a[1]) || !session.campaign().equals(m.s.campaignId)
+                || p.serverLevel()!=level || !accessible(p,m,session.station()))return "Подойдите к рабочему месту и откройте его заново";
+        var desk=new Facilities(m,p,session.station());
+        if(!desk.online)return desk.status;
+        var choice=desk.rows.stream().filter(r->r.id().equals(a[2])).findFirst().orElse(null);
+        if(choice==null || !choice.lock().isEmpty())return "Действие больше недоступно";
+        if(choice.batch()!=null && a.length==7) {
+            return FacilityBook.order(desk.c,m.map,desk.stop.id(),desk.manager,choice.id(),
+                    Integer.parseInt(a[3]),Integer.parseInt(a[4]),Integer.parseInt(a[5]),Integer.parseInt(a[6]));
+        }
+        if(a.length!=3)return "Проверьте параметры";
+        if(choice.id().equals("openStore")) {
+            int[] bay=desk.bay();
+            if(!desk.manager || !desk.c.friendlyAt(bay[0],bay[1]) || !desk.c.spendMaterial(20))return "Нужны контроль и 20 материалов";
+            int id=desk.l.create(bay[0],bay[1],30);
+            if(id<0) { desk.c.refundWork(20,0); return "У ворот нет места для погрузки"; }
+            return "Открыт склад №"+id+" · 30 мест";
+        }
+        if(choice.id().equals("ward"))return desk.c.rescue().ward(desk.c.rescue().prefersField()?"main":"field",desk.l,m.map);
+        String cmd=desk.commands.get(choice.id());
+        return cmd==null?"Проверьте параметры":Orders.execute(level,p,m,cmd);
+    }
+
+    private final Match m;
+    private final ServerPlayer p;
+    private final Campaign c;
+    private final Stop stop;
+    private final Logistics l;
+    private final boolean manager,online;
+    private final String status,role;
+    private final List<Entry> rows=new ArrayList<>();
+    private final Map<String,String> commands=new HashMap<>();
+    private String icon="flag";
+
+    private Facilities(Match match,ServerPlayer player,Stop stop) {
+        m=match;p=player;c=m.campaign;l=c.logistics();this.stop=stop;
+        manager=Quartermaster.canManage(m,p);
+        role=m.s.team.get(Match.id(p)).role();
+        var at=m.map.point(stop.id());
+        int index=at.z()/200*3+(at.x()<160?0:at.x()<340?1:2);
+        var flag=c.objectives().get(index);
+        online=c.ready(stop.id()) && c.friendlyAt(at.x(),at.z()) && !c.withdrawal().closed(at.x(),at.z());
+        status=online?"В строю":!flag.owner().equals("human")?"Нужен захват сектора":
+                !flag.supplied()?"Нет снабжения":c.withdrawal().closed(at.x(),at.z())?"Идёт эвакуация":"Идёт закрепление";
+        if(!online) {
+            add("sector","Сектор "+(index/3+1),"","Нет доступа",status,null,
+                    "Знамя   "+flag.x()+" / "+flag.z(),"Возьмите знамя и удерживайте путь к тылу.",
+                    "После захвата на осмотр нужно 30 секунд.");
+            return;
+        }
+        rows.addAll(FacilityBook.book(c,m.map,stop.id(),manager));
+        if(!rows.isEmpty()) { icon=stop.kind().equals("smith")?"work":"mill";return; }
+        switch(stop.kind()) {
+            case "house" -> {
+                if(stop.id().equals("barracks"))barracks();
+                else if(stop.id().equals("enemyBarracks"))muster();
+                else observation();
+            }
+            case "hospital" -> hospital();
+            case "store" -> warehouse();
+            case "bunker" -> {
+                icon="base";
+                add("repair","Ремонт бункера","","Начать ремонт",role.equals("engineer")?"":"Нужен инженер",
+                    "fire clear","Материалы в тылу   "+c.materials(),"Останьтесь рядом до окончания работ.");
+                defend();
+            }
+            case "battery" -> {
+                icon="magnet";
+                for(var report:c.reports()) {
+                    int x=report.x(),z=report.z();
+                    add("fire"+x+"x"+z,"Огонь по донесению",x+" / "+z,"Осадный выстрел",
+                            m.lead(p) || role.equals("officer")?"":"Нужен офицер",
+                            "fire "+x+" "+z+" siege 1 0",report.label(),"Цель   "+x+" / "+z,
+                            "Нужны исправное полевое орудие,","два бойца и один снаряд.");
+                }
+                add("guns","Огневые задачи","","Запросить доклад","","fire status",
+                    "Узел управления огнём полевых батарей.","Цели поступают от передовых дозоров.",
+                    "Снаряды в тылу   "+l.available(0).getOrDefault(Item.SHELLS,0));
+                defend();
+            }
+            case "tent" -> { muster();defend(); }
+            default -> { observation();defend(); }
+        }
+    }
+
+    private void add(String key,String title,String value,String action,String lock,String cmd,String... lines) {
+        rows.add(new Entry(key,title,value,action,lock,List.of(lines),null));
+        if(cmd!=null)commands.put(key,cmd);
+    }
+
+    private void muster() {
+        icon="squad";
+        for(int size:new int[]{4,8,12,16})add("group"+size,"Набор отряда",size+" чел.","Сформировать","",
+                "recruit "+size,"Формирование у тыловой казармы","Резерв   "+c.reserve()+" / "+size,
+                "Комплекты   "+c.kits()+" / "+size,"Стрелы   "+c.arrows()+" / "+(size/4*24));
+    }
+    private void barracks() {
+        muster();
+        for(int i=0;i<Board.KITS.size();i++) {
+            var kit=Board.KITS.get(i);
+            boolean equipped=kit.equals(role);
+            add("kit"+kit,Board.ROLES.get(i),equipped?"Выдан":"","Получить комплект",
+                    equipped?"Уже выдан":"", "kit "+kit,"Оружейная полка","Комплекты в наличии   "+c.kits(),
+                    "Стрелы в наличии   "+c.arrows(),"Старое снаряжение сдаётся при обмене.");
+        }
+    }
+    private void hospital() {
+        icon="hospital";
+        var r=c.rescue();
+        add("ambulance","Эвакуация",r.wounded()+" ран.","Выслать повозку","","rescue",
+                "Санитарных повозок на линии   "+r.wagons().size(),"Занято санитаров   "+r.staff(),
+                "Спасено   "+r.saved()+"    Потеряно   "+r.lost(),"Свободный резерв   "+c.reserve());
+        if(r.field()!=null)add("ward","Приём раненых","",r.prefersField()?"Везти в госпиталь":"Везти в лазарет",
+                manager || role.equals("medic")?"":"Нужен медик или интендант",null,
+                "Приоритет   "+(r.prefersField()?"лазарет":"госпиталь"),
+                "Места в лазарете   "+r.freeFieldBeds(m.time())+"/2","Склад лазарета   №"+r.field().store());
+        for(var patient:r.patients().stream().filter(v->v.cart()==0 &&
+                (v.phase()==ru.lastbahmut.medical.Rescue.Phase.BLEEDING ||
+                 v.phase()==ru.lastbahmut.medical.Rescue.Phase.STABLE)).limit(30).toList())
+            add("aid"+patient.id(),"Раненый №"+patient.id(),"","Выслать за бойцом","","rescue "+patient.id(),
+                    "Отряд №"+patient.squad(),"Последняя точка   "+(int)patient.x()+" / "+(int)patient.z());
+        defend();
+    }
+    private int[] bay() {
+        var b=m.map.point(stop.id());
+        return new int[]{b.x(),b.z()+(stop.id().equals("cityStore")?8:-8)};
+    }
+    private void warehouse() {
+        icon="crate";
+        int[] bay=bay();
+        var store=l.stores().stream().filter(v->v.x()==bay[0] && v.z()==bay[1]).findFirst().orElse(null);
+        if(store==null) {
+            add("openStore","Погрузочная площадка","","Открыть склад",manager?"":"Нужен интендант",null,
+                    "Оборудовать 30 мест для грузов","Стоимость   20 стройматериалов","Свободно   "+c.materials(),
+                    "Погрузка у ворот   "+bay[0]+" / "+bay[1]);
+            return;
+        }
+        int id=store.id();
+        var goods=l.available(id);
+        String used="Склад №"+id+"    Ящики   "+Logistics.slots(store.goods())+"/"+store.slots();
+        for(Item item:Item.values()) {
+            int n=goods.getOrDefault(item,0),slot=Logistics.units(item);
+            String name=FacilityBook.title(item);
+            String stock="Свободно   "+n+"    В пути   "+l.incoming(id,item);
+            if(switch(item){case FOOD,ARROWS,BANDAGE,ARMOUR,CHARGE,REPAIR -> true;default -> false;})
+                add("issue"+item,name,""+n,"Получить со склада",!store.open()?"Склад закрыт":n==0?"Нет запаса":
+                    p.distanceToSqr(store.x()+.5,64,store.z()+.5)>64?"Откройте пюпитр у ворот":"",
+                    "store issue "+id+" "+item,used,stock,"Выдача у ворот   "+store.x()+" / "+store.z());
+            add("order"+item,"Подвоз · "+name,""+n,"Заказать пополнение",!manager?"Нужен интендант":
+                    store.open()?"":"Склад закрыт","request add 0 "+id+" "+item+" "+slot+" "+slot*2+" 3 auto auto",
+                    used,stock,"Пополнять из тыла до "+slot*2,"При остатке меньше "+slot);
+        }
+    }
+    private void observation() {
+        icon="intel";
+        var b=m.map.point(stop.id());
+        add("pin","Личная отметка","","Пометить район","","spot word "+b.x()+" "+b.z(),
+                "Квадрат 20 × 20   ·   Срок 1 минута",
+                "Актуальных донесений   "+c.reports().size(),c.bridgeOpen()?"Мост открыт":"Мост разрушен",
+                "Наблюдение с поста   "+b.x()+" / "+b.z());
+        add("relay","Разведка","","Отправить голубя",
+                role.equals("sniper") || role.equals("scout")?"":"Нужен разведчик или снайпер","dispatch",
+                "Передача личных наблюдений в штаб.","Отправка расходует одного голубя.");
+        add("alert","Запрос подкрепления","","Передать по рации","","radio Поддержка у поста "+stop.label()+" "+b.x()+" "+b.z(),
+                "Свой канал связи","Передать название и координаты поста.");
+    }
+    private void defend() {
+        var b=m.map.point(stop.id());
+        for(long squad:c.squads(Match.id(p)))add("post"+squad,"Гарнизон","№"+squad,"Занять оборону","",
+                "order "+squad+" hold "+b.x()+" "+b.z(),"Отряд №"+squad+" займёт позиции","у здания   "+b.x()+" / "+b.z(),
+                "Приказ заменит текущий маршрут.");
+    }
+    private Facility view(String token) {
+        return new Facility(m.s.campaignId,m.s.revision,token,stop.label(),icon,stop.x()+" / "+stop.z(),status,
+            online,c.reserve(),rows.stream().noneMatch(r->r.batch()!=null)?List.of():l.stores().stream()
+                    .filter(Logistics.Store::open).map(Logistics.Store::id).toList(),List.copyOf(rows));
+    }
+}

@@ -456,14 +456,15 @@ public final class Convoys {
 
     public void dispatch(BattleMap map, Depot depot, Army army, Predicate<String> available) {
         for (Recipe type : depot.production()) {
-            if (!depot.waiting(type) || !available.test(type.site)) continue;
+            if (!depot.waiting(type) || !available.test(depot.location(type))) continue;
             if (trips.values().stream().anyMatch(t -> t.type == type && !t.returning)) continue;
             if (!depot.driver()) break;
             var t = new Trip(next++,Route.COLLECTION,map.spawn(true),true);
             t.type = type;
             t.destination=depot.recipient(type);
             t.loaded = false;
-            String site = type.site.equals("coal") && !map.points().containsKey("coal") ? "mine" : type.site;
+            String site = depot.location(type);
+            if(site.equals("coal") && !map.points().containsKey(site))site="mine";
             t.travel(map,map.point(site),open);
             trips.put(t.id,t);
         }
@@ -607,7 +608,7 @@ public final class Convoys {
                 }
                 case COLLECTION -> {
                     if (!t.returning) {
-                        if (available.test(t.type.site) && depot.waiting(t.type)) {
+                        if (available.test(depot.location(t.type)) && depot.waiting(t.type)) {
                             depot.load(t.type);
                             t.loaded = true;
                             t.quantity = t.type.quantity;
@@ -657,6 +658,11 @@ public final class Convoys {
     }
 
     public void validate(BattleMap map, Depot depot, boolean intact) {
+        for(Recipe type:Recipe.values()) {
+            String site=depot.location(type);
+            if(!site.equals(type.site) && !Logistics.produces(map,site,type))
+                throw new IllegalArgumentException("Адрес производства не соответствует карте");
+        }
         int count = 0;
         if (network!=null) {
             logistics(map,depot).validate();
