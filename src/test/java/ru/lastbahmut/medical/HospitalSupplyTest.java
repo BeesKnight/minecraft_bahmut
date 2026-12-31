@@ -118,4 +118,45 @@ class HospitalSupplyTest {
         assertEquals(1,rescue.patients().getFirst().bed());
         assertEquals(0,stores.store(id).goods().get(Item.BANDAGE));
     }
+
+    @Test void ambulanceReroutesWhenMainWardClosesAndUsesOneOfTwoFieldBeds(){
+        assertTrue(stores.deposit(1,Map.of(Item.BANDAGE,4,Item.MATERIAL,8)));
+        rescue.ward("1",stores,map);
+        assertEquals(1,rescue.field().store());
+        assertEquals(0,stores.store(1).goods().get(Item.MATERIAL));
+        assertEquals(2,stores.store(1).goods().get(Item.BANDAGE));
+        rescue.ward("1",stores,map);
+        rescue.playerBeds(Set.of("field/0"));
+        assertEquals(1,rescue.freeFieldBeds(0));
+        dispatch();
+        for(int i=0;i<800;i++)rescue.tick(++time,map,true,false,army,depot,stores,messages::add);
+        var p=rescue.patients().getFirst();
+        assertEquals(Rescue.Phase.IN_BED,p.phase());
+        assertEquals(7,p.bed());
+        assertEquals(0,rescue.freeFieldBeds(time));
+        assertEquals(1,stores.store(1).goods().get(Item.BANDAGE));
+        rescue.validate(map,army,time);
+        assertTrue(stores.close(1,0));
+        assertFalse(rescue.fieldOpen(stores));
+        run(1200);
+        assertEquals(1,rescue.saved());
+    }
+
+    @Test void deploymentAndChoiceRespectStockControlAndOccupiedBeds(){
+        assertTrue(stores.deposit(1,Map.of(Item.BANDAGE,1,Item.MATERIAL,8)));
+        rescue.ward("1",stores,map);
+        assertNull(rescue.field());
+        assertEquals(8,stores.store(1).goods().get(Item.MATERIAL));
+        assertTrue(stores.deposit(1,Map.of(Item.BANDAGE,2)));
+        rescue.ward("1",stores,map);
+        assertFalse(rescue.useField(true,stores,map,time));
+        rescue.ward("field",stores,map);
+        assertTrue(rescue.useField(true,stores,map,time));
+        rescue.playerBeds(Set.of("field/0","field/1"));
+        assertFalse(rescue.useField(true,stores,map,time));
+        rescue.playerBeds(Set.of());
+        assertEquals(Rescue.Supply.BANDAGE,rescue.payField(stores));
+        assertFalse(rescue.useField(true,stores,map,time));
+        assertEquals(Rescue.Supply.MISSING,rescue.payField(stores));
+    }
 }

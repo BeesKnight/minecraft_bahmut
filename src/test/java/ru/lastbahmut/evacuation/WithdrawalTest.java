@@ -45,7 +45,7 @@ class WithdrawalTest {
     private void run(int n){
         while(n-->0){
             order.tick(++time,map,front,army,depot,stock,rescue,events::add);
-            rescue.tick(time,map,front.bridgeOpen(),true,army,depot,events::add);
+            rescue.tick(time,map,front.bridgeOpen(),true,army,depot,stock,events::add);
         }
     }
     private void restore(){
@@ -293,6 +293,27 @@ class WithdrawalTest {
         assertTrue(stock.open(1));
         assertEquals("hold",other.action);
         assertEquals(32,stock.available(1).get(Item.IRON));
+    }
+
+    @Test void fullMainWardDivertsTheColumnWithoutResettingTheEvacuationClock(){
+        assertTrue(stock.deposit(2,Map.of(Item.BANDAGE,4,Item.MATERIAL,8)));
+        cmd("ward 2");
+        assertEquals(2,rescue.field().store());
+        var unit=army.form("commander",2,278,106,true);
+        army.kill(unit.members.getFirst(),0,events::add);
+        run(110);
+        cmd("move 1 0");
+        run(405);
+        long deadline=rescue.patients().getFirst().deadline();
+        rescue.playerBeds(java.util.Set.of("hospital/0","hospital/1","hospital/2","hospital/3","hospital/4","hospital/5"));
+        run(20);
+        restore();
+        assertEquals("в лазарет",first().phase());
+        assertEquals(deadline,rescue.patients().getFirst().deadline());
+        run(630);
+        assertEquals(6,rescue.patients().getFirst().bed());
+        assertEquals(1,quantity(2,Item.BANDAGE));
+        restore();
     }
 
     @Test void livePanelReflectsTheActualOrderAndPriorityCannotDuplicateCargo(){

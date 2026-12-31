@@ -157,7 +157,7 @@ final class WithdrawalScreen extends Screen {
                     "зависит от контроля территории и свободных коек.",
                     "","Повозки идут со склада приёма к месту погрузки.",
                     "Заложите время на путь и две секунды на ящик.",
-                    "Резервный путь проходит через западный брод.",
+                    "Запасной лазарет можно развернуть у склада приёма.",
                     "","Чтобы выбрать свой рубеж сбора, отметьте его",
                     "в штабе до открытия этого окна.")){
                 text(g,fit(s,321),359,y,SOFT);y+=14;
@@ -199,6 +199,20 @@ final class WithdrawalScreen extends Screen {
         icon(g,"wagon",22,17,GOLD);
         bold(g,"ЭВАКУАЦИЯ БАЗЫ",35,13,PAPER);
         text(g,Board.time(board.ticks()),192,13,SOFT);
+        if(state!=null && !state.sites().isEmpty()){
+            if(state.field()<0){
+                var dest=state.sites().get(Math.floorMod(to,state.sites().size()));
+                button("Лазарет у склада №"+dest.id()+" · 8 строймат. + 2 бинта",259,8,318,GOLD,
+                        dest.id()>0 && dest.open() && dest.slots()>=8 ?
+                        ()->confirm("ward "+dest.id(),"Оборудовать две койки у склада №"+dest.id()+"?"):null);
+            }else{
+                button(state.preferField()?"Сначала лазарет":"Сначала госпиталь",239,8,133,SEA,
+                        ()->send("ward "+(state.preferField()?"main":"field")));
+                String caption="Лазарет №"+state.field()+" · "+(state.open()?
+                        "своб. "+state.free()+"/2 · бинты "+state.bandages():"закрыт");
+                text(g,fit(caption,202),381,13,state.open() && state.bandages()>0?PAPER:RED);
+            }
+        }
         button("К штабу",589,8,105,PAPER,this::onClose);
         text(g,"ПРИКАЗ",21,44,GOLD);
         text(g,"СВОДКА КОЛОННЫ",359,44,GOLD);

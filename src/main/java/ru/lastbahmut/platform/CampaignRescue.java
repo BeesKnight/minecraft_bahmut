@@ -43,6 +43,13 @@ final class CampaignRescue {
     }
 
     static void marks(Campaign campaign, List<Board.Mark> marks) {
+        var field=campaign.rescue().field();
+        if(field!=null){
+            boolean open=campaign.rescue().fieldOpen(campaign.logistics());
+            marks.add(new Board.Mark(field.x(),field.z(),"Лазарет №"+field.store()+
+                    (open?" · свободно "+campaign.rescue().freeFieldBeds(campaign.ticks())+"/2":" · закрыт"),
+                    open?0xff81edd5:0xff908b7f,"care"));
+        }
         for(var w:campaign.withdrawal().wagons())
             marks.add(new Board.Mark((int)w.x(),(int)w.z(),(w.relief()?"Помощь":"Отход")+" №"+w.id()%100+
                     " • "+w.phase(),w.broken()?0xffff776e:0xffffc66a,"wagon"));
@@ -63,7 +70,7 @@ final class CampaignRescue {
             case CARRIED -> "носилки";
             case RIDING -> "в пути";
             case QUEUED -> "очередь";
-            case IN_BED -> "койка " + (p.bed()+1);
+            case IN_BED -> p.bed()>=6?"лазарет "+(p.bed()-5):"койка " + (p.bed()+1);
         };
         return "№" + p.id() + " • " + what + " " + Board.time(p.deadline()-tick+19)
                 + (Rescue.withdrawalCart(p.cart())?" • отход №"+(p.cart()-100):"");

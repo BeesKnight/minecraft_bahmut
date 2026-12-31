@@ -35,10 +35,64 @@ public final class Rescue {
     public record Dressing(long id, String player, double x, double z) {}
     private static final int CAPACITY = 3, FLEET = 2, BEDS = 6;
 
+    /** A single staffed field ward occupies the apron of an existing local store. */
+    public record Field(int store,int x,int z) {
+        public BattleMap.Point site(){return new BattleMap.Point(x,64,z);}
+    }
+    private Field field;
+    private boolean preferField;
+    public Field field(){return field;}
+    public boolean prefersField(){return preferField;}
+    public String ward(String arg,Logistics stores,BattleMap map){
+        if(arg.equals("main") || arg.equals("field")){
+            if(arg.equals("field") && field==null)return "Сначала оборудуйте лазарет у склада";
+            preferField=arg.equals("field");
+            return preferField?"Сначала лазарет, запасной адрес — госпиталь":"Сначала госпиталь, запасной адрес — лазарет";
+        }
+        if(field!=null)return "Лазарет уже развёрнут у склада №"+field.store;
+        var s=stores.store(Integer.parseInt(arg));
+        if(s==null || s.id()<=0 || !stores.supplied(s.id()) || s.slots()<8 || s.x()<5 || s.x()>=map.width()-5
+                || s.z()<5 || s.z()>=map.length()-5 || Math.abs(s.z()-map.point("bridge").z())<=map.riverRadius()+4)
+            return "Нужен снабжаемый местный склад от 8 мест на сухом берегу";
+        if(!stores.withdraw(s.id(),Map.of(Depot.Item.MATERIAL,8,Depot.Item.BANDAGE,2)))
+            return "На складе №"+s.id()+" нужны 8 стройматериалов и 2 бинта. Оставьте бинты для лечения";
+        field=new Field(s.id(),s.x(),s.z());
+        return "Лазарет у склада №"+s.id()+" • 2 койки, на приём нужен ещё 1 бинт";
+    }
+    public void validateField(Logistics stores){
+        if(field==null)return;
+        var s=stores.store(field.store);
+        require(s!=null && s.x()==field.x && s.z()==field.z && s.slots()>=8);
+    }
+    public boolean fieldOpen(Logistics stores){
+        return field!=null && stores!=null && stores.supplied(field.store);
+    }
+    public Supply payField(Logistics stores){
+        return fieldOpen(stores) && stores.withdraw(field.store,Map.of(Depot.Item.BANDAGE,1))
+                ? Supply.BANDAGE:Supply.MISSING;
+    }
+    private int occupied(long now){
+        int mask=playerBeds;
+        for(var w:roster.values())if(w.phase==Phase.IN_BED && w.deadline>now)mask|=1<<w.bed;
+        return mask;
+    }
+    public int freeFieldBeds(long now){return 2-Integer.bitCount(occupied(now)&192);}
+    public boolean useField(boolean hospital,Logistics stores,BattleMap map,long now){
+        if(!fieldOpen(stores) || freeFieldBeds(now)==0 || stores.available(field.store).getOrDefault(Depot.Item.BANDAGE,0)<1)
+            return false;
+        if(preferField || !hospital || (occupied(now)&63)==63)return true;
+        if(stores.open(0) && stores.available(0).getOrDefault(Depot.Item.MATERIAL,0)>=2)return false;
+        var ward=map.point("hospital");
+        for(var s:stores.stores())if(s.open() && Math.hypot(s.x()-ward.x(),s.z()-ward.z())<=24
+                && stores.available(s.id()).getOrDefault(Depot.Item.BANDAGE,0)>0)return false;
+        return true;
+    }
+
     private static final class Wound {
         VeteranReserve.Record veteran;
         long id, squad, deadline, helper, ready;
         int bed = -1, cart, arrows;
+        boolean atField;
         double x,z;
         Phase phase = Phase.BLEEDING;
         String player;
@@ -47,6 +101,7 @@ public final class Rescue {
 
     private static final class Trip {
         int id, work;
+        boolean toField;
         double x,z,teamX,teamZ,stop;
         float yaw;
         Leg leg = Leg.OUT;
@@ -103,10 +158,11 @@ public final class Rescue {
     public void playerBeds(Set<String> occupied) {
         playerBeds = 0;
         for (int i=0; i<BEDS; i++) if (occupied.contains("hospital/"+i)) playerBeds |= 1<<i;
+        for(int i=0;i<2;i++)if(occupied.contains("field/"+i))playerBeds|=1<<(BEDS+i);
     }
     public void reserveBeds(Set<String> occupied, long next) {
         for (var w : roster.values()) if (w.phase == Phase.IN_BED && w.deadline > next)
-            occupied.add("hospital/" + w.bed);
+            occupied.add(w.atField?"field/"+(w.bed-BEDS):"hospital/"+w.bed);
     }
     public List<Patient> patients() {
         return roster.values().stream().map(w -> new Patient(w.id,w.squad,w.phase,w.deadline,w.x,w.z,w.bed,w.cart))
@@ -140,9 +196,13 @@ public final class Rescue {
         w.z=z;
     }
     public void disembark(long id,int cart,boolean atHospital) {
+        disembark(id,cart,atHospital,false);
+    }
+    public void disembark(long id,int cart,boolean atHospital,boolean atField) {
         if(!assigned(id,cart)) return;
         var w=roster.get(id);
         w.cart=0;
+        w.atField=atHospital && atField;
         w.phase=atHospital ? Phase.QUEUED : Phase.STABLE;
     }
     public List<Wagon> wagons() {
@@ -215,7 +275,16 @@ public final class Rescue {
         if (roster.isEmpty() && trips.isEmpty()) return;
         dress(now,army,depot,message);
         for (var iter = trips.iterator(); iter.hasNext();) {
-            if (advance(iter.next(),map,bridge,now,message)) {
+            var t=iter.next();
+            if(field!=null && (t.leg==Leg.RETURN && now%20==0 || t.leg==Leg.UNLOAD && t.work==0)){
+                boolean redirect=useField(hospital,stores,map,now);
+                if(redirect!=t.toField){
+                    t.toField=redirect;
+                    t.leg=Leg.RETURN;
+                    message.accept("✚ Обоз "+t.id+" • новый адрес — "+(redirect?"полевой лазарет":"госпиталь"));
+                }
+            }
+            if (advance(t,map,bridge,now,message)) {
                 depot.releaseStaff(3);
                 iter.remove();
             }
@@ -239,25 +308,28 @@ public final class Rescue {
             }
         }
         boolean shortage=false;
-        if (hospital && !waiting.isEmpty()) {
+        if (!waiting.isEmpty()) {
             waiting.sort(Comparator.comparingLong((Wound w) -> w.deadline).thenComparingLong(w -> w.id));
             for (var w : waiting) {
-                int bed = Integer.numberOfTrailingZeros(~beds);
-                if (bed >= BEDS) break;
-                var supply=stores!=null ? payForBed(map.point("hospital"),stores)
+                if(w.atField?!fieldOpen(stores):!hospital)continue;
+                int bed=Integer.numberOfTrailingZeros(~beds & (w.atField?192:63));
+                if (bed >= BEDS+2) continue;
+                var supply=w.atField?payField(stores):stores!=null ? payForBed(map.point("hospital"),stores)
                         : depot.spend(Depot.Item.MATERIAL,2) ? Supply.MATERIAL : Supply.MISSING;
                 if(supply==Supply.MISSING){
+                    if(!shortage && !shortageAnnounced)message.accept("✚ №"+w.id+" • "+
+                            (w.atField?"Нужен бинт на складе №"+field.store:SHORTAGE));
                     shortage=true;
-                    if(!shortageAnnounced)message.accept("✚ №"+w.id+" • "+SHORTAGE);
-                    break;
+                    continue;
                 }
                 w.bed = bed;
                 beds |= 1 << bed;
                 w.phase = Phase.IN_BED;
                 w.deadline = now + MedicalStation.TREATMENT_TICKS;
-                w.x = map.point("hospital").x() + (bed < 3 ? -5.5 : 5.5);
-                w.z = map.point("hospital").z() + (bed % 3 - 1) * 4;
-                message.accept("✚ №" + w.id + " • койка " + (bed+1) + ", лечение 60 с • "+supply.label);
+                w.x = w.atField?field.x+(bed==BEDS?-2:2):map.point("hospital").x() + (bed < 3 ? -5.5 : 5.5);
+                w.z = w.atField?field.z:map.point("hospital").z() + (bed % 3 - 1) * 4;
+                message.accept("✚ №" + w.id + (w.atField?" • лазарет":" • госпиталь")+" • койка " +
+                        (bed%BEDS+1) + ", лечение 60 с • "+supply.label);
             }
         }
         shortageAnnounced=shortage;
@@ -309,15 +381,15 @@ public final class Rescue {
     }
 
     /** March the cart at six blocks/s. Route changes always start at its current position. */
-    private static boolean drive(Trip t, BattleMap map, boolean bridge, boolean home) {
+    private boolean drive(Trip t, BattleMap map, boolean bridge, boolean home) {
         double road = map.point("bridge").x(), river = map.point("bridge").z();
         double west = map.point("westA").x(), a = map.point("yard").z(), b = map.point("ward").z();
-        double endX = home ? map.point("hospital").x() + (t.id == 1 ? -2 : 2) : road;
-        double endZ = home ? map.point("hospital").z()-11 : t.stop;
+        double endX = home ? (t.toField?field.x:map.point("hospital").x()) + (t.id == 1 ? -2 : 2) : road;
+        double endZ = home ? (t.toField?field.z-3:map.point("hospital").z()-11) : t.stop;
         double x = road, z = t.z;
         boolean north = endZ < river;
         double entry = north ? b : a, exit = north ? a : b;
-        if (t.z == endZ && (t.x == road || home && t.z != a && t.z != b)) {
+        if (t.z == endZ && (t.x == road || home)) {
             x = endX;
         } else if (t.x == west && t.z >= a && t.z <= b && t.z != exit) {
             x = west;
@@ -394,7 +466,7 @@ public final class Rescue {
                 var p = roster.get(t.aboard.getFirst());
                 // A six-second handoff carries the litter through the front door and back.
                 double f = Math.min(1,++t.work/60.0);
-                var ward = map.point("hospital");
+                var ward = t.toField?field.site():map.point("hospital");
                 p.x = t.x + (ward.x()-t.x)*Math.min(1,f*3);
                 p.z = t.z + (ward.z()-t.z)*f;
                 double team = Math.min(f,(120-t.work)/60.0);
@@ -403,6 +475,7 @@ public final class Rescue {
                 if (t.work < 120) return false;
                 t.work = 0;
                 p.phase = Phase.QUEUED;
+                p.atField=t.toField;
                 p.cart = 0;
                 t.aboard.removeFirst();
                 t.teamX = t.x;
@@ -415,11 +488,13 @@ public final class Rescue {
     }
 
     public void validate(BattleMap map, Army army, long now) {
+        require(field==null?!preferField:field.store>0 && inside(map,field.x,field.z));
         require(trips.size() <= FLEET && lost >= 0 && saved >= 0 && (long)lost+roster.size() <= army.losses(true));
         Set<Integer> carts = new HashSet<>(), beds = new HashSet<>();
         Set<Long> assigned = new HashSet<>(), helpers = new HashSet<>();
         Set<String> players = new HashSet<>();
         for (var t : trips) {
+            require(!t.toField || field!=null);
             require(t.id >= 1 && t.id <= FLEET && carts.add(t.id) && t.leg != null
                     && t.work >= 0 && t.work < 120 && Float.isFinite(t.yaw)
                     && t.stop >= 0 && t.stop < map.length() && inside(map,t.x,t.z) && inside(map,t.teamX,t.teamZ)
@@ -453,7 +528,9 @@ public final class Rescue {
             };
             require(w.deadline <= now+limit);
             if (w.phase == Phase.RIDING || w.phase == Phase.CARRIED) require(w.cart > 0);
-            if (w.phase == Phase.IN_BED) require(w.bed >= 0 && w.bed < BEDS && beds.add(w.bed));
+            if(w.atField)require(field!=null && (w.phase==Phase.IN_BED || w.phase==Phase.QUEUED));
+            if (w.phase == Phase.IN_BED) require((w.atField?w.bed>=BEDS && w.bed<BEDS+2:w.bed >= 0 && w.bed < BEDS)
+                    && beds.add(w.bed));
             else require(w.bed == -1);
             if (w.helper != 0 || w.player != null) {
                 require(w.phase == Phase.BLEEDING && w.ready > 0 && w.ready <= now+100);

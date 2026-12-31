@@ -50,7 +50,7 @@ public final class Withdrawal {
 
     private static final class Cart {
         int id,work,crew,loaded,delivered,evacuated,expired,repairs;
-        boolean disabled,departed,destroy;
+        boolean disabled,departed,destroy,toField;
         int lost;
         long secondHit;
         EvacRoute route,relief;
@@ -122,6 +122,7 @@ public final class Withdrawal {
         try {
             String cmd=arg(a,1,"status");
             if(cmd.equals("status"))return String.join(" • ",report(now));
+            if(cmd.equals("ward"))return rescue.ward(arg(a,2,"main"),stocks,map);
             if(cmd.equals("reopen")){
                 int id=number(a,2,0,Integer.MAX_VALUE,source);
                 if(!closed.containsKey(id))return "База не закрыта";
@@ -311,12 +312,24 @@ public final class Withdrawal {
 
     private boolean detour(){return ford || !bridge;}
     private double speed(Cart c){return (transport==Transport.WAGON?.3:.2)*(c.help==Help.TOWING?.5:1);}
+    private boolean chooseField(World w){
+        if(w.rescue.field()==null)return false;
+        var site=w.map.point("hospital");
+        boolean ready=w.own(site.x(),site.z()) && w.flag(site.x(),site.z()).ready(w.now);
+        return w.rescue.useField(ready,w.stocks,w.map,w.now);
+    }
+    private static BattleMap.Point wardStop(World w,boolean field){
+        return field?w.rescue.field().site().offset(0,0,-3):w.map.point("hospital").offset(0,0,-11);
+    }
     private void plot(Cart c,World w){
-        var ward=w.map.point("hospital");
         var dst=w.stocks.store(target);
         switch(c.stage){
             case APPROACH -> c.route.plot(w.map,detour(),loadX,loadZ);
-            case WARD -> c.route.plot(w.map,detour(),ward.x(),ward.z()-11);
+            case WARD -> {
+                c.toField=chooseField(w);
+                var ward=wardStop(w,c.toField);
+                c.route.plot(w.map,detour(),ward.x(),ward.z());
+            }
             case RETURN -> c.route.plot(w.map,detour(),dockX(dst,w.map),dockZ(dst,w.map));
             default -> {}
         }
@@ -457,9 +470,9 @@ public final class Withdrawal {
         // Never delay an already seated patient for a crate or for a second litter
         // when there is no slack before the first hospital handover.
         if(!c.riders.isEmpty() && c.work==0){
-            var ward=w.map.point("hospital");
+            var ward=wardStop(w,chooseField(w));
             EvacRoute toWard=new EvacRoute(c.route.x,c.route.z);
-            toWard.plot(w.map,detour(),ward.x(),ward.z()-11);
+            toWard.plot(w.map,detour(),ward.x(),ward.z());
             int next=c.waiting.isEmpty()?CRATE:c.waiting.getFirst().ticks();
             long handover=w.now+(long)Math.ceil(toWard.remaining()/speed(c));
             for(var rider:c.riders){
@@ -549,6 +562,12 @@ public final class Withdrawal {
         updatePatients(c,w);
         if(c.destroy){wreck(c,w);return;}
         if(c.disabled){recover(c,w);return;}
+        if((c.stage==Stage.WARD && w.now%20==0 || c.stage==Stage.HANDOVER && c.work==0)
+                && chooseField(w)!=c.toField){
+            c.stage=Stage.WARD;
+            plot(c,w);
+            w.event.accept("Отход №"+c.id+" • новый адрес — "+(c.toField?"полевой лазарет":"госпиталь"));
+        }
         switch(c.stage){
             case APPROACH -> {if(c.route.drive(speed(c)))c.stage=Stage.LOAD;}
             case LOAD -> load(c,w);
@@ -557,7 +576,7 @@ public final class Withdrawal {
                 if(++c.work==PATIENT){
                     c.work=0;
                     var seat=c.riders.removeFirst();
-                    w.rescue.disembark(seat.id,c.medical(),true);
+                    w.rescue.disembark(seat.id,c.medical(),true,c.toField);
                     c.evacuated++;
                     if(c.riders.isEmpty()){
                         c.stage=Stage.RETURN;
@@ -603,7 +622,8 @@ public final class Withdrawal {
                         long seconds,boolean broken,boolean relief,boolean loading,boolean ford,String manifest) {}
     public record Panel(List<Bay> sites,List<Wagon> wagons,List<String> report,boolean active,int from,int to,
                         int x,int z,long left,boolean ford,boolean heavy,long started,int seconds,int count,
-                        int limit,Item preferred,List<Item> queued,List<Long> guards) {}
+                        int limit,Item preferred,List<Item> queued,List<Long> guards,int field,boolean preferField,
+                        boolean open,int free,int bandages) {}
     private List<Item> queued(){
         var result=java.util.EnumSet.noneOf(Item.class);
         for(var c:carts)for(var b:c.pending)result.add(b.item);
@@ -626,7 +646,8 @@ public final class Withdrawal {
             if(c.stage==Stage.WARD || c.stage==Stage.HANDOVER)ticks+=c.riders.size()*PATIENT-c.work;
             if(c.stage==Stage.RETURN || c.stage==Stage.UNLOAD)ticks+=c.onboard.size()*CRATE-c.work;
             if(c.relief!=null)ticks+=(long)Math.ceil(c.relief.remaining()/.3)+(c.help==Help.KIT?REPAIR-c.repairs:0);
-            result.add(new Wagon(c.id,c.route.x,c.route.z,c.route.yaw,c.status(),c.riders.size(),c.onboard.size(),
+            result.add(new Wagon(c.id,c.route.x,c.route.z,c.route.yaw,
+                    c.stage==Stage.WARD && c.toField && !c.disabled?"в лазарет":c.status(),c.riders.size(),c.onboard.size(),
                     c.reserved(),c.disabled && c.relief==null || c.stage==Stage.WAIT?-1:(ticks+19)/20,c.disabled,
                     false,c.loading(),c.route.detour,manifest(c)));
             if(c.relief!=null)result.add(new Wagon(100+c.id,c.relief.x,c.relief.z,c.relief.yaw,
@@ -651,11 +672,18 @@ public final class Withdrawal {
         return lines;
     }
     public String display(Logistics logistics,long now){
+        return display(logistics,now,null);
+    }
+    public String display(Logistics logistics,long now,Rescue rescue){
+        int field=rescue==null || rescue.field()==null?-1:rescue.field().store();
         var sites=logistics.stores().stream().map(s->new Bay(s.id(),s.x(),s.z(),s.slots(),
                 s.open()?Logistics.slots(s.goods()):-1,s.open(),closed.containsKey(s.id()))).toList();
         return JSON.toJson(new Panel(sites,wagons(),report(now),active(),source,target,rallyX,rallyZ,
                 Math.max(0,(deadline-now+19)/20),ford,transport==Transport.HEAVY_WAGON,started,
-                (int)((deadline-started)/20),carts.size(),limit,preferred,queued(),List.copyOf(guards)));
+                (int)((deadline-started)/20),carts.size(),limit,preferred,queued(),List.copyOf(guards),
+                field,field>0 && rescue.prefersField(),field>0 && rescue.fieldOpen(logistics),
+                field>0?rescue.freeFieldBeds(now):0,field>0 && rescue.fieldOpen(logistics)
+                ?logistics.available(field).getOrDefault(Item.BANDAGE,0):0));
     }
 
     private static void require(boolean valid){
@@ -710,6 +738,7 @@ public final class Withdrawal {
         for(long id:guards)require(id>0 && (army.squad(id)==null || army.squad(id).human));
     }
     public void validatePatients(Rescue rescue){
+        for(var c:carts)require(!c.toField || rescue.field()!=null);
         Map<Long,Rescue.Patient> booked=new LinkedHashMap<>();
         for(var p:rescue.patients())if(Rescue.withdrawalCart(p.cart()))booked.put(p.id(),p);
         for(var c:carts)for(var group:List.of(c.waiting,c.riders))for(var seat:group){
