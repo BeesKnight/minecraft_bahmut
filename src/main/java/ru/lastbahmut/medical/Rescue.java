@@ -9,11 +9,24 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import ru.lastbahmut.economy.Depot;
+import ru.lastbahmut.economy.Logistics;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
 
 /** One casualty record per missing soldier, never a second active army unit. */
 public final class Rescue {
+    public enum Supply {
+        BANDAGE("1 бинт с местного склада"), MATERIAL("2 стройматериала из крепости"), MISSING("нет припасов");
+        public final String label;
+        Supply(String label){this.label=label;}
+    }
+    public static final String SHORTAGE="Госпиталь ждёт 1 бинт на открытом складе в радиусе 24 блоков или 2 стройматериала в крепости";
+    /** Called only after checking control, stabilisation and an available bed. No partial payment. */
+    public static Supply payForBed(BattleMap.Point ward,Logistics stores){
+        if(stores.takeNear(ward.x(),ward.z(),Depot.Item.BANDAGE,1,24))return Supply.BANDAGE;
+        if(stores.open(0) && stores.withdraw(0,Map.of(Depot.Item.MATERIAL,2)))return Supply.MATERIAL;
+        return Supply.MISSING;
+    }
     public enum Phase { BLEEDING, STABLE, CARRIED, RIDING, QUEUED, IN_BED }
     public enum Leg { OUT, FETCH, CARRY, LOAD, RETURN, UNLOAD }
     public record Patient(long id, long squad, Phase phase, long deadline, double x, double z, int bed, int cart) {}
@@ -44,6 +57,7 @@ public final class Rescue {
     private final List<Trip> trips = new ArrayList<>();
     private int saved, lost;
     private transient int playerBeds;
+    private transient boolean shortageAnnounced;
 
     public int staff() { return trips.size() * 3; }
     public int saved() { return saved; }
@@ -193,6 +207,11 @@ public final class Rescue {
 
     public void tick(long now, BattleMap map, boolean bridge, boolean hospital, Army army, Depot depot,
                      Consumer<String> message) {
+        tick(now,map,bridge,hospital,army,depot,null,message);
+    }
+
+    public void tick(long now, BattleMap map, boolean bridge, boolean hospital, Army army, Depot depot,
+                     Logistics stores,Consumer<String> message) {
         if (roster.isEmpty() && trips.isEmpty()) return;
         dress(now,army,depot,message);
         for (var iter = trips.iterator(); iter.hasNext();) {
@@ -219,20 +238,29 @@ public final class Rescue {
                 iter.remove();
             }
         }
+        boolean shortage=false;
         if (hospital && !waiting.isEmpty()) {
             waiting.sort(Comparator.comparingLong((Wound w) -> w.deadline).thenComparingLong(w -> w.id));
             for (var w : waiting) {
                 int bed = Integer.numberOfTrailingZeros(~beds);
-                if (bed >= BEDS || !depot.spend(Depot.Item.MATERIAL,2)) break;
+                if (bed >= BEDS) break;
+                var supply=stores!=null ? payForBed(map.point("hospital"),stores)
+                        : depot.spend(Depot.Item.MATERIAL,2) ? Supply.MATERIAL : Supply.MISSING;
+                if(supply==Supply.MISSING){
+                    shortage=true;
+                    if(!shortageAnnounced)message.accept("✚ №"+w.id+" • "+SHORTAGE);
+                    break;
+                }
                 w.bed = bed;
                 beds |= 1 << bed;
                 w.phase = Phase.IN_BED;
                 w.deadline = now + MedicalStation.TREATMENT_TICKS;
                 w.x = map.point("hospital").x() + (bed < 3 ? -5.5 : 5.5);
                 w.z = map.point("hospital").z() + (bed % 3 - 1) * 4;
-                message.accept("✚ №" + w.id + " • койка " + (bed+1) + ", лечение 60 с");
+                message.accept("✚ №" + w.id + " • койка " + (bed+1) + ", лечение 60 с • "+supply.label);
             }
         }
+        shortageAnnounced=shortage;
         // Admit before expiring: reaching the last free bed on the last tick is successful.
         for (var iter = roster.values().iterator(); iter.hasNext();) {
             Wound w = iter.next();
