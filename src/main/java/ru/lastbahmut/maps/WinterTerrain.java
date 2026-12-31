@@ -6,16 +6,23 @@ import ru.lastbahmut.maps.MapPlan.Tile;
 
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
-/** Winter dressing of the two-kilometre front. All solid terrain uses the same
+/** Winter dressing of the five-kilometre front. All solid terrain uses the same
  * chunk-local instructions as buildings, so the atlas and navigation see it too. */
 final class WinterTerrain {
     private final MapPlan plan;
     private final BattleMap map;
     private final Random rng;
+    private final int centre,west,east,depth;
+    private final WinterTrails trails;
 
     WinterTerrain(MapPlan plan, BattleMap map) {
         this.plan=plan;
         this.map=map;
+        centre=map.spawn(true).x();
+        west=map.point("westA").x();
+        east=map.width()-west;
+        depth=Grid.depth(map.length());
+        trails=new WinterTrails(plan);
         rng=new Random(map.seed() ^ 0x7d13e3a9L);
     }
 
@@ -35,16 +42,19 @@ final class WinterTerrain {
             int x=site.at().x(),z=site.at().z();
             int end=z+(site.rotation()==2?-advance:advance);
             if(Math.abs(end-map.point("bridge").z())<=map.riverRadius()+2) continue;
-            int lane=x<160?70:x>340?430:250;
+            int lane=x<(west+centre)/2?west:x>(east+centre)/2?east:centre;
             track(x,z,x,end);
             track(x,end,lane,end);
         }
         // A village lane and two offset city streets with open, buildable courtyards.
-        track(205,194,205,300);
-        track(205,224,288,224);
-        track(208,1186,208,1332);
-        track(296,1186,296,1332);
-        for(int z : new int[]{1186,1236,1332}) track(178,z,324,z);
+        track(395,506,395,750);
+        track(621,518,621,750);
+        track(300,603,776,603);
+        track(352,694,647,694);
+        track(413,3010,413,3356);
+        track(578,3010,578,3356);
+        for(int z : new int[]{3010,3094,3215,3356}) track(341,z,659,z);
+        trails.lay();
     }
 
     private void track(int x,int z,int endX,int endZ) {
@@ -60,25 +70,27 @@ final class WinterTerrain {
         // Extra clearance for the deployable hostile battery and its crew.
         var gun=map.point("enemyBunker").offset(10,0,0);
         plan.reserve(gun.x(),gun.z(),8);
+        trails.landmarks();
         streets();
         milestones();
         // Escarpments frame the pass. Peaks come in staggered groups, leaving lateral
         // tracks and an open approach to the observation towers on both sides.
         for(int sign : new int[]{-1,1}) {
-            for(int z=1390;z<=1588;z+=26) {
-                int x=250+sign*(42+rng.nextInt(16));
-                ridge(x,z,12,10+rng.nextInt(8));
-                ridge(x+sign*29,z+5,10,6+rng.nextInt(7));
+            for(int z=3450;z<=3980;z+=34) {
+                int x=centre+sign*(52+rng.nextInt(26));
+                ridge(x,z,16,12+rng.nextInt(9));
+                ridge(x+sign*41,z+7,14,9+rng.nextInt(8));
+                ridge(x+sign*86,z+20,19,10+rng.nextInt(9));
             }
             flank(sign);
         }
-        for(int i=0;i<205;i++) {
-            int z=rng.nextInt(22,1978);
-            int r=rng.nextInt(5,12);
-            ridge(rng.nextInt(26,474),z,r,z>=1400 && z<1600 ? r+3 : rng.nextInt(2,5));
+        for(int i=0;i<705;i++) {
+            int z=rng.nextInt(22,map.length()-22);
+            int r=rng.nextInt(6,14);
+            ridge(rng.nextInt(26,map.width()-26),z,r,z>=3470 && z<3980 ? r+3 : rng.nextInt(2,5));
         }
         for(int i=0;i<map.terrain().fieldCount();i++) {
-            int x=rng.nextInt(22,478),z=rng.nextInt(24,1976);
+            int x=rng.nextInt(22,map.width()-22),z=rng.nextInt(24,map.length()-24);
             if (!plan.free(x,z,12)) continue;
             plan.reserve(x,z,12);
             for (int row=-9;row<=9;row+=3) {
@@ -97,13 +109,14 @@ final class WinterTerrain {
 
     private void milestones() {
         int last=-100;
-        for(int z=114;z<1900;z+=24) for(int s : new int[]{-1,1}) {
-            int x=250+s*7;
+        int start=map.spawn(true).z()+54;
+        for(int z=start;z<map.spawn(false).z();z+=24) for(int s : new int[]{-1,1}) {
+            int x=centre+s*7;
             if(!plan.free(x,z,2)) continue;
             plan.reserve(x,z,2);
-            boolean tall=s<0 || (z-114)%72==0;
-            boolean hit=z>=400 && z<=565 || z>=1180 && z<=1300 || z>=1660 && z<=1730;
-            if(hit && (z-114)%48==0) {
+            boolean tall=s<0 || (z-start)%72==0;
+            boolean hit=z>=1020 && z<=1350 || z>=3010 && z<=3340 || z>=4160 && z<=4380;
+            if(hit && (z-start)%48==0) {
                 plan.box(BASALT,x,64,z,x,65,z);
                 plan.set(BASALT_Z,x,66,z);
                 plan.box(BASALT_Z,x+s,64,z-2,x+s,64,z+2);
@@ -143,8 +156,8 @@ final class WinterTerrain {
     }
 
     private void wayfinding() {
-        for(int z=100;z<map.length();z+=200) for(int lane:new int[]{70,250,430}) {
-            int sign=lane==430?-1:1;
+        for(int z=depth/2;z<map.length();z+=depth) for(int lane:new int[]{west,centre,east}) {
+            int sign=lane==east?-1:1;
             int x=lane-sign*9;
             for(int side:new int[]{-1,1}) {
                 int base=z+side*9;
@@ -164,8 +177,8 @@ final class WinterTerrain {
             }
         }
         // Worn verges stay flush with the road and do not consume a buildable footprint.
-        for(int z=100;z<1900;z++) for(int sign:new int[]{-1,1}) {
-            int x=250+sign*4;
+        for(int z=map.spawn(true).z();z<map.spawn(false).z();z++) for(int sign:new int[]{-1,1}) {
+            int x=centre+sign*4;
             if ((z+sign*3)%17<6 && plan.tileAt(x,63,z)==SNOW_BLOCK && plan.tileAt(x,64,z)==AIR)
                 plan.set(z%3==0?PODZOL:COARSE_DIRT,x,63,z);
         }
@@ -174,7 +187,8 @@ final class WinterTerrain {
     private void battlefield() {
         // Separate seed keeps added dressing independent of the layout of pine groves.
         var battle=new Random(31*map.seed());
-        for (String id:new String[]{"ruin","mill","city","cityForge","gunWest","lineEast"}) {
+        for (String id:new String[]{"ruin","mill","coal","stronghold","outworks","city","cityForge",
+                "passEast","gunWest","gunEast","lineEast","foundry"}) {
             var p=map.point(id);
             for (int attempt=0,placed=0;attempt<36 && placed<7;attempt++) {
                 int x=p.x()+battle.nextInt(-47,48),z=p.z()+battle.nextInt(-46,47);
@@ -193,10 +207,10 @@ final class WinterTerrain {
             }
         }
         // A timber signal mast on alternating flanks gives distant infantry a bearing.
-        for(int n=0;n<10;n++) {
+        for(int n=0;n<map.sectors();n++) {
             for(int j=0;j<20;j++) {
-                int x=(n%2==0?123:377)+battle.nextInt(-26,27);
-                int z=200*n+battle.nextInt(26,174);
+                int x=(n%2==0?west+83:east-83)+battle.nextInt(-45,46);
+                int z=depth*n+battle.nextInt(50,depth-50);
                 if(!plan.free(x,z,5)) continue;
                 plan.reserve(x,z,5);
                 plan.box(SPRUCE_LOG,x,64,z,x,78,z);
@@ -285,16 +299,16 @@ final class WinterTerrain {
     private void forest() {
         int remaining=map.terrain().trees();
         // Small irregular stands, larger on the flanks, with clear ground in between.
-        for(int grove=0;grove<420 && remaining>0;grove++) {
-            int centreX=rng.nextInt(16,484),centreZ=rng.nextInt(18,1982);
-            int count=centreX<145 || centreX>355 ? 30:14;
+        for(int grove=0;grove<1300 && remaining>0;grove++) {
+            int centreX=rng.nextInt(16,map.width()-16),centreZ=rng.nextInt(18,map.length()-18);
+            int count=centreX<300 || centreX>700 ? 38:17;
             for(int i=0;i<count && remaining>0;i++) {
                 int x=centreX+rng.nextInt(-24,25);
                 int z=centreZ+rng.nextInt(-28,29);
                 if (!plan.free(x,z,3)) continue;
                 plan.reserve(x,z,3);
                 remaining--;
-                if (z>390 && z<592 && rng.nextInt(3)!=0) {
+                if ((z>950 && z<1425 || z>4150 && z<4380) && rng.nextInt(3)!=0) {
                     int h=rng.nextInt(3,8);
                     plan.box(COARSE_DIRT,x-1,63,z-1,x+1,63,z+1);
                     plan.box(BASALT,x,64,z,x,63+h,z);
@@ -327,14 +341,16 @@ final class WinterTerrain {
     private void streets() {
         // Bombed tenements flank the city square. They are shells with multiple exits
         // and no duplicate workstations, store inventories or simulated occupants.
-        for(int x : new int[]{191,224,277,313}) {
-            for(int z : new int[]{1201,1220,1253,1316}) {
+        for(int x : new int[]{364,392,433,461,528,558,598,628}) {
+            for(int z : new int[]{3033,3064,3112,3148,3193,3235,3273,3307,3334}) {
+                if(rng.nextInt(4)==0) continue;
                 if(!plan.free(x,z,8)) continue;
                 plan.reserve(x,z,8);
                 tenement(x,z);
             }
         }
-        for (int x : new int[]{191,222,279,310}) for(int z : new int[]{201,243,279}) {
+        for (int x : new int[]{349,379,413,456,535,594,643,690}) for(int z : new int[]{529,577,622,669,716}) {
+            if(rng.nextInt(3)==0) continue;
             if(!plan.free(x,z,7)) continue;
             plan.reserve(x,z,7);
             shed(x,z);

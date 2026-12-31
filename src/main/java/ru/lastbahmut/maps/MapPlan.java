@@ -1,6 +1,7 @@
 package ru.lastbahmut.maps;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -74,7 +75,7 @@ public final class MapPlan {
 
     private final BattleMap map;
     private final TreeMap<Integer,List<Fill>> chunks = new TreeMap<>();
-    private final List<Rect> reserved = new ArrayList<>();
+    private final BitSet reserved = new BitSet();
     private final Random random;
     private int total;
 
@@ -180,15 +181,34 @@ public final class MapPlan {
             for (int x=x1; x<=x2; x=(x|15)+1) {
                 Fill f = new Fill(tile,x,y1,z,Math.min(x|15,x2)-x+1,y2-y1+1,Math.min(z|15,z2)-z+1);
                 int chunk = (z>>4)*1024+(x>>4);
-                chunks.computeIfAbsent(chunk,key -> new ArrayList<>()).add(f);
+                var writes=chunks.computeIfAbsent(chunk,key -> new ArrayList<>());
+                // Successive contour slices often have the same footprint once clipped
+                // to a chunk. Y is the outer loop in MapBuilder, so this is also safe
+                // when resuming halfway through a slice from a saved write cursor.
+                if (winter() && tile==SNOW_BLOCK && y1>=64 && !writes.isEmpty()) {
+                    Fill previous=writes.getLast();
+                    if (previous.tile==tile && previous.x==x && previous.z==z &&
+                            previous.dx==f.dx && previous.dz==f.dz && previous.y+previous.dy==y1) {
+                        writes.set(writes.size()-1,new Fill(tile,x,previous.y,z,f.dx,previous.dy+f.dy,f.dz));
+                        total+=f.volume();
+                        continue;
+                    }
+                }
+                writes.add(f);
                 total += f.volume();
             }
         }
     }
 
-    void reserve(int x,int z,int r) { reserved.add(new Rect(x-r,z-r,x+r,z+r)); }
+    void reserve(int x,int z,int r) { reserveRoute(x-r,z-r,x+r,z+r); }
 
-    void reserveRoute(int x1,int z1,int x2,int z2) { reserved.add(new Rect(x1,z1,x2,z2)); }
+    // A row bitmap keeps thousands of grove and track exclusions cheap to query.
+    void reserveRoute(int x1,int z1,int x2,int z2) {
+        int w=map.width();
+        int left=Math.max(x1,0),right=Math.min(x2+1,w);
+        for(int z=Math.max(z1,0);z<=Math.min(z2,map.length()-1);z++)
+            reserved.set(z*w+left,z*w+right);
+    }
 
     private void outline() {
         int maxX=map.width()-1,maxZ=map.length()-1;
@@ -207,7 +227,7 @@ public final class MapPlan {
 
     private void river() {
         int z=map.point("bridge").z(),r=map.riverRadius();
-        reserved.add(new Rect(0,z-r-3,map.width(),z+r+3));
+        reserveRoute(0,z-r-3,map.width(),z+r+3);
         box(AIR,1,63,z-r,map.width()-2,63,z+r);
         box(map.terrain().ice()?PACKED_ICE:WATER,1,62,z-r,map.width()-2,62,z+r);
         for (int x=1;x<map.width()-1;x++) {
@@ -228,14 +248,16 @@ public final class MapPlan {
         road(map.point("westA"),map.point("westB"),r);
         road(map.point("westB"),map.point("ward"),r);
         if (map.sectors()>0) {
+            int west=map.point("westA").x(),east=map.width()-west;
+            int depth=Grid.depth(map.length());
             for (int n=0;n<map.sectors();n++) {
-                int z=n*200+100;
-                road(new Point(68,64,z),new Point(432,64,z),2);
+                int z=n*depth+depth/2;
+                road(new Point(west-2,64,z),new Point(east+2,64,z),2);
             }
-            for (int x : new int[]{70,430}) {
+            for (int x : new int[]{west,east}) {
                 int z=map.point("bridge").z();
-                road(new Point(x,64,100),new Point(x,64,z-18),2);
-                road(new Point(x,64,z+18),new Point(x,64,map.length()-100),2);
+                road(new Point(x,64,depth/2),new Point(x,64,z-18),2);
+                road(new Point(x,64,z+18),new Point(x,64,map.length()-depth/2),2);
             }
         } else {
             for (String id : List.of("yard","ward")) {
@@ -253,7 +275,7 @@ public final class MapPlan {
     private void road(Point a,Point b,int r) {
         int x1=Math.min(a.x(),b.x())-r,x2=Math.max(a.x(),b.x())+r;
         int z1=Math.min(a.z(),b.z())-r,z2=Math.max(a.z(),b.z())+r;
-        reserved.add(new Rect(x1,z1,x2,z2));
+        reserveRoute(x1,z1,x2,z2);
         // A stone foundation keeps the gravel carriageway stable on a river crossing.
         if (z1<=map.point("bridge").z() && z2>=map.point("bridge").z() && a.x()!=map.point("bridge").x())
             box(COBBLESTONE,x1,62,map.point("bridge").z()-map.riverRadius(),x2,62,map.point("bridge").z()+map.riverRadius());
@@ -333,7 +355,11 @@ public final class MapPlan {
 
     boolean free(int x,int z,int r) {
         if (x<=r || z<=r || x+r>=map.width()-1 || z+r>=map.length()-1) return false;
-        for (Rect rect : reserved) if (rect.near(x,z,r)) return false;
+        int w=map.width();
+        for (int row=z-r;row<=z+r;row++) {
+            int i=reserved.nextSetBit(row*w+x-r);
+            if(i>=0 && i<=row*w+x+r) return false;
+        }
         return true;
     }
 

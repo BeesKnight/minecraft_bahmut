@@ -74,15 +74,18 @@ public final class BattleMap {
         this.terrain = terrain;
         this.rules = rules;
         int expected = switch (id) { case "blitz" -> 3; case "normal" -> 6; case "long" -> 10; default -> 0; };
-        if (manifest.schema != 1 || manifest.version != 1 || !("lastbahmut:" + id).equals(manifest.id)
+        boolean winter = id.equals("long");
+        int[] dimensions = expected == 0 ? new int[]{288,480}
+                : winter ? new int[]{1000,5000} : new int[]{500,expected*200};
+        if (manifest.schema != 1 || manifest.version != (winter ? 2 : 1) || !("lastbahmut:" + id).equals(manifest.id)
                 || !(expected == 0 ? "test" : "campaign").equals(manifest.kind)
                 || !java.util.Arrays.equals(manifest.origin, new int[]{0,64,0})
-                || !java.util.Arrays.equals(manifest.sizeXZ, expected == 0 ? new int[]{288,480} : new int[]{500,expected*200}))
+                || !java.util.Arrays.equals(manifest.sizeXZ,dimensions))
             throw new IllegalArgumentException("manifest.json: unsupported schema, version, origin or size for " + id);
         if (rules.sectors != expected || rules.roadRadius != 3 || rules.bridgeRadius != 4)
             throw new IllegalArgumentException("rules.json: invalid campaign or road dimensions");
-        if (terrain.riverRadius < 5 || terrain.riverRadius > 12 || terrain.trees < 0 || terrain.trees > 1000
-                || terrain.fieldCount < 0 || terrain.fieldCount > 100)
+        if (terrain.riverRadius < 5 || terrain.riverRadius > 12 || terrain.trees < 0 || terrain.trees > (winter ? 5000:1000)
+                || terrain.fieldCount < 0 || terrain.fieldCount > (winter ? 160:100))
             throw new IllegalArgumentException("terrain.json: invalid river, trees or fields");
         var names = new LinkedHashMap<String, Point>();
         var objects = new ArrayList<Site>();
@@ -143,7 +146,7 @@ public final class BattleMap {
         mobs = numbered("mob", expected == 0 ? 0 : 3);
         for (int i=0; i<flags.size(); i++) {
             Point f = flags.get(i);
-            if (f.z/200 * 3 + (f.x<160 ? 0 : f.x<340 ? 1 : 2) != i)
+            if (Grid.slot(f.x,f.z,this) != i)
                 throw error("flag"+i, f, "wrong cell");
         }
     }

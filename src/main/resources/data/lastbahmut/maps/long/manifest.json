@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "id": "lastbahmut:long",
-  "version": 1,
+  "version": 2,
   "kind": "campaign",
   "seed": 4110,
   "sizeXZ": [
-    500,
-    2000
+    1000,
+    5000
   ],
   "origin": [0, 64, 0]
 }

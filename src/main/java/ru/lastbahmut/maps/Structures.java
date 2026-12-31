@@ -49,7 +49,7 @@ final class Structures {
             case "mob","human" -> magnet();
             case "bunker" -> bunker();
             case "hospital","house","store","smith" -> hall();
-            case "fort" -> fortress();
+            case "fort" -> new Fortress(plan,site).build();
             case "tower" -> tower(0,0,9,site.id().equals("necropolis"));
             case "farm" -> farm();
             case "battery" -> gun();
@@ -642,92 +642,6 @@ final class Structures {
         }
     }
 
-    private void fortress() {
-        boolean enemy = !site.id().equals("fort");
-        Tile wall = enemy ? DEEPSLATE_BRICKS : STONE_BRICKS;
-        Tile trim = enemy ? RED_WOOL : BLUE_WOOL;
-        Tile trimStone = enemy ? CHISELED_DEEPSLATE : CHISELED_STONE_BRICKS;
-        Tile caps = enemy ? DEEPSLATE_SLAB : STONE_SLAB;
-        for (int s : new int[]{-1,1}) {
-            box(wall,s*40,0,-34,s*40,6,34);
-            box(COBBLED_DEEPSLATE,s*40,0,-34,s*40,1,34);
-            box(POLISHED_TUFF,s*40,2,-33,s*40,2,33);
-            box(STRIPPED_BEAM_Z,s*38,6,-31,s*39,6,31);
-            box(WOOD_RAIL_Z,s*38,7,-30,s*38,7,30);
-            for (int z=-30;z<=30;z+=3) {
-                box(wall,s*40,7,z,s*40,7,z+1);
-                box(caps,s*40,8,z,s*40,8,z+1);
-                p(s>0?CORBEL_EAST:CORBEL_WEST,s*39,5,z);
-                if(z%6==0) {
-                    box(COBBLED_DEEPSLATE,s*41,0,z,s*41,1,z);
-                    box(TUFF_BRICKS,s*41,2,z,s*41,4,z);
-                    p(s>0?STONE_STAIRS_WEST:STONE_STAIRS_EAST,s*41,5,z);
-                    box(SPRUCE_LOG,s*39,0,z,s*39,4,z);
-                    p(trimStone,s*39,0,z);
-                    p(CHAIN,s*38,5,z);
-                    p(enemy ? HANGING_SOUL : HANGING_LIGHT,s*38,4,z);
-                }
-            }
-            for (int sz : new int[]{-1,1}) {
-                int z=sz*34;
-                box(wall,6*s,0,z,40*s,6,z);
-                box(COBBLED_DEEPSLATE,6*s,0,z,40*s,1,z);
-                box(POLISHED_TUFF,6*s,2,z,40*s,2,z);
-                box(POLISHED_DEEPSLATE,6*s,6,z,40*s,6,z);
-                box(STRIPPED_BEAM_X,s*12,6,z-2*sz,s*37,6,z-sz);
-                box(WOOD_RAIL_X,s*13,7,z-2*sz,s*36,7,z-2*sz);
-                for (int i=12;i<37;i+=3) {
-                    box(wall,s*i,7,z,s*(i+1),7,z);
-                    box(caps,s*i,8,z,s*(i+1),8,z);
-                    if(i%6==0) {
-                        box(COBBLED_DEEPSLATE,s*i,0,z+sz,s*i,1,z+sz);
-                        box(TUFF_BRICKS,s*i,2,z+sz,s*i,5,z+sz);
-                        p(sz>0?STONE_STAIRS_NORTH:STONE_STAIRS_SOUTH,s*i,6,z+sz);
-                        box(SPRUCE_LOG,s*i,0,z-sz,s*i,5,z-sz);
-                        p(CHAIN,s*i,5,z-2*sz);
-                        p(enemy ? HANGING_SOUL : HANGING_LIGHT,s*i,4,z-2*sz);
-                    }
-                }
-                // Twin pennants on both faces carry the garrison colours.
-                for(int face : new int[]{-1,1}) {
-                    box(trim,s*15,3,z+face,s*16,6,z+face);
-                    p(trim,s*16,2,z+face);
-                    box(WHITE_WOOL,s*15,5,z+face,s*16,5,z+face);
-                }
-                tower(40*s,z,10,enemy);
-                tower(9*s,z,11,enemy);
-                // Buttressed gate throat, flanking sentry lamps and raised portcullis.
-                box(trimStone,s*5,0,z-2,s*5,1,z+2);
-                box(wall,s*5,2,z-2,s*5,5,z+2);
-                box(SPRUCE_LOG,s*5,1,z-1,s*5,5,z+1);
-                box(STRIPPED_BEAM_Z,s*4,4,z-2,s*4,5,z+2);
-                box(s>0?CORBEL_EAST:CORBEL_WEST,s*3,5,z-2,s*3,5,z+2);
-                box(IRON_GRILLE_X,s*3,6,z,s*4,6,z);
-                for(int f : new int[]{-1,1}) {
-                    box(CHAIN,s*5,3,z+3*f,s*5,5,z+3*f);
-                    p(HANGING_LIGHT,s*5,2,z+3*f);
-                    p(SPRUCE_BEAM_Z,s*5,6,z+3*f);
-                }
-            }
-            int gate=s*34;
-            box(SPRUCE_PLANKS,-5,6,gate-2,5,6,gate+2);
-            box(IRON_GRILLE_X,-3,5,gate,3,5,gate);
-            box(STRIPPED_BEAM_X,-5,5,gate+1,5,5,gate+1);
-            box(STRIPPED_BEAM_X,-5,5,gate-1,5,5,gate-1);
-            for(int f : new int[]{-1,1}) {
-                int face=gate+2*f;
-                box(wall,-5,6,face,5,7,face);
-                box(caps,-5,8,face,5,8,face);
-                for(int x=-4;x<=4;x+=2) p(trimStone,x,8,face);
-                box(trim,-2,7,face+f,2,7,face+f);
-                p(IRON_BLOCK,0,7,face+f);
-                p(trim,0,6,face+f);
-                p(trimStone,0,5,face);
-            }
-            for (int lane : new int[]{-4,-3,3,4}) box(ANDESITE,lane,-1,gate-4,lane,-1,gate+4);
-        }
-    }
-
     private void tower(int x,int z,int h,boolean enemy) {
         Tile stone=enemy?DEEPSLATE_BRICKS:STONE_BRICKS;
         for (int s : new int[]{-1,1}) {
@@ -740,10 +654,6 @@ final class Structures {
                 p(stone,x+i,h+1,z+s*3);
                 p(stone,x+s*3,h+1,z+i);
             }
-        }
-        if (plan.winter() && h>=10) {
-            // Hollow the earlier curtain walls inside the tower before laying its floors.
-            box(AIR,x-2,0,z-2,x+2,h-1,z+2);
         }
         box(POLISHED_ANDESITE,x-2,-1,z-2,x+2,-1,z+2);
         box(SPRUCE_PLANKS,x-2,h-4,z-2,x+2,h-4,z+2);
@@ -758,8 +668,7 @@ final class Structures {
             }
             box(STRIPPED_BEAM_X,x-2,h-4,z+3*s,x+2,h-4,z+3*s);
             box(STRIPPED_BEAM_Z,x+3*s,h-4,z-2,x+3*s,h-4,z+2);
-            // The exterior face of a gate tower stays closed until a siege breach.
-            if (h!=11 || z*s<0) box(AIR,x,0,z+3*s,x,2,z+3*s);
+            box(AIR,x,0,z+3*s,x,2,z+3*s);
             p(CHISELED_TUFF,x,3,z+3*s);
             for(int i=-2; i<=2; i++) {
                 p(s>0?CORBEL_WEST:CORBEL_EAST,x+4*s,h-1,z+i);
@@ -767,20 +676,6 @@ final class Structures {
                 p(DEEPSLATE_SLAB,x+4*s,h,z+i);
                 p(DEEPSLATE_SLAB,x+i,h,z+4*s);
             }
-            if (h==11) {
-                // Only the two walls facing a gallery need a doorway.
-                box(AIR,x+s*3,7,z-1,x+s*3,8,z+1);
-                p(CHISELED_TUFF,x+s*3,9,z);
-            } else if (h==10) {
-                int insideZ=z-Integer.signum(z), insideX=x-Integer.signum(x);
-                if (s*x<0) box(AIR,x+s*3,7,insideZ,x+s*3,8,insideZ);
-                if (s*z<0) box(AIR,insideX,7,z+s*3,insideX,8,z+s*3);
-            }
-        }
-        if (h==10) box(SPRUCE_PLANKS,x-2,6,z-2,x+2,6,z+2);
-        if (h==11) {
-            box(AIR,x-2,7,z-2,x+2,7,z+2);
-            box(SPRUCE_PLANKS,x-2,6,z-2,x+2,6,z+2);
         }
         // The ladder has a full-height backing post. Its top opens directly onto the roof.
         box(SPRUCE_LOG,x-2,0,z-2,x-2,h,z-2);
@@ -789,7 +684,7 @@ final class Structures {
         p(BARREL_Z,x+2,1,z-2);
         p(CARTOGRAPHY_TABLE,x+2,0,z+1);
         p(LANTERN,x+2,1,z+1);
-        p(LANTERN,x-2,h==9?6:7,z+2);
+        p(LANTERN,x-2,6,z+2);
         p(SHROOMLIGHT,x,h-1,z);
         box(STRIPPED_SPRUCE_LOG,x,h+1,z,x,h+5,z);
         box(enemy?RED_WOOL:BLUE_WOOL,x+1,h+4,z,x+3,h+5,z);

@@ -39,10 +39,11 @@ final class WinterTerrainTest {
         for(var f:plan.fills()) {
             if(f.tile()==SPRUCE_LOG && f.dy()>6) tallTrees++;
             if(f.tile()==WHITE_CARPET && f.y()>=68) snowCaps+=f.volume();
-            if(f.tile()==CHAIN_Z && f.y()==70 && f.x()==242) wires+=f.volume();
+            if(f.tile()==CHAIN_Z && f.y()==70 && f.x()==map.spawn(true).x()-8) wires+=f.volume();
             if(f.tile()==WEATHERED_COPPER && f.y()==66) signs++;
             if(f.tile()==SPRUCE_LOG && f.y()==64 && f.dy()==15) signals++;
-            if(f.tile()==SNOW_BLOCK) heights[f.z()/200]=Math.max(heights[f.z()/200],f.y()+f.dy()-1);
+            int sector=Grid.sector(f.z(),map.length());
+            if(f.tile()==SNOW_BLOCK) heights[sector]=Math.max(heights[sector],f.y()+f.dy()-1);
             for (int z=f.z();z<f.z()+f.dz();z++) {
                 int i=z*map.width()+f.x();
                 if (f.y()<=63 && f.y()+f.dy()>63) Arrays.fill(ground,i,i+f.dx(),f.tile());
@@ -50,23 +51,42 @@ final class WinterTerrainTest {
                 if (f.y()+f.dy()>64 && f.tile()!=AIR) Arrays.fill(occupied,i,i+f.dx(),true);
             }
         }
-        assertTrue(tallTrees>600);
-        assertTrue(snowCaps>9000);
+        assertTrue(tallTrees>3000);
+        assertTrue(snowCaps>42000);
         assertTrue(wires>=100,"The telegraph line should link several pairs of intact poles");
         assertTrue(signs>=10,"Every major junction should have a visible direction board nearby");
         assertTrue(signals>=8,"Distant observers should have bearings on both flanks");
-        for(int x:new int[]{0,map.width()-1}) assertEquals(BARRIER,plan.tileAt(x,82,1490));
+        for(int x:new int[]{0,map.width()-1}) assertEquals(BARRIER,plan.tileAt(x,82,3690));
+        int size=map.width()*Grid.depth(map.length());
         for (int n=0;n<map.sectors();n++) {
             int count=0;
-            for(int i=n*map.width()*200;i<(n+1)*map.width()*200;i++) {
+            for(int i=n*size;i<(n+1)*size;i++) {
                 assertNotNull(ground[i]);
                 if (!occupied[i] && ground[i]==SNOW_BLOCK) count++;
             }
-            assertTrue(count>65000,"No space for field works in sector "+n);
+            assertTrue(count>size*0.65,"No space for field works in sector "+n);
             assertTrue(heights[n]>=72,"No relief in sector "+n);
         }
-        assertTrue(plan.total()<2_000_000,"Avoid redundant volume writes");
-        assertTrue(plan.fills().size()<140_000,"Keep rows grouped instead of storing individual blocks");
+        assertTrue(plan.total()<9_000_000,"Avoid redundant volume writes");
+        assertTrue(plan.fills().size()<500_000,"Keep rows grouped instead of storing individual blocks");
+    }
+
+    @Test void footpathsAndTheOreRailroadHaveContinuousClearance() {
+        var map=BattleMap.load("long");
+        var plan=new MapPlan(map);
+        WinterTrails.walk((x,z)-> {
+            for(int y=64;y<=66;y++) assertEquals(AIR,plan.tileAt(x,y,z),()->"Trail at "+x+","+z);
+            assertNotEquals(AIR,plan.tileAt(x,63,z));
+        });
+        for(int z=1201;z<=2191;z++) for(int x=791;x<=793;x++) {
+            assertNotEquals(AIR,plan.tileAt(x,63,z));
+            for(int y=64;y<=66;y++) assertEquals(AIR,plan.tileAt(x,y,z));
+        }
+        assertEquals(SEA_LANTERN,plan.tileAt(800,68,1465));
+        assertEquals(LANTERN,plan.tileAt(816,87,1456));
+        assertEquals(SOUL_LANTERN,plan.tileAt(742,80,4826));
+        assertEquals(4800,map.distance("main"));
+        assertEquals(5520,map.distance("detour"));
     }
 
     @Test void otherProfilesRetainTheirOwnGroundAndGarrison() {
