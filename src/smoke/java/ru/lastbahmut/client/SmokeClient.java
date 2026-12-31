@@ -273,6 +273,92 @@ public final class SmokeClient {
                     if(advance>0)server.execute(()->server.tickRateManager().requestGameToSprint(advance));
                     step(74);return;
                 }
+                visit(mc,500.5,64,100.5,0,9);
+                step(80);return;
+            }
+            case 80 -> {
+                if(!board.field().canOpenFront() || board.field().directions().size()!=3)
+                    throw new IllegalStateException("Missing first solo choice");
+                Link.command(board.revision(),"menu");
+                step(81);return;
+            }
+            case 81 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=7)
+                    throw new IllegalStateException("No solo headquarters on B");
+                shot(mc,"first-order");
+                s.panel.logistics(LogisticsScreen.MATERIALS);
+                step(82);return;
+            }
+            case 82 -> {
+                if(!(mc.screen instanceof LogisticsScreen s))throw new IllegalStateException("No supply chain");
+                shot(mc,"materials");
+                s.onClose();
+                Link.command(board.revision(),"advance 1");
+                step(83);return;
+            }
+            case 83 -> {
+                if(board.field().canOpenFront())throw new IllegalStateException("Did not enter battle");
+                mc.setScreen(null);
+                net.minecraft.client.KeyMapping.click(FrontClient.ROAD.getKey());
+                step(84);return;
+            }
+            case 84 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=8)
+                    throw new IllegalStateException("No passenger panel on V");
+                shot(mc,"depart");
+                var trip=board.field().transport().options().stream().filter(o->o.action().equals("ride front") && o.enabled())
+                        .findFirst().orElseThrow();
+                s.send(trip.action());
+                step(85);return;
+            }
+            case 85 -> {
+                if(!board.field().transport().aboard() || !mc.player.isPassenger() || mc.screen!=null
+                        || board.field().transport().guards()!=6) {
+                    if(ticks>wait+80)throw new IllegalStateException("Boarding not visible "+board.field().transport());
+                    return;
+                }
+                if(mc.player.getZ()<180)return;
+                shot(mc,"passenger");
+                step(86);return;
+            }
+            case 86 -> {
+                if(ticks>wait+1400)throw new IllegalStateException("Passenger stalled at "+mc.player.position());
+                if(board.field().transport().aboard() || mc.player.isPassenger() || !mc.player.onGround())return;
+                if(mc.player.getZ()<680 || mc.player.getZ()>710)
+                    throw new IllegalStateException("Early exit at "+mc.player.position());
+                System.out.println("LB-PASSENGER PASS solo + materials + V + ride + streamed terrain "+mc.player.position());
+                step(88);return;
+            }
+            case 88 -> {
+                shot(mc,"arrival");
+                mc.options.keyUp.setDown(true);
+                step(89);return;
+            }
+            case 89,90 -> {
+                // Stay on the carriageway between the posts before turning towards the flag.
+                double dx=(mc.player.getZ()<730?500.5:508)-mc.player.getX();
+                double dz=mc.player.getZ()<730?6:750-mc.player.getZ();
+                mc.player.setYRot((float)-Math.toDegrees(Math.atan2(dx,dz)));
+                mc.player.setXRot(14);
+                if(ticks>wait+420) {
+                    mc.options.keyUp.setDown(false);
+                    throw new IllegalStateException("Approach blocked at "+mc.player.position());
+                }
+                if(stage==89 && mc.player.getZ()>731) {
+                    shot(mc,"approach");
+                    step(90);return;
+                }
+                if(mc.player.getZ()<742)return;
+                mc.options.keyUp.setDown(false);
+                System.out.println("LB-APPROACH PASS marched to "+mc.player.position());
+                step(87);return;
+            }
+            case 87 -> {
+                if(board.field().capture()==null || board.field().capture().progress()==0) {
+                    if(ticks>wait+100)throw new IllegalStateException("No capture UI");
+                    return;
+                }
+                shot(mc,"capture");
                 step(8);return;
             }
             case 74 -> {

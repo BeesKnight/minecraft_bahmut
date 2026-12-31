@@ -222,7 +222,7 @@ public final class WorldTests {
         System.out.println("LB-SERVICES PASS station + class exchange + ammunition + terrain replay + board");
     }
 
-    private static void winterOpening(GameTestHelper test,FakePlayer player) {
+    private static Match winterParty(net.minecraft.server.level.ServerPlayer player,net.minecraft.server.level.ServerPlayer... others) {
         var m=new Match();
         var id=Match.id(player);
         m.s.leader=id;
@@ -230,7 +230,118 @@ public final class WorldTests {
         m.map=BattleMap.load("long");
         m.s.mapVersion=m.map.version();
         m.s.team.put(id,new Match.Member("Commander"));
+        for(var other:others)m.s.team.put(Match.id(other),new Match.Member(other.getGameProfile().getName()));
         m.start();
+        return m;
+    }
+
+    private static net.minecraft.server.level.ServerPlayer passenger(GameTestHelper test,String name) {
+        var world=test.getLevel();
+        // NeoForge's FakePlayer.startRiding always rejects mounts. Exercise the vanilla
+        // server player and the ordinary packet listener, with no external connection.
+        var profile=new GameProfile(UUID.randomUUID(),name);
+        var player=new net.minecraft.server.level.ServerPlayer(world.getServer(),world,profile,
+                net.minecraft.server.level.ClientInformation.createDefault()) {
+            @Override public boolean isFakePlayer(){return true;}
+        };
+        player.connection=new net.minecraft.server.network.ServerGamePacketListenerImpl(world.getServer(),
+                new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND),
+                player,net.minecraft.server.network.CommonListenerCookie.createInitial(profile,false));
+        return player;
+    }
+
+    private static void winterTrip(GameTestHelper test) {
+        var world=test.getLevel();
+        var player=passenger(test,"Passenger");
+        var m=winterParty(player);
+        var id=Match.id(player);
+        var party=java.util.List.<net.minecraft.server.level.ServerPlayer>of(player);
+        // Build the actual gate, road surface and obstacles along the route in the disposable world.
+        for(int x=489;x<=511;x++)for(int z=90;z<=708;z++) {
+            world.setBlock(new BlockPos(x,63,z),Blocks.SNOW_BLOCK.defaultBlockState(),2);
+            for(int y=64;y<=67;y++)world.setBlock(new BlockPos(x,y,z),Blocks.AIR.defaultBlockState(),2);
+        }
+        var plan=ru.lastbahmut.maps.MapPlan.forMap(m.map);
+        for(int cx=489>>4;cx<=511>>4;cx++)for(int cz=90>>4;cz<=708>>4;cz++)
+            for(var f:plan.chunk(cx,cz)) {
+                var state=MapBuilder.material(m.map,f);
+                for(int y=Math.max(63,f.y());y<Math.min(68,f.y()+f.dy());y++)
+                    for(int x=Math.max(489,f.x());x<Math.min(512,f.x()+f.dx());x++)
+                        for(int z=Math.max(90,f.z());z<Math.min(709,f.z()+f.dz());z++)
+                            world.setBlock(new BlockPos(x,y,z),state,2);
+            }
+        player.setPos(500.5,64,100.5);
+        Orders.execute(world,player,m,"advance 1");
+        var escort=m.campaign.passengerEscort(id);
+        player.hurtTime=5;
+        Orders.execute(world,player,m,"ride front");
+        test.assertTrue(!m.s.transport.aboard(player),"Passenger escaped the middle of a hit");
+        player.hurtTime=0;
+        var msg=Orders.execute(world,player,m,"ride front");
+        var start=Views.forPlayer(player,m).field().transport();
+        test.assertTrue(start.aboard() && start.guards()==6 && TransportService.mounted(player),"Boarding failed: "+msg);
+        Orders.execute(world,player,m,"ride home");
+        test.assertTrue(TransportService.view(m,player).destinationZ()==start.destinationZ(),"Second seat allowed");
+        int ticks=0;
+        while(m.s.transport.aboard(player) && ticks<2400) {
+            var rider=new Campaign.Player(id,player.getX(),player.getZ(),false);
+            m.campaign.tick(java.util.List.of(rider),m.s.transport.presence(m));
+            m.s.transport.update(world,m,party);
+            test.assertTrue(world.noCollision(player),"Passenger hit an obstacle at "+player.position());
+            if(++ticks==20)m.s.transport.project(world,m,party);
+            if(ticks==330)m.restore(m.bytes());
+            if(ticks==331)test.assertTrue(TransportService.mounted(player)
+                    && TransportService.view(m,player).guards()==6,"Lost seat on campaign reload");
+        }
+        test.assertTrue(!player.isPassenger() && !m.s.transport.aboard(player) && player.getZ()>680
+                && player.getZ()<710 && world.noCollision(player),"Unsafe stop at "+player.position()+" after "+ticks);
+        test.assertTrue(m.campaign.units().stream().filter(u->escort.contains(u.id())
+                && Math.hypot(u.x()-player.getX(),u.z()-player.getZ())<13).count()==6,"Lost escort in transit");
+        Orders.execute(world,player,m,"ride home");
+        test.assertTrue(TransportService.mounted(player),"Return journey unavailable");
+        Orders.execute(world,player,m,"ride leave");
+        test.assertTrue(!m.s.transport.aboard(player) && !player.isPassenger(),"Passenger could not get off");
+        m.s.transport.clear();
+        System.out.println("LB-ROAD PASS mounted ride + 6 guards + stop + return + dismount in "+ticks+" ticks");
+        hitchhike(test);
+    }
+
+    private static void hitchhike(GameTestHelper test) {
+        var world=test.getLevel();
+        var a=passenger(test,"RiderA");
+        var b=passenger(test,"RiderB");
+        var m=winterParty(a,b);
+        var l=m.campaign.logistics();
+        var arrows=ru.lastbahmut.economy.Depot.Item.ARROWS;
+        int before=l.available(1).getOrDefault(arrows,0);
+        int order=l.order(ru.lastbahmut.economy.Logistics.Mode.ONCE,0,1,arrows,128,128,1,
+                ru.lastbahmut.logistics.Transport.WAGON,0,ru.lastbahmut.economy.Logistics.Path.AUTO,null,60,"");
+        test.assertTrue(order>0,"No freight order");
+        var p=java.util.List.of(new Campaign.Player(Match.id(a),500,100,true),new Campaign.Player(Match.id(b),500,100,true));
+        for(int i=0;i<100;i++)m.campaign.tick(p,java.util.List.of());
+        var live=m.campaign.passengerVehicles().getFirst();
+        a.setPos(live.x(),64,live.z());
+        b.setPos(live.x(),64,live.z());
+        String cmd="ride board "+live.id();
+        var response=Orders.execute(world,a,m,cmd);
+        test.assertTrue(Orders.execute(world,b,m,cmd).contains("занято"),"No reason given to the second passenger");
+        test.assertTrue(TransportService.mounted(a) && !TransportService.mounted(b),"Double-booked wagon: "+response);
+        for(int i=0;i<50;i++) {
+            m.campaign.tick(p,m.s.transport.presence(m));
+            m.s.transport.update(world,m,java.util.List.of(a,b));
+        }
+        test.assertTrue(TransportService.mounted(a) && a.getZ()>live.z()+3,"Passenger lost moving freight wagon");
+        Orders.execute(world,a,m,"ride leave");
+        test.assertTrue(!a.isPassenger(),"Passenger could not leave freight wagon");
+        for(int i=0;i<1200;i++)m.campaign.tick(p,java.util.List.of());
+        test.assertTrue(l.available(1).getOrDefault(arrows,0)==before+128,"Delivery changed while carrying passenger");
+        m.s.transport.clear();
+        System.out.println("LB-LIFT PASS moving wagon + exclusive seat + early exit + 128 arrows delivered");
+    }
+
+    private static void winterOpening(GameTestHelper test,FakePlayer player) {
+        var m=winterParty(player);
+        var id=Match.id(player);
         var stops=ru.lastbahmut.maps.Workstations.all(m.map);
         var hall=stops.stream().filter(s->s.id().equals("village")).findFirst().orElseThrow();
         var barracks=stops.stream().filter(s->s.id().equals("barracks")).findFirst().orElseThrow();
@@ -405,6 +516,7 @@ public final class WorldTests {
             campaignServices(test,m,medic,ally);
             trophyBattery(test,m,medic);
             winterOpening(test,medic);
+            winterTrip(test);
         }
         for (var player:players) {
             Orders.execute(world,player,m,"leave");

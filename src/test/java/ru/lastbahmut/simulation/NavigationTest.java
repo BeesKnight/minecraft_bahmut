@@ -15,6 +15,76 @@ class NavigationTest {
     private final BattleMap map=BattleMap.load("blitz");
     private final Navigation nav=new Navigation(map);
 
+    @Test void wallWarningRequiresSustainedLackOfProgressAndClearsOnMovement() {
+        var army=new Army();
+        var squad=army.form("a",3,250,175,true);
+        var f=army.lead(squad);
+        f.x=250.5;f.z=175.5;f.targetX=250.5;f.targetZ=190;
+        nav.works(List.of(new Blueprint(WALL,250,176,0,1)));
+        for(int i=0;i<60;i++)nav.observe(f);
+        assertEquals("",nav.halt(f));
+        nav.observe(f);
+        assertEquals("Упёрся в стену",nav.halt(f));
+        nav.works(List.of());
+        f.z+=.7;
+        nav.observe(f);
+        assertEquals("",nav.halt(f));
+    }
+
+    @Test void winterFlankMarchNeverDetoursToTheCentreRoad() {
+        var winter=new Navigation(BattleMap.load("long"));
+        for(int start:new int[]{140,860}) {
+            double x=start,z=1060;
+            int goal=start==140?160:840;
+            for(int t=0;t<2700;t++) {
+                winter.advance();
+                var step=winter.step(start,x,z,goal,750,.126);
+                assertTrue(Math.hypot(step.x()-x,step.z()-z)<=.126001);
+                assertTrue(Math.abs(step.x()-start)<=35,"Unexpected cross-map turn at "+step);
+                x=step.x();z=step.z();
+                if(step.arrived())break;
+            }
+            assertEquals(0,Math.hypot(x-goal,z-750),.01);
+        }
+    }
+
+    @Test void winterEscortPassesTheGateAndConstructionAndReturnsFromTheVillage() {
+        var map=BattleMap.load("long");
+        var march=new March(map);
+        var nav=march.navigation();
+        var army=new Army();
+        var spawn=map.spawn(true);
+        var group=army.form("a",6,spawn.x(),spawn.z(),true);
+        var obstacle=new Blueprint(WALL,474,420,0,1);
+        var works=ru.lastbahmut.engineering.BuildSequence.forPlan(obstacle).steps();
+        for(var id:List.of("village","barracks")) {
+            var p=map.point(id);
+            boolean back=id.equals("barracks");
+            group.issue(back?"retreat":"follow",p.x(),p.z()+9,army.lead(group));
+            group.demobilizing=back;
+            for(int tick=0;tick<5600;tick++) {
+                if(tick==0)nav.construction(Map.of(obstacle,List.of()));
+                if(tick==900)nav.construction(Map.of(obstacle,works));
+                if(tick==1800)nav.construction(Map.of());
+                for(var fighter:army.fighters())fighter.local=tick%810<120;
+                march.move(army,true,false);
+                for(var f:army.fighters()) if(f.local) {
+                    var q=nav.shared(group.id,f.id,f.role,f.x,f.z,f.targetX,f.targetZ);
+                    double d=Math.hypot(q.x()-f.x,q.z()-f.z);
+                    if(d<.01)continue;
+                    double k=Math.min(1,.13/d);
+                    double x=f.x+(q.x()-f.x)*k,z=f.z+(q.z()-f.z)*k;
+                    assertTrue(nav.clear(f.x,f.z,x,z));
+                    f.x=x;f.z=z;
+                }
+            }
+            for(var f:army.fighters()) {
+                assertTrue(f.distance2(p.x(),p.z())<=144,id+" fighter "+f.id+" stalled at "+f.x+" "+f.z);
+                assertEquals("",nav.halt(f));
+            }
+        }
+    }
+
     @Test void winterEscortCanLeaveThinShutterAndTurnAtTheRoadsidePost() {
         var winter=new Navigation(BattleMap.load("long"));
         for(var start:new double[][]{{447.82,547.81},{447.70,556.45},{445.30,494.31},{492.699999988,394.68325}}) {

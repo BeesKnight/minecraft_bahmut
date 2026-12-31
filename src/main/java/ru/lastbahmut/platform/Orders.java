@@ -230,6 +230,9 @@ final class Orders {
         if (action.equals("kit")) return Classes.exchange(player,m,me,arg(a,1));
         if(action.equals("advance") && a.length==2 && lead && s.team.size()==1)
             return c.openFront(key,number(a,1,0,2))?"Подготовка завершена. Цель отмечена на карте.":"Начать бой сейчас нельзя.";
+        if(action.equals("objective") && a.length==2 && lead && s.team.size()==1)
+            return c.redirect(key,number(a,1,0,29))?"Цель отмечена на карте.":"Рубеж изменился. Выберите доступное знамя.";
+        if(action.equals("ride"))return TransportService.command(level,player,m,a);
         if(action.equals("firstshift") && a.length==2 && lead && s.team.size()==1)
             return c.startShift(key,number(a,1,0,2))?"Первая партия заказана в тыл.":"Проверьте доступ, резерв и текущую смену.";
         if (action.equals("skip") && lead && !net.neoforged.fml.loading.FMLEnvironment.production

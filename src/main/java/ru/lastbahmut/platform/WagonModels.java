@@ -31,6 +31,7 @@ import ru.lastbahmut.evacuation.MillSession.Wagon;
 import ru.lastbahmut.evacuation.Withdrawal;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.transport.PassengerTrip;
 
 /** One transient model per wagon, shared by all nearby observers. Cargo and progress belong to MillSession. */
 final class WagonModels {
@@ -64,6 +65,40 @@ final class WagonModels {
         int boxes=Math.ceilDiv(wagon.load(),4);
         cart.update(level,new Pose(wagon.x(),wagon.z(),wagon.yaw()),nearest,0,boxes,false,
                 "§6Бригада "+wagon.passengers()+"  §f"+wagon.status(),true);
+        if(cart.horse!=null)cart.horse.getPersistentData().putLong("lbRide",wagon.passengerVehicle().id());
+    }
+
+    void passengers(ServerLevel level,Match m,List<ServerPlayer> players,List<PassengerTrip.Vehicle> wagons,
+                    Map<String,PassengerTrip> rides) {
+        Set<String> seen=new HashSet<>();
+        for(var v:wagons) {
+            if(v.id()<=0)continue;
+            Entity pack=m.actors.mule(v.id());
+            if(pack==null || !pack.isAlive())continue;
+            double nearest=Double.POSITIVE_INFINITY;
+            for(var p:players)nearest=Math.min(nearest,p.distanceToSqr(v.x(),Y,v.z()));
+            if(nearest>64*64 || level.getChunkSource().getChunkNow((int)v.x()>>4,(int)v.z()>>4)==null)continue;
+            String key="freight-"+v.id();
+            seen.add(key);
+            var cart=carts.computeIfAbsent(key,k->new Cart(false));
+            cart.mule=pack;
+            cart.update(level,new Pose(v.x(),v.z(),v.yaw()),nearest,0,v.boxes(),false,v.title(),true);
+        }
+        for(var entry:rides.entrySet()) {
+            var r=entry.getValue();
+            if(r.vehicle()!=0 || level.getChunkSource().getChunkNow((int)r.x()>>4,(int)r.z()>>4)==null)continue;
+            String key=entry.getKey();
+            seen.add(key);
+            var cart=carts.computeIfAbsent(key,k->new Cart(true));
+            cart.guards=Math.min(4,r.guards().size());
+            cart.update(level,new Pose(r.x(),r.z(),r.yaw()),0,0,0,false,
+                    "§b"+r.title()+(cart.guards==0?"":"  §fОхранение · "+r.guards().size()),true);
+        }
+        carts.entrySet().removeIf(entry->{
+            if(seen.contains(entry.getKey()))return false;
+            entry.getValue().clear();
+            return true;
+        });
     }
 
     void update(ServerLevel level,MillSession.View view,List<ServerPlayer> players) {
@@ -201,11 +236,13 @@ final class WagonModels {
         return new Pose(spot.x,spot.z,angle);
     }
 
-    private record Load(int patients,int boxes,boolean gun,boolean close,boolean construction) {}
+    private record Load(int patients,int boxes,boolean gun,boolean close,boolean construction,int guards) {}
     private static final class Cart {
         private final boolean first;
         private final Map<Part,Display.BlockDisplay> parts=new LinkedHashMap<>();
         private Horse horse;
+        private Entity mule;
+        private int guards;
         private Pose previous;
         private Load load;
         private String label;
@@ -215,7 +252,7 @@ final class WagonModels {
 
         void clear() {
             if (horse!=null) horse.discard();
-            parts.values().forEach(Entity::discard);
+            parts.values().forEach(part->{if(part!=null)part.discard();});
             parts.clear();
         }
 
@@ -236,7 +273,7 @@ final class WagonModels {
             }
             boolean moved=!at.equals(previous);
             int detailDistance=load!=null && load.close?52:44;
-            Load current=new Load(patients,boxes,gun,nearest<=detailDistance*detailDistance,construction);
+            Load current=new Load(patients,boxes,gun,nearest<=detailDistance*detailDistance,construction,guards);
             if (!current.equals(load)) {
                 var wanted=geometry(first,current);
                 var keys=new HashSet<>(wanted);
@@ -258,7 +295,7 @@ final class WagonModels {
                 Display.BlockDisplay display=entry.getValue();
                 boolean create=display==null || display.isRemoved();
                 if (create) {
-                    display=part.spawn(level);
+                    display=part.spawn(level,guards>0?4:2);
                     if (display==null) continue;
                 }
                 if (moved || create) {
@@ -275,6 +312,13 @@ final class WagonModels {
         private void updateHorse(ServerLevel level,Pose pose) {
             double x=pose.atX(HORSE), z=pose.atZ(HORSE);
             if(level.getChunkSource().getChunkNow((int)x>>4,(int)z>>4)==null) return;
+            if(mule!=null) {
+                // Keep the original damageable draft animal as the only target of the convoy.
+                mule.moveTo(x,Y,z,pose.yaw,0);
+                mule.setYBodyRot(pose.yaw);
+                mule.setYHeadRot(pose.yaw);
+                return;
+            }
             boolean spawn=horse==null || !horse.isAlive();
             if (spawn) {
                 horse=EntityType.HORSE.create(level);
@@ -315,11 +359,14 @@ final class WagonModels {
     private record Part(Block block,double x,double y,double z,double width,double height,double depth,
                         double angle,int axle,boolean rotating) {
         Display.BlockDisplay spawn(ServerLevel level) {
+            return spawn(level,2);
+        }
+        Display.BlockDisplay spawn(ServerLevel level,int duration) {
             var display=EntityType.BLOCK_DISPLAY.create(level);
             if (display==null) return null;
             CompoundTag tag=display.saveWithoutId(new CompoundTag());
             tag.put("block_state",NbtUtils.writeBlockState(block.defaultBlockState()));
-            tag.putInt("teleport_duration",2);
+            tag.putInt("teleport_duration",duration);
             double c=Math.cos(angle),s=Math.sin(angle);
             ListTag matrix=new ListTag();
             for (double v:new double[]{
@@ -379,6 +426,16 @@ final class WagonModels {
             box(model,Blocks.RED_CONCRETE,0,1.10,-1.804,.49,.16,.04);
         }
 
+        for(int i=0;i<load.guards;i++) {
+            double side=i%2==0?1:-1,z=i<2?-.25:-1.12;
+            box(model,Blocks.DARK_OAK_PLANKS,.46*side,1.05,z,.68,.26,.56);
+            box(model,Blocks.BLUE_TERRACOTTA,.56*side,1.49,z,.44,.69,.52);
+            box(model,Blocks.BROWN_WOOL,.56*side,1.39,z,.47,.12,.55);
+            box(model,Blocks.TERRACOTTA,.54*side,2.01,z,.44,.42,.45);
+            box(model,Blocks.BLACK_WOOL,.53*side,2.25,z,.55,.16,.53);
+            box(model,Blocks.BLUE_TERRACOTTA,.48*side,2.36,z,.59,.09,.55);
+            box(model,Blocks.GOLD_BLOCK,.245*side,2.25,z,.06,.09,.09);
+        }
         for (int i=0;i<load.patients;i++) {
             double y=.96+i*.26;
             box(model,Blocks.WHITE_WOOL,0,y,-.92,1.51,.24,1.26);

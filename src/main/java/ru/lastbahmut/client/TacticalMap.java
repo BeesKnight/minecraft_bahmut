@@ -119,7 +119,7 @@ final class TacticalMap {
         return true;
     }
     void paint(GuiGraphics g, Board b, int mx,int my,float scale) {
-        if(fresh){region(b);fresh=false;}
+        if(fresh){if(tx<0)region(b);fresh=false;}
         if(mini)focus(b);
         var map=chart.map;
         hint="";labels.clear();shown.clear();
@@ -139,6 +139,12 @@ final class TacticalMap {
         if(!mini && grid) grid(g,l,t,r,d);
         if(!mini && lens.overview())directory(g,b,mx,my,l,t,r);
         if(!mini && routes) roads(g,b);
+        var ride=b.field().transport();
+        if(ride.aboard()) dotted(g,sx(ride.x()),sy(ride.z()),sx(ride.destinationX()),sy(ride.destinationZ()),GOLD);
+        else if(!mini && panel!=null && panel.screen.tab==8) {
+            var trip=panel.tripPreview();
+            if(trip!=null)dotted(g,sx(trip.x()),sy(trip.z()),sx(trip.destinationX()),sy(trip.destinationZ()),GOLD);
+        }
         if(!mini && routes && forces) for(var a:b.field().arrows()) if(chosen(a.id())) {
             if(!a.task().equals("follow"))order(g,a);
             var detail=b.field().commands().get(a.id());
@@ -170,6 +176,8 @@ final class TacticalMap {
             shown.add(m);
         }
         for(var m:b.marks()) {
+            if(m.kind().startsWith("straggler/") && (!forces || !mini && panel!=null && panel.commanding()
+                    && b.squads().stream().noneMatch(k->chosen(k) && m.kind().equals("straggler/"+k))))continue;
             boolean on=switch(m.kind()){
                 case "intel","stale","loft","pigeon" -> intel;
                 case "squad","wagon","friend","work" -> forces;
@@ -182,7 +190,7 @@ final class TacticalMap {
         }
         if(b.member())shown.addAll(pins);
         // Place the top priority symbols first, keeping a clear ring around each.
-        shown.sort(Comparator.comparingInt(m->switch(m.kind()) {
+        shown.sort(Comparator.comparingInt(m->m.kind().startsWith("straggler/")?1:switch(m.kind()) {
             case "priority","desk"->-1;
             case "player"->0;
             case "pin","care","intel","wagon","friend"->1;
@@ -204,21 +212,23 @@ final class TacticalMap {
                 continue;
             }
             int ink=m.color();
+            boolean late=m.kind().startsWith("straggler/");
             if(m.kind().equals("priority")) {
                 int halo=mini?5:12;
                 frame(g,a-halo,c-halo,2*halo+1,2*halo+1,INK);
                 corners(g,a-halo,c-halo,2*halo+1,2*halo+1);
             }
             if(mini) {
-                int radius=m.kind().equals("flag")||m.kind().equals("magnet")?3:2;
+                int radius=late||m.kind().equals("flag")||m.kind().equals("magnet")?3:2;
                 box(g,a-radius-1,c-radius-1,radius*2+3,radius*2+3,INK);
                 box(g,a-radius,c-radius,radius*2+1,radius*2+1,ink);
+                if(late){box(g,a,c-2,1,3,INK);box(g,a,c+2,1,1,INK);}
                 continue;
             }
             int radius=7;
-            boolean compact= lens.scale()<.62 && !m.kind().equals("priority") && !m.kind().equals("desk") && !m.kind().equals("intel") && !m.kind().equals("pin")
+            boolean compact=!late && lens.scale()<.62 && !m.kind().equals("priority") && !m.kind().equals("desk") && !m.kind().equals("intel") && !m.kind().equals("pin")
                     && !m.kind().equals("care") && !m.kind().equals("wagon");
-            if(!available(a-radius,c-radius,15,15) && (m.kind().equals("wagon")||m.kind().equals("care"))) {
+            if(!available(a-radius,c-radius,15,15) && (late||m.kind().equals("wagon")||m.kind().equals("care"))) {
                 for(int[] offset:new int[][]{{0,20},{-21,0},{21,0},{0,-20},{-21,20},{21,20}}) {
                     int dx=offset[0],dy=offset[1];
                     if(!available(a+dx-7,c+dy-7,15,15)) continue;
@@ -237,7 +247,8 @@ final class TacticalMap {
                 continue;
             }
             badge(g,a,c,radius,INK,ink);
-            icon(g,m.kind(),a,c,ink);
+            if(late){box(g,a-1,c-4,3,5,ink);box(g,a-1,c+2,3,2,ink);}
+            else icon(g,m.kind(),a,c,ink);
             labels.add(new int[]{a-7,c-7,15,15});large.add(new Symbol(m,a,c));
         }
         if(!mini) for(var symbol:large) {
@@ -339,11 +350,12 @@ final class TacticalMap {
     }
     /** A dashed sight line denotes an order, not a pathfinder or a reported enemy trace. */
     private void order(GuiGraphics g, Board.Arrow a) {
-        int x0=sx(a.x()), y0=sy(a.z()), x1=sx(a.toX()), y1=sy(a.toZ());
+        dotted(g,sx(a.x()),sy(a.z()),sx(a.toX()),sy(a.toZ()),a.task().equals("assault")?RED:0xff9affed);
+    }
+    private void dotted(GuiGraphics g,int x0,int y0,int x1,int y1,int tint) {
         double dist=Math.hypot(x1-x0,y1-y0);
         if(dist<15)return;
         double vx=(x1-x0)/dist,vy=(y1-y0)/dist;
-        int tint=a.task().equals("assault")?RED:0xff9affed;
         // Skip the invisible prefixes of long arrows at high zoom.
         double start=Math.max(6,Math.hypot(x0-Math.clamp(x0,x,x+w),y0-Math.clamp(y0,y,y+h)));
         double stop=Math.min(dist-9,start+Math.hypot(w,h)+8);

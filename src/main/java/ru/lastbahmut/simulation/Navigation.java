@@ -90,6 +90,32 @@ public final class Navigation {
         return grid.clear(x,z,tx,tz,WALKER.radius,WALKER.height);
     }
     public int expanded() { return expanded; }
+
+    /** A search may be deferred by the per-frame budget. Only report an obstacle
+     * after the fighter has also failed to make actual progress for three seconds. */
+    public String halt(ru.lastbahmut.military.Army.Fighter f) {
+        if(f.stationary<60 || f.distance2(f.targetX,f.targetZ)<=2.25) return "";
+        if(grid.besideWall(f.x,f.z)) return "Упёрся в стену";
+        var path=paths.get(f.id);
+        if(path!=null && !path.complete && path.cursor>=path.steps.size()
+                || !grid.fits(f.x,f.z,WALKER.radius,WALKER.height)
+                || !grid.fits(f.targetX,f.targetZ,WALKER.radius,WALKER.height))
+            return "Путь перекрыт";
+        return "Нет продвижения";
+    }
+
+    void observe(ru.lastbahmut.military.Army.Fighter f) {
+        if(f.distance2(f.targetX,f.targetZ)<=2.25 || f.distance2(f.progressX,f.progressZ)>.36) {
+            f.stationary=0;
+            f.progressX=f.x;
+            f.progressZ=f.z;
+        } else if(++f.stationary>=60 && (f.stationary+f.id)%80==0) {
+            // A local actor may be stuck at a stale shared corner despite an open
+            // approach from its new position. Retry individually, staggered by ID.
+            paths.remove(f.id);
+            columns.remove(f.squad);
+        }
+    }
     /** A complete A* path trumps an apparent obstacle on the direct line to the objective. */
     boolean bypass(ru.lastbahmut.military.Army.Fighter lead) {
         var path=paths.get(lead.id);
@@ -222,6 +248,21 @@ public final class Navigation {
             if (local && distance<=1.15 && path.cursor+1<path.steps.size()) {
                 Point after=path.steps.get(path.cursor+1);
                 if (grid.clear(x,z,after.x,after.z,b.radius,b.height)) {path.cursor++;continue;}
+                // Vanilla steering may stop a few centimetres shy of an apex.
+                // Aim a short distance along the next leg only if that entire sweep
+                // is collision-free. This does not allow skipping a narrow turn.
+                if(distance<.10) {
+                    double span=next.distance(after.x,after.z);
+                    for(double look=.7;look>.1 && span>look;look*=.5) {
+                        double px=next.x+(after.x-next.x)*look/span,pz=next.z+(after.z-next.z)*look/span;
+                        if(grid.clear(x,z,px,pz,b.radius,b.height)) {
+                            next=new Point(px,pz);
+                            path.steps.set(path.cursor,next);
+                            distance=next.distance(x,z);
+                            break;
+                        }
+                    }
+                }
             }
             double fraction=Math.min(1,speed/distance);
             double nx=x+(next.x-x)*fraction,nz=z+(next.z-z)*fraction;
@@ -276,8 +317,13 @@ public final class Navigation {
             if (start.distance(leg.x,leg.z)>180 && Math.abs(start.z-leg.z)>160 && Math.abs(start.x-leg.x)>10) {
                 // Use the reserved long road between gates, keeping A* local to buildings and junctions.
                 double sign=Math.signum(leg.z-start.z);
+                int startLane=Grid.lane((int)start.x,grid.width);
+                boolean flank=grid.map.sectors()>0 && startLane!=1
+                        && Grid.lane((int)leg.x,grid.width)==startLane
+                        && (start.z-grid.river)*(leg.z-grid.river)>0;
+                double corridor=flank?Grid.laneX(startLane,grid.width):grid.bridge;
                 for (double v:new double[]{start.z+sign*64,leg.z-sign*64}) {
-                    Point guide=new Point(grid.bridge+lane,v);
+                    Point guide=new Point(corridor+lane,v);
                     if (Math.abs(v-grid.river)<grid.bank+2 || !grid.fits(guide.x,v,b.radius,b.height)) continue;
                     if (!segment(path,start,guide)) return path;
                     start=guide;

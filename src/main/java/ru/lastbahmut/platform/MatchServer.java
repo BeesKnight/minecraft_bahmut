@@ -71,7 +71,15 @@ public final class MatchServer {
             if (event.getEntity().getTags().contains(Actors.ACTOR)) event.setCanceled(true);
         });
         bus.addListener((PlayerInteractEvent.EntityInteract event) -> {
-            if (event.getTarget().getTags().contains(Actors.ACTOR)) event.setCanceled(true);
+            if(!event.getTarget().getTags().contains(Actors.ACTOR))return;
+            event.setCanceled(true);
+            if(event.getEntity() instanceof ServerPlayer p && p.serverLevel().dimension().equals(FRONT)
+                    && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
+                var target=event.getTarget();
+                var tag=target.getPersistentData();
+                long vehicle=tag.contains("lbRide")?tag.getLong("lbRide"):tag.getLong("lbConvoy");
+                if(vehicle!=0 && !target.getTags().contains(Actors.ENEMY))run(p,"ride board "+vehicle,null);
+            }
         });
         bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
             if (!event.getLevel().dimension().equals(FRONT))return;
@@ -169,6 +177,7 @@ public final class MatchServer {
             long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
             String reply = m.s.requests.execute(p.getUUID(),id,rev,before,line,()->{
+                if(line.equals("leave"))m.s.transport.disconnect(level,p,m);
                 String outcome = Orders.execute(level,p,m,line);
                 var who=m.s.team.get(Match.id(p));
                 if(who!=null && (outcome.startsWith("Приказ получен") || outcome.startsWith("Приказ принят")
@@ -213,6 +222,7 @@ public final class MatchServer {
         if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
         var m = Match.of(p.serverLevel());
         m.s.works.labor(p,m,false);
+        m.s.transport.disconnect(p.serverLevel(),p,m);
         var member=m.s.team.get(Match.id(p));
         if (member!=null) {
             if(Participants.enrolled(p) && !member.needsRestore)Participants.capture(p,member);
@@ -231,6 +241,7 @@ public final class MatchServer {
         ru.lastbahmut.platform.map.CampaignChunks.detach(level);
         if (m.s.phase != Match.Phase.EMPTY) {
             Battlefield.detach(level);
+            m.s.transport.clear();
             Medics.clear(level,m);
             m.actors.clear();
             m.rescue.clear();
@@ -338,7 +349,8 @@ public final class MatchServer {
             m.s.works.tick(level,m);
             c.commanders(m.s.leader,m.s.deputy);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
-                    p.isAlive() && !p.isSpectator())).toList(),m.actors.presence());
+                    p.isAlive() && !p.isSpectator() && !m.s.transport.aboard(p))).toList(),m.s.transport.presence(m));
+            m.s.transport.update(level,m,players);
             m.rescue.update(level,c,players);
             for (String text : c.drainEvents()) {
                 m.note(text);
@@ -354,10 +366,13 @@ public final class MatchServer {
             }
         }
         m.actors.update(level,m,players);
+        if(m.campaign!=null && !done)m.s.transport.project(level,m,players);
         Recon.tick(level,m,players);
         if (m.time()%20 == 0) m.s.intel.prune(m.time());
         m.setDirty();
         if (done) {
+            for(var p:players)m.s.transport.disconnect(level,p,m);
+            m.s.transport.clear();
             Medics.clear(level,m);
             m.s.phase = Match.Phase.FINISHED;
             if(m.campaign!=null)m.s.returnIn=1200;
@@ -391,7 +406,9 @@ public final class MatchServer {
         if (!(e.getEntity().level() instanceof ServerLevel level) || !level.dimension().equals(FRONT)) return;
         var m = Match.of(level);
         Entity src = e.getSource().getEntity(), target = e.getEntity();
-        if (!m.active() || m.s.paused || (m.campaign!=null && m.campaign.preparationLeft()>0) ||
+        if (!m.active() || m.s.paused || (m.campaign!=null && m.campaign.preparationLeft()>0)
+                || src instanceof ServerPlayer rider && m.s.transport.aboard(rider)
+                || target instanceof ServerPlayer passenger && m.s.transport.aboard(passenger) ||
                 (src != null && sameTeam(src,target))) e.setCanceled(true);
     }
     private static boolean sameTeam(Entity a,Entity b) {
@@ -406,6 +423,7 @@ public final class MatchServer {
             var member = m.s.team.get(Match.id(p));
             if (member == null) return;
             e.setCanceled(true);
+            m.s.transport.disconnect(level,p,m);
             Medics.wound(level,p,m,member);
         } else if (e.getEntity().getTags().contains(Actors.ACTOR)) {
             long id = e.getEntity().getPersistentData().getLong("lbUnit");

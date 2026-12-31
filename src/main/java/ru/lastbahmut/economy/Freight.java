@@ -163,6 +163,15 @@ public final class Freight {
         return vehicles.values().stream().map(t->new TripView(t.id,t.source,t.target,t.type,t.boxes(),t.crew,
             t.label(),(int)t.x,(int)t.z,t.paused)).toList();
     }
+    void passengers(List<ru.lastbahmut.transport.PassengerTrip.Vehicle> into) {
+        for(var t:vehicles.values())if(t.type.slots()>=20 && t.driver.isEmpty()) {
+            var end=t.route.getLast();
+            var next=t.route.get(t.leg);
+            float yaw=(float)Math.toDegrees(Math.atan2(t.x-next.x,next.z-t.z));
+            into.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,Logistics.vehicle(t.type)+" №"+t.id,
+                    t.label(),t.x,t.z,end.x,end.z,yaw,t.boxes(),20.0/t.type.ticksFor(20,Surface.DIRT,t.boxes())));
+        }
+    }
     void views(List<Convoys.View> into) {
         for (var t:vehicles.values()) into.add(new Convoys.View(t.id,true,t.x,t.z,t.boxes(),
             Logistics.vehicle(t.type)+" · "+t.label()));

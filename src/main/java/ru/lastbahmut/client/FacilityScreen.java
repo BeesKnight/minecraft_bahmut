@@ -9,6 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import ru.lastbahmut.api.Facility;
 import ru.lastbahmut.api.Facility.Entry;
+import ru.lastbahmut.economy.ProductionPlan;
 import ru.lastbahmut.network.FacilityLink;
 import ru.lastbahmut.network.Link;
 import static ru.lastbahmut.client.Ink.*;
@@ -80,7 +81,7 @@ final class FacilityScreen extends Screen {
         selected=e;edited=false;
         var b=e.batch();
         if(b==null)return;
-        crew=b.workers();dest=b.destination();batches=b.orders();priority=b.priority();
+        crew=b.workers();dest=b.destination();batches=b.workers()==0 && b.orders()==0?1:b.orders();priority=b.priority();
     }
     private boolean area(int x,int y,int w,int h,Runnable action) {
         if(action!=null)controls.add(new Button(x,y,w,h,action));
@@ -146,9 +147,9 @@ final class FacilityScreen extends Screen {
         if(b!=null)box(g,222,82,b.progress()*279/100,4,LEAF);
         int y=93;
         for(var line:selected.lines()) {
-            text(g,fit(line,278),222,y,PRINT);
+            text(g,fit(line,278),222,y,b!=null && line.startsWith("Смена ·")?GREEN:PRINT);
             if(b==null)box(g,222,y+13,279,1,RULE);
-            y+=b==null?22:13;
+            y+=b==null?22:12;
         }
         String lock=selected.lock(),cta=selected.action();
         if(b!=null) {
@@ -162,10 +163,11 @@ final class FacilityScreen extends Screen {
                 idx>0,idx+1<stores.size(),v->dest=stores.get(idx+v));
             stepper(365,198,"Приоритет",priority==1?"1 · срочно":priority==5?"5 · низкий":""+priority,
                 priority>1,priority<5,v->priority+=v);
-            if(crew>0) {
-                int seconds=Math.ceilDiv(b.max()*600,crew);
-                text(g,"На партию   "+(seconds/60)+" мин "+seconds%60+" с",222,237,FAINT);
-            }
+            int seconds=crew==0?b.seconds():Math.ceilDiv(b.max()*b.seconds(),crew);
+            text(g,(crew==0?"Полная смена   ":"На партию   ")+ProductionPlan.time(seconds),222,237,FAINT);
+            if(ProductionPlan.CHAIN.stream().anyMatch(recipe->recipe.name().equals(selected.id())))
+                key(378,231,123,18,"Стройматериалы",false,()->
+                        minecraft.setScreen(new LogisticsScreen(previous,LogisticsScreen.MATERIALS)));
             if(!selected.lock().isEmpty())lock=selected.lock();
             else if(idx<0)lock="Выберите открытый склад";
             else if(crew>capacity)lock="Не хватает людей в резерве";
@@ -208,7 +210,7 @@ final class FacilityScreen extends Screen {
         g.pose().popPose();
         bold(g,fit(view.title(),250),58,17,SHEET);
         text(g,"Позиция  "+view.location(),58,31,SOFT);
-        end(g,view.status(),467,17,view.online()?BRIGHT:RED);
+        end(g,fit(view.status(),173),467,17,view.online()?BRIGHT:RED);
         end(g,"Резерв  "+view.reserve(),467,31,PAPER);
         key(481,16,27,24,previous==null?"×":"←",false,this::onClose);
         list();ledger();

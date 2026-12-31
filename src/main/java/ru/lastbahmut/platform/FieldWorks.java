@@ -55,6 +55,7 @@ final class FieldWorks {
 
     void clear() {crew.clear();siege.clear();}
     int builders(){return crew.size();}
+    ru.lastbahmut.transport.PassengerTrip.Vehicle passengerVehicle(){return crew.wagon.passengerVehicle();}
     void restore(Match m) {
         prepareQueue();
         var carriers=new HashSet<Integer>();

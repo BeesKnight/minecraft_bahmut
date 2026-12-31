@@ -21,6 +21,10 @@ class SquadOrdersTest {
         assertTrue(c.squads("b").isEmpty());
         c.transfer("staff",id,"b");
         assertTrue(c.squads("a").isEmpty());
+        var contact=c.commands("a",false,k->k).get(id);
+        assertEquals("b",contact.controller());
+        assertTrue(contact.posts().isEmpty() && contact.queue().isEmpty());
+        assertFalse(c.commands("stranger",false,k->k).containsKey(id));
         assertTrue(c.squadInfo("a",id).isEmpty());
         assertEquals("Нет доступных отрядов",c.order("a",id,"follow",250,50));
         assertTrue(c.demobilize("b",id).contains("владелец"));
@@ -38,6 +42,76 @@ class SquadOrdersTest {
         c.transfer("staff",id,"b");
         assertEquals(4,c.squads("b").size());
         assertTrue(c.commands("a").isEmpty());
+    }
+
+    @Test void winterEscortCountsAsOneSlotAcrossOrdersDisbandAndPromotion() {
+        var c=Campaign.start("long",1,1,7);
+        c.solo("a");
+        long escort=c.solo().escort();
+        assertEquals("Отряды 1/3",c.recruitment("a").summary());
+        c.recruit("a",3);
+        long first=c.squads("a").getLast();
+        c.recruit("a",3);
+        assertEquals("Отряды 3/3",c.recruitment("a").summary());
+        assertEquals(c.recruitment("a").reason(3),c.recruit("a",3));
+        var arrived=c.units().stream().filter(u->u.squad()==first)
+                .map(u->new Campaign.Presence(u.id(),476,120,20)).toList();
+        c.tick(List.of(new Campaign.Player("a",476,120,true)),arrived);
+        c.demobilize("a",first);
+        assertEquals("Отряды 2/3",c.recruitment("a").summary());
+        c.setOfficer("a",true);
+        assertEquals("Отряды 2/5",c.recruitment("a").summary());
+        assertEquals(escort,c.recruitment("a").escort());
+        assertTrue(c.squads("a").contains(escort));
+    }
+
+    @Test void returnNeedsTheLastFighterWithinTwelveBlocksEvenAfterSave() {
+        var c=Campaign.start("long",1,6,0);
+        var p=ru.lastbahmut.maps.BattleMap.load("long").point("barracks");
+        int reserve=c.reserve(),kits=c.kits(),arrows=c.arrows();
+        c.recruit("a",16);
+        long id=c.squads("a").getFirst();
+        var team=c.units().stream().filter(u->u.squad()==id).toList();
+        assertEquals(16,team.size());
+        var positions=new java.util.ArrayList<Campaign.Presence>();
+        for(var f:team)positions.add(new Campaign.Presence(f.id(),p.x(),p.z(),20));
+        long last=positions.removeLast().id();
+        positions.add(new Campaign.Presence(last,p.x()+12.01,p.z(),20));
+        c.tick(HERE,positions);
+        c.demobilize("a",id);
+        assertTrue(c.squadInfo("a",id).get(1).contains("осталось 1"));
+        assertEquals(1,c.stragglers("a").size());
+        assertTrue(c.stragglers("b").isEmpty());
+        c=Campaign.load(c.save());
+        c.pause(false);
+        for(int i=0;i<20;i++) c.tick(HERE,positions);
+        assertEquals(reserve-16,c.reserve());
+        assertEquals(1,c.stragglers("a").size());
+        positions.set(15,new Campaign.Presence(last,p.x()+12,p.z(),20));
+        for(int i=0;i<20;i++) c.tick(HERE,positions);
+        assertTrue(c.squads("a").isEmpty());
+        assertTrue(c.stragglers("a").isEmpty());
+        assertEquals(reserve,c.reserve());
+        assertEquals(kits,c.kits());
+        assertEquals(arrows,c.arrows());
+    }
+
+    @Test void fullDeputyLeavesTheTemporaryOrderWithChiefUntilOwnerReturns() {
+        var c=Campaign.start("blitz",1,6,0);
+        c.commanders("chief","deputy");
+        for(int i=0;i<3;i++)c.recruit("deputy",3);
+        assertTrue(c.recruit("deputy",3).contains("предел"));
+        c.recruit("a",3);
+        long id=c.squads("a").getFirst();
+        c.tick(List.of(new Campaign.Player("deputy",250,50,true),new Campaign.Player("chief",250,50,true)),List.of());
+        assertEquals(3,c.squads("deputy").size());
+        assertEquals(List.of(id),c.squads("chief"));
+        assertTrue(c.commands("chief").get(id).temporary());
+        c.command("chief","0","add_SIGNAL_hold",250,70);
+        ticks(c,20);
+        assertEquals(List.of(id),c.squads("a"));
+        assertTrue(c.squads("chief").isEmpty());
+        assertEquals(1,c.commands("a").get(id).queue().size());
     }
 
     @Test void deputyTakesOverAbsentCommanderAndHandsBackOnReturn() {

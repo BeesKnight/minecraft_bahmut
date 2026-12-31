@@ -18,6 +18,7 @@ import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.FacilityBook;
 import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.economy.ProductionPlan;
 import ru.lastbahmut.maps.Workstations;
 import ru.lastbahmut.maps.Workstations.Stop;
 import ru.lastbahmut.network.FacilityLink;
@@ -131,8 +132,7 @@ final class Facilities {
         var flag=c.objectives().get(index);
         online=c.ready(stop.id()) && c.friendlyAt(at.x(),at.z()) && !c.withdrawal().closed(at.x(),at.z());
         boolean capture=!flag.owner().equals("human");
-        status=online?"В строю":capture && c.preparationLeft()>0?"Идёт подготовка":capture?"Нужен захват сектора":
-                !flag.supplied()?"Нет снабжения":c.withdrawal().closed(at.x(),at.z())?"Идёт эвакуация":"Идёт закрепление";
+        status=online?"Под контролем":c.withdrawal().closed(at.x(),at.z())?"Идёт эвакуация":ProductionPlan.access(c,stop.id());
         if(!online) {
             String title="Сектор "+(index/3+1);
             if(capture) {
@@ -150,10 +150,13 @@ final class Facilities {
                         "Стойте у знамени в радиусе 12 блоков.",
                         "5 с на установку и 60 с без врагов в круге.",
                         "После захвата нужен путь к тылу и 30 с.",benefit);
-            } else add("sector",title,"","Нет доступа",status,null,
-                    "Знамя   "+flag.x()+" / "+flag.z(),
+            } else {
+                objective=new Board.Mark(flag.x(),flag.z(),title,0xffffc96b,"flag");
+                add("sector",title,"","Нет доступа",status,null,
+                    "Знамя   "+flag.x()+" / "+flag.z(),status,
                     !flag.supplied()?"Соедините свои сектора с тылом.":c.withdrawal().closed(at.x(),at.z())?
-                            "Дождитесь окончания эвакуации.":"Удерживайте сектор 30 с после захвата.");
+                            "Дождитесь окончания эвакуации.":"Удерживайте круг у знамени.");
+            }
             return;
         }
         rows.addAll(FacilityBook.book(c,m.map,stop.id(),manager));
@@ -170,8 +173,9 @@ final class Facilities {
                             "Управа принимает донесения и вызывает помощь.",
                             "Лесопилка   X "+wood.x()+"   Z "+wood.z(),
                             "Назначьте 4 рабочих на заготовку древесины.",
-                            "B → Снабжение → Склады и рейсы",
-                            "Откройте раздел «Производство».");
+                            "Обоз сам отвезёт груз в тыл на склад №0.",
+                            "40 дерева и 20 камня → 40 стройматериалов.",
+                            "Снабжение → Склады и рейсы → Стройматериалы.");
                     }
                     observation();
                 }
@@ -227,7 +231,7 @@ final class Facilities {
             add((returning?"recall":"dismiss")+id,"Отряд №"+id,id==escort?"Охранение":"",
                     returning?"Отменить роспуск · За мной":"Вернуть и распустить №"+id,"",
                     returning?"order "+id+" follow 0 0":"disband "+id,
-                    info.getFirst(),info.get(1),info.get(4),
+                    info.getFirst(),info.get(1),info.get(2),
                     "Отряд сам вернётся в казарму.",
                     "По прибытии выжившие пополнят резерв.",
                     "Комплекты и стрелы вернутся на склад.");

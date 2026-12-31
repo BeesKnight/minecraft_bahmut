@@ -1,0 +1,148 @@
+package ru.lastbahmut.client;
+
+import net.minecraft.client.Minecraft;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.api.TransportView.Option;
+import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.solo.WinterGoals;
+import static ru.lastbahmut.client.CommandPanel.*;
+import static ru.lastbahmut.client.FrontClient.board;
+import static ru.lastbahmut.client.Ink.*;
+
+/** Personal orders at the field table. Previewing a route never commits the choice. */
+final class FieldGuide {
+    private final CommandPanel p;
+    private int selected=-1;
+    private String trip="";
+    FieldGuide(CommandPanel panel){p=panel;}
+
+    private void route(WinterGoals.Route option) {
+        var player=Minecraft.getInstance().player;
+        long metres=Math.round(Math.hypot(player.getX()-option.x(),player.getZ()-option.z()));
+        boolean active=option.index()==selected;
+        p.tile(0,1,option.title()+" · "+option.benefit()+"   "+metres+" м",active?ACTIVE:DEFAULT,()->{
+            selected=option.index();
+            p.focus(option.x(),option.z());
+        });
+    }
+
+    void previewFront() {
+        p.key("Первый рубеж");
+        for(int i=3;i<6;i++) {
+            var at=p.screen.map.chart.map.point("flag"+i);
+            route(new WinterGoals.Route(i,at.x(),at.z(),WinterGoals.name(i),WinterGoals.benefit(i)));
+        }
+        p.wrap("После начала боя удерживайте круг у знамени 65 с.",SOFT);
+    }
+
+    void headquarters() {
+        var field=board.field();
+        var shift=field.firstShift();
+        var choices=field.directions();
+        boolean preparing=field.workshop().preparation();
+        if(preparing) {
+            p.key("Первый удар");
+            p.wrap("Запад · слабый дозор. Деревня · лес для стройки. Восток · сильный дозор на пути к карьеру.",PAPER);
+            for(var r:choices)route(r);
+            var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
+            if(choice!=null && field.canOpenFront())
+                p.tile(0,1,"Начать бой · "+choice.title(),PRIMARY,()->{
+                    p.send("advance "+(choice.index()-3));
+                    selected=-1;
+                });
+            else p.wrap("Выберите рубеж, чтобы начать досрочно.",GOLD);
+            p.wrap("Или готовьтесь до конца отсчёта. Отряд уже собран.",SOFT);
+        } else {
+            if(shift!=null) {
+                p.key(shift.name());
+                var recipe=shift.recipe();
+                p.wrap(Logistics.name(recipe.product)+" × "+recipe.quantity+" в тыл · 2 мин + доставка",PAPER);
+                if(shift.blocked().isEmpty())
+                    p.primary("Заказать партию · "+recipe.team+" чел.","firstshift "+shift.lane());
+                else p.tile(0,1,shift.blocked(),LOCKED,null);
+            }
+            var ride=field.transport();
+            if(ride.available()) {
+                if(ride.aboard())p.wrap(ride.title()+" · "+ride.status(),SEA);
+                else {
+                    var target=board.marks().stream().filter(m->m.kind().equals("mission")).findFirst().orElse(null);
+                    if(target!=null)p.tile(0,1,target.label(),ACTIVE,()->p.focus(target.x(),target.z()));
+                }
+                p.tile(0,1,ride.aboard()?"В пути · управление":"Выбрать повозку   ›",PRIMARY,()->p.screen.select(8));
+            }
+        }
+        p.key("Снабжение стройки");
+        p.wrap(field.industry(),PAPER);
+        p.tile(0,1,"Наладить выпуск стройматериалов",DEFAULT,()->p.logistics(LogisticsScreen.MATERIALS));
+        if(!preparing) {
+            p.key("Изменить цель");
+            for(var r:choices)route(r);
+            var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
+            if(choice!=null)p.tile(0,1,"Новая цель · "+choice.title(),PRIMARY,()->{
+                p.send("objective "+choice.index());
+                selected=-1;
+                p.screen.scroll=0;
+            });
+            p.cmd(0,1,"Отложить текущую на 2 мин","solo next");
+        }
+        p.key("Охранение");
+        var ranks=field.recruitment();
+        if(ranks.escort()>0) {
+            if(board.squads().contains(ranks.escort()))
+                p.cmd(0,1,"№"+ranks.escort()+" · за мной","solo escort");
+            else p.wrap("Охранение передано другому командиру.",SOFT);
+        } else {
+            String reason=ranks.reason(6);
+            if(reason.isEmpty())p.cmd(0,1,"Набрать охранение · 6 чел.","solo escort");
+            else p.wrap(reason,GOLD);
+        }
+        p.tile(0,2,"Отряды",DEFAULT,()->p.screen.select(0));
+        p.tile(1,2,"Бригада",DEFAULT,()->{p.page=1;p.screen.select(1);});
+    }
+
+    Option preview() {
+        for(var o:board.field().transport().options())if(o.action().equals(trip))return o;
+        return null;
+    }
+
+    private void showRoute(Option ride) {
+        trip=ride.action();
+        var map=p.screen.map;
+        double width=Math.abs(ride.destinationX()-ride.x())+120;
+        double depth=Math.abs(ride.destinationZ()-ride.z())+120;
+        map.lens.near((ride.x()+ride.destinationX())*.5,(ride.z()+ride.destinationZ())*.5,
+                Math.max(width,depth*map.w/map.h));
+    }
+
+    void road() {
+        var view=board.field().transport();
+        if(!view.available()) {
+            p.wrap("Перевозка сейчас недоступна.",GOLD);
+            return;
+        }
+        p.key(view.aboard()?"В пути":"Повозки и попутки");
+        if(view.aboard())p.wrap(view.title(),GOLD);
+        else if(board.field().solo())p.line("Охранение в повозке",Integer.toString(view.guards()),SEA);
+        p.wrap(view.status(),PAPER);
+        if(view.aboard()) {
+            p.line("Осталось "+view.remaining()+" м","Охрана "+view.guards(),SEA);
+            if(view.seconds()>0)p.label("До прибытия ≈ "+Board.time(view.seconds()*20L),SOFT);
+        }
+        for(var option:view.options()) {
+            if(view.aboard()) {
+                p.tile(0,1,option.title(),option.enabled()?PRIMARY:LOCKED,()->p.send(option.action()));
+                p.wrap(option.detail(),SOFT);
+                continue;
+            }
+            boolean active=option.action().equals(trip);
+            p.tile(0,1,option.title(),active?ACTIVE:DEFAULT,()->showRoute(option));
+            p.wrap(option.detail(),active?PAPER:SOFT);
+            if(active) {
+                p.line("От "+option.x()+" / "+option.z(),"До "+option.destinationX()+" / "+option.destinationZ(),GOLD);
+                if(option.enabled())p.primary(option.action().startsWith("ride board ")?"Подсесть":"В путь",option.action());
+            }
+        }
+        if(!view.aboard() && preview()==null)p.wrap("Выберите рейс для просмотра пути.",SOFT);
+        p.tile(0,1,"Вернуться в штаб",DEFAULT,()->p.screen.select(7));
+    }
+}

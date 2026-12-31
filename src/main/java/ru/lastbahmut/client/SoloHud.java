@@ -2,11 +2,52 @@ package ru.lastbahmut.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import ru.lastbahmut.api.Board;
 import static ru.lastbahmut.client.Ink.*;
 
 final class SoloHud {
     private SoloHud() {}
+    /** A thin dashed band on the ground, independent of the client's particle density. */
+    static void boundary(RenderLevelStageEvent event) {
+        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES)return;
+        var board=FrontClient.board;
+        var mc=Minecraft.getInstance();
+        if(board==null || !board.member() || mc.level==null || mc.player==null || mc.options.hideGui)return;
+        var c=board.field().capture();
+        if(c==null || board.field().transport().aboard())return;
+        var cam=event.getCamera().getPosition();
+        var pose=event.getPoseStack().last().pose();
+        var buffers=mc.renderBuffers().bufferSource();
+        var layer=RenderType.debugQuads();
+        var out=buffers.getBuffer(layer);
+        int color=c.blocked()?0xe4c42c25:0xe8c88416;
+        for(int i=0;i<48;i++) {
+            double a=2*Math.PI*i/48;
+            double u=Math.sin(a),v=Math.cos(a);
+            double x=c.x()+u*c.radius(),z=c.z()+v*c.radius();
+            if(!mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(x,64,z)))continue;
+            // Only the client-synchronised heightmaps contain the freshly streamed winter terrain.
+            int h=mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING,(int)Math.floor(x),(int)Math.floor(z));
+            if(h<61 || h>65)continue;
+            x-=cam.x;z-=cam.z;
+            float y=(float)(h+.035-cam.y);
+            double r=i%4==0?.28:.17;
+            out.addVertex(pose,(float)(x-u*r-v*.55),y,(float)(z-v*r+u*.55)).setColor(color);
+            out.addVertex(pose,(float)(x+u*r-v*.55),y,(float)(z+v*r+u*.55)).setColor(color);
+            out.addVertex(pose,(float)(x+u*r+v*.55),y,(float)(z+v*r-u*.55)).setColor(color);
+            out.addVertex(pose,(float)(x-u*r+v*.55),y,(float)(z-v*r-u*.55)).setColor(color);
+            if(i%4==0) {
+                for(int j=0;j<4;j++) {
+                    float side=j<2?-.08f:.08f;
+                    out.addVertex(pose,(float)(x+side*v),y+(j==1 || j==2?.42f:0),(float)(z-side*u)).setColor(color);
+                }
+            }
+        }
+        buffers.endBatch(layer);
+    }
     /** Brackets sit outside the symbol already present, without creating a second label. */
     static void marker(GuiGraphics g,int x,int y,boolean mini) {
         int r=mini?5:11,n=mini?3:6;
@@ -26,9 +67,43 @@ final class SoloHud {
             if(mark.kind().equals("mission"))mission=mark;
             if(mark.kind().equals("soloStatus"))note=mark.label();
         }
-        if(mission==null && note.isEmpty())return;
         int y=board.station().contains("В ЭФИРЕ") || board.desk().until()>board.ticks()?58:41;
         int max=g.guiWidth()-Math.clamp(g.guiWidth()/6,82,132)-25;
+        var ride=board.field().transport();
+        String key=FrontClient.ROAD.getTranslatedKeyMessage().getString();
+        if(ride.aboard()) {
+            String range=ride.remaining()+" м"+(ride.seconds()>0?" · ≈ "+Board.time(ride.seconds()*20L):"");
+            boolean exiting=ride.options().stream().noneMatch(o->o.enabled());
+            String seats=exiting?ride.status():"Охрана "+ride.guards()+"  ·  "+key+"  Сойти";
+            int w=Math.min(max,Math.max(len(ride.title())+len(range)+34,len(seats)+20));
+            box(g,7,y,w,31,0xec17251d);
+            icon(g,"wagon",19,y+9,GOLD);
+            text(g,fit(ride.title(),w-len(range)-32),30,y+5,PAPER);
+            end(g,range,w,y+5,GOLD);
+            text(g,fit(seats,w-14),15,y+18,SEA);
+            return;
+        }
+        var c=board.field().capture();
+        if(c!=null) {
+            int distance=(int)Math.ceil(Math.hypot(player.getX()-c.x(),player.getZ()-c.z()));
+            String range=distance+" / "+c.radius()+" м";
+            int color=c.blocked()?RED:GOLD;
+            boolean progress=c.total()>0;
+            String time=progress?"  "+c.progress()/20+"/"+c.total()/20+" с":"";
+            String action=c.action()+time;
+            int w=Math.min(max,Math.max(len(c.title())+len(range)+34,len(action)+20));
+            box(g,7,y,w,progress?35:31,0xec17251d);
+            icon(g,"flag",19,y+9,color);
+            text(g,fit(c.title(),w-len(range)-32),30,y+5,PAPER);
+            end(g,range,w,y+5,distance<=c.radius()?SEA:SOFT);
+            text(g,fit(action,w-14),15,y+18,color);
+            if(progress) {
+                box(g,14,y+30,w-14,2,LINE);
+                box(g,14,y+30,(w-14)*c.progress()/c.total(),2,color);
+            }
+            return;
+        }
+        if(mission==null && note.isEmpty())return;
         if(mission==null) {
             int w=Math.min(max,len(note)+18);
             box(g,7,y,w,17,0xe012201a);
@@ -37,6 +112,8 @@ final class SoloHud {
         }
         int dx=mission.x()-player.getBlockX(), dz=mission.z()-player.getBlockZ();
         String range=Math.round(Math.hypot(dx,dz))+" м";
+        if(ride.available() && dx*dx+dz*dz>140*140 && !note.startsWith("Выполнено") && !note.startsWith("В тылу"))
+            note=key+" · Повозки     "+note;
         int w=Math.min(max,Math.max(len(mission.label())+len(range)+50,len(note)+28));
         box(g,7,y,w,31,0xec17251d);
         box(g,7,y,2,31,GOLD);

@@ -12,6 +12,8 @@ import ru.lastbahmut.api.Board;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.economy.ProductionPlan;
+import ru.lastbahmut.maps.Workstations;
 import ru.lastbahmut.economy.SupplyView;
 import ru.lastbahmut.economy.SupplyView.Balance;
 import ru.lastbahmut.logistics.Transport;
@@ -24,7 +26,8 @@ import static ru.lastbahmut.client.FrontClient.board;
 final class LogisticsScreen extends Screen {
     private static final Gson JSON=new Gson();
     private static final int W=692,H=384;
-    private static final String[] TABS={"Склады","Заявки","Обозы","Производство","Штаб"};
+    static final int MATERIALS=5;
+    private static final String[] TABS={"Склады","Заявки","Обозы","Производство","Штаб","Стройматериалы"};
     private static final String[] MODES={"До нормы","Разовый","По расписанию","Веду сам"};
     private static final String[] PATHS={"Быстрее","Только мост","Через брод"};
     private static final Item[] ITEMS=Item.values();
@@ -42,6 +45,7 @@ final class LogisticsScreen extends Screen {
     private int store,target=1,source=-1,mode,priority=3,vehicle,guards=-1,path,capacity=2;
     private int quantity=128,minimum=64,step=16,member=-1,shipment,workers,batches,jobPriority=3,recipient,order=-1,interval=60;
     private long trip=-1,until;
+    private long pending;
     private Item item=Item.ARROWS,back;
     private Recipe recipe;
 
@@ -53,7 +57,7 @@ final class LogisticsScreen extends Screen {
         this(parent);
         tab=Math.clamp(page,0,TABS.length-1);
     }
-    void feedback(String response) { toast=response; until=System.currentTimeMillis()+4500; }
+    void feedback(String response) { toast=response; until=System.currentTimeMillis()+4500; pending=0; }
     private void send(String line) { Link.command(board.revision(),line); }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void onClose() { minecraft.setScreen(parent); }
@@ -238,23 +242,156 @@ final class LogisticsScreen extends Screen {
         }
         if (recipe==null) select(RECIPES[0]);
         var job=view.production().get(recipe.ordinal());
-        heading(Logistics.name(recipe.product)+" · "+recipe.quantity+" ед. за 10 мин");
-        text(g,"Смена · "+job.workers()+"/"+recipe.team+"    "+job.status(),270,106,PAPER);
+        var d=job.detail();
+        heading(Workstations.title(job.site())+"  ·  "+Logistics.name(recipe.product)+" × "+recipe.quantity);
+        String clock=d.workers()>0?"осталось "+ProductionPlan.time(d.left()):"полная смена "+ProductionPlan.time(d.seconds());
+        text(g,fit("Смена "+job.workers()+"/"+recipe.team+" · "+job.status(),255),270,106,PAPER);
+        end(g,clock,666,106,SOFT);
         box(g,270,122,396,5,DEEP);box(g,270,122,396*job.progress()/100,5,SEA);
         int y=141;
         for (var cost:recipe.inputs().entrySet()) {
             int inStock=selected(0).available().getOrDefault(cost.getKey(),0);
-            text(g,Logistics.name(cost.getKey())+" · нужно "+cost.getValue()+" / в тылу "+inStock,270,y,inStock>=cost.getValue()?SOFT:RED);
+            text(g,Logistics.name(cost.getKey())+" · "+(d.reserved()?"списано ":"нужно ")+cost.getValue()+
+                    " / в тылу "+inStock,270,y,d.reserved() || inStock>=cost.getValue()?SOFT:RED);
             y+=13;
         }
-        text(g,"Готово партий "+job.completed()+"   ·   ждёт вывоза "+job.waiting()+" ед.",270,174,GOLD);
-        number(270,198,193,"Рабочих",""+workers,d->workers=Math.clamp(workers+d,0,recipe.team));
-        number(470,198,196,"Получатель",label(recipient),d->recipient=cycle(recipient,d,false));
-        number(270,238,193,"Партии",batches==0?"Без лимита":""+batches,d->batches=Math.clamp(batches+d,0,999));
-        number(470,238,196,"Приоритет","П"+jobPriority,d->jobPriority=1+Math.floorMod(jobPriority-1+d,5));
-        button(270,289,396,"Назначить смену и начать заказ",true,view.manager()?
+        String shipment=d.trip()>0?"Обоз №"+d.trip()+(d.loaded()?" везёт в №"+d.destination():" за грузом")+
+                " · ~"+ProductionPlan.time(d.eta()):"Выпущено партий "+d.made()+" · в тылу "+d.rear()+" · к вывозу "+job.waiting()+" ед.";
+        text(g,fit(shipment,395),270,174,GOLD);
+        number(270,198,193,"Рабочих",""+workers,n->workers=Math.clamp(workers+n,0,recipe.team));
+        number(470,198,196,"Получатель",label(recipient),n->recipient=cycle(recipient,n,false));
+        number(270,238,193,"Партии",batches==0?"Без лимита":""+batches,n->batches=Math.clamp(batches+n,0,999));
+        number(470,238,196,"Приоритет","П"+jobPriority,n->jobPriority=1+Math.floorMod(jobPriority-1+n,5));
+        button(270,289,396,workers>0?"Назначить смену · партия за "+ProductionPlan.time(Math.ceilDiv(recipe.team*d.seconds(),workers)):
+                "Снять смену",true,view.manager() && (workers!=0 || job.workers()!=0)?
             ()->send("store production "+recipe+" "+workers+" "+recipient+" "+batches+" "+jobPriority):null);
-        hint("Нулевая смена остановит работу. После последней партии штат вернётся.");
+        hint("Партия пополнит выбранный склад. После заказа штат вернётся.");
+    }
+
+    private void focus(int x,int z,String title) {
+        var screen=parent instanceof OperationsScreen ops?ops:new OperationsScreen();
+        screen.focusSite=new Board.Mark(x,z,title,GOLD);
+        minecraft.setScreen(screen);
+    }
+
+    private void field(int x,int y,String line,int color) {
+        text(g,fit(line,193),x+11,y,color);
+        if(len(line)>193 && hit(mx,my,x+10,y-2,197,13))tip=line;
+    }
+
+    private void materialCard(int x,ProductionPlan.Step step,Balance rear) {
+        var r=step.recipe();
+        var job=view.production().get(r.ordinal());
+        var d=job.detail();
+        var inputs=Recipe.WORKSHOP.inputs();
+        int need=inputs.getOrDefault(r.product,r.quantity);
+        int count=rear.available().getOrDefault(r.product,0);
+        boolean workshop=r==Recipe.WORKSHOP;
+        boolean enough=count>=need;
+        var alternate=view.stores().stream().filter(s->s.id()!=0 && s.status().equals("В сети") &&
+                s.available().getOrDefault(r.product,0)>0).findFirst().orElse(null);
+        int shade=step.open()?SEA:SOFT;
+        panel(g,x,106,216,198,PANEL,step.open()?EDGE:LINE);
+        box(g,x+1,107,214,24,step.open()?SURFACE:INK);
+        icon(g,workshop?"work":r==Recipe.LUMBER?"mill":"crate",x+15,118,GOLD);
+        bold(g,fit(step.title(),172),x+27,114,PAPER);
+        field(x,139,workshop?"Стройматериалы в тылу · "+count:
+                (r==Recipe.LUMBER?"Древесина":"Камень")+" · "+count+" / "+need,enough?SEA:GOLD);
+        box(g,x+11,152,194,3,DEEP);
+        box(g,x+11,152,Math.min(194,194*count/need),3,enough?SEA:GOLD);
+        String status,phase;
+        if(d.trip()>0) {
+            status="Обоз №"+d.trip()+(d.loaded()?" → склад №"+d.destination():" → за грузом");
+            phase=d.eta()==0?"У ворот · ждёт выгрузки":(d.loaded()?"До склада":"До предприятия")+"  ~"+ProductionPlan.time(d.eta());
+            shade=BLUE;
+        } else if(!step.open()) {
+            status=step.access();
+            phase="Знамя    X "+step.flagX()+"    Z "+step.flagZ();
+        } else if(d.waiting()>0) {
+            status="К вывозу "+d.waiting()+" → №"+d.destination();
+            phase=view.reserve()==0?"Нужен возница из резерва":"Обоз выедет в течение 15 с";
+        } else if(d.workers()>0) {
+            boolean running=job.status().startsWith("в работе");
+            status=running?"Смена "+d.workers()+"/"+r.team+" · "+job.status():job.status();
+            phase=(running?"Осталось ":"Смена "+d.workers()+"/"+r.team+" · ")+ProductionPlan.time(d.left())+
+                    " → склад №"+job.recipient();
+            if(!running)shade=GOLD;
+        } else {
+            status=step.lock().isEmpty()?"Готово к запуску":step.lock();
+            phase="Выпуск +"+r.quantity+" → тыл №0 · "+ProductionPlan.time(d.seconds());
+        }
+        field(x,163,status,shade);
+        field(x,177,phase,PAPER);
+        String credit=d.rear()>0?"В тыл доставлено "+(long)d.rear()*r.quantity:"Выпущено "+(long)d.made()*r.quantity;
+        field(x,192,credit+(d.lost()>0?" · потери "+(long)d.lost()*r.quantity:""),d.lost()>0?RED:SOFT);
+        String position=d.trip()>0?"Обоз":step.open()?"Здание":"Знамя";
+        int tx=d.trip()>0?d.x():step.open()?step.x():step.flagX();
+        int tz=d.trip()>0?d.z():step.open()?step.z():step.flagZ();
+        button(x+10,209,196,position+" на карте  "+tx+" / "+tz,false,()->focus(tx,tz,position));
+        boolean waiting=System.currentTimeMillis()<pending;
+        boolean canStart=view.manager() && step.lock().isEmpty() && !waiting;
+        String action=!view.manager()?"Нужен интендант":waiting?"Передача…":
+                !step.lock().isEmpty()?step.lock():"Заказать +"+r.quantity+" · "+r.team+" чел.";
+        if(!step.open() && board.field().canOpenFront()) {
+            button(x+10,234,196,"Выбрать рубеж в штабе",true,()->{
+                var screen=parent instanceof OperationsScreen ops?ops:new OperationsScreen();
+                screen.select(7);
+                minecraft.setScreen(screen);
+            });
+        } else button(x+10,234,196,action,canStart,canStart?()->{
+            pending=System.currentTimeMillis()+1500;
+            send("store batch "+r+" "+d.made());
+        }:null);
+        if(!enough && alternate!=null && view.manager()) {
+            int amount=alternate.available().get(r.product);
+            button(x+10,258,196,"Взять со склада №"+alternate.id()+" · "+amount,false,()->{
+                choose(r.product);mode=1;source=alternate.id();target=0;vehicle=0;back=null;
+                quantity=Math.min(amount,need-count);minimum=quantity;guards=-1;path=0;tab=1;scroll=0;
+            });
+        } else button(x+10,258,196,"Изменить смену и склад",false,()->{
+            select(r);tab=3;scroll=Math.max(0,r.ordinal()-4);
+        });
+        int coming=rear.incoming().getOrDefault(r.product,0),held=rear.held().getOrDefault(r.product,0);
+        field(x,286,coming>0 || held>0?"В пути "+coming+" · бронь "+held:
+                "Партия +"+r.quantity+" · "+r.team+" чел. · "+ProductionPlan.time(d.seconds()),SOFT);
+    }
+
+    private String nextStep(Balance rear) {
+        var workshop=view.production().get(Recipe.WORKSHOP.ordinal());
+        var made=workshop.detail();
+        if(made.trip()>0 || made.waiting()>0)return "Партия готова. Дождитесь выгрузки на склад №"+made.destination()+".";
+        if(made.reserved() && made.workers()==0)return "Сырьё уже списано. Возобновите работу кузницы.";
+        if(made.reserved())return "Кузница получила сырьё. Дождитесь выпуска партии.";
+        if(made.rear()>0 && rear.available().getOrDefault(Item.MATERIAL,0)>0)
+            return "Партия принята. Материалы доступны для строительства.";
+        for(var step:view.materials()) {
+            var r=step.recipe();
+            if(r==Recipe.WORKSHOP || rear.available().getOrDefault(r.product,0)>=Recipe.WORKSHOP.inputs().get(r.product))continue;
+            var d=view.production().get(r.ordinal()).detail();
+            if(d.trip()>0)return "Прикройте обоз №"+d.trip()+". Его положение можно открыть на карте.";
+            if(!step.open())return step.title()+" · "+step.access()+". Место отмечено кнопкой «Знамя».";
+            if(d.waiting()>0)return view.reserve()==0?"Груз готов. Освободите одного человека для обоза.":
+                    "Груз готов. За ним автоматически выедет обоз.";
+            if(d.workers()>0)return step.title()+" · смена назначена. После выпуска груз заберёт обоз.";
+            if(d.lost()>0)return "Обоз потерян. Вывезите уцелевший груз или закажите новую партию.";
+            return step.title()+" · закажите одну партию сырья для склада №0.";
+        }
+        return made.workers()==0?"Сырьё готово. Закажите одну партию в кузнице.":"Кузница · "+workshop.status();
+    }
+
+    private void materials() {
+        var rear=selected(0);
+        var made=view.production().get(Recipe.WORKSHOP.ordinal()).detail();
+        bold(g,"ВЫПУСК СТРОЙМАТЕРИАЛОВ",16,71,GOLD);
+        end(g,"Тыловой склад №0   ·   "+rear.status()+"   ·   "+rear.x()+" / "+rear.z(),672,71,SOFT);
+        text(g,"40 древесины  +  20 камня  →  кузница  →  40 стройматериалов",17,88,PAPER);
+        if(made.rear()>0)end(g,"Последняя приёмка  "+(made.lastStock()-40)+" → "+made.lastStock()+"  (+40)",672,88,SEA);
+        int x=14;
+        for(var step:view.materials()) { materialCard(x,step,rear);x+=224; }
+        panel(g,14,311,664,40,DEEP,LINE);
+        text(g,fit(nextStep(rear),478),23,319,GOLD);
+        text(g,"Сырьё заберёт обоз с одним возницей. Кузница берёт запасы со склада №0.",23,334,SOFT);
+        button(512,321,156,"Открыть склад №0",false,()->{tab=0;store=scroll=0;item=Item.MATERIAL;});
     }
     private void rear() {
         left("ТЫЛОВАЯ ПОСТАВКА",5);
@@ -301,17 +438,21 @@ final class LogisticsScreen extends Screen {
         box(g,1,1,W-2,30,DEEP);
         icon(g,"crate",20,16,GOLD);
         bold(g,"СЛУЖБА СНАБЖЕНИЯ",34,12,PAPER);
-        text(g,"Резерв "+view.reserve()+"   ·   В пути "+view.trips().size()+"   ·   "+Board.time(board.ticks()),231,12,SOFT);
+        text(g,"Резерв "+view.reserve()+"   ·   Смены "+view.production().stream().filter(s->s.workers()>0).count()+
+                "   ·   "+Board.time(board.ticks()),231,12,SOFT);
         button(579,6,101,"В штаб   Esc",false,this::onClose);
         for (int i=0;i<TABS.length;i++) {
             int idx=i;
-            button(13+i*134,38,130,TABS[i],i==tab,()->{tab=idx;scroll=0;});
+            button(13+i*112,38,106,TABS[i],i==tab,()->{tab=idx;scroll=0;});
         }
-        panel(g,12,64,238,285,DEEP,LINE);
-        panel(g,256,64,424,285,PANEL,LINE);
-        switch(tab) { case 0->stores(); case 1->orders(); case 2->trips(); case 3->production(); default->rear(); }
+        if(tab==MATERIALS)materials();
+        else {
+            panel(g,12,64,238,285,DEEP,LINE);
+            panel(g,256,64,424,285,PANEL,LINE);
+            switch(tab) { case 0->stores(); case 1->orders(); case 2->trips(); case 3->production(); default->rear(); }
+        }
         boolean fresh=System.currentTimeMillis()<until;
-        String note=fresh?toast:!tip.isBlank()?tip:view.manager()?"Приказы доступны · прокрутите список колёсиком":
+        String note=fresh?toast:!tip.isBlank()?tip:tab==MATERIALS?"Время указано для одной партии. Доставка учитывается отдельно.":view.manager()?"Приказы доступны · прокрутите список колёсиком":
             "Наблюдение · запросите полномочия интенданта у командующего";
         text(g,fit(note,655),15,362,fresh?GOLD:SOFT);
         g.pose().popPose();

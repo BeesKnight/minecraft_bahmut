@@ -149,6 +149,10 @@ public final class CommandPlan {
         return (append?"Этап добавлен":"Приказ принят")+" • отрядов "+selected.size();
     }
 
+    public String pauseReason(long time) {
+        return reached<0?"":waiting(time);
+    }
+
     private String waiting(long time) {
         if(queue.isEmpty()) return "";
         if(reached<0) return "В пути к текущей цели";
@@ -161,13 +165,19 @@ public final class CommandPlan {
     }
 
     public static Map<Long,View> views(Army army,String player,long time) {
-        return views(army,player,time,false,id->"");
+        return views(army,player,time,false,id->"",false);
     }
 
     public static Map<Long,View> views(Army army,String player,long time,boolean chief,
                                        java.util.function.Function<String,String> name) {
+        return views(army,player,time,chief,name,true);
+    }
+
+    private static Map<Long,View> views(Army army,String player,long time,boolean chief,
+                                       java.util.function.Function<String,String> name,boolean contacts) {
         Map<Long,View> result=new LinkedHashMap<>();
-        for (Squad s:army.squads()) if(s.human && !s.guard() && (chief || playable(s,player))) {
+        for (Squad s:army.squads()) if(s.human && !s.guard() && (chief || playable(s,player)
+                || contacts && (s.owner.equals(player) || s.principal().equals(player)))) {
             var p=s.plan==null?new CommandPlan():s.plan;
             boolean controlled=playable(s,player);
             List<Post> posts=new ArrayList<>();

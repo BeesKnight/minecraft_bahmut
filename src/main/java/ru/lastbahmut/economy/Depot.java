@@ -61,11 +61,14 @@ public final class Depot {
     private static final class Job {
         String location;
         int team, work, remaining, waiting, recipient, limit, completed, priority=3;
+        // Never reset this ledger on reassignment. A batch in transit is not a delivery.
+        int made, rear, elsewhere, lost, lastStock;
         boolean reserved;
         Job(Recipe type) { remaining = type.deposit(); }
     }
 
     private int reserve, rationSeconds, drivers, lostDrivers, builders;
+    private boolean winterStarted, winterActive;
     private long consumed, delivered;
     private final Map<Item,Integer> items = new EnumMap<>(Item.class);
     // Demobilisation and refunds cannot fail. Keep overflow at the unloading bay until a slot opens.
@@ -92,6 +95,19 @@ public final class Depot {
     }
 
     public int reserve() { return reserve; }
+    void winterStart() {
+        if(winterStarted)return;
+        winterStarted=winterActive=true;
+        items.merge(Item.STONE,Recipe.WORKSHOP.inputs.get(Item.STONE),Math::max);
+    }
+    void winterEnd() { winterActive=false; }
+    private int rate(Recipe type,Job job) {
+        if(!winterActive || job.made>0)return 1;
+        return switch(type) {
+            case LUMBER, QUARRY, FARM, WORKSHOP -> 5;
+            default -> 1;
+        };
+    }
     public int builders() { return builders; }
     public boolean hire(int count) {
         if (!enlist(count,false)) return false;
@@ -201,11 +217,40 @@ public final class Depot {
     }
 
     public record Shift(Recipe recipe,int workers,int recipient,int limit,int completed,int priority,
-                        int progress,int waiting,String status) {}
+                        int progress,int waiting,String status,Progress detail,String site) {}
+
+    /** Cumulative batches and the oldest active outbound/return trip, even after workers stand down. */
+    public record Progress(int made,int rear,int lost,int lastStock,int waiting,int workers,int destination,
+                           int seconds,int left,boolean reserved,long trip,boolean loaded,int x,int z,int eta) {}
+
+    Progress progress(Recipe type) {
+        var job=jobs.get(type);
+        var cart=network==null?null:network.traffic().collection(type);
+        int rate=rate(type,job);
+        int left=job.team==0?0:Math.ceilDiv(CYCLE*type.team-job.work,job.team*rate);
+        return new Progress(job.made,job.rear,job.lost,job.lastStock,job.waiting,job.team,
+                cart==null?job.recipient:cart.destination(),CYCLE/rate,left,job.reserved,
+                cart==null?0:cart.id(),cart!=null && cart.loaded(),cart==null?0:cart.x(),cart==null?0:cart.z(),
+                cart==null?0:cart.eta());
+    }
+
+    void received(Recipe type,int destination) {
+        Job job=jobs.get(type);
+        if(destination!=0) { job.elsewhere++;return; }
+        job.rear++;
+        job.lastStock=get(type.product);
+    }
+    void verifyLoads(Recipe type,int loaded) {
+        Job job=jobs.get(type);
+        if((long)job.rear+job.elsewhere+job.lost+loaded+(job.waiting>0?1:0)!=job.made)
+            throw new IllegalArgumentException("Не сходятся партии "+type);
+    }
+    void intercepted(Recipe type) { jobs.get(type).lost++; }
+    boolean canProduce(Recipe type) { return jobs.get(type).remaining>=type.quantity; }
 
     public boolean unused(Recipe recipe) {
         var job=jobs.get(recipe);
-        return job.team==0 && job.completed==0 && job.waiting==0 && !job.reserved && job.work==0;
+        return job.team==0 && job.made==0 && job.waiting==0 && !job.reserved && job.work==0;
     }
 
     public List<Shift> shiftsView(Predicate<String> available) {
@@ -213,7 +258,8 @@ public final class Depot {
         for (var type : Recipe.values()) {
             Job job=jobs.get(type);
             result.add(new Shift(type,job.team,job.recipient,job.limit,job.completed,job.priority,
-                job.work*100/(type.team*CYCLE),job.waiting,status(type,job,available)));
+                job.work*100/(type.team*CYCLE),job.waiting,status(type,job,available),progress(type),
+                network==null?location(type):network.location(type)));
         }
         return result;
     }
@@ -262,15 +308,21 @@ public final class Depot {
             : network.room(job.recipient,type.product,type.quantity,job.reserved);
     }
     private String status(Recipe type,Job job,Predicate<String> available) {
-        if (job.waiting>0) return "ожидает вывоза";
+        if(job.waiting>0) {
+            if(!available.test(location(type)))return "нет доступа для вывоза";
+            if(network!=null && network.traffic().collecting(type))return "обоз едет за грузом";
+            return reserve==0?"нужен возница из резерва":"ожидает вывоза";
+        }
         if (job.limit>0 && job.completed>=job.limit) return "заказ выполнен";
         if (job.remaining<type.quantity) return "истощено";
         if (job.team==0) return "нет рабочих";
         if (!available.test(location(type))) return "нет снабжения";
-        if (!room(type,job)) return "склад закрыт или заполнен";
+        if(network!=null && !network.open(job.recipient))return "склад №"+job.recipient+" закрыт";
+        if (!room(type,job)) return "склад №"+job.recipient+" заполнен";
         if (!job.reserved) for (var material : type.inputs.entrySet())
-            if (get(material.getKey())<material.getValue()) return "нужны "+Logistics.name(material.getKey());
-        return job.work*100/(type.team*CYCLE)+"%";
+            if (get(material.getKey())<material.getValue()) return "не хватает · "+Logistics.name(material.getKey())+
+                    " × "+(material.getValue()-get(material.getKey()));
+        return "в работе · "+job.work*100/(type.team*CYCLE)+"%";
     }
 
     /** Called once per simulated second. The caller decides which front sectors have a supply line. */
@@ -302,11 +354,15 @@ public final class Depot {
                 type.inputs.forEach(this::spend);
                 job.reserved = true;
             }
-            job.work += job.team;
+            job.work += job.team*rate(type,job);
             if (job.work >= CYCLE * type.team) {
                 if (job.recipient!=0 || needsHaul && !location(type).equals("workshop") && !location(type).equals("bakery"))
                     job.waiting = type.quantity;
-                else give(type.product, type.quantity);
+                else {
+                    give(type.product, type.quantity);
+                    received(type,0);
+                }
+                job.made++;
                 job.completed++;
                 if (job.completed==job.limit) {
                     reserve+=job.team;
@@ -384,7 +440,7 @@ public final class Depot {
 
     public void validate() {
         upgradeShifts();
-        if (reserve < 0 || builders < 0 || drivers < 0 || lostDrivers < 0 || rationSeconds < 0 || rationSeconds >= 900 || consumed < 0 || delivered < 0)
+        if (winterActive && !winterStarted || reserve < 0 || builders < 0 || drivers < 0 || lostDrivers < 0 || rationSeconds < 0 || rationSeconds >= 900 || consumed < 0 || delivered < 0)
             throw new IllegalArgumentException("Повреждён резерв");
         for (Item i : Item.values()) if (items.get(i) < 0 || items.get(i) > CAPACITY ||
                 returning(i)<0 || returning(i)>CAPACITY)
@@ -393,6 +449,9 @@ public final class Depot {
             Job job = jobs.get(t);
             if (job.team < 0 || job.team > t.team || job.work < 0 || job.work >= CYCLE * t.team
                 || job.priority<1 || job.priority>5 || job.limit<0 || job.limit>999 || job.completed<0
+                || job.made<job.completed || job.rear<0 || job.elsewhere<0 || job.lost<0 || job.lastStock<0 || job.lastStock>CAPACITY
+                || (job.rear==0?job.lastStock!=0:job.lastStock<t.quantity)
+                || (long)job.rear+job.elsewhere+job.lost+(job.waiting==0?0:1)>job.made
                 || job.limit>0 && job.completed>job.limit || job.recipient<0
                 || job.remaining < 0 || job.remaining > t.deposit() || (job.waiting != 0 && job.waiting != t.quantity))
                 throw new IllegalArgumentException("Некорректное производство " + t);

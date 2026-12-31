@@ -83,6 +83,7 @@ public final class March {
             for (long id : s.members) {
                 Fighter f = army.fighter(id);
                 if (s.leader == 0) {
+                    f.stationary=0;
                     f.targetX = f.x;
                     f.targetZ = f.z;
                     continue;
@@ -113,6 +114,7 @@ public final class March {
                 }
                 f.targetX = Math.clamp(f.targetX, 1, width - 1);
                 f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
+                if(controlled) navigation.observe(f);
                 if (f.local) continue; // the platform alone moves an active entity
                 if (f.distance2(f.targetX,f.targetZ)==0) continue;
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;

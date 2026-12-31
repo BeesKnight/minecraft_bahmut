@@ -30,6 +30,10 @@ public final class Army {
         public double shelterX, shelterZ;
         public long shelterUntil;
         public transient boolean local;
+        // Observe actual poses, including the ones reported by projected entities.
+        // A loaded game starts a fresh observation window, just as it replans paths.
+        public transient int stationary;
+        public transient double progressX,progressZ;
         public transient CommandPlan.Post post;
         public transient int dutyX,dutyZ;
         public String duty;

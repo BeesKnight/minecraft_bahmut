@@ -61,6 +61,7 @@ final class Match extends SavedData {
         boolean resetting, stopped, stalled;
         int returnIn;
         FieldWorks works = new FieldWorks();
+        TransportService transport=new TransportService();
         String millData, campaignData;
     }
 
@@ -142,6 +143,7 @@ final class Match extends SavedData {
         s.paused = false;
     }
     void replay(ServerLevel level) {
+        s.transport.clear();
         actors.clear();
         rescue.clear();
         Medics.clear(level,this);
@@ -257,6 +259,7 @@ final class Match extends SavedData {
             throw new IllegalStateException("Unsupported or damaged Last Bahmut save");
         Recon.clear(this);
         s.works.clear();
+        s.transport.clear();
         s = loaded;
         s.team.values().forEach(member->member.needsRestore=member.field!=null);
         if(s.founder.isEmpty())s.founder=s.leader;
@@ -274,6 +277,7 @@ final class Match extends SavedData {
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);
         s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
+        s.transport.validate(this);
         if(campaign!=null && s.works.builders()!=campaign.workersHired())
             throw new IllegalStateException("Construction crew does not match the reserve");
         if ((active() || s.phase == Phase.FINISHED) && (mill == null) == (campaign == null))

@@ -107,7 +107,7 @@ final class CommandPanel {
         String title=empty?"Новая операция":building?"Развёртывание":lobby||!board.member()?"Сбор отряда":pages.get(screen.tab);
         String symbol=switch(title){
             case "Снабжение","Груз"->"crate"; case "Эвакуация","Маршрут"->"wagon";
-            case "Штаб"->"desk";case "Медицина"->"care"; case "Связь"->"radio"; case "Работы"->"work";
+            case "Штаб"->"desk";case "Дорога"->"wagon";case "Медицина"->"care"; case "Связь"->"radio"; case "Работы"->"work";
             case "Разведка"->"intel";case "Журнал"->"paper";default->"squad";
         };
         icon(g,symbol,x+5,top+12,GOLD);
@@ -133,6 +133,7 @@ final class CommandPanel {
         else if(ended) results(mill);
         else switch(title) {
             case "Штаб"->headquarters();
+            case "Дорога"->guide.road();
             case "Эвакуация"->evacuate();
             case "Груз"->cargo();
             case "Маршрут"->road();
@@ -153,7 +154,7 @@ final class CommandPanel {
             box(g,left+width-6,start+(track-thumb)*screen.scroll/screen.scrollMax,3,thumb,SOFT);
         }
     }
-    private void focus(int u,int v) {
+    void focus(int u,int v) {
         var map=screen.map;
         if(map.lens==null)return;
         map.tx=u;
@@ -161,12 +162,13 @@ final class CommandPanel {
         map.lens.near(u,v,300);
     }
 
-    private void logistics(int page) {
+    void logistics(int page) {
         net.minecraft.client.Minecraft.getInstance().setScreen(new LogisticsScreen(screen,page));
     }
 
     private boolean telegraph;
-    private int openingLane=-1;
+    private final FieldGuide guide=new FieldGuide(this);
+    ru.lastbahmut.api.TransportView.Option tripPreview() {return screen.tab==8?guide.preview():null;}
     private java.util.List<String> offices;
     private void telegraph() {
         var map=screen.map.chart.map;
@@ -204,6 +206,7 @@ final class CommandPanel {
         bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
         text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    "+desk.x()+" / "+desk.z(),x+9,y+21,color);
         y+=40;
+        if(board.field().solo())guide.headquarters();
         if(!d.here()) {
             tile(0,1,"Показать штаб",PRIMARY,()->focus(desk.x(),desk.z()));
             label("У стола доступны сводка и общая цель.",SOFT);
@@ -214,37 +217,7 @@ final class CommandPanel {
             line("Снаряды   "+d.shells(),"Раненые   "+d.wounded(),d.wounded()>0?RED:SOFT);
             line(sky.now().title,sky.next().title+" через "+Board.time(sky.remaining()),BLUE);
         }
-        if(board.field().workshop().preparation() && board.profile().equals("long")) {
-            key("Первый рубеж");
-            var player=net.minecraft.client.Minecraft.getInstance().player;
-            String[] goals={"Запад · зерно","Деревня · древесина","Восток · зерно"};
-            for(int i=0;i<goals.length;i++) {
-                var at=screen.map.chart.map.point("flag"+(i+3));
-                String distance=player==null?"":("   "+Math.round(Math.hypot(at.x()-player.getX(),at.z()-player.getZ()))+" м");
-                int lane=i;
-                tile(0,1,goals[i]+distance,openingLane==i?ACTIVE:DEFAULT,()->{
-                    openingLane=lane;
-                    focus(at.x(),at.z());
-                });
-            }
-            if(board.field().canOpenFront()) {
-                if(openingLane<0)wrap("Выберите рубеж, чтобы начать бой раньше.",GOLD);
-                else {
-                    primary("Начать бой сейчас · "+List.of("Запад","Деревня","Восток").get(openingLane),"advance "+openingLane);
-                    wrap("Подготовка закончится сразу. Удерживайте круг у знамени 65 с.",SOFT);
-                }
-            } else wrap("После начала боя удерживайте круг у знамени 65 с.",SOFT);
-        }
-        var shift=board.field().firstShift();
-        if(shift!=null) {
-            key(shift.name());
-            var recipe=shift.recipe();
-            wrap(ru.lastbahmut.economy.Logistics.name(recipe.product)+" × "+recipe.quantity+" в тыл · 10 мин при полной смене",PAPER);
-            if(shift.blocked().isEmpty())
-                primary("Заказать партию · "+recipe.team+" чел.","firstshift "+shift.lane());
-            else tile(0,1,shift.blocked(),LOCKED,null);
-            tile(0,1,"Управлять производством",DEFAULT,()->logistics(3));
-        }
+        if(!board.field().solo() && board.field().workshop().preparation())guide.previewFront();
         key("Секторы   •   запад / центр / восток");
         int cell=(w+2)/10;
         for(int i=0;i<10;i++) {
@@ -268,6 +241,8 @@ final class CommandPanel {
             else primary("Общая цель    "+screen.map.tx+" / "+screen.map.tz+"   ·   5 мин","priority "+screen.target());
         }
         key("Приказы и службы");
+        tile(0,1,FrontClient.showHints?"Подсказки у объектов · вкл":"Подсказки у объектов · выкл",
+                DEFAULT,()->FrontClient.showHints=!FrontClient.showHints);
         tile(0,2,"Отряды",DEFAULT,()->screen.select(0));
         tile(1,2,"Огонь   ·   "+board.field().workshop().guns().size(),DEFAULT,()->{screen.select(1);page=2;});
         tile(0,2,"Склады",DEFAULT,()->logistics(0));
@@ -447,6 +422,17 @@ final class CommandPanel {
             if(ranks.escort()>0)label("№"+ranks.escort()+"  ·  Охранение",SEA);
             if(ranks.controlled()!=ranks.owned())line("Под командованием "+ranks.controlled(),"Набрано "+ranks.owned(),PAPER);
         }
+        String commander=board.field().leader();
+        for(var e:board.field().commands().entrySet()) {
+            if(ids.contains(e.getKey()))continue;
+            var contact=e.getValue();
+            if(!contact.delegated() && !contact.temporary())continue;
+            var player=net.minecraft.client.Minecraft.getInstance().player;
+            if(board.leader() && player!=null && !player.getGameProfile().getName().equals(contact.owner()))continue;
+            wrap("№"+e.getKey()+(contact.temporary()?" временно ведёт ":" ведёт ")+contact.controller()+
+                    (contact.temporary()?". При возвращении командира управление вернётся.":
+                    ". Для отзыва обратитесь к "+(commander.isBlank()?"командующему":commander)+"."),GOLD);
+        }
         picked.retainAll(ids);
         squad=picked.size()==1?ids.indexOf(picked.iterator().next())+1:0;
         long id=squad>0?ids.get(squad-1):0;
@@ -463,6 +449,18 @@ final class CommandPanel {
                 tile(i,4,tabs[i],section==i?ACTIVE:DEFAULT,()->{section=k;screen.scroll=0;});
             }
             var detail=board.field().commands().get(id);
+            if(id!=0) {
+                var card=board.field().squads().getOrDefault(id,List.of());
+                if(card.size()>1)wrap(card.get(1),SEA);
+            }
+            if(section!=3)for(long k:ids)if(chosen(k)) {
+                var alert=board.marks().stream().filter(m->m.kind().equals("straggler/"+k)).findFirst().orElse(null);
+                if(alert==null)continue;
+                tile(0,1,alert.label()+"  ›",ACTIVE,()->{
+                    pick(0);pick(k);section=3;TacticalMap.forces=true;
+                    screen.map.lens.near(alert.x()+.5,alert.z()+.5,64);
+                });
+            }
             if(section==0 || section==1) {
                 String group=picked.isEmpty()?"Все отряды":id!=0?"Отряд №"+id:"Выбрано "+picked.size();
                 line(group,screen.map.tx<0?"У меня":screen.map.tx+" / "+screen.map.tz,GOLD);
@@ -567,8 +565,22 @@ final class CommandPanel {
                 wrap("Отряд идёт к казарме. Когда прибудут все, бойцы вернутся в резерв.",GOLD);
             } else if(v.delegated() || v.temporary()) {
                 wrap("Набрал отряд  "+v.owner()+" · "+(v.temporary()?"временное командование":"передан штабом"),GOLD);
+                wrap(v.temporary()?"После возвращения командира отряд снова будет под его началом.":
+                        "Для роспуска командующий "+board.field().leader()+" должен отозвать передачу. Роспуск подтверждает "+v.owner()+".",SOFT);
             } else tile(0,1,"Вернуть и распустить №"+id,DANGER,()->send("disband "+id));
-            for(var row:board.field().squads().getOrDefault(id,List.of()))wrap(row,SOFT);
+            var card=board.field().squads().getOrDefault(id,List.of());
+            for(int i=0;i<card.size();i++)if(i!=1)wrap(card.get(i),SOFT);
+            var alerts=board.marks().stream().filter(m->m.kind().equals("straggler/"+id)).toList();
+            if(!alerts.isEmpty()) {
+                key("Нужна помощь · "+alerts.size());
+                for(var a:alerts) {
+                    wrap(a.label(),a.color());
+                    tile(0,1,"На карте  "+a.x()+" / "+a.z()+"  ›",ACTIVE,()->{
+                        TacticalMap.forces=true;
+                        screen.map.lens.near(a.x()+.5,a.z()+.5,64);
+                    });
+                }
+            }
             if(v.bandages()>0 || v.engineer()) line("Бинты "+v.bandages(),v.engineer()?"Инженер в строю":"",SEA);
             if(!v.posts().isEmpty()) {
                 key("Боевые места");
@@ -578,7 +590,14 @@ final class CommandPanel {
             cmd(0,3,"Беречь","order "+id+" cautious "+screen.target());
             cmd(1,3,"Обычно","order "+id+" balanced "+screen.target());
             cmd(2,3,"Стоять","order "+id+" laststand "+screen.target());
-        } else wrap("Для роспуска или просмотра состава выберите «Все», затем один номер отряда.",SOFT);
+        } else {
+            key("Состав и роспуск");
+            for(long number:board.squads()) {
+                var card=board.field().squads().getOrDefault(number,List.of());
+                tile(0,1,"Отряд №"+number+"  ·  Открыть  ›",DEFAULT,()->{pick(0);pick(number);});
+                if(card.size()>1)wrap(card.get(1),SOFT);
+            }
+        }
     }
     int page;
     private int ammo,shots=1,delay,entry;
@@ -627,11 +646,13 @@ final class CommandPanel {
         }
         if(page==1){
             line("Строители  "+state.crew()+" / 6","Резерв  "+state.reserve(),SEA);
-            tile(0,2,"Отозвать",state.canPlan() && state.crew()>0?DEFAULT:LOCKED,()->send("works crew "+(state.crew()-1)));
-            tile(1,2,"Назначить",state.canPlan() && state.reserve()>0 && state.crew()<6?PRIMARY:LOCKED,
+            String reason=board.paused()?"Матч на паузе.":!state.canPlan()?"Бригаду назначает ведущий, инженер или офицер.":
+                    state.crew()>=6?"Бригада в полном составе.":state.reserve()==0?"Нет свободных людей в резерве.":"";
+            tile(0,2,"Отозвать −1",!board.paused() && state.canPlan() && state.crew()>0?DEFAULT:LOCKED,()->send("works crew "+(state.crew()-1)));
+            tile(1,2,"Назначить +1",reason.isEmpty()?PRIMARY:LOCKED,
                     ()->send("works crew "+(state.crew()+1)));
-            if(state.crew()==0)wrap(!state.canPlan()?"Бригаду назначает ведущий, инженер или офицер.":
-                    state.reserve()==0?"Нет свободных людей в резерве.":"Назначьте строителей из резерва. Они сами возьмутся за работу.",GOLD);
+            if(!reason.isBlank())wrap(reason,GOLD);
+            else if(state.crew()==0)wrap("Назначьте строителей из резерва. Они сами возьмутся за работу.",GOLD);
             cmd(0,2,"Помочь рядом","works join");cmd(1,2,"Ремонт","repair");
             cmd(0,1,"Окоп перед собой","build trench");
             key("Задачи  ·  "+board.jobs().size());
@@ -643,13 +664,24 @@ final class CommandPanel {
                 cmd(0,3,"Помочь","works join "+number);
                 cmd(1,3,"Срочно","works priority "+number+" 1");
                 cmd(2,3,"Отменить","works cancel "+number);
-                for(String s:board.jobs())label(s,SOFT);
+                for(String s:board.jobs()) {
+                    boolean blocked=s.contains("Нет подъезда") || s.contains("путь перекрыт") || s.contains("Нет доступа");
+                    wrap(s,blocked?RED:s.equals(selected)?PAPER:SOFT);
+                }
             } else label("Участки свободны",SOFT);
             wrap("Для работы встаньте в 8 блоках и держите ПКМ с лопатой. Для укрепления и ремонта нужен топор.",SOFT);
             return;
         }
-        if(state.crew()==0 && !board.jobs().isEmpty())
-            tile(0,1,"Нет строителей  ·  К бригаде ›",PRIMARY,()->{page=1;screen.scroll=0;});
+        if(!board.jobs().isEmpty()) {
+            var blocked=board.jobs().stream().filter(s->s.contains("Нет подъезда") || s.contains("путь перекрыт")
+                    || s.contains("Нет доступа")).findFirst().orElse(null);
+            if(blocked!=null)wrap(blocked,RED);
+            if(state.crew()==0 || blocked!=null)
+                tile(0,1,state.crew()==0?"Нет строителей  ·  К бригаде ›":"Проверить очередь ›",PRIMARY,()->{
+                    page=1;screen.scroll=0;
+                    if(blocked!=null)entry=board.jobs().indexOf(blocked);
+                });
+        }
         Board.Storage stock=draft.stock();
         tile(0,1,(stock.id()==0?"Тыл":"Склад №"+stock.id())+"  ·  "+stock.basic()+" обыч.  "+stock.steel()+" усил.  ›",
                 state.stores().size()>1?ACTIVE:DEFAULT,draft::cycle);

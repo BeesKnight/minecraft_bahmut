@@ -71,20 +71,18 @@ class SoloTest {
         assertEquals("follow",c.assignments(HERO).getFirst().action());
     }
 
-    @Test void preparationEndsWithTheForgeWithoutTouringRearFlags() {
+    @Test void winterPreparationOffersTheFrontWithoutTouringRearFlags() {
         var map=BattleMap.load("long");
         var c=Campaign.start("long",1,1,2);
         c.solo(HERO);
-        var raw=JsonParser.parseString(c.save()).getAsJsonObject();
-        var journal=raw.getAsJsonObject("solo").getAsJsonObject("objectives");
-        journal.add("paid",JsonParser.parseString("[\"MUSTER-0\",\"FORGE-0\"]"));
-        var loaded=Campaign.load(raw.toString());
+        var loaded=Campaign.load(c.save());
         assertNull(loaded.solo().order());
         int arrows=loaded.arrows();
         var player=at(map.flags().getFirst(),true);
         for(int i=0;i<120;i++)loaded.tick(player,List.of());
         assertNull(loaded.solo().order());
-        assertEquals(2,loaded.solo().completed());
+        assertEquals(0,loaded.solo().completed());
+        assertEquals(List.of(3,4,5),loaded.directions(HERO).stream().map(WinterGoals.Route::index).toList());
         assertEquals(arrows,loaded.arrows());
         assertTrue(loaded.skipPreparation());
         for(int i=0;i<10;i++)loaded.tick(player,List.of());
@@ -134,9 +132,9 @@ class SoloTest {
         assertFalse(Campaign.start("long",1,2,2).openFront(HERO,0));
     }
 
-    @Test void objectivesReactToRealCapturesWithoutARewardOnLoad() {
-        var map=BattleMap.load("long");
-        var c=Campaign.start("long",1,1,2);
+    @Test void otherMapsRetainTheirFirstTwoPreparationTasks() {
+        var map=BattleMap.load("normal");
+        var c=Campaign.start("normal",1,1,2);
         c.solo(HERO);
         c.tick(at(map.spawn(true),true),List.of());
         assertNotNull(c.solo().order());
@@ -144,6 +142,14 @@ class SoloTest {
         c.solo().skip(c.ticks());
         for(int i=0;i<10;i++)c.tick(at(map.spawn(true),true),List.of());
         assertNotEquals(first.caption(),c.solo().order().caption());
+    }
+
+    @Test void objectivesReactToRealCapturesWithoutARewardOnLoad() {
+        var map=BattleMap.load("long");
+        var c=Campaign.start("long",1,1,2);
+        c.solo(HERO);
+        c.tick(at(map.spawn(true),true),List.of());
+        assertNull(c.solo().order());
         assertTrue(c.skipPreparation());
         var flag=map.flags().get(4);
         for(int i=0;i<1320;i++)c.tick(at(flag,true),List.of());
@@ -190,18 +196,19 @@ class SoloTest {
         var first=c.solo().order();
         long start=c.ticks();
         var seen=new HashSet<String>();
-        // One accessible front per lane, then three magnets. No alternation of the same two marks.
-        for(int i=0;i<6;i++) {
+        // Three supplied approaches. Never send a new player across the map to a distant magnet.
+        for(int i=0;i<3;i++) {
             var goal=c.solo().order();
             assertNotNull(goal);
+            assertEquals(750,goal.z());
             assertTrue(seen.add(goal.x()+"/"+goal.z()),goal.toString());
             c.solo().skip(c.ticks());
             c=Campaign.load(c.save());
             for(int t=0;t<10;t++)c.tick(player,List.of());
         }
         assertNull(c.solo().order());
-        assertTrue(c.solo().waiting(c.ticks()).contains("117 с"));
-        for(int t=60;t<2399;t++)c.tick(player,List.of());
+        assertTrue(c.solo().waiting(c.ticks()).contains("119 с"));
+        for(int t=30;t<2399;t++)c.tick(player,List.of());
         assertEquals(start+2399,c.ticks());
         assertNull(c.solo().order());
         c.tick(player,List.of());

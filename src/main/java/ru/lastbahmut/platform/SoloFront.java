@@ -12,6 +12,10 @@ import net.minecraft.world.phys.AABB;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.maps.BattleMap.Point;
 import ru.lastbahmut.solo.Solo;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.Depot.Recipe;
+import ru.lastbahmut.economy.ProductionPlan;
 
 final class SoloFront {
     private SoloFront() {}
@@ -35,6 +39,28 @@ final class SoloFront {
     static boolean aid(Match m,ServerPlayer casualty,Medics.Injury wound) {
         if(mode(casualty,m)==null)return false;
         return m.campaign.soloAid(wound.x,wound.z,id->m.actors.canTreat(id,casualty));
+    }
+
+    static String industry(Campaign c) {
+        var l=c.logistics();
+        var tools=l.progress(Recipe.WORKSHOP);
+        if(tools.rear()>0 && c.materials()>0)return "Кузница · выпущено в тыл "+tools.rear()*Recipe.WORKSHOP.quantity+
+                " · остаток "+c.materials();
+        var stock=l.available(0);
+        var type=tools.reserved()?Recipe.WORKSHOP:stock.getOrDefault(Item.TIMBER,0)<40?Recipe.LUMBER:
+                stock.getOrDefault(Item.STONE,0)<20?Recipe.QUARRY:Recipe.WORKSHOP;
+        var job=l.progress(type);
+        String title=switch(type){case LUMBER->"Древесина";case QUARRY->"Камень";default->"Стройматериалы";};
+        if(job.trip()!=0)return title+" · обоз №"+job.trip()+(job.loaded()?" везёт груз":" за грузом");
+        if(job.waiting()>0)return title+" · ждёт вывоза "+job.waiting();
+        if(job.workers()>0 && job.reserved())return title+" · до выпуска "+ProductionPlan.time(job.left());
+        var step=ProductionPlan.inspect(c,type);
+        if(!step.open() && !c.friendlyAt(step.x(),step.z()))return switch(type) {
+            case LUMBER -> "Для стройки нужна древесина из деревни";
+            case QUARRY -> "Для стройки нужен камень с востока";
+            default -> "Нет доступа к кузнице";
+        };
+        return title+" · "+(step.lock().isEmpty()?"можно назначить смену":step.lock());
     }
 
     static void marks(ServerPlayer player,Match m,List<Board.Mark> marks,ru.lastbahmut.campaign.Campaign.FirstShift shift) {

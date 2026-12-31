@@ -19,6 +19,7 @@ import ru.lastbahmut.economy.Logistics;
 import ru.lastbahmut.economy.Logistics.Mode;
 import ru.lastbahmut.economy.Logistics.Path;
 import ru.lastbahmut.economy.SupplyView;
+import ru.lastbahmut.economy.ProductionPlan;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.intelligence.PostOffice;
 import ru.lastbahmut.logistics.Transport;
@@ -61,10 +62,9 @@ final class Quartermaster {
                 !s.open()?"Закрыт":l.supplied(s.id())?"В сети":"Отрезан",available,incoming,held,l.wagons(s.id()));
         }).toList();
         return Match.JSON.toJson(new SupplyView(canManage(m,p),m.lead(p),officer(m),
-            m.s.team.values().stream().map(t->t.name).toList(),stores,l.orders(),l.trips(),l.shifts(site->{
-                var at=m.map.point(site.equals("coal") && !m.map.points().containsKey(site)?"mine":site);
-                return c.friendlyAt(at.x(),at.z()) && !c.withdrawal().closed(at.x(),at.z());
-            }),l.players(),l.shipment(),l.nextSupplies(),l.bonus(),c.reserve(),l.vehicleAt(p.getX(),p.getZ())));
+            m.s.team.values().stream().map(t->t.name).toList(),stores,l.orders(),l.trips(),l.shifts(c::ready),
+            l.players(),l.shipment(),l.nextSupplies(),l.bonus(),c.reserve(),l.vehicleAt(p.getX(),p.getZ()),
+            ProductionPlan.CHAIN.stream().map(recipe->ProductionPlan.inspect(c,recipe)).toList()));
     }
 
     static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
@@ -101,8 +101,16 @@ final class Quartermaster {
                 if (Math.abs(p.getY()-64)>5) return "Подойдите к повозке на земле.";
                 return l.refit(num(a[2]),p.getX(),p.getZ());
             }
+            if(a[0].equals("store") && a.length==4 && a[1].equals("batch"))
+                return ProductionPlan.start(m.campaign,canManage(m,p),Recipe.valueOf(upper(a[2])),num(a[3]));
             if (a[0].equals("store") && a.length==7 && a[1].equals("production")) {
-                boolean ok=l.production(Recipe.valueOf(upper(a[2])),num(a[3]),num(a[4]),num(a[5]),num(a[6]));
+                var recipe=Recipe.valueOf(upper(a[2]));
+                if(num(a[3])>0) {
+                    var lock=ProductionPlan.access(m.campaign,l.location(recipe));
+                    if(!lock.isEmpty())return lock;
+                    if(!l.open(num(a[4])))return "Этот склад закрыт";
+                }
+                boolean ok=l.production(recipe,num(a[3]),num(a[4]),num(a[5]),num(a[6]));
                 return ok?"Смена назначена · склад №"+a[4]:"Проверьте штат, лимит, склад и ожидающую партию.";
             }
             if (a[0].equals("shipment") && a.length==2) {

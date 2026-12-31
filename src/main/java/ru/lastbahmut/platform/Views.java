@@ -90,6 +90,8 @@ final class Views {
             forecast=c.forecast();
             for(long number:squads) cards.put(number,c.squadInfo(id,number));
             for(var a:c.assignments(id)) arrows.add(new Board.Arrow(a.id(),a.x(),a.z(),a.targetX(),a.targetZ(),a.action()));
+            for(var a:c.stragglers(id))
+                marks.add(new Mark(a.x(),a.z(),a.label(),a.blocked()?0xffee7957:0xffffc45d,"straggler/"+a.squad()));
             for(var report:c.reports().stream().limit(16).toList()) {
                 // Player reports are plotted below from Dispatch, with the original author and expiry.
                 if(!report.patrol())continue;
@@ -175,7 +177,17 @@ final class Views {
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
             if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
-        var firstShift=member && lead && s.team.size()==1 && m.campaign!=null?m.campaign.firstShift(id):null;
+        boolean enabled=member && m.active() && m.campaign!=null && me.down==0 && me.respawn==0;
+        boolean solo=member && m.active() && s.team.size()==1 && m.campaign!=null && m.campaign.solo()!=null
+                && m.campaign.solo().owns(id);
+        var firstShift=solo && lead?m.campaign.firstShift(id):null;
+        var transport=enabled?TransportService.view(m,p):ru.lastbahmut.api.TransportView.NONE;
+        if(transport.available()) {
+            for(var ride:transport.options())if(ride.action().startsWith("ride board "))
+                marks.add(new Mark(ride.x(),ride.z(),ride.title()+" · "+ride.detail(),0xffffc96b,"wagon"));
+            if(transport.aboard())marks.add(new Mark(transport.destinationX(),transport.destinationZ(),
+                    "Прибытие · "+transport.title(),0xffffc96b,"wagon"));
+        }
         SoloFront.marks(p,m,marks,firstShift);
         var desk=CommandDesk.view(p,m,marks);
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
@@ -186,7 +198,10 @@ final class Views {
                         member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY,
                         member && m.campaign!=null?m.campaign.commands(id,lead,k->name(m,k)):Map.of(),
                         member && m.campaign!=null?m.campaign.recruitment(id):null,
-                        member && lead && s.team.size()==1 && m.campaign!=null && m.campaign.canOpenFront(id),firstShift),
+                        enabled && lead && solo && m.campaign.canOpenFront(id),firstShift,solo,
+                        solo?m.campaign.directions(id):List.of(),
+                        enabled?m.campaign.captureNear(p.getX(),p.getZ()):null,transport,
+                        solo && s.profile.equals("long")?SoloFront.industry(m.campaign):""),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",

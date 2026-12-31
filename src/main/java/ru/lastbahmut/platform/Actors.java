@@ -35,6 +35,7 @@ final class Actors {
     private final Map<Long, Mob> soldiers = new HashMap<>();
     private final Map<Long,Projection> bands=new HashMap<>();
     private record Corner(double x,double y,double z,double speed,long until) {}
+    private static final double CORNER_EPSILON=.01;
     private final Map<Long,Corner> corners=new HashMap<>();
     private final Map<Long,List<Mob>> nearby=new HashMap<>();
     private static long bucket(int x,int z) { return ((long)x<<32) | (z&0xffff_ffffL); }
@@ -104,6 +105,18 @@ final class Actors {
                 && medic.hasLineOfSight(casualty);
     }
 
+    Entity mule(long id){return props.get("cargo-"+id);}
+
+    double suspend(long id) {
+        var mob=soldiers.remove(id);
+        if(mob==null)return -1;
+        bands.remove(id);
+        fight.discard(mob);
+        double health=mob.getHealth();
+        mob.discard();
+        return health;
+    }
+
     List<Campaign.Presence> presence() {
         List<Campaign.Presence> result = new ArrayList<>();
         soldiers.entrySet().removeIf(entry->{
@@ -166,7 +179,7 @@ final class Actors {
             var mob=soldiers.get(entry.getKey());
             var next=entry.getValue();
             if(mob==null || !mob.isAlive() || now>=next.until()
-                    || Math.hypot(mob.getX()-next.x(),mob.getZ()-next.z())<.09)return true;
+                    || Math.hypot(mob.getX()-next.x(),mob.getZ()-next.z())<CORNER_EPSILON)return true;
             mob.getMoveControl().setWantedPosition(next.x(),next.y(),next.z(),next.speed());
             return false;
         });
@@ -181,6 +194,7 @@ final class Actors {
         var units = m.campaign.units();
         Set<Long> live = new HashSet<>();
         for (Campaign.Unit u : units) {
+            if(m.s.transport.embarked(u.id()))continue;
             var old = soldiers.get(u.id());
             double distance=Double.POSITIVE_INFINITY;
             for(var player:players) {
@@ -325,7 +339,7 @@ final class Actors {
         double range=archer?c.sightRange(24):heavy?c.sightRange(18):Math.min(c.sightRange(32),Math.max(3.2,chase));
         double best=range*range,score=best;
         if(!u.human())for(ServerPlayer player:players) {
-            if(player.isSpectator() || !player.isAlive())continue;
+            if(player.isSpectator() || !player.isAlive() || TransportService.mounted(player))continue;
             double d=mob.distanceToSqr(player);
             if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,player,chase)))continue;
             // Keep a drawn bow on the same target. Close threats still outrank a distant runner.
@@ -446,7 +460,7 @@ final class Actors {
                 ? c.navigation().shared(u.squad(),u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ())
                 : c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
         double remaining=Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ());
-        if(next.y()==0 || remaining<.09) {
+        if(next.y()==0 || remaining<CORNER_EPSILON) {
             mob.getNavigation().stop();
             return;
         }

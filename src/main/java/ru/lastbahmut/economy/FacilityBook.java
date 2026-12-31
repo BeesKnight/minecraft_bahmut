@@ -7,6 +7,7 @@ import java.util.Map;
 import ru.lastbahmut.api.Facility;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.Workstations;
 
@@ -17,6 +18,27 @@ public final class FacilityBook {
         String text=Logistics.name(type);
         return text.substring(0,1).toUpperCase(Locale.ROOT)+text.substring(1);
     }
+
+    private static String ingredient(Item item,int need,int stock,boolean paid) {
+        String source=switch(item) {
+            case TIMBER -> "лесопилка"; case STONE -> "карьер"; case ORE -> "рудник";
+            case COAL -> "угольная шахта"; case FLOUR -> "мельница"; case CLOTH,GRAIN -> "ферма";
+            case MATERIAL,IRON,CHARGE -> "кузница";
+            default -> "склад №0";
+        };
+        return title(item)+(paid?" · списано "+need:" · "+stock+" / "+need)+(paid || stock>=need?"":" ← "+source);
+    }
+
+    private static String output(Depot.Shift shift) {
+        var d=shift.detail();
+        if(d.trip()!=0)return "Обоз №"+d.trip()+(d.loaded()?" → склад №"+d.destination():" за грузом")+
+                (d.eta()==0?" · разгрузка":" · ~"+ProductionPlan.time(d.eta()));
+        if(d.waiting()>0)return "К вывозу "+d.waiting()+" → склад №"+d.destination();
+        if(d.lost()>0)return "Доставлено в тыл "+d.rear()+" парт. · потери "+d.lost();
+        if(d.rear()>0)return "В тыл доставлено "+(long)d.rear()*shift.recipe().quantity+" · после приёмки "+d.lastStock();
+        return "Выпущено партий "+d.made()+" · получатель №"+d.destination();
+    }
+
     public static List<Facility.Entry> book(Campaign c,BattleMap map,String site,boolean manages) {
         var l=c.logistics();
         var rows=new ArrayList<Facility.Entry>();
@@ -26,18 +48,30 @@ public final class FacilityBook {
             if(!Logistics.produces(map,site,r))continue;
             String source=l.location(r);
             boolean local=source.equals(site);
+            var detail=shift.detail();
             var lines=new ArrayList<String>();
-            lines.add("Партия  +"+r.quantity+"   ·   Свободно в тылу  "+available.getOrDefault(r.product,0));
+            lines.add("Партия +"+r.quantity+"   ·   В тылу свободно "+available.getOrDefault(r.product,0));
             for(var cost:r.inputs().entrySet().stream().sorted(Map.Entry.comparingByKey()).toList())
-                lines.add(title(cost.getKey())+"   "+available.getOrDefault(cost.getKey(),0)+" в наличии / "+cost.getValue()+" нужно");
+                lines.add(ingredient(cost.getKey(),cost.getValue(),available.getOrDefault(cost.getKey(),0),detail.reserved()));
             if(r.inputs().isEmpty())lines.add("Сырьё не требуется");
-            lines.add("Готово партий  "+shift.completed()+"   ·   К вывозу  "+shift.waiting());
-            lines.add(local?"Смена  ·  "+shift.status():"Сейчас  ·  "+Workstations.title(source));
-            var batch=new Facility.Batch(shift.workers(),r.team,shift.recipient(),shift.limit(),shift.priority(),shift.progress());
+            lines.add(output(shift));
+            String state=shift.status();
+            if(!local)state="Смена в другом здании · "+Workstations.title(source);
+            else if(detail.workers()==0 && detail.trip()>0)state="Смена закончена · груз в пути";
+            else if(detail.workers()==0 && detail.waiting()==0 && !detail.reserved()) {
+                String shortage=ProductionPlan.missing(r,l.depot());
+                if(!shortage.isEmpty())state=shortage;
+            } else if(state.startsWith("в работе"))state+=" · ещё "+ProductionPlan.time(detail.left());
+            lines.add("Смена · "+state);
+            String lock=!manages?"Нужны полномочия интенданта":
+                    !local && (detail.reserved() || detail.waiting()>0)?"Закончите партию в другом цехе":"";
+            var batch=new Facility.Batch(shift.workers(),r.team,shift.recipient(),shift.limit(),shift.priority(),
+                    shift.progress(),detail.seconds());
             rows.add(new Facility.Entry(r.name(),title(r.product),shift.workers()+"/"+r.team,
                     local?"Назначить смену":"Перевести смену сюда",
-                    manages?"":"Нужны полномочия интенданта",lines,batch));
+                    lock,lines,batch));
         }
+        rows.sort(java.util.Comparator.comparing(e->!e.id().equals(Recipe.WORKSHOP.name())));
         return rows;
     }
     public static String order(Campaign c,BattleMap map,String site,boolean manages,String name,
@@ -45,10 +79,15 @@ public final class FacilityBook {
         if(!manages || c.paused() || c.finished() || !map.points().containsKey(site) || !c.ready(site))
             return "Нет доступа к производству";
         var l=c.logistics();
-        var recipe=Depot.Recipe.valueOf(name);
+        var recipe=Recipe.valueOf(name);
         if(!Logistics.produces(map,site,recipe))return "На месте нет такого производства";
+        if(workers-l.progress(recipe).workers()>c.reserve())return "Не хватает людей в резерве";
+        if(!l.open(dest))return "Склад закрыт";
         if(!l.productionAt(site,recipe,workers,dest,count,priority))
             return "Проверьте резерв, склад и незавершённую партию";
-        return title(recipe.product)+" · рабочих "+workers+"/"+recipe.team+" · склад №"+dest;
+        var detail=l.progress(recipe);
+        var need=detail.reserved()?"":ProductionPlan.missing(recipe,l.depot());
+        return title(recipe.product)+" · рабочих "+workers+"/"+recipe.team+" · склад №"+dest+
+                (workers==0?" · пауза":need.isEmpty()?"":" · "+need);
     }
 }

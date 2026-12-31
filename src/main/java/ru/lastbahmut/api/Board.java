@@ -37,7 +37,10 @@ public record Board(String phase, String profile, String variant, int difficulty
                            List<Arrow> arrows,List<String> roster,String leader,String deputy,Workshop workshop,
                            java.util.Map<Long,ru.lastbahmut.military.CommandPlan.View> commands,
                            ru.lastbahmut.campaign.Campaign.Recruitment recruitment,boolean canOpenFront,
-                           ru.lastbahmut.campaign.Campaign.FirstShift firstShift) {}
+                           ru.lastbahmut.campaign.Campaign.FirstShift firstShift,
+                           boolean solo,List<ru.lastbahmut.solo.WinterGoals.Route> directions,
+                           ru.lastbahmut.campaign.Campaign.Capture capture,TransportView transport,
+                           String industry) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

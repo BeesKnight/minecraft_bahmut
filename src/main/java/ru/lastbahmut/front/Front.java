@@ -9,7 +9,8 @@ import java.util.function.Consumer;
 public final class Front {
     public static final int HUMAN = 1, MOB = -1, NEUTRAL = 0;
     public static final int FLAG = 1200, MAGNET = 600;
-    private static final int PLANT = 100, GRACE = 100;
+    public static final int PLANT = 100;
+    private static final int GRACE = 100;
 
     public static final class Point {
         public final String id;
@@ -19,6 +20,7 @@ public final class Front {
         private long started, captured;
         private boolean disabled, supplied;
         private transient int human, mob, attackHuman, attackMob;
+        private transient boolean disputed;
 
         public Point(String id, int x, int z, boolean magnet, int owner) {
             this.id = id;
@@ -34,6 +36,9 @@ public final class Front {
         public boolean disabled() { return disabled; }
         public boolean supplied() { return supplied; }
         public int progress() { return progress; }
+        public int planting() { return plant; }
+        public int challenger() { return challenger; }
+        public boolean disputed() { return disputed; }
         public int required() { return magnet ? MAGNET : FLAG; }
         public boolean contested() { return challenger != NEUTRAL && (magnet || plant == PLANT); }
         public boolean ready(long time) {
@@ -58,6 +63,7 @@ public final class Front {
         }
 
         private void advance(long now, Consumer<String> message) {
+            disputed=human>0 && mob>0;
             if (disabled) return;
             boolean humanCan = owner != HUMAN && attackHuman > 0;
             boolean mobCan = owner != MOB && attackMob > 0;
@@ -202,6 +208,18 @@ public final class Front {
 
     private static void clear(Point p) { p.human = p.mob = p.attackHuman = p.attackMob = 0; }
 
+    private boolean linked(int i,int j) {
+        if(j<0 || j>=flags.size() || Math.abs(i-j)==1 && i/3!=j/3)return false;
+        return bridgeOpen || i/3==j/3 || Math.max(i,j)/3!=crossing || i%3==0;
+    }
+
+    public boolean connects(int index) {
+        if(index<3)return true;
+        for(int j:new int[]{index-3,index-1,index+1,index+3})
+            if(linked(index,j) && flag(j).owner==HUMAN && flag(j).supplied)return true;
+        return false;
+    }
+
     /** Flood from each rear entry. Losing a road never changes the flag or deletes stock. */
     public void supply() {
         for (Point p : flags) p.supplied = false;
@@ -218,8 +236,7 @@ public final class Front {
             while (first < last) {
                 int i = queue[first++];
                 for (int j : new int[]{i-3, i-1, i+1, i+3}) {
-                    if (j < 0 || j >= flags.size() || (Math.abs(i-j) == 1 && i/3 != j/3)) continue;
-                    if (!bridgeOpen && i/3 != j/3 && Math.max(i,j)/3 == crossing && i%3 != 0) continue;
+                    if (!linked(i,j))continue;
                     Point to = flags.get(j);
                     if (to.owner != side || to.supplied) continue;
                     to.supplied = true;

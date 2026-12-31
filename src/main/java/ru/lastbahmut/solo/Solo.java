@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.economy.Depot.Recipe;
+import ru.lastbahmut.economy.Logistics;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
@@ -24,11 +26,15 @@ public final class Solo {
     private transient String update="";
     private transient long until;
     private transient boolean medic;
+    private final long[] patrols=new long[3];
+    private final java.util.Set<Recipe> reported=new java.util.HashSet<>();
+    private static final List<Recipe> OPENING=List.of(Recipe.WORKSHOP,Recipe.LUMBER,Recipe.QUARRY,Recipe.FARM);
 
     private Solo() {}
     public static Solo start(Campaign c,String owner,int sectors) {
         if(owner==null || owner.isBlank() || owner.startsWith("@"))throw new IllegalArgumentException("Нет командира");
         Solo mode=new Solo();
+        mode.objectives.winter(sectors==10);
         mode.owner=owner;
         mode.size=sectors==3?3:6;
         mode.call(c);
@@ -51,6 +57,24 @@ public final class Solo {
         objectives.openFront(index,flag,tick,log);
     }
     public String waiting(long now) { return now<until?update:objectives.waiting(now); }
+
+    public void patrol(int lane,Squad patrol,Army army,Front.Point post) {
+        patrols[lane]=patrol.id;
+        // Stay outside the neutral circle until someone tries to take the flag.
+        patrol.issue("hold",post.x+(lane-1)*6,post.z+16,army.lead(patrol));
+    }
+
+    private void reinforce(Army army,Front front) {
+        for(int lane=0;lane<3;lane++) {
+            if(patrols[lane]==0)continue;
+            var group=army.squad(patrols[lane]);
+            if(group==null || !group.pinned()){patrols[lane]=0;continue;}
+            var post=front.flag(3+lane);
+            if(group.leader==0 || post.owner()!=Front.HUMAN && !post.contested())continue;
+            group.issue("hold",post.x+(lane-1)*2,post.z+1,army.lead(group));
+            patrols[lane]=0;
+        }
+    }
 
     /** Recalling an existing squad is an explicit new order. Never silently replace a user's route. */
     public String call(Campaign c) {
@@ -76,6 +100,7 @@ public final class Solo {
 
     public void tick(Campaign c,Army army,BattleMap map,Front front,List<Campaign.Player> online,Consumer<String> log) {
         following=false;
+        if(c.ticks()%20==0)reinforce(army,front);
         if(online.size()!=1 || !owns(online.getFirst().id()))return;
         var p=online.getFirst();
         if(!(p.x()>0 && p.x()<map.width() && p.z()>0 && p.z()<map.length()))return;
@@ -97,7 +122,7 @@ public final class Solo {
         }
         if(now%10!=1)return;
         medic=false;
-        if(s==null)status="Новое охранение   /lb solo escort";
+        if(s==null)status="B → Штаб · набрать охранение";
         else {
             var lead=army.lead(s);
             int bandages=0;
@@ -111,6 +136,17 @@ public final class Solo {
         if(completed!=null) {
             update=completed;
             until=now+120;
+        }
+        if(now>=until && now%20==1 && map.id().equals("long") && reported.size()<OPENING.size()) {
+            for(var type:OPENING) {
+                if(reported.contains(type) || c.logistics().progress(type).rear()==0)continue;
+                reported.add(type);
+                update="В тылу +"+type.quantity+" · "+Logistics.name(type.product)
+                        +(type==Recipe.LUMBER?" · B → Штаб":"");
+                log.accept(update);
+                until=now+160;
+                break;
+            }
         }
         if(now<until)status=update;
     }
@@ -142,6 +178,9 @@ public final class Solo {
     }
     public void interrupt() { work=0;orderly=0; }
     public void validate(BattleMap map,Army army,long time) {
+        if(patrols==null || patrols.length!=3)throw new IllegalArgumentException("Повреждены дозоры");
+        for(long id:patrols)if(id!=0 && (army.squad(id)==null?!army.wasIssued(id):army.squad(id).human))
+            throw new IllegalArgumentException("Неверный дозор");
         var s=army.squad(escort);
         if(owner==null || owner.isBlank() || owner.length()>128 || owner.startsWith("@")
                 || escort<0 || escort!=0 && s==null && !army.wasIssued(escort)

@@ -16,6 +16,13 @@ public final class ConstructionWagon {
     private Phase phase=Phase.IDLE;
     private final Map<Integer,Integer> cargo=new LinkedHashMap<>();
     private int anchor,depot,timer,riders;
+    private long serial;
+    public ru.lastbahmut.transport.PassengerTrip.Vehicle passengerVehicle(){
+        if(!running())return null;
+        boolean pickup=phase==Phase.PICKUP;
+        return new ru.lastbahmut.transport.PassengerTrip.Vehicle(-serial,"Строительная повозка",status(),x,z,
+                pickup?bayX:dropX,pickup?bayZ:dropZ,yaw,load(),.49);
+    }
     private double x,z,bayX,bayZ,dropX,dropZ;
     private float yaw;
     private boolean placed;
@@ -110,6 +117,7 @@ public final class ConstructionWagon {
                 if(!destination(nav,site.apply(job)))continue;
                 // A finished wall may have occupied the idle wagon's previous parking spot.
                 if(!placed || !nav.cartFits(x,z)){x=bayX;z=bayZ;placed=true;}
+                serial++;
                 anchor=job.id;depot=job.delivery.depot();
                 phase=Phase.PICKUP;
                 break;

@@ -30,6 +30,8 @@ public final class FrontClient {
     private static final KeyMapping AID = key("aid",GLFW.GLFW_KEY_H);
     private static final KeyMapping SPOT = key("spot",GLFW.GLFW_KEY_J);
     private static final KeyMapping CARRY = key("carry",GLFW.GLFW_KEY_K);
+    static final KeyMapping ROAD = key("road",GLFW.GLFW_KEY_V);
+    static boolean showHints=true;
     private static KeyMapping key(String id,int key) {
         return new KeyMapping("key.lastbahmut."+id,key,"key.categories.lastbahmut");
     }
@@ -43,9 +45,18 @@ public final class FrontClient {
             event.register(AID);
             event.register(SPOT);
             event.register(CARRY);
+            event.register(ROAD);
         });
         ru.lastbahmut.network.FacilityLink.receive=FacilityScreen::receive;
         NeoForge.EVENT_BUS.addListener(FrontWeather::fog);
+        NeoForge.EVENT_BUS.addListener(SoloHud::boundary);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderNameTagEvent event)->{
+            var player=Minecraft.getInstance().player;
+            if(player!=null && board!=null && board.field().transport().aboard()
+                    && event.getEntity() instanceof net.minecraft.world.entity.animal.horse.AbstractHorse horse
+                    && horse.distanceToSqr(player)<36)
+                event.setCanRender(net.neoforged.neoforge.common.util.TriState.FALSE);
+        });
         Link.receive = (update, open) -> {
             var mc = Minecraft.getInstance();
             Board old = board;
@@ -77,6 +88,17 @@ public final class FrontClient {
             while (WHEEL.consumeClick()) OrderWheel.open(Minecraft.getInstance());
             if (board == null || !board.member()) return;
             var mc=Minecraft.getInstance();
+            while (ROAD.consumeClick()) {
+                var trips=board.field().transport();
+                if(!trips.available() || !board.profile().equals("long") || !board.phase().equals("ACTIVE"))continue;
+                var exit=trips.options().stream().filter(o->o.enabled() && o.action().startsWith("ride leave")).findFirst();
+                if(trips.aboard() && exit.isPresent()) Link.command(board.revision(),exit.get().action());
+                else {
+                    var screen=new OperationsScreen();
+                    screen.select(8);
+                    mc.setScreen(screen);
+                }
+            }
             var hand=mc.player.getMainHandItem();
             boolean held=mc.screen==null && mc.options.keyUse.isDown() && !board.jobs().isEmpty()
                     && (hand.is(net.minecraft.world.item.Items.IRON_AXE)||hand.is(net.minecraft.world.item.Items.IRON_SHOVEL));
@@ -146,7 +168,7 @@ public final class FrontClient {
             box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
             text(g,fit(header,width-14),15,12,GOLD);
             text(g,fit(board.detail(),width-14),15,25,PAPER);
-            String hint=tip(mc);
+            String hint=showHints?tip(mc):null;
             if(hint!=null) {
                 hint=fit(hint,g.guiWidth()-36);
                 int hw=len(hint)/2;

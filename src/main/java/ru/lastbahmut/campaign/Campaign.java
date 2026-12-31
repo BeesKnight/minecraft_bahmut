@@ -29,6 +29,7 @@ import ru.lastbahmut.military.Approach;
 import ru.lastbahmut.strategy.General;
 import ru.lastbahmut.strategy.Mobilization;
 import ru.lastbahmut.strategy.Recon;
+import ru.lastbahmut.solo.WinterGoals;
 
 import static ru.lastbahmut.campaign.Profile.MINUTE;
 import static ru.lastbahmut.campaign.Profile.SECOND;
@@ -79,10 +80,14 @@ public final class Campaign {
     private ru.lastbahmut.solo.Solo solo;
     public ru.lastbahmut.solo.Solo solo() { return solo; }
     public void solo(String player) {
-        if(player==null)solo=null;
+        if(player==null) {
+            if(solo!=null && profile==Profile.LONG)logistics().winterEnd();
+            solo=null;
+        }
         else if(players==1 && time==0 && solo==null) {
             solo=ru.lastbahmut.solo.Solo.start(this,player,map.sectors());
-            message("Охранение №"+solo.escort()+" следует за вами. Возврат отряда · /lb solo escort");
+            if(profile==Profile.LONG)logistics().winterStart();
+            message("Охранение №"+solo.escort()+" следует за вами.");
         }
     }
     public boolean soloAid(double x,double z,java.util.function.LongPredicate reachable) {
@@ -181,9 +186,41 @@ public final class Campaign {
     public long ticks() { return time; }
     public int preparationLeft() { return (int)Math.max(0, (battleAt - time + SECOND - 1) / SECOND); }
 
+    public record Capture(int x,int z,int radius,String title,String action,int progress,int total,boolean blocked) {}
+
+    /** Nearby players need the capture state, never the positions or number of hidden defenders. */
+    public Capture captureNear(double x,double z) {
+        if(!accepting() || !inside(x,z))return null;
+        var index=Grid.slot((int)x,(int)z,map);
+        var f=front.flag(index);
+        if(Math.hypot(f.x-x,f.z-z)>36)return null;
+        boolean inside=Math.hypot(f.x-x,f.z-z)<=12;
+        if(f.owner()==HUMAN && !f.contested() && !f.disputed() && (f.capturedAt()==0 || time-f.capturedAt()>=600))return null;
+        String title=profile==Profile.LONG?WinterGoals.name(index):"Сектор "+(index/3+1);
+        if(time<battleAt)return new Capture(f.x,f.z,12,title,solo!=null && profile==Profile.LONG
+                ?"B → Штаб · начать бой":"Захват после подготовки",0,0,false);
+        if(f.owner()==HUMAN && f.challenger()==NEUTRAL && !f.disputed())
+            return new Capture(f.x,f.z,12,title,f.supplied()?"Закрепление":"Восстановите снабжение",
+                    (int)Math.min(600,time-f.capturedAt()),600,!f.supplied());
+        boolean threat=f.challenger()==MOB;
+        boolean planting=f.planting()<Front.PLANT;
+        String action=f.disputed()?"Вытесните врага из круга":threat?"Отбейте знамя":
+                !inside?"Войдите в круг":planting?"Поднимаем знамя":"Удерживайте круг";
+        return new Capture(f.x,f.z,12,title,action,planting?f.planting():f.progress(),
+                planting?Front.PLANT:f.required(),f.disputed() || threat);
+    }
+
     public boolean canOpenFront(String player) {
         return accepting() && profile==Profile.LONG && solo!=null && solo.owns(player)
                 && battleAt==profile.preparation && time+1<battleAt;
+    }
+    public List<WinterGoals.Route> directions(String player) {
+        return profile==Profile.LONG && solo!=null && solo.owns(player)?WinterGoals.choices(front):List.of();
+    }
+    public boolean redirect(String player,int index) {
+        if(!accepting() || time<battleAt || directions(player).stream().noneMatch(r->r.index()==index))return false;
+        solo.openFront(index,front.flag(index),time,this::message);
+        return true;
     }
 
     /** End solo preparation on the next tick without advancing logistics, weather or injury clocks. */
@@ -589,6 +626,62 @@ public final class Campaign {
         return List.copyOf(records);
     }
 
+    public record Straggler(long squad,int x,int z,String label,boolean blocked) {}
+
+    public List<Straggler> stragglers(String player) {
+        if(!validPlayer(player))return List.of();
+        var result=new ArrayList<Straggler>();
+        for(long id:squads(player))result.addAll(stragglers(army.squad(id)));
+        return List.copyOf(result);
+    }
+
+    private List<Straggler> stragglers(Squad s) {
+        if(s.leader==0 || s.members.isEmpty())return List.of();
+        Fighter lead=army.lead(s);
+        var home=map.point("barracks");
+        boolean gathering=s.demobilizing && presentAt(s,home)>0;
+        var result=new ArrayList<Straggler>();
+        for(long id:s.members) {
+            Fighter f=army.fighter(id);
+            if(f.shelterUntil>time)continue;
+            boolean away=f.distance2(lead.x,lead.z)>22*22;
+            double distance=s.demobilizing?f.distance2(home.x(),home.z()):f.distance2(lead.x,lead.z);
+            if(s.demobilizing && distance<=144)continue;
+            String reason=navigation().halt(f);
+            boolean blocked=!reason.isEmpty();
+            if(!blocked && !gathering && !away)continue;
+            if(!blocked)reason="Отстал";
+            if(!s.demobilizing && !away)distance=f.distance2(f.targetX,f.targetZ);
+            String destination=s.demobilizing?" до казармы":away?" до сержанта":" до места";
+            String label="№"+s.id+" • "+reason+" · боец "+id+" · "+Math.round(Math.sqrt(distance))+" м"+destination;
+            result.add(new Straggler(s.id,(int)f.x,(int)f.z,label,blocked));
+        }
+        result.sort(java.util.Comparator.comparing(Straggler::blocked).reversed());
+        return result;
+    }
+
+    private String progress(Squad s) {
+        if(s.leader==0)return "Ждут нового сержанта";
+        var late=stragglers(s);
+        String movement;
+        if(s.demobilizing) {
+            int present=presentAt(s,map.point("barracks"));
+            movement="У казармы "+present+"/"+s.members.size()+" · осталось "+(s.members.size()-present);
+            if(!ready("barracks"))movement+=" · в осаде";
+        } else {
+            var lead=army.lead(s);
+            double distance=lead.distance2(s.patrolBack?s.originX:s.x,s.patrolBack?s.originZ:s.z);
+            String waiting=s.plan==null?"":s.plan.pauseReason(time);
+            if(!waiting.isEmpty())movement=waiting;
+            else if(distance>16)movement="До цели "+Math.round(Math.sqrt(distance))+" м";
+            else movement=s.pinned()?"На позиции · ждут приказа":"У цели";
+        }
+        if(late.isEmpty())return movement;
+        long stopped=late.stream().filter(Straggler::blocked).count();
+        return movement+(s.demobilizing?"":" · отстали "+late.size())
+                +(stopped==0?"":" · остановились "+stopped);
+    }
+
     public List<String> squadInfo(String player, long id) {
         Squad s = army.squad(id);
         if (!validPlayer(player) || s == null || !s.human || !s.controller().equals(player)) return List.of();
@@ -613,6 +706,7 @@ public final class Campaign {
         if (count==0) return List.of("Отряд расформирован");
         return List.of("Отряд №" + id + " • " + count + "/" + s.initial
                 + (s.leader == 0 ? " • смена сержанта" : " • сержант №" + s.leader),
+            progress(s),
             "Пехота " + (count-heavy-archers) + " • тяжёлые " + heavy + " • лучники " + archers,
             "Здоровье " + Math.round(5*hp/count) + "% • ранено " + wounded,
             "Стрелы " + arrows + "/" + 24*archers + " • пайки тыла " + rations(),
@@ -868,6 +962,27 @@ public final class Campaign {
         return true;
     }
 
+    /** Three patrols leave the forward supply line at the opening. The player's choice is private. */
+    private void deployPatrols(List<Player> online) {
+        for(int lane=0;lane<3;lane++) {
+            var rear=front.flag(lane+6);
+            var post=front.flag(lane+3);
+            if(rear.owner()!=MOB || !rear.ready(time) || post.owner()!=NEUTRAL)continue;
+            int count=lane==0?2:lane==1?3:4;
+            count=Math.min(traffic.available(strength.available()),Math.clamp(count+difficulty-1,2,5));
+            if(count<2)continue;
+            int x=Grid.laneX(lane,map.width());
+            for(int z=rear.z-190;z<=rear.z;z+=12) {
+                if(!clearMuster(online,x,z))continue;
+                var patrol=traffic.muster(army,count,x,z,lane!=0,false);
+                strength.deploy(count,false);
+                potential-=count;
+                solo.patrol(lane,patrol,army,post);
+                break;
+            }
+        }
+    }
+
     public void tick(List<Player> online, List<Presence> visible) {
         emptyPause = online.isEmpty();
         if (!accepting()) return;
@@ -885,7 +1000,10 @@ public final class Campaign {
         }
         command.tick(army,map,front,time);
         escort(online);
-        if(solo!=null)solo.tick(this,army,map,front,online,this::message);
+        if(solo!=null) {
+            if(profile==Profile.LONG && time==battleAt)deployPatrols(online);
+            solo.tick(this,army,map,front,online,this::message);
+        }
         substitute(online);
         CommandPlan.update(army,time,preparationLeft()>0,2*Grid.depth(map.length()),s -> general.canAssault(s,army,time),this::message);
         if (time>=battleAt) march.tactics.update(army,time);
@@ -907,7 +1025,8 @@ public final class Campaign {
             specialists();
         }
         for (Player p : online) if (p.active && inside(p.x,p.z)) front.present(p.x, p.z, true, true);
-        for (Fighter f : army.fighters()) front.present(f.x, f.z, f.human, army.squad(f.squad).assault());
+        for (Fighter f : army.fighters()) if(passengers==null || !passengers.contains(f.id))
+            front.present(f.x, f.z, f.human, army.squad(f.squad).assault());
         int previous=front.gains(true);
         front.advance(time, this::message);
         if(front.gains(true)>previous) for(var flag:front.flags()) {
@@ -1016,5 +1135,22 @@ public final class Campaign {
                 + depot.drivers() + depot.lostDrivers() + rescue.staff() + withdrawal.staff()
                 != profile.men(players) + depot.delivered() * Profile.scale(5, players))
             throw new IllegalArgumentException("Не сходится учёт бойцов");
+    }
+
+    public List<ru.lastbahmut.transport.PassengerTrip.Vehicle> passengerVehicles(){return traffic.passengers();}
+    private transient java.util.Set<Long> passengers;
+    public void passengerRoster(java.util.Set<Long> ids) {passengers=ids;}
+    public List<Long> passengerEscort(String player) {
+        if(solo==null || !solo.owns(player))return List.of();
+        var s=army.squad(solo.escort());
+        return s!=null && s.human && !s.demobilizing && s.controller().equals(player)
+                && "follow".equals(s.action)?List.copyOf(s.members):List.of();
+    }
+    public Presence seated(long id,double x,double z,double health) {
+        var f=army.fighter(id);
+        if(f==null || solo==null || f.squad!=solo.escort() || !f.human)return null;
+        f.x=x;f.z=z;f.local=true;
+        if(health>0)f.health=Math.min(f.health,health);
+        return new Presence(id,x,z,f.health);
     }
 }

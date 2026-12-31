@@ -237,6 +237,18 @@ final class WalkGrid {
         return 0;
     }
 
+    // At least three consecutive occupied columns distinguish a wall from a lone
+    // post. Do not query the live level just to draw a status line on a map.
+    boolean besideWall(double x,double z) {
+        for(int dx=-2;dx<=2;dx++) for(int dz=-2;dz<=2;dz++) {
+            int u=(int)x+dx,v=(int)z+dz;
+            if((mask(u,v)&24)==0) continue;
+            if((mask(u-1,v)&24)!=0 && (mask(u+1,v)&24)!=0
+                    || (mask(u,v-1)&24)!=0 && (mask(u,v+1)&24)!=0) return true;
+        }
+        return false;
+    }
+
     /** Test the swept rectangular footprint at the higher of two consecutive foot levels. */
     private int span(double x,double z,double tx,double tz,double radius,int height,int previous) {
         int minX=(int)Math.floor(Math.min(x,tx)-radius+EPS),maxX=(int)Math.floor(Math.max(x,tx)+radius-EPS);

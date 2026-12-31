@@ -14,8 +14,8 @@ import static ru.lastbahmut.client.FrontClient.board;
 /** Field table. Hit testing uses the same logical coordinates as paint, independently of GUI scale. */
 final class OperationsScreen extends Screen {
     private static final List<String> FIGHT=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал");
-    private static final List<String> WINTER=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал","Штаб");
-    private static final String[] EMBLEMS={"squad","work","crate","intel","care","radio","paper","desk"};
+    private static final List<String> WINTER=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал","Штаб","Дорога");
+    private static final String[] EMBLEMS={"squad","work","crate","intel","care","radio","paper","desk","wagon"};
     private static final List<String> MILL=List.of("Эвакуация","Груз","Маршрут","Медицина","Связь","Журнал");
     private static final List<String> END=List.of("Итоги","Журнал");
     private record Area(int x,int y,int w,int h,Runnable action) {}
@@ -36,8 +36,13 @@ final class OperationsScreen extends Screen {
         super(Component.literal("Штаб · Последний Бахмут"));
         if(board!=null) {
             panel.limit=board.field().limit();
-            if(board.desk().here())tab=7;
+            tab=landingTab();
         }
+    }
+    private int landingTab(){
+        if(tabs()!=WINTER)return 0;
+        if(board.field().transport().aboard())return 8;
+        return board.desk().here() || board.field().solo()?7:0;
     }
     @Override public boolean isPauseScreen() {return false;}
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){}
@@ -53,10 +58,13 @@ final class OperationsScreen extends Screen {
         if(previous!=null && previous.field().limit()!=board.field().limit()) panel.limit=board.field().limit();
         if(previous==null || !previous.phase().equals(board.phase()) || previous.member()!=board.member()
                 || !previous.campaignId().equals(board.campaignId())) {
-            select(0);panel.squad=0;map.tx=map.tz=-1;panel.limit=board.field().limit();
+            select(landingTab());panel.squad=0;map.tx=map.tz=-1;panel.limit=board.field().limit();
             if(previous==null || !previous.member() && board.member())map.lens=null;
             map.chart=null;
-        }
+        } else if(!previous.field().transport().aboard() && board.field().transport().aboard()) {
+            // Return the camera to the road once the server confirms boarding.
+            onClose();
+        } else if(previous.field().canOpenFront() && !board.field().canOpenFront() && tab==7)scroll=0;
     }
     void feedback(String message){
         if(message.startsWith("Принято секций"))map.draft.clear();
@@ -136,15 +144,17 @@ final class OperationsScreen extends Screen {
             text(g,board.phase().equals("EMPTY")?" /  Новая операция":" /  "+board.headline(),46,37,SOFT);
         } else {
             int pos=10;
+            int letters=tabs.stream().mapToInt(Ink::len).sum();
+            boolean iconRow=(tabs==FIGHT || tabs==WINTER) && w>=letters+32*tabs.size()+20;
+            int pad=iconRow?32:Math.clamp((w-20-letters)/tabs.size(),4,18);
             for(int i=0;i<tabs.size();i++){
                 final int choice=i;
                 String name=tabs.get(i);
-                boolean iconRow=(tabs==FIGHT || tabs==WINTER) && w>=735;
-                int width=len(name)+(iconRow?32:18);
+                int width=len(name)+pad;
                 boolean hover=area(pos,31,width,20,"",()->select(choice));
                 if(hover||i==tab)box(g,pos,31,width,20,i==tab?PARCHMENT:HOVER);
                 if(iconRow)icon(g,EMBLEMS[i],pos+11,41,i==tab?PRINT:i==7?GOLD:SOFT);
-                text(g,name,pos+(iconRow?22:9),37,i==tab?PRINT:i==7?GOLD:hover?PAPER:SOFT);
+                text(g,name,pos+(iconRow?22:pad/2),37,i==tab?PRINT:i==7?GOLD:hover?PAPER:SOFT);
                 if(i==tab)box(g,pos,50,width,2,BRASS);
                 pos+=width;
                 lastTab=pos;

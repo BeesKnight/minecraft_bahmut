@@ -55,6 +55,15 @@ public final class Logistics {
         depot.network=this;
     }
     public String officer() { return officer; }
+    public void winterStart() {
+        if(players()==1 && map.id().equals("long"))depot.winterStart();
+    }
+    public void winterEnd() { depot.winterEnd(); }
+    public Depot.Progress progress(Recipe type) { return depot.progress(type); }
+    Front.Point sector(String site) {
+        var at=map.point(site);
+        return front.flag(Grid.slot(at.x(),at.z(),map));
+    }
     public void appoint(String id) { officer=id; }
     public void dismiss(String id) { if (officer.equals(id)) officer=""; }
     public Shipment shipment() { return shipment; }

@@ -37,7 +37,8 @@ final class Objectives {
     private int step;
     private long started,ignoreUntil,lastPresent=-1;
     private double distance;
-    private boolean nearby;
+    private boolean nearby,chosen,winter;
+    void winter(boolean active){winter=active;}
 
     Target current() { return target; }
     int completed() { return paid.size(); }
@@ -45,12 +46,8 @@ final class Objectives {
         if(target==null)return "";
         var text=target.task.text;
         if(target.task==Duty.PUSH) {
-            if(target.z==750)text=switch((int)target.id) {
-                case 3 -> "Захватите западную ферму";
-                case 4 -> "Захватите деревню · лесопилка";
-                case 5 -> "Захватите восточную ферму";
-                default -> text;
-            };
+            if(winter)
+                text=WinterGoals.name((int)target.id)+" · захватить рубеж";
             else text+=" · сектор "+(1+target.id/3);
         }
         return text+switch(target.task) {
@@ -94,6 +91,8 @@ final class Objectives {
     }
     void openFront(int index,Front.Point point,long tick,Consumer<String> log) {
         begin(flag(Duty.PUSH,index,point),tick,log);
+        deferred.remove(target.key());
+        chosen=true;
     }
     private static Target site(Duty task,BattleMap.Point at) {
         return new Target(task,0,at.x(),at.z());
@@ -101,7 +100,7 @@ final class Objectives {
     private void begin(Target order,long now,Consumer<String> log) {
         if(order==null || target!=null && target.key().equals(order.key()))return;
         target=order;started=now;lastPresent=-1;
-        nearby=false;step=0;distance=0;
+        nearby=false;chosen=false;step=0;distance=0;
         log.accept("Задача · "+caption()+"   "+order.x+" / "+order.z);
     }
 
@@ -131,6 +130,7 @@ final class Objectives {
 
     private Target select(Campaign c,BattleMap map,Front front,Player p,Army.Squad team,long now) {
         if(c.preparationLeft()>0) {
+            if(map.id().equals("long"))return null;
             var muster=site(Duty.MUSTER,map.point("barracks"));
             if(team!=null && team.action.equals("follow") && available(muster,now))return muster;
             var forge=site(Duty.FORGE,map.point("workshop"));
@@ -145,8 +145,10 @@ final class Objectives {
                 var flag=front.flag(i);
                 if(flag.owner()==Front.HUMAN)continue;
                 Target post=flag(Duty.PUSH,i,flag);
-                if(!available(post,now))break;
+                if(!available(post,now) || !front.connects(i))break;
                 double travel=post.distance(p);
+                // Link the first local industry to its next input when the neighbouring fronts are equally close.
+                if(winter && (i==4 || i==5 && front.flag(4).owner()==Front.HUMAN))travel-=32;
                 if(travel<score) { best=post;score=travel; }
                 break;
             }
@@ -155,6 +157,7 @@ final class Objectives {
         for(int i=0;i<magnets.size();i++) {
             var m=magnets.get(i);
             if(m.owner()!=Front.MOB || m.disabled())continue;
+            if(winter && p.z()<m.z-670 && front.flag(27+i%3).owner()!=Front.HUMAN)continue;
             Target attack=flag(Duty.ASSAULT,i,m);
             if(!available(attack,now))continue;
             double d=attack.distance(p);
@@ -185,7 +188,7 @@ final class Objectives {
                        Consumer<String> log) {
         double d=target.distance(p);
         if(d<=12)lastPresent=now;
-        if(now-started>12000 && d>64) { defer(now);return; }
+        if(!chosen && now-started>12000 && d>64) { defer(now);return; }
         switch(target.task) {
             case MUSTER -> {
                 if(team==null || !team.action.equals("follow")) {target=null;return;}
@@ -214,6 +217,10 @@ final class Objectives {
             case PUSH,ASSAULT -> {
                 boolean flag=target.task==Duty.PUSH;
                 var point=flag?front.flag((int)target.id):front.magnets().get((int)target.id);
+                if(flag && point.owner()!=Front.HUMAN && !front.connects((int)target.id)) {
+                    target=null;
+                    return;
+                }
                 step=point.progress()*100/point.required();
                 if(flag?point.owner()==Front.HUMAN:point.disabled()) {
                     if(lastPresent>=0 && now-lastPresent<=100)finish(c,log);
@@ -249,7 +256,7 @@ final class Objectives {
             default->false;
         })target=null;
         if(target!=null)check(c,army,map,front,p,team,now,log);
-        if(now%40==1 && c.preparationLeft()==0 && (target==null || target.task==Duty.PUSH || target.task==Duty.CROSS))
+        if(now%40==1 && c.preparationLeft()==0 && (target==null || !chosen && (target.task==Duty.PUSH || target.task==Duty.CROSS)))
             begin(alert(c,front,p,now),now,log);
         if(target==null)begin(select(c,map,front,p,team,now),now,log);
         return notice;
