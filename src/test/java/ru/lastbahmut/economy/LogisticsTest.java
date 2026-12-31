@@ -301,6 +301,24 @@ class LogisticsTest {
         assertEquals(3,stock(1,Item.SHELLS));
     }
 
+    @Test void aFriendlyRampAcrossTheBoundaryCannotSupplyFromAnEnemyWarehouse() {
+        var front=new ru.lastbahmut.front.Front(true,map.point("bridge").z());
+        for (var point:map.flags()) front.addFlag(point.x(),point.z(),point.x()<160?-1:1);
+        front.supply();
+        traffic.attach(front,true);
+        traffic.logistics(map,depot);
+        int id=network.field(7,163,120,30,true,0,0,158,120);
+        assertTrue(network.deposit(id,Map.of(Item.SHELLS,6)));
+        assertFalse(network.open(id));
+        assertFalse(network.supplied(id));
+        assertFalse(network.takeNear(164,120,Item.SHELLS,1,24));
+        assertFalse(network.reserve(id,Map.of(Item.SHELLS,1)));
+        assertFalse(network.withdraw(id,Map.of(Item.SHELLS,1)));
+        assertEquals(6,stock(id,Item.SHELLS));
+        assertEquals(163,network.store(id).x());
+        assertFalse(network.open(network.field(8,158,136,30,true,0,0,163,136)));
+    }
+
     @Test void filledFortressWaitsForRoomBeforeCreditingReturns() {
         int free=1000-Logistics.slots(network.store(0).goods());
         assertTrue(network.deposit(0,Map.of(Item.CLOTH,free*50)));

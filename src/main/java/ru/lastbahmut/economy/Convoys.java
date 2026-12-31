@@ -96,10 +96,11 @@ public final class Convoys {
             return switch (route) {
                 case REINFORCEMENTS -> quantity;
                 case COLLECTION -> Math.ceilDiv(quantity, Logistics.units(type.product));
-                case FORGE, ORDNANCE -> Math.ceilDiv(quantity,8);
-                case CAMP -> Math.ceilDiv(quantity,30);
+                case FORGE -> Math.ceilDiv(quantity,Logistics.units(Item.KIT));
+                case ORDNANCE -> Math.ceilDiv(quantity,Logistics.units(Item.SHELLS));
+                case CAMP -> Math.ceilDiv(quantity,Logistics.units(Item.FOOD));
                 case NECROPOLIS -> Math.ceilDiv(quantity, 16);
-                case SUPPLY -> Math.ceilDiv(quantity, 128);
+                case SUPPLY -> Math.ceilDiv(quantity,Logistics.units(Item.ARROWS));
                 case SALVAGE -> 1;
                 case RECOVERY -> cargo.boxes();
             };
@@ -123,6 +124,7 @@ public final class Convoys {
 
     private long next = 1, arrivals, lost, enemyLost;
     private int weapons, energy, provisions, ordnance;
+    private int bridgeKits;
     private final Map<Long, Trip> trips = new LinkedHashMap<>();
     private Map<Long,Wreckage> debris = new LinkedHashMap<>();
     private transient int players;
@@ -200,6 +202,7 @@ public final class Convoys {
         weapons = Profile.scale(40,players);
         energy = Profile.scale(48,players);
         provisions = Profile.scale(28,players);
+        bridgeKits = 8;
         ordnance = Math.max(6,Profile.scale(18,players));
     }
 
@@ -273,7 +276,7 @@ public final class Convoys {
             case SALVAGE -> w.goods.put(trip.crate.item,trip.quantity);
             case CAMP -> w.goods.put(Item.FOOD,trip.quantity);
             case FORGE -> w.goods.put(Item.KIT,trip.quantity);
-            case ORDNANCE -> w.goods.put(Item.IRON,trip.quantity);
+            case ORDNANCE -> w.goods.put(Item.SHELLS,trip.quantity);
             case NECROPOLIS -> w.goods.put(Item.COAL,trip.quantity);
             case RECOVERY -> { /* Same manifest, now damaged a second time. */ }
         }
@@ -299,6 +302,11 @@ public final class Convoys {
     public long arrivals() { return arrivals; }
     public int strength(int potential) { return Math.min(potential, energy); }
     public int weapons() { return weapons; }
+    public boolean bridgeKitsReady() { return receiving && bridgeKits>=8; }
+    public void spendBridgeKits() {
+        if(!bridgeKitsReady())throw new IllegalStateException("Нет материалов для моста");
+        bridgeKits-=8;
+    }
     public int shells() { return ordnance; }
     public int available(int potential) { return Math.min(potential,energy + Math.min(provisions,weapons)); }
     public boolean payCrew(int count) {
@@ -314,7 +322,7 @@ public final class Convoys {
     }
     public String enemyReport() {
         return "Энергия " + energy + " • провиант " + provisions + " • оружие " + weapons
-            + " • снаряды " + ordnance + " • потеряно обозов " + enemyLost;
+            + " • снаряды " + ordnance + " • настил " + bridgeKits + " • потеряно обозов " + enemyLost;
     }
 
     /**
@@ -581,7 +589,10 @@ public final class Convoys {
                         continue;
                     }
                 }
-                case FORGE -> weapons = Math.min(256, weapons + t.quantity);
+                case FORGE -> {
+                    weapons = Math.min(256, weapons + t.quantity);
+                    bridgeKits = Math.min(32,bridgeKits+4);
+                }
                 case NECROPOLIS -> energy = Math.min(256, energy + t.quantity);
                 case CAMP -> provisions = Math.min(256,provisions + t.quantity);
                 case ORDNANCE -> ordnance = Math.min(256,ordnance + t.quantity);
@@ -609,7 +620,7 @@ public final class Convoys {
         }
         if (front != null) trophies.validate(front,this);
         if (next < 1 || lost < 0 || enemyLost < 0 || arrivals < 0 || open != intact
-            || energy < 0 || energy > 256 || weapons < 0 || weapons > 256
+            || energy < 0 || energy > 256 || weapons < 0 || weapons > 256 || bridgeKits<0 || bridgeKits>32
             || provisions < 0 || provisions > 256 || ordnance < 0 || ordnance > 256)
             throw new IllegalArgumentException("Неверное снабжение");
         for (Trip t : trips.values()) {

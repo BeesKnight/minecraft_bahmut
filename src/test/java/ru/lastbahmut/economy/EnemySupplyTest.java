@@ -63,6 +63,32 @@ class EnemySupplyTest {
         assertEquals(0,traffic.active());
     }
 
+    @Test void interceptedShellsReachTheMagazineAsShellsAndCanBeIssuedOnlyOnce() {
+        int shells=depot.get(Depot.Item.SHELLS),iron=depot.get(Depot.Item.IRON);
+        assertTrue(traffic.issueShells(traffic.shells()));
+        traffic.support(map,6,1,site -> site.equals("siege"));
+        var wagon=traffic.view().getFirst();
+        assertEquals(2,wagon.boxes()); // Eight shells occupy a full crate and a partial one.
+        traffic.destroy(wagon.id(),depot,m -> {});
+        var remains=traffic.wrecks().getFirst();
+        assertEquals(1,remains.boxes());
+        assertTrue(remains.cargo().contains("снаряды × 4"));
+        traffic.recover(map,depot,remains.x(),remains.z());
+        traffic.recover(map,depot,remains.x(),remains.z());
+        assertEquals(1,traffic.active());
+        run(20000);
+        assertTrue(traffic.wrecks().isEmpty());
+        assertEquals(0,traffic.active());
+        assertEquals(0,traffic.shells());
+        assertEquals(iron,depot.get(Depot.Item.IRON));
+        assertEquals(shells+4,depot.get(Depot.Item.SHELLS));
+        var at=map.spawn(true);
+        var stores=traffic.logistics(map,depot);
+        assertTrue(stores.takeNear(at.x(),at.z(),Depot.Item.SHELLS,shells+4,24));
+        assertFalse(stores.takeNear(at.x(),at.z(),Depot.Item.SHELLS,1,24));
+        traffic.validate(map,depot,true);
+    }
+
     @Test void reinforcedMaterialNeedsBothInputsAndTenMinutesAtFullStrength() {
         int basic=depot.get(Depot.Item.MATERIAL),iron=depot.get(Depot.Item.IRON);
         int reinforced=depot.get(Depot.Item.REINFORCED);

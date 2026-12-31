@@ -21,7 +21,7 @@ public final class Logistics {
     public static final List<Integer> CAPACITIES=List.of(300,100,30,8,2);
     private static final Set<Integer> SIZES=Set.of(1000,300,100,30,8,2);
     private static final class Location {
-        int id,x,z,slots,redirect=-1;
+        int id,x,z,slots,redirect=-1,buildingX,buildingZ;
         boolean damaged;
         Map<Item,Integer> goods=new EnumMap<>(Item.class), held=new EnumMap<>(Item.class);
         Location(int id,int x,int z,int slots) { this.id=id; this.x=x; this.z=z; this.slots=slots; }
@@ -142,11 +142,16 @@ public final class Logistics {
         return base;
     }
 
-    private boolean controlled(Location s) {
-        if (front==null) return true;
-        var flag=front.flag(s.z/200*3+(s.x<160?0:s.x<340?1:2));
-        return flag.owner()==Front.HUMAN && !flag.contested();
+    private boolean friendly(int x,int z,boolean supply) {
+        var flag=front.flag(z/200*3+(x<160?0:x<340?1:2));
+        return flag.owner()==Front.HUMAN && !flag.contested() && (!supply || flag.supplied());
     }
+    private boolean controlled(Location s,boolean supply) {
+        // A bay across a sector boundary cannot grant access to a captured building.
+        return front==null || friendly(s.x,s.z,supply) &&
+                (s.buildingX==0 || friendly(s.buildingX,s.buildingZ,supply));
+    }
+    private boolean controlled(Location s) { return controlled(s,false); }
     public boolean open(int id) {
         var s=sites.get(id);
         return s!=null && s.redirect<0 && !s.damaged && controlled(s);
@@ -173,7 +178,7 @@ public final class Logistics {
     }
     public boolean supplied(int id) {
         var s=sites.get(id);
-        return open(id) && (front==null || front.flag(s.z/200*3+(s.x<160?0:s.x<340?1:2)).supplied());
+        return s!=null && s.redirect<0 && !s.damaged && controlled(s,true);
     }
     private Map<Item,Integer> stock(Location site) { return site.id==0 ? depot.stock() : site.goods; }
     int rear(Item item) { return open(0) ? amount(0,item) : 0; }
@@ -207,11 +212,14 @@ public final class Logistics {
     private boolean inside(int x,int z) { return x>0 && z>0 && x<map.width()-1 && z<map.length()-1; }
 
     /** High keys are stable links to completed engineering sites, including legacy material balances. */
-    public int field(int key,int x,int z,int size,boolean intact,int basic,int steel) {
+    public int field(int key,int x,int z,int size,boolean intact,int basic,int steel,int buildingX,int buildingZ) {
+        if (!inside(buildingX,buildingZ)) throw new IllegalArgumentException("Здание за границей карты");
         int id=Math.addExact(10000,key);
         var s=sites.computeIfAbsent(id,k->new Location(k,x,z,size));
         if (s.x!=x || s.z!=z || s.slots!=size) throw new IllegalStateException("Дублирование склада");
         s.damaged=!intact;
+        s.buildingX=buildingX;
+        s.buildingZ=buildingZ;
         if (basic>0) s.goods.merge(Item.MATERIAL,basic,Integer::sum);
         if (steel>0) s.goods.merge(Item.REINFORCED,steel,Integer::sum);
         return id;
@@ -347,6 +355,7 @@ public final class Logistics {
         for (var row:sites.entrySet()) {
             var s=row.getValue();
             if (s.id!=row.getKey() || s.id<0 || s.id>=nextStore && s.id<=10000 || s.redirect==s.id
+                    || (s.buildingX!=0 || s.buildingZ!=0) && !inside(s.buildingX,s.buildingZ)
                     || s.redirect< -1 || !inside(s.x,s.z) || !SIZES.contains(s.slots) || (s.id==0)!=(s.slots==1000)
                     || s.id==0 && !s.goods.isEmpty() || slots(stock(s))>s.slots || slots(s.held)>s.slots
                     || s.held.keySet().stream().anyMatch(i->amount(s.id,i)<0))
