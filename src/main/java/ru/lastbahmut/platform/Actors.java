@@ -99,6 +99,30 @@ final class Actors {
         return p!=null && !p.isSpectator() && p.isAlive() && a.hasLineOfSight(p);
     }
 
+    boolean inChamber(ServerLevel level,Campaign campaign,ru.lastbahmut.front.Front.Point point,
+                      double x,double z,String player,long fighter) {
+        Entity entity=player==null?soldiers.get(fighter):level.getPlayerByUUID(UUID.fromString(player));
+        if(entity==null) {
+            if(player!=null)return false;
+            var grid=campaign.navigation();
+            // The lodestone occupies the last cell, so stop the virtual ray at its edge.
+            double dx=point.x+.5-x,dz=point.z+.5-z;
+            double scale=Math.max(0,1-1.1/Math.max(.01,Math.hypot(dx,dz)));
+            return ru.lastbahmut.front.Front.room(grid.floor(x,z),grid.clear(x,z,x+dx*scale,z+dz*scale));
+        }
+        return inChamber(level,point,entity);
+    }
+
+    static boolean inChamber(ServerLevel level,ru.lastbahmut.front.Front.Point point,Entity entity) {
+        if(!entity.isAlive() || entity.isSpectator() || entity.level()!=level)return false;
+        var block=new BlockPos(point.x,64,point.z);
+        if(!level.getBlockState(block).is(Blocks.LODESTONE))return false;
+        var hit=level.clip(new net.minecraft.world.level.ClipContext(entity.getEyePosition(),
+                net.minecraft.world.phys.Vec3.atCenterOf(block),net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                net.minecraft.world.level.ClipContext.Fluid.NONE,entity));
+        return ru.lastbahmut.front.Front.room(entity.getY(),hit.getBlockPos().equals(block));
+    }
+
     boolean canTreat(long id,ServerPlayer casualty) {
         var medic=soldiers.get(id);
         return medic!=null && medic.isAlive() && medic.distanceToSqr(casualty)<=16

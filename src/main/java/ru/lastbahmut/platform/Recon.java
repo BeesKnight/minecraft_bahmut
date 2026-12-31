@@ -333,7 +333,7 @@ final class Recon {
         if (lot.protects(m.map) || m.s.works.occupied(lot))
             return "Отойдите от дороги, цели или края карты.";
         if(!m.campaign.friendlyAt(x,z))return "Для голубятни нужен свой снабжаемый участок.";
-        if (m.campaign.preparationLeft() > 0 && z + 2 >= 2*Grid.depth(m.map.length())) return "До наступления стройте в тылу.";
+        if (m.campaign.preparationLeft() > 0 && z + 2 >= Grid.depth(m.map.length())) return "До наступления стройте в тылу.";
         for (int i = x-2; i <= x+2; i++) for (int j = z-2; j <= z+2; j++) {
             var floor = new BlockPos(i,63,j);
             var chunk = level.getChunkSource().getChunkNow(i >> 4,j >> 4);

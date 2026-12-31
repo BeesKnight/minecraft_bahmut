@@ -14,7 +14,7 @@ public final class PassengerTrip {
     public record Vehicle(long id,String title,String status,double x,double z,double endX,double endZ,
                           float yaw,int boxes,double speed) {}
     public record Stop(double x,double z) {}
-    public enum Result { MOVING, ARRIVED, MISSING, BLOCKED, BRIDGE, EXIT }
+    public enum Result { MOVING, ARRIVED, MISSING, BLOCKED, BRIDGE, EXIT, THREAT }
     public static final double SPEED=.83;
     private long vehicle,pathId;
     private String title;
@@ -75,6 +75,18 @@ public final class PassengerTrip {
         return r;
     }
 
+    public static PassengerTrip scheduled(BattleMap map,Navigation nav,double x,double z,PassengerRoad.Route route,
+                                          String title,List<Long> guards,long pathId) {
+        if(route==null)return null;
+        var r=express(map,nav,x,z,route.path().getLast(),title,guards,pathId);
+        if(r==null)return null;
+        var destination=r.destination();
+        r.path=new ArrayList<>(route.path());
+        r.path.set(r.path.size()-1,destination);
+        r.detour=route.ford();
+        return r;
+    }
+
     public static boolean crossing(BattleMap map,double x,double z) {
         return Math.abs(z-map.point("bridge").z()-.5)<=map.riverRadius()+4;
     }
@@ -103,7 +115,7 @@ public final class PassengerTrip {
         if(leaving)return crossing(map,x,z)?"Высадка на ближайшем берегу":"Ждём свободную обочину";
         if(stalled>=10)return "Путь перекрыт · ждём проезда";
         double bridge=map.point("bridge").z()+.5;
-        return (z-bridge)*(destination().z-bridge)<0?(open?"Через мост":"Через западный брод"):
+        return (z-bridge)*(destination().z-bridge)<0?(open && !detour?"Через мост":"Через западный брод"):
                 vehicle==0?"Пассажирская повозка":"Попутный рейс";
     }
 
@@ -113,6 +125,11 @@ public final class PassengerTrip {
     }
 
     public Result advance(BattleMap map,Navigation nav,boolean open,Vehicle live,BiPredicate<Double,Double> passable) {
+        return advance(map,nav,open,live,passable,(x,z)->true);
+    }
+
+    public Result advance(BattleMap map,Navigation nav,boolean open,Vehicle live,BiPredicate<Double,Double> passable,
+                          BiPredicate<Double,Double> safeRoad) {
         var b=map.point("bridge");
         if(!open && crossing(map,x,z) && Math.abs(x-b.x()-.5)<map.bridgeRadius()+3)return Result.BRIDGE;
         if(leaving && !crossing(map,x,z))return Result.EXIT;
@@ -137,6 +154,8 @@ public final class PassengerTrip {
             var step=nav.cartStep(pathId,x,z,goal.x,goal.z,SPEED);
             nx=step.x();nz=step.z();
         }
+        // A cut supply line cancels the seat before the rider enters the next tile.
+        if(!safeRoad.test(nx,nz))return Result.THREAT;
         // A passenger service may wait for a loaded, clear road. A freight wagon has its own timetable.
         if(!passable.test(nx,nz))return vehicle==0 && ++stalled<=60?Result.MOVING:Result.BLOCKED;
         if(Math.hypot(nx-x,nz-z)>.0001) {
@@ -188,7 +207,7 @@ public final class PassengerTrip {
     }
 
     public void validate(BattleMap map) {
-        if(path==null || path.isEmpty() || path.size()>8 || leg<0 || leg>=path.size()
+        if(path==null || path.isEmpty() || path.size()>map.flags().size()*2+5 || leg<0 || leg>=path.size()
                 || !inside(map,x,z) || !inside(map,safeX,safeZ) || title==null || !Float.isFinite(yaw)
                 || !(speed>0 && speed<=1) || guards==null || guards.size()>16
                 || new HashSet<>(guards).size()!=guards.size() || guards.stream().anyMatch(id->id==null || id<=0)

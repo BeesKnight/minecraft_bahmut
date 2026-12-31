@@ -110,13 +110,15 @@ class WhiteoutTest {
 
     @Test void firstEnemyColumnDeploysBehindTheFrontWithoutAppearingBesideAPlayer() {
         for(boolean observed:List.of(false,true)) {
-            var c=Campaign.start("long",1,1,7);
+            // A solo force has only two uncommitted kits after paying for its opening patrols.
+            var c=Campaign.start("long",1,2,7);
+            var patrols=c.units().stream().map(Campaign.Unit::id).toList();
             assertTrue(c.skipPreparation());
             int reserve=c.enemyReserve();
             var observer=new Campaign.Player("a",500,observed?1252:100,true);
             c.tick(List.of(observer),List.of());
-            var mobile=c.units().stream().filter(u->!u.human() && u.z()<4000).toList();
-            assertEquals(3,mobile.size());
+            var mobile=c.units().stream().filter(u->!u.human() && !patrols.contains(u.id())).toList();
+            assertEquals(5,mobile.size());
             assertEquals(reserve-mobile.size(),c.enemyReserve());
             for(var f:mobile) {
                 assertTrue(Math.abs(f.z()-(observed?1752:1252))<=3);

@@ -95,8 +95,8 @@ final class SoloFront {
     static Point post(ServerLevel level,Match m,ServerPlayer player,Medics.Injury wound) {
         if(m.campaign==null)return m.map.spawn(true);
         var rear=m.campaign.reinforcementPoint();
-        if(mode(player,m)==null)return rear;
-        var pos=m.campaign.soloPost(wound.x,wound.z,candidate->safe(level,player,m,candidate));
+        if(wound.returnHome)return rear;
+        var pos=m.campaign.reinforcementPost(wound.x,wound.z,candidate->safe(level,player,m,candidate));
         if(!pos.equals(rear))player.sendSystemMessage(Component.literal("Сбор у передового знамени · "+pos.x()+" / "+pos.z()));
         return pos;
     }

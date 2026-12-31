@@ -30,7 +30,8 @@ public final class CommandPlan {
     public record Post(long fighter,String role,int x,int z) {}
     public record View(Formation formation,boolean narrow,int radius,List<Stage> queue,
                        String waiting,boolean released,List<Post> posts,int bandages,boolean engineer,
-                       String owner,String controller,boolean delegated,boolean temporary,boolean demobilizing) {}
+                       String owner,String controller,boolean delegated,boolean temporary,boolean demobilizing,
+                       boolean mobile,String action,int present,int initial) {}
 
     public Formation formation=Formation.LINE;
     public int radius=4;
@@ -61,6 +62,13 @@ public final class CommandPlan {
         return s!=null && s.human && !s.guard() && s.controller().equals(player);
     }
 
+    // The squad moves as one unit. Do not send its wounded members into a quick group order.
+    private static boolean mobile(Army army,Squad squad) {
+        if(squad.pinned() || squad.demobilizing || squad.leader==0)return false;
+        for(long id:squad.members)if(army.fighter(id).health<20)return false;
+        return true;
+    }
+
     /** Validate the entire selection before editing it. Empty, mixed-owner and duplicate lists fail atomically. */
     public static String apply(Army army,String player,String selection,String op,int x,int z,
                                BattleMap map,long time,boolean preparation,Predicate<Squad> assaultAllowed) {
@@ -68,16 +76,19 @@ public final class CommandPlan {
                 || player==null || player.isBlank() || player.startsWith("@")) return "Нет доступных отрядов";
         if (x<0 || z<0 || x>=map.width() || z>=map.length()) return "Цель за пределами карты";
         List<Squad> selected=new ArrayList<>();
-        boolean all=selection.equals("0");
+        boolean all=selection.equals("0"), quick=selection.startsWith("mobile:");
         if (all) {
             for (Squad s : army.squads()) if (playable(s,player) && !s.demobilizing) selected.add(s);
         } else {
+            // Validate the exact list shown in the wheel, never expand it to a new recruit.
+            if(quick)selection=selection.substring("mobile:".length());
             for(String token : selection.split(",",-1)) {
                 Squad s;
                 try { s=army.squad(Long.parseLong(token)); }
                 catch(NumberFormatException e) { return "Неверный номер отряда"; }
                 if (!playable(s,player) || selected.contains(s) || selected.size()>=5)
                     return "Нет доступных отрядов";
+                if(quick && !mobile(army,s))return "Состав мобильной группы изменился. Выберите отряды заново.";
                 selected.add(s);
             }
         }
@@ -130,8 +141,8 @@ public final class CommandPlan {
             action=parts[2];
         }
         if (!Army.ORDERS.contains(action)) return "Неизвестный приказ";
-        if (preparation && (action.equals("assault") || z>=2*Grid.depth(map.length()))) return "Идёт подготовка";
-        if (all && action.equals("follow")) {
+        if (preparation && (action.equals("assault") || z>=Grid.depth(map.length()))) return "Идёт подготовка";
+        if (all) {
             selected.removeIf(Squad::pinned);
             if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
         }
@@ -191,7 +202,8 @@ public final class CommandPlan {
             }
             result.put(s.id,new View(p.formation,p.narrow,p.radius,controlled?List.copyOf(p.queue):List.of(),
                     controlled?p.waiting(time):"",controlled && p.released,List.copyOf(posts),bandages,engineer,
-                    name.apply(s.owner),name.apply(s.controller()),s.delegate!=null,s.standIn!=null,s.demobilizing));
+                    name.apply(s.owner),name.apply(s.controller()),s.delegate!=null,s.standIn!=null,s.demobilizing,
+                    controlled && mobile(army,s),controlled?s.action:"",controlled?s.members.size():0,controlled?s.initial:0));
         }
         return result;
     }

@@ -22,11 +22,10 @@ public final class Solo {
     private int work;
     private transient boolean following;
     private transient double targetX,targetZ;
-    private transient String status="";
-    private transient String update="";
-    private transient long until;
+    private String status="";
+    private String update="";
+    private long until;
     private transient boolean medic;
-    private final long[] patrols=new long[3];
     private final java.util.Set<Recipe> reported=new java.util.HashSet<>();
     private static final List<Recipe> OPENING=List.of(Recipe.WORKSHOP,Recipe.LUMBER,Recipe.QUARRY,Recipe.FARM);
 
@@ -57,24 +56,7 @@ public final class Solo {
         objectives.openFront(index,flag,tick,log);
     }
     public String waiting(long now) { return now<until?update:objectives.waiting(now); }
-
-    public void patrol(int lane,Squad patrol,Army army,Front.Point post) {
-        patrols[lane]=patrol.id;
-        // Stay outside the neutral circle until someone tries to take the flag.
-        patrol.issue("hold",post.x+(lane-1)*6,post.z+16,army.lead(patrol));
-    }
-
-    private void reinforce(Army army,Front front) {
-        for(int lane=0;lane<3;lane++) {
-            if(patrols[lane]==0)continue;
-            var group=army.squad(patrols[lane]);
-            if(group==null || !group.pinned()){patrols[lane]=0;continue;}
-            var post=front.flag(3+lane);
-            if(group.leader==0 || post.owner()!=Front.HUMAN && !post.contested())continue;
-            group.issue("hold",post.x+(lane-1)*2,post.z+1,army.lead(group));
-            patrols[lane]=0;
-        }
-    }
+    public String lastMessage() { return update.isEmpty()?status:update; }
 
     /** Recalling an existing squad is an explicit new order. Never silently replace a user's route. */
     public String call(Campaign c) {
@@ -100,7 +82,6 @@ public final class Solo {
 
     public void tick(Campaign c,Army army,BattleMap map,Front front,List<Campaign.Player> online,Consumer<String> log) {
         following=false;
-        if(c.ticks()%20==0)reinforce(army,front);
         if(online.size()!=1 || !owns(online.getFirst().id()))return;
         var p=online.getFirst();
         if(!(p.x()>0 && p.x()<map.width() && p.z()>0 && p.z()<map.length()))return;
@@ -178,15 +159,13 @@ public final class Solo {
     }
     public void interrupt() { work=0;orderly=0; }
     public void validate(BattleMap map,Army army,long time) {
-        if(patrols==null || patrols.length!=3)throw new IllegalArgumentException("Повреждены дозоры");
-        for(long id:patrols)if(id!=0 && (army.squad(id)==null?!army.wasIssued(id):army.squad(id).human))
-            throw new IllegalArgumentException("Неверный дозор");
         var s=army.squad(escort);
         if(owner==null || owner.isBlank() || owner.length()>128 || owner.startsWith("@")
                 || escort<0 || escort!=0 && s==null && !army.wasIssued(escort)
                 || s!=null && (!s.human || !owner.equals(s.owner) || s.guard()) || size!=(map.sectors()==3?3:6)
                 || work<0 || work>=TREATMENT || orderly<0 || (work==0)!=(orderly==0)
-                || treatedAt<0 || treatedAt>time || objectives==null)
+                || status==null || status.length()>256 || update==null || update.length()>256
+                || until<0 || until>time+160 || treatedAt<0 || treatedAt>time || objectives==null)
             throw new IllegalArgumentException("Повреждено охранение");
         objectives.validate(map,time);
     }

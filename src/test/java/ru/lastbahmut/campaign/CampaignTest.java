@@ -222,7 +222,7 @@ class CampaignTest {
         var c = Campaign.start("blitz", 1, 6, 0);
         c.recruit("alex", 4);
         var squad = c.squads("alex").getFirst();
-        c.order("alex",squad,"hold",250,200);
+        assertTrue(c.order("alex",squad,"hold",250,199).startsWith("Приказ получен"));
         var archer = c.units().stream().filter(u -> u.squad()==squad && u.role().equals("archer"))
             .findFirst().orElseThrow();
         for (int i=0;i<24;i++) assertTrue(c.shoot(archer.id()));

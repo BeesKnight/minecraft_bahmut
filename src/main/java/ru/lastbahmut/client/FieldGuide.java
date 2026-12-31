@@ -35,28 +35,54 @@ final class FieldGuide {
         p.wrap("После начала боя удерживайте круг у знамени 65 с.",SOFT);
     }
 
+    private void shared(Board.Operation plan,boolean preparing) {
+        var target=plan.target();
+        p.key("Общая операция");
+        p.tile(0,1,target.title()+" · "+target.benefit(),ACTIVE,()->p.focus(target.x(),target.z()));
+        p.wrap(plan.summary(),PAPER);
+        if(preparing) {
+            String status=plan.countdown()>0?"Выход через "+plan.countdown()+" с":"Готовы "+plan.readyCount()+"/"+plan.total();
+            p.tile(0,1,status+(plan.ready()?" · Отменить":" · Я готов"),plan.ready()?DANGER:PRIMARY,
+                    ()->p.send(plan.ready()?"muster no":"muster yes"));
+        }
+        for(int i=0;i<plan.duties().size();i++) {
+            int task=i+1;
+            String owner=plan.owners().get(i);
+            boolean mine=plan.duty()==task;
+            p.tile(0,1,plan.duties().get(i)+" · "+(mine?"Отпустить":owner.isEmpty()?"Беру":owner),
+                    mine?ACTIVE:owner.isEmpty()?DEFAULT:LOCKED,()->p.send("duty "+(mine?0:task)));
+        }
+        p.wrap(plan.duty()==0?"Можно действовать свободно.":"Чтобы сменить дело, выберите свободное.",SOFT);
+    }
+
     void headquarters() {
         var field=board.field();
         var shift=field.firstShift();
         var choices=field.directions();
         boolean preparing=field.workshop().preparation();
+        var plan=field.operation();
+        if(!field.solo())shared(plan,preparing);
         if(preparing) {
+            var hut=p.screen.map.chart.map.point("hamlet");
+            p.tile(0,1,"Хутор · вылазка до сигнала",DEFAULT,()->p.focus(hut.x(),hut.z()));
+            p.wrap("До сигнала открыт первый сектор. Граница на Z 500.",SOFT);
             p.key("Первый удар");
-            p.wrap("Запад · слабый дозор. Деревня · лес для стройки. Восток · сильный дозор на пути к карьеру.",PAPER);
+            p.wrap("Запад · тихий обход. Деревня · лес для стройки. Восток · дозор на пути к карьеру.",PAPER);
             for(var r:choices)route(r);
             var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
             if(choice!=null && field.canOpenFront())
-                p.tile(0,1,"Начать бой · "+choice.title(),PRIMARY,()->{
+                p.tile(0,1,(field.solo()?"Начать бой · ":"Предложить · ")+choice.title(),PRIMARY,()->{
                     p.send("advance "+(choice.index()-3));
                     selected=-1;
                 });
-            else p.wrap("Выберите рубеж, чтобы начать досрочно.",GOLD);
-            p.wrap("Или готовьтесь до конца отсчёта. Отряд уже собран.",SOFT);
+            else if(plan.commander())p.wrap(field.solo()?"Выберите рубеж, чтобы начать досрочно.":
+                    "Смена цели отменит готовность команды.",GOLD);
+            if(!field.solo())p.wrap("Общий старт через 10 с после согласия всех. Можно дождаться конца подготовки.",SOFT);
         } else {
             if(shift!=null) {
                 p.key(shift.name());
                 var recipe=shift.recipe();
-                p.wrap(Logistics.name(recipe.product)+" × "+recipe.quantity+" в тыл · 2 мин + доставка",PAPER);
+                p.wrap(Logistics.name(recipe.product)+" × "+recipe.quantity+" в тыл · "+Board.time(shift.seconds()*20L)+" + доставка",PAPER);
                 if(shift.blocked().isEmpty())
                     p.primary("Заказать партию · "+recipe.team+" чел.","firstshift "+shift.lane());
                 else p.tile(0,1,shift.blocked(),LOCKED,null);
@@ -74,7 +100,7 @@ final class FieldGuide {
         p.key("Снабжение стройки");
         p.wrap(field.industry(),PAPER);
         p.tile(0,1,"Наладить выпуск стройматериалов",DEFAULT,()->p.logistics(LogisticsScreen.MATERIALS));
-        if(!preparing) {
+        if(!preparing && plan.commander()) {
             p.key("Изменить цель");
             for(var r:choices)route(r);
             var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
@@ -83,7 +109,17 @@ final class FieldGuide {
                 selected=-1;
                 p.screen.scroll=0;
             });
-            p.cmd(0,1,"Отложить текущую на 2 мин","solo next");
+            if(field.solo())p.cmd(0,1,"Отложить текущую на 2 мин","solo next");
+        }
+        if(!field.solo()) {
+            for(var ally:board.marks())if(ally.kind().equals("friend")) {
+                boolean tracking=SoloHud.tracking(ally.label());
+                p.tile(0,1,(tracking?"Снять маршрут · ":"К товарищу · ")+ally.label(),tracking?ACTIVE:DEFAULT,()->{
+                    SoloHud.track(tracking?"":ally.label());
+                    if(!tracking)p.focus(ally.x(),ally.z());
+                });
+            }
+            return;
         }
         p.key("Охранение");
         var ranks=field.recruitment();

@@ -206,7 +206,7 @@ final class CommandPanel {
         bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
         text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    "+desk.x()+" / "+desk.z(),x+9,y+21,color);
         y+=40;
-        if(board.field().solo())guide.headquarters();
+        if(board.field().operation()!=null)guide.headquarters();
         if(!d.here()) {
             tile(0,1,"Показать штаб",PRIMARY,()->focus(desk.x(),desk.z()));
             label("У стола доступны сводка и общая цель.",SOFT);
@@ -217,7 +217,7 @@ final class CommandPanel {
             line("Снаряды   "+d.shells(),"Раненые   "+d.wounded(),d.wounded()>0?RED:SOFT);
             line(sky.now().title,sky.next().title+" через "+Board.time(sky.remaining()),BLUE);
         }
-        if(!board.field().solo() && board.field().workshop().preparation())guide.previewFront();
+        if(board.field().operation()==null && board.field().workshop().preparation())guide.previewFront();
         key("Секторы   •   запад / центр / восток");
         int cell=(w+2)/10;
         for(int i=0;i<10;i++) {
@@ -377,6 +377,7 @@ final class CommandPanel {
     }
 
     private final java.util.Set<Long> picked=new java.util.LinkedHashSet<>();
+    private boolean all;
     private int section,stageAction=1;
     private Gate gate=Gate.ARRIVAL;
     private String operation="";
@@ -386,20 +387,32 @@ final class CommandPanel {
                 && !board.squads().isEmpty();
     }
 
-    boolean chosen(long id) { return picked.isEmpty() || picked.contains(id); }
+    boolean chosen(long id) { return all?board.squads().contains(id):picked.contains(id); }
 
     void pick(long id) {
+        all=id==0;
         if(id==0) picked.clear();
         else if(board.squads().contains(id) && !picked.add(id)) picked.remove(id);
         squad=picked.size()==1?board.squads().indexOf(picked.iterator().next())+1:0;
+        if(squad>0)OrderWheel.remember(picked.iterator().next());
         screen.scroll=0;
     }
 
     private String selection() {
-        return picked.isEmpty()?"0":String.join(",",picked.stream().map(Object::toString).toList());
+        return all?"0":String.join(",",picked.stream().map(Object::toString).toList());
     }
 
-    private void issue(String op,String target) { send("command "+selection()+" "+op+" "+target); }
+    private void issue(String op,String target) {
+        if(!all && picked.isEmpty() || !board.squads().containsAll(picked)) {
+            screen.feedback("Сначала выберите отряд");
+            return;
+        }
+        send("command "+selection()+" "+op+(op.equals("follow")?"":" "+target));
+        if(all) {
+            all=false;
+            if(OrderWheel.selected()>0)pick(OrderWheel.selected());
+        }
+    }
     private void issue(String op) {issue(op,"0 0");}
 
     private String append(String order) {return "add_"+gate.name()+"_"+order;}
@@ -412,7 +425,8 @@ final class CommandPanel {
     private void squads(){
         if(!operation.equals(board.campaignId())) {
             operation=board.campaignId();
-            picked.clear();section=0;gate=Gate.ARRIVAL;stageAction=1;
+            picked.clear();all=false;section=0;gate=Gate.ARRIVAL;stageAction=1;
+            if(OrderWheel.selected()>0)picked.add(OrderWheel.selected());
         }
         var ids=board.squads();
         var ranks=board.field().recruitment();
@@ -433,12 +447,12 @@ final class CommandPanel {
                     (contact.temporary()?". При возвращении командира управление вернётся.":
                     ". Для отзыва обратитесь к "+(commander.isBlank()?"командующему":commander)+"."),GOLD);
         }
-        picked.retainAll(ids);
+        if(!ids.containsAll(picked))picked.clear();
         squad=picked.size()==1?ids.indexOf(picked.iterator().next())+1:0;
         long id=squad>0?ids.get(squad-1):0;
         if(!ids.isEmpty()) {
             int n=ids.size()+1;
-            tile(0,n,"Все",picked.isEmpty()?ACTIVE:DEFAULT,()->pick(0));
+            tile(0,n,"Все",all?ACTIVE:DEFAULT,()->pick(0));
             for(int i=0;i<ids.size();i++) {
                 long k=ids.get(i);
                 tile(i+1,n,"№"+k,picked.contains(k)?ACTIVE:DEFAULT,()->pick(k));
@@ -462,7 +476,7 @@ final class CommandPanel {
                 });
             }
             if(section==0 || section==1) {
-                String group=picked.isEmpty()?"Все отряды":id!=0?"Отряд №"+id:"Выбрано "+picked.size();
+                String group=all?"Все · без гарнизонов":picked.isEmpty()?"Выберите отряд":id!=0?"Отряд №"+id:"Выбрано "+picked.size();
                 line(group,screen.map.tx<0?"У меня":screen.map.tx+" / "+screen.map.tz,GOLD);
             }
             switch(section) {
@@ -500,9 +514,17 @@ final class CommandPanel {
     }
 
     private void immediate() {
+        int stages=0;
+        for(var e:board.field().commands().entrySet())if(chosen(e.getKey())) {
+            var detail=e.getValue();
+            if(!all || !(detail.demobilizing() || detail.action().equals("hold") || detail.action().equals("cover")))
+                stages+=detail.queue().size();
+        }
+        if(stages>0)wrap("Прямой приказ снимет этапов: "+stages+". Shift сохранит маршрут.",GOLD);
         for(int i=0;i<OrderWheel.ORDERS.size();i++){
             var order=OrderWheel.ORDERS.get(i);
-            tile(i%2,2,order.label(),DEFAULT,()->issue(net.minecraft.client.gui.screens.Screen.hasShiftDown()
+            boolean missing=screen.map.tx<0 && (order.name().equals("assault") || order.name().equals("patrol"));
+            tile(i%2,2,missing?order.label()+" · цель?":order.label(),missing?LOCKED:DEFAULT,()->issue(net.minecraft.client.gui.screens.Screen.hasShiftDown()
                     ?append(order.name()):order.name(),screen.target()));
         }
         if(signalling())tile(0,1,"Подать сигнал",PRIMARY,()->issue("signal"));
@@ -514,7 +536,8 @@ final class CommandPanel {
         var order=OrderWheel.ORDERS.get(stageAction);
         tile(0,2,order.label()+"   ›",ACTIVE,()->stageAction=(stageAction+1)%OrderWheel.ORDERS.size());
         tile(1,2,gate.label+"   ›",ACTIVE,()->gate=Gate.values()[(gate.ordinal()+1)%Gate.values().length]);
-        tile(0,2,"+ Этап",PRIMARY,()->issue(append(order.name()),screen.target()));
+        boolean missing=screen.map.tx<0 && (order.name().equals("assault") || order.name().equals("patrol"));
+        tile(0,2,missing?"Укажите цель":"+ Этап",missing?LOCKED:PRIMARY,()->issue(append(order.name()),screen.target()));
         tile(1,2,"Сигнал",signalling()?PRIMARY:LOCKED,()->issue("signal"));
         tile(0,2,"Снять последний",DEFAULT,()->issue("undo"));
         tile(1,2,"Очистить",DANGER,()->issue("clear"));
@@ -812,14 +835,20 @@ final class CommandPanel {
     }
     private void medics(){
         key("Помощь рядом");
-        cmd(0,2,"Перевязка","aid");cmd(1,2,"Носилки","carry");
+        var care=board.field().care();
+        if(!care.aidHint().isEmpty())tile(0,1,care.aidHint(),care.aidCommand().isEmpty()?LOCKED:PRIMARY,
+                ()->send(care.aidCommand()));
+        if(!care.carryHint().isEmpty())tile(0,1,care.carryHint(),care.carryCommand().isEmpty()?LOCKED:DEFAULT,
+                ()->send(care.carryCommand()));
+        if(care.aidHint().isEmpty() && care.carryHint().isEmpty())wrap("Подойдите к раненому на четыре блока.",SOFT);
         wrap("Медик может поднять стабилизированного бойца. Следующий подъём доступен после визита в госпиталь.",SOFT);
         if(!board.profile().equals("mill")){
             key("Санитарная служба");
             primary("Запросить вывоз","rescue");
             for(String s:board.field().rescue())wrap(s,PAPER);
         }
-        if(board.headline().startsWith("Ранение"))tile(0,1,"Отказаться от помощи",DANGER,()->send("giveup"));
+        if(!care.giveUpCommand().isEmpty())tile(0,1,care.giveUpCommand().equals("giveup confirm")
+                ?"Подтвердить потерю жизни":"Отказаться от помощи…",DANGER,()->send(care.giveUpCommand()));
     }
     private int recipient;
     private void delegate() {

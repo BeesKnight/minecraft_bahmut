@@ -32,7 +32,7 @@ public final class Link {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         ru.lastbahmut.voice.RadioSwitch.register(event);
-        var channel = event.registrar("6");
+        var channel = event.registrar("7");
         FacilityLink.register(channel);
         channel.playToServer(Action.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(36), Action::campaignId,

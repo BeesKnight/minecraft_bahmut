@@ -272,6 +272,35 @@ final class Structures {
             p(CHISELED_TUFF,s,-1,-s);
         }
         p(LODESTONE,0,0,0);
+        // Keep the parade road through the central courtyard. The arsenal has a side
+        // entrance and the tower a guarded front door. No walls cross the stairs.
+        int room=site.id().charAt(site.id().length()-1)-'0';
+        int front=site.kind().equals("mob")?-1:1;
+        if(room==1) {
+            for(int s:new int[]{-1,1}) {
+                box(TUFF_BRICKS,s*4,0,-3,s*4,2,3);
+                box(POLISHED_TUFF,s*4,3,-3,s*4,3,3);
+                box(color,s*4,1,-1,s*4,1,1);
+            }
+        } else {
+            var wall=room==0?STONE_BRICKS:DEEPSLATE_BRICKS;
+            shell(wall,4,0,4,4);
+            box(room==0?SPRUCE_PLANKS:POLISHED_DEEPSLATE,-4,5,-4,4,5,4);
+            if(room==0) {
+                box(AIR,4,0,-1,4,2,1);
+                box(STRIPPED_BEAM_Z,4,3,-2,4,3,2);
+                for(int s:new int[]{-1,1})box(COPPER_GRATE,-1,2,4*s,1,3,4*s);
+            } else {
+                box(AIR,-1,0,4*front,1,2,4*front);
+                box(CHISELED_DEEPSLATE,-2,3,4*front,2,3,4*front);
+                shell(DEEPSLATE_BRICKS,4,6,4,6);
+                for(int s:new int[]{-1,1})for(int i=-4;i<=4;i+=2) {
+                    p(DEEPSLATE_BRICKS,i,7,4*s);
+                    p(DEEPSLATE_BRICKS,4*s,7,i);
+                }
+            }
+            p(color,0,4,4*front);
+        }
     }
 
     private void mill() {

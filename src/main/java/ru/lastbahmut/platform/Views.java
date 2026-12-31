@@ -175,12 +175,25 @@ final class Views {
             }
             Medics.marks(m,marks);
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
-            if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
+            if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = Medics.status(m,me);
         }
         boolean enabled=member && m.active() && m.campaign!=null && me.down==0 && me.respawn==0;
         boolean solo=member && m.active() && s.team.size()==1 && m.campaign!=null && m.campaign.solo()!=null
                 && m.campaign.solo().owns(id);
-        var firstShift=solo && lead?m.campaign.firstShift(id):null;
+        var firstShift=enabled?m.campaign.firstShift(id):null;
+        var plan=member && m.active() && m.campaign!=null?m.campaign.operation(id):null;
+        var operation=plan==null?null:new Board.Operation(plan.target(),plan.summary(),plan.duties(),
+                plan.owners().stream().map(owner->owner.isEmpty()?"":name(m,owner)).toList(),
+                plan.duty(),plan.ready(),plan.readyCount(),plan.total(),plan.countdown(),
+                enabled && (solo || id.equals(s.leader) || id.equals(s.deputy)));
+        if(enabled && !solo && operation!=null) {
+            var target=operation.target();
+            String task=plan.duty()==0?"Свободно":plan.duties().get(plan.duty()-1);
+            marks.add(new Mark(target.x(),target.z(),target.title()+" · "+target.benefit(),0xffffc96b,"mission"));
+            var progress=plan.countdown()>0?"Старт через "+plan.countdown()+" с":
+                    m.campaign.preparationLeft()>0?"Готовы "+plan.readyCount()+"/"+plan.total():plan.summary();
+            marks.add(new Mark(target.x(),target.z(),task+" · "+progress,0xffdae7c8,"soloStatus"));
+        }
         var transport=enabled?TransportService.view(m,p):ru.lastbahmut.api.TransportView.NONE;
         if(transport.available()) {
             for(var ride:transport.options())if(ride.action().startsWith("ride board "))
@@ -198,10 +211,11 @@ final class Views {
                         member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY,
                         member && m.campaign!=null?m.campaign.commands(id,lead,k->name(m,k)):Map.of(),
                         member && m.campaign!=null?m.campaign.recruitment(id):null,
-                        enabled && lead && solo && m.campaign.canOpenFront(id),firstShift,solo,
-                        solo?m.campaign.directions(id):List.of(),
+                        enabled && m.campaign.canOpenFront(id),firstShift,solo,
+                        enabled?m.campaign.directions(id):List.of(),
                         enabled?m.campaign.captureNear(p.getX(),p.getZ()):null,transport,
-                        solo && s.profile.equals("long")?SoloFront.industry(m.campaign):""),
+                        enabled && s.profile.equals("long")?SoloFront.industry(m.campaign):"",
+                        Medics.prompt(p.serverLevel(),p,m),operation),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",

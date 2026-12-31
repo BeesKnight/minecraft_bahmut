@@ -66,6 +66,7 @@ public final class FrontClient {
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
             board = update;
+            OrderWheel.check(mc);
             if (mc.screen instanceof OperationsScreen screen) {
                 screen.update(old);
                 if(open && board.desk().here())screen.select(7);
@@ -82,10 +83,10 @@ public final class FrontClient {
         };
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
             FrontWeather.update(Minecraft.getInstance(),board);
+            OrderWheel.check(Minecraft.getInstance());
             if (Minecraft.getInstance().player == null) return;
             while (OPEN.consumeClick()) Link.command(-1,"menu");
             while (MAP.consumeClick()) toggle();
-            while (WHEEL.consumeClick()) OrderWheel.open(Minecraft.getInstance());
             if (board == null || !board.member()) return;
             var mc=Minecraft.getInstance();
             while (ROAD.consumeClick()) {
@@ -104,15 +105,25 @@ public final class FrontClient {
                     && (hand.is(net.minecraft.world.item.Items.IRON_AXE)||hand.is(net.minecraft.world.item.Items.IRON_SHOVEL));
             if(working!=held || held && mc.player.tickCount%5==0) Link.command(-1,held?"labor":"release");
             working=held;
-            while (AID.consumeClick()) Link.command(board.revision(),"aid");
+            while (AID.consumeClick()) care(mc,true);
             while (SPOT.consumeClick()) Link.command(board.revision(),"spot");
-            while (CARRY.consumeClick()) Link.command(board.revision(),"carry");
+            while (CARRY.consumeClick()) care(mc,false);
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
+            OrderWheel.reset();
             working=false;board=null;FrontWeather.reset();TacticalMap.clear();Chart.release();radar.chart=null;
         });
+        NeoForge.EVENT_BUS.addListener(OrderWheel::key);
+        NeoForge.EVENT_BUS.addListener(OrderWheel::button);
+        NeoForge.EVENT_BUS.addListener(OrderWheel::scroll);
+        NeoForge.EVENT_BUS.addListener(OrderWheel::screen);
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
         NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered event)->{
+            if(OrderWheel.showing()) {
+                event.setSwingHand(false);
+                event.setCanceled(true);
+                return;
+            }
             if(!event.isUseItem() || event.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND)return;
             var mc=Minecraft.getInstance();
             var gun=aimedGun(mc);
@@ -137,6 +148,26 @@ public final class FrontClient {
     }
 
     private static final java.util.EnumMap<Material,Long> trenchHints=new java.util.EnumMap<>(Material.class);
+    private static void care(Minecraft mc,boolean aid) {
+        if(mc.screen!=null || OrderWheel.showing() || !mc.isWindowActive())return;
+        var offer=board.field().care();
+        String action=aid?offer.aidCommand():offer.carryCommand();
+        if(!action.isEmpty())Link.command(board.revision(),action);
+        else {
+            var reason=aid?offer.aidHint():offer.carryHint();
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(reason.isEmpty()?
+                    "Нет доступной цели рядом":reason),true);
+        }
+    }
+
+    private static String careHint() {
+        var offer=board.field().care();
+        boolean aid=!offer.aidCommand().isEmpty() || offer.carryHint().isEmpty();
+        var hint=aid?offer.aidHint():offer.carryHint();
+        if(hint.isEmpty())return null;
+        return (aid?AID:CARRY).getTranslatedKeyMessage().getString()+" · "+hint;
+    }
+
     private static String tip(Minecraft mc){
         if(board!=null && board.member() && board.phase().equals("ACTIVE") && mc.player!=null && mc.screen==null
                 && mc.hitResult instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
@@ -161,6 +192,10 @@ public final class FrontClient {
         var mc = Minecraft.getInstance();
         if (mc.screen!=null || mc.options.hideGui || board==null || !board.member()) return;
         var g = event.getGuiGraphics();
+        if(OrderWheel.showing()) {
+            OrderWheel.render(g);
+            return;
+        }
         g.drawManaged(()->{
             int size=Math.clamp(g.guiWidth()/6,82,132),u=g.guiWidth()-size-8;
             String header = (board.paused()?"ПАУЗА":Board.time(board.ticks()))+"   "+board.headline();
@@ -168,7 +203,8 @@ public final class FrontClient {
             box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
             text(g,fit(header,width-14),15,12,GOLD);
             text(g,fit(board.detail(),width-14),15,25,PAPER);
-            String hint=showHints?tip(mc):null;
+            String hint=careHint();
+            if(hint==null && showHints && !mc.player.isUsingItem())hint=tip(mc);
             if(hint!=null) {
                 hint=fit(hint,g.guiWidth()-36);
                 int hw=len(hint)/2;
@@ -184,6 +220,7 @@ public final class FrontClient {
                 text(g,fit(where,u-31),15,44,GOLD);
             }
             SoloHud.draw(g,board);
+            OrderWheel.status(g);
             if(!visible || board.width()==0 || !board.phase().equals("ACTIVE"))return;
             var sky=board.profile().equals("long")?ru.lastbahmut.campaign.Winter.at(board.ticks()):null;
             panel(g,u-2,6,size+4,size+(sky==null?29:42),DEEP,LINE);

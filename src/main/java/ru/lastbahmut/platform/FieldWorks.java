@@ -162,7 +162,7 @@ final class FieldWorks {
         var source=l.available(depot);
         var quote=Planner.quote(stroke,m.map,plots(),source.getOrDefault(Item.MATERIAL,0),
                 source.getOrDefault(Item.REINFORCED,0),plan->{
-            if(c.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length())*2)return "Сектор подготовки закрыт";
+            if(c.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length()))return "Сектор подготовки закрыт";
             if(c.occupied(plan))return "На участке отряд";
             if(Recon.intersects(m,plan))return "На участке штаб";
             if(!c.friendlyAt(plan.x(),plan.z()))return "Нужен контроль участка и снабжение";
@@ -359,7 +359,7 @@ final class FieldWorks {
         if(m.campaign.occupied(plan))return "На участке отряд.";
         if (plan.protects(m.map)) return "Нельзя перекрывать дорогу, цель, границу или вход.";
         if(Recon.intersects(m,plan))return "На участке штаб.";
-        if (m.campaign.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length())*2) return "До наступления стройте в тылу.";
+        if (m.campaign.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length())) return "До наступления стройте в тылу.";
         for (int i=0;i<sites.size();i++) {
             Site existing=sites.get(i);
             if (!plan.intersects(existing.plan)) continue;

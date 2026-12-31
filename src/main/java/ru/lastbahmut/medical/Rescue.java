@@ -27,6 +27,13 @@ public final class Rescue {
         if(stores.open(0) && stores.withdraw(0,Map.of(Depot.Item.MATERIAL,2)))return Supply.MATERIAL;
         return Supply.MISSING;
     }
+    /** A preview never holds or withdraws goods. Admission still pays against the live stock. */
+    public static boolean stocked(BattleMap.Point ward,Logistics stores) {
+        if(stores.open(0) && stores.available(0).getOrDefault(Depot.Item.MATERIAL,0)>=2)return true;
+        for(var s:stores.stores())if(s.open() && Math.hypot(s.x()-ward.x(),s.z()-ward.z())<=24
+                && stores.available(s.id()).getOrDefault(Depot.Item.BANDAGE,0)>0)return true;
+        return false;
+    }
     public enum Phase { BLEEDING, STABLE, CARRIED, RIDING, QUEUED, IN_BED }
     public enum Leg { OUT, FETCH, CARRY, LOAD, RETURN, UNLOAD }
     public record Patient(long id, long squad, Phase phase, long deadline, double x, double z, int bed, int cart) {}
@@ -81,11 +88,7 @@ public final class Rescue {
         if(!fieldOpen(stores) || freeFieldBeds(now)==0 || stores.available(field.store).getOrDefault(Depot.Item.BANDAGE,0)<1)
             return false;
         if(preferField || !hospital || (occupied(now)&63)==63)return true;
-        if(stores.open(0) && stores.available(0).getOrDefault(Depot.Item.MATERIAL,0)>=2)return false;
-        var ward=map.point("hospital");
-        for(var s:stores.stores())if(s.open() && Math.hypot(s.x()-ward.x(),s.z()-ward.z())<=24
-                && stores.available(s.id()).getOrDefault(Depot.Item.BANDAGE,0)>0)return false;
-        return true;
+        return !stocked(map.point("hospital"),stores);
     }
 
     private static final class Wound {

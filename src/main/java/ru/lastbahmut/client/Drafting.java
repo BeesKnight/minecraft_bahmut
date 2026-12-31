@@ -86,7 +86,7 @@ final class Drafting {
         for(var mark:board.marks())if(mark.kind().equals("loft")
                 && p.intersects(new Blueprint(Kind.GUN,mark.x(),mark.z(),0,1)))return "На участке штаб";
         var info=board.field().workshop();
-        if(info.preparation() && p.maxZ()>=2*Grid.depth(map.chart.map.length()))return "Закрыто до наступления";
+        if(info.preparation() && p.maxZ()>=Grid.depth(map.chart.map.length()))return "Закрыто до наступления";
         int sector=Grid.slot(p.x(),p.z(),map.chart.map);
         if((info.control()&(1<<sector))==0)return "Нет контроля или снабжения";
         if(p.kind()==Kind.ROOF)return null;

@@ -250,6 +250,77 @@ public final class WorldTests {
         return player;
     }
 
+    private static void truce(GameTestHelper test) {
+        var world=test.getLevel();
+        var a=passenger(test,"TruceA");
+        var b=passenger(test,"TruceB");
+        var m=winterParty(a,b);
+        String id=Match.id(a),other=Match.id(b);
+        a.setPos(500.5,64,100.5);
+        b.setPos(500.5,64,100.5);
+        var board=Views.forPlayer(b,m);
+        test.assertTrue(board.field().operation()!=null && !board.field().canOpenFront()
+                && board.field().directions().size()==3,"Missing shared briefing");
+        Orders.execute(world,b,m,"advance 0");
+        test.assertTrue(m.campaign.operation(id).target().index()==4,"Member overrode the commander");
+        Orders.execute(world,a,m,"advance 2");
+        Orders.execute(world,b,m,"duty 2");
+        Orders.execute(world,a,m,"duty 2");
+        test.assertTrue(m.campaign.operation(other).duty()==2 && m.campaign.operation(id).duty()==0,
+                "Same duty issued twice");
+        Orders.execute(world,a,m,"muster yes");
+        Orders.execute(world,b,m,"muster yes");
+        test.assertTrue(m.campaign.operation(id).countdown()==10,"No shared countdown");
+        Orders.execute(world,b,m,"muster no");
+        test.assertTrue(m.campaign.operation(id).countdown()==0,"Countdown not cancelled");
+        a.setPos(500.5,64,500);
+        TruceLine.check(world,m,a);
+        test.assertTrue(a.getZ()<500,"Walked into disputed ground");
+        Orders.execute(world,a,m,"recruit 3");
+        long squad=m.campaign.squads(id).getFirst();
+        var ride=Orders.execute(world,a,m,"ride squad "+squad+" -1");
+        test.assertTrue(m.s.transport.aboard(a) && TransportService.view(m,a).destinationZ()<500
+                && TransportService.view(m,a).guards()==3,"Protected ride outside the truce: "+ride);
+        m.restore(m.bytes());
+        test.assertTrue(TransportService.view(m,a).guards()==3,"Lost the second player's ride during reload");
+        a.setPos(500.5,65,501);
+        TruceLine.check(world,m,a);
+        test.assertTrue(!m.s.transport.aboard(a) && a.getZ()<500,"Mounted player crossed the line");
+        var wound=m.s.team.get(other).injury;
+        wound.care=new ru.lastbahmut.medical.FieldCare();
+        wound.care.begin(id,true,false);
+        for(int i=0;i<60;i++)wound.care.tick(600,true);
+        test.assertTrue(wound.care.carry(id),"Cannot take stretcher");
+        wound.anchor(a);
+        m.s.team.get(other).down=9600;
+        a.setPos(500.5,64,4890);
+        TruceLine.check(world,m,a);
+        test.assertTrue(a.getZ()<500 && wound.z<500,"Carrier crossed into enemy territory");
+        m.restore(m.bytes());
+        a.setPos(500.5,64,4920);
+        TruceLine.check(world,m,a);
+        test.assertTrue(a.getZ()<500 && m.campaign.operation(other).duty()==2,"Invalid re-entry after save");
+        m.campaign.skipPreparation();
+        m.campaign.tick(java.util.List.of(new Campaign.Player(id,500,100,true)),java.util.List.of());
+        a.setPos(500.5,64,750);
+        TruceLine.check(world,m,a);
+        test.assertTrue(a.getZ()==750,"Truce still enforced after signal");
+        var point=new ru.lastbahmut.front.Front.Point("test",500,681,true,-1);
+        var at=new BlockPos(500,64,681);
+        world.setBlock(at,Blocks.LODESTONE.defaultBlockState(),2);
+        for(int y:new int[]{60,64,70}) {
+            a.setPos(500.5,y,678.5);
+            test.assertTrue(Actors.inChamber(world,point,a)==(y==64),"Invalid capture floor "+y);
+        }
+        a.setPos(500.5,64,678.5);
+        world.setBlock(at.north(),Blocks.STONE.defaultBlockState(),2);
+        world.setBlock(at.north().above(),Blocks.STONE.defaultBlockState(),2);
+        test.assertTrue(!Actors.inChamber(world,point,a),"Captured through a wall");
+        for(var block:java.util.List.of(at,at.north(),at.north().above()))
+            world.setBlock(block,Blocks.AIR.defaultBlockState(),2);
+        System.out.println("LB-TRUCE PASS shared plan + countdown + travel + re-entry + chamber");
+    }
+
     private static void winterTrip(GameTestHelper test) {
         var world=test.getLevel();
         var player=passenger(test,"Passenger");
@@ -270,6 +341,7 @@ public final class WorldTests {
                         for(int z=Math.max(90,f.z());z<Math.min(709,f.z()+f.dz());z++)
                             world.setBlock(new BlockPos(x,y,z),state,2);
             }
+        truce(test);
         player.setPos(500.5,64,100.5);
         Orders.execute(world,player,m,"advance 1");
         var escort=m.campaign.passengerEscort(id);
@@ -357,7 +429,12 @@ public final class WorldTests {
         var goal=m.campaign.solo().order();
         test.assertTrue(goal!=null && goal.x()==508 && goal.z()==750,"Lost selected lane");
         var present=java.util.List.of(new Campaign.Player(id,508,750,true));
-        for(int i=0;i<1960;i++)m.campaign.tick(present,java.util.List.of());
+        for(int i=0;i<1960;i++) {
+            m.campaign.tick(present,java.util.List.of());
+            // This scenario verifies production after a successful defence, not passive capture.
+            if(i%20==0)for(var u:m.campaign.units())
+                if(!u.human() && Math.hypot(u.x()-508,u.z()-750)<24)m.campaign.killed(u.id());
+        }
         var post=Facilities.ledger(m,player,hall,"test");
         test.assertTrue(post.online() && post.objective()!=null && post.objective().x()==637 && post.objective().z()==648,
                 "After capture village should lead to the sawmill: "+post);
@@ -506,6 +583,9 @@ public final class WorldTests {
             test.assertTrue(patient.injury.waitingForBed && patient.injury.care.bed()==null,
                     "Mill patients lost their reserved beds");
             Orders.execute(world,ally,m,"giveup");
+            test.assertTrue(patient.down>0,"A single click abandoned the casualty");
+            Orders.execute(world,ally,m,"giveup confirm");
+            test.assertTrue(patient.down==0,"Confirmation failed");
         } else {
             test.assertTrue(patient.injury.care.bed()!=null,"Campaign hospital admission failed");
             for(int i=0;i<1200;i++) Medics.tick(world,m,players);

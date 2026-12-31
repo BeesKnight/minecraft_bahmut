@@ -42,7 +42,7 @@ final class OperationsScreen extends Screen {
     private int landingTab(){
         if(tabs()!=WINTER)return 0;
         if(board.field().transport().aboard())return 8;
-        return board.desk().here() || board.field().solo()?7:0;
+        return board.desk().here() || board.field().operation()!=null?7:0;
     }
     @Override public boolean isPauseScreen() {return false;}
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){}

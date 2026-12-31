@@ -10,6 +10,14 @@ import static ru.lastbahmut.client.Ink.*;
 
 final class SoloHud {
     private SoloHud() {}
+    private static String friend="",match="";
+    static void track(String name) {
+        friend=name;
+        match=FrontClient.board.campaignId();
+    }
+    static boolean tracking(String name) {
+        return match.equals(FrontClient.board.campaignId()) && friend.equals(name);
+    }
     /** A thin dashed band on the ground, independent of the client's particle density. */
     static void boundary(RenderLevelStageEvent event) {
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES)return;
@@ -102,6 +110,14 @@ final class SoloHud {
                 box(g,14,y+30,(w-14)*c.progress()/c.total(),2,color);
             }
             return;
+        }
+        if(!friend.isEmpty()) {
+            var ally=board.marks().stream().filter(m->m.kind().equals("friend") && tracking(m.label())).findFirst();
+            if(ally.isEmpty())friend="";
+            else {
+                mission=ally.get();
+                note="К товарищу · "+FrontClient.OPEN.getTranslatedKeyMessage().getString()+" · снять маршрут";
+            }
         }
         if(mission==null && note.isEmpty())return;
         if(mission==null) {

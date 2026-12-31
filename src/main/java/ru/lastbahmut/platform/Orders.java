@@ -39,6 +39,7 @@ final class Orders {
                 me.field=null;
                 me.needsRestore=false;
                 s.team.remove(key);
+                if(m.campaign!=null)m.campaign.roster(s.team.keySet());
                 me.ready = false;
                 s.departed.put(key,me);
                 if (key.equals(s.deputy)) s.deputy="";
@@ -59,6 +60,7 @@ final class Orders {
                 me.respawn=respawn;
                 me.fieldRevived=revived;
                 Participants.reconcile(level,player,me);
+                TruceLine.check(level,m,player);
                 return "Позиция в матче восстановлена.";
             }
             if (me != null) return "Вы уже в отряде.";
@@ -72,6 +74,7 @@ final class Orders {
             s.team.put(key,me);
             if(m.campaign!=null && m.campaign.solo()!=null &&
                     (s.team.size()>1 || !m.campaign.solo().owns(key)))m.campaign.solo(null);
+            if(m.campaign!=null)m.campaign.roster(s.team.keySet());
             int down = me.down, respawn = me.respawn;
             boolean revived = me.fieldRevived;
             Participants.enter(level, player, m, me);
@@ -186,13 +189,13 @@ final class Orders {
             return "Передано в эфир.";
         }
         if (!m.active() || s.paused) return "Операция не идёт.";
-        if (action.equals("giveup")) return Medics.giveUp(level,player,m,me);
-        if (action.equals("carry")) return Medics.carry(level,player,m,me);
+        if (action.equals("giveup")) return Medics.giveUp(level,player,m,me,a);
+        if (action.equals("carry")) return Medics.carry(level,player,m,me,a);
+        if (action.equals("aid")) return Medics.help(level,player,m,me,a);
         boolean lastReserve=m.campaign!=null && m.campaign.reserve()==0 && me.respawn>0
                 && s.team.values().stream().noneMatch(v->v.down==0 && v.respawn==0);
         if ((me.down>0 || me.respawn>0) && !(lastReserve && (action.equals("order") || action.equals("disband"))))
             return "Вы временно выбыли из боя.";
-        if (action.equals("aid")) return Medics.help(level,player,m,me);
         if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish"))
             return Recon.execute(level,player,m,a);
         if (m.mill != null) {
@@ -215,9 +218,19 @@ final class Orders {
             return changed ? "Приказ принят." : "Изменение недоступно. Проверьте связь и состояние колонны.";
         }
         var c = m.campaign;
+        c.commanders(s.leader,s.deputy);
+        if(action.equals("muster") && a.length==2 && (a[1].equals("yes") || a[1].equals("no"))) {
+            boolean ready=a[1].equals("yes");
+            if(!c.ready(key,ready))return "Сбор недоступен или готовность уже изменена.";
+            return ready?"Вы готовы. Дождитесь отряда.":"Готовность снята. Подготовка продолжается.";
+        }
+        if(action.equals("duty") && a.length==2) {
+            int task=number(a,1,0,3);
+            if(!c.duty(key,task))return "Дело уже занято или недоступно.";
+            return task==0?"Свободные действия.":"Дело принято.";
+        }
         if(action.equals("delegate") || action.equals("revoke")) {
             if(!s.leader.equals(key))return "Передача отрядов доступна командующему";
-            c.commanders(s.leader,s.deputy);
             long id=number(a,1,1,Integer.MAX_VALUE);
             if(action.equals("revoke"))return c.transfer(key,id,null);
             String name=arg(a,2);
@@ -228,12 +241,13 @@ final class Orders {
             return "Боец должен находиться в партии";
         }
         if (action.equals("kit")) return Classes.exchange(player,m,me,arg(a,1));
-        if(action.equals("advance") && a.length==2 && lead && s.team.size()==1)
-            return c.openFront(key,number(a,1,0,2))?"Подготовка завершена. Цель отмечена на карте.":"Начать бой сейчас нельзя.";
-        if(action.equals("objective") && a.length==2 && lead && s.team.size()==1)
+        if(action.equals("advance") && a.length==2)
+            return !c.openFront(key,number(a,1,0,2))?"Рубеж недоступен или у вас нет полномочий.":
+                    c.solo()==null?"Рубеж предложен. Подтвердите готовность в штабе.":"Подготовка завершена. Цель отмечена на карте.";
+        if(action.equals("objective") && a.length==2)
             return c.redirect(key,number(a,1,0,29))?"Цель отмечена на карте.":"Рубеж изменился. Выберите доступное знамя.";
         if(action.equals("ride"))return TransportService.command(level,player,m,a);
-        if(action.equals("firstshift") && a.length==2 && lead && s.team.size()==1)
+        if(action.equals("firstshift") && a.length==2)
             return c.startShift(key,number(a,1,0,2))?"Первая партия заказана в тыл.":"Проверьте доступ, резерв и текущую смену.";
         if (action.equals("skip") && lead && !net.neoforged.fml.loading.FMLEnvironment.production
                 && (player.hasPermissions(2) || !level.getServer().isDedicatedServer())) {
@@ -245,7 +259,9 @@ final class Orders {
             case "disband" -> c.demobilize(key,number(a,1,1,Integer.MAX_VALUE));
             case "order" -> c.order(key,number(a,1,0,Integer.MAX_VALUE),arg(a,2),
                     number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
-            case "command" -> c.command(key,arg(a,1),arg(a,2),number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
+            case "command" -> a.length==3 && a[2].equals("follow")
+                    ? c.command(key,a[1],a[2],player.getBlockX(),player.getBlockZ())
+                    : c.command(key,arg(a,1),arg(a,2),number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
             case "telegraph" -> Facilities.telegraph(player,m,arg(a,1));
             case "facility" -> Facilities.execute(level,player,m,a);
             case "solo" -> SoloFront.command(player,m,a);

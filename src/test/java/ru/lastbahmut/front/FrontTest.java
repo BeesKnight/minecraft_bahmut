@@ -6,6 +6,35 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FrontTest {
+    @Test void onlyAnAccessibleRoomCountsAndOnlyAnInsideDefenderCanContest() {
+        var front=new Front(true,330);
+        front.addMagnet(false,0,200,500);
+        var point=front.magnets().getFirst();
+        front.access((target,x,z,actor,unit)->Front.room(switch(actor) {
+            case "roof" -> 70;
+            case "basement" -> 60;
+            default -> 64;
+        }, !"wall".equals(actor)));
+        for(int tick=1;tick<=700;tick++) {
+            for(var id:java.util.List.of("roof","basement","wall"))
+                front.present(202,500,true,true,id,0);
+            front.present(200,504,true,true,"steps",0);
+            front.advance(tick,s->{});
+        }
+        assertEquals(0,point.progress());
+        for(int tick=701;tick<=1301;tick++) {
+            front.present(202,500,true,true,"attacker",0);
+            front.present(202,502,false,false,tick<=702?"defender":"roof",0);
+            front.advance(tick,s->{});
+        }
+        assertEquals(599,point.progress());
+        front.advance(1302,s->{}); // disconnected attacker
+        assertFalse(point.disabled());
+        front.present(201,500,true,true,"attacker",0);
+        front.advance(1303,s->{});
+        assertTrue(point.disabled());
+    }
+
     private final List<String> events = new ArrayList<>();
     private long tick;
 

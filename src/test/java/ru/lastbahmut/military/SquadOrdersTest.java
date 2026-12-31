@@ -16,7 +16,7 @@ class SquadOrdersTest {
         c.recruit("a",4);
         long id=c.squads("a").getFirst();
         c.command("a","0","hold",250,70);
-        c.command("a","0","add_SIGNAL_hold",250,94);
+        c.command("a",""+id,"add_SIGNAL_hold",250,94);
         c.transfer("b",id,"b");
         assertTrue(c.squads("b").isEmpty());
         c.transfer("staff",id,"b");
@@ -107,7 +107,7 @@ class SquadOrdersTest {
         assertEquals(3,c.squads("deputy").size());
         assertEquals(List.of(id),c.squads("chief"));
         assertTrue(c.commands("chief").get(id).temporary());
-        c.command("chief","0","add_SIGNAL_hold",250,70);
+        c.command("chief",""+id,"add_SIGNAL_hold",250,70);
         ticks(c,20);
         assertEquals(List.of(id),c.squads("a"));
         assertTrue(c.squads("chief").isEmpty());
@@ -123,7 +123,7 @@ class SquadOrdersTest {
         assertEquals(List.of(id),c.squads("deputy"));
         assertTrue(c.commands("deputy").get(id).temporary());
         assertEquals("hold",c.assignments("deputy").getFirst().action());
-        c.command("deputy","0","add_SIGNAL_cover",260,70);
+        c.command("deputy",""+id,"add_SIGNAL_cover",260,70);
         ticks(c,20);
         assertEquals(List.of(id),c.squads("a"));
         assertEquals(1,c.commands("a").get(id).queue().size());
@@ -139,7 +139,7 @@ class SquadOrdersTest {
         ticks(c,1);
         c.command("a","0","form_SHIELD",0,0);
         c.command("a","0","hold",250,50);
-        c.command("a","0","add_SIGNAL_assault",250,173);
+        c.command("a",""+id,"add_SIGNAL_assault",250,173);
         ticks(c,30);
         assertEquals(1,c.commands("a").get(id).queue().size());
         assertTrue(c.commands("b").isEmpty());

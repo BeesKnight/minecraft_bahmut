@@ -47,7 +47,7 @@ public final class Front {
 
         private void count(double px, double pz, boolean friendly, boolean assault) {
             double dx = px - x, dz = pz - z;
-            if (disabled || dx * dx + dz * dz > (magnet ? 25 : 144)) return;
+            if (disabled || !magnet && dx * dx + dz * dz > 144) return;
             if (friendly) {
                 human++;
                 if (!magnet || assault) attackHuman++;
@@ -121,6 +121,17 @@ public final class Front {
     private final boolean humanPriority;
 
     private transient ru.lastbahmut.maps.BattleMap map;
+    /** Local projections supply real height and line of sight. Virtual troops use the navigation floor. */
+    @FunctionalInterface
+    public interface Access {
+        boolean inside(Point point, double x, double z, String player, long fighter);
+    }
+    private transient Access access;
+    public void access(Access check) { access=check; }
+
+    public static boolean room(double feetY, boolean clear) {
+        return clear && feetY>=63.5 && feetY<65.5;
+    }
 
     public Front(boolean humanPriority, ru.lastbahmut.maps.BattleMap map) {
         this(humanPriority,map.point("bridge").z(),Grid.depth(map.length()));
@@ -169,8 +180,17 @@ public final class Front {
     }
 
     public void present(double x, double z, boolean human, boolean assault) {
+        present(x,z,human,assault,null,0);
+    }
+
+    public void present(double x,double z,boolean human,boolean assault,String player,long fighter) {
+        if(!Double.isFinite(x) || !Double.isFinite(z))return;
         for (Point p : flags) p.count(x, z, human, assault);
-        for (Point p : magnets) p.count(x, z, human, assault);
+        for (Point p : magnets) {
+            // The entrance and stairs start at the outer wall, four blocks from the centre.
+            if(p.disabled || Math.abs(x-p.x-.5)>=3.5 || Math.abs(z-p.z-.5)>=3.5)continue;
+            if(access==null || access.inside(p,x,z,player,fighter))p.count(x,z,human,assault);
+        }
     }
 
     public void advance(long now, Consumer<String> message) {

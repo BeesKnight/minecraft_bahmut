@@ -42,7 +42,7 @@ public final class MatchServer {
         var online = new HashMap<UUID,String>();
         for (var player : level.players()) {
             Match.Member member=m.s.team.get(Match.id(player));
-            if (member!=null && member.respawn==0 && !player.hasDisconnected())
+            if (member!=null && !player.hasDisconnected())
                 online.put(player.getUUID(),member.channel);
         }
         channels = Map.copyOf(online);
@@ -139,6 +139,7 @@ public final class MatchServer {
             return 0;
         }
         var m = Match.of(level);
+        if(p.serverLevel()==level) TruceLine.check(level,m,p);
         if (line.equals("menu") || line.equals("view")) {
             Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
             return 1;
@@ -215,6 +216,7 @@ public final class MatchServer {
         var member=m.s.team.get(Match.id(p));
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,"У вас есть сохранённая позиция на фронте. Введите /lb join для возврата.");
+        if(p.serverLevel()==level) TruceLine.check(level,m,p);
         if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,"B или /lb — открыть штаб. /lb leave — вернуться.");
         Link.send(p,Views.forPlayer(p,m),false);
     }
@@ -225,6 +227,7 @@ public final class MatchServer {
         m.s.transport.disconnect(p.serverLevel(),p,m);
         var member=m.s.team.get(Match.id(p));
         if (member!=null) {
+            if(m.campaign!=null && m.campaign.disconnected(Match.id(p)))m.s.revision++;
             if(Participants.enrolled(p) && !member.needsRestore)Participants.capture(p,member);
             m.checkpoint();
         }
@@ -268,6 +271,8 @@ public final class MatchServer {
             m.s.terrain.bind(level);
             m.checkpoint();
         }
+        // Check before medics copy a carrier's coordinates and before the last preparation tick.
+        if(TruceLine.closed(m)) for(var p:level.players()) TruceLine.check(level,m,p);
         if (now % 5 == 0) updateChannels(level,m);
         if (m.builder != null) {
             if (m.builder.tick(level,4096)) {
@@ -346,6 +351,7 @@ public final class MatchServer {
             c.breach((x,z)->m.s.works.impact(level,m,new ru.lastbahmut.engineering.Shell.Position(x+.5,65,z+.5),200)
                     || m.s.works.siege.breach(level,m,x,z));
             c.sight(m.actors::canSee,m.actors::canSeePlayer);
+            c.magnetAccess((point,x,z,player,unit)->m.actors.inChamber(level,c,point,x,z,player,unit));
             m.s.works.tick(level,m);
             c.commanders(m.s.leader,m.s.deputy);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),

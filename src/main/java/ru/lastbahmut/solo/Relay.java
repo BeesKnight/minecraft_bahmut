@@ -12,7 +12,7 @@ public final class Relay {
     public static Point select(Front front,Army army,long time,double x,double z,Point rear,Predicate<Point> safe) {
         if(!Double.isFinite(x) || !Double.isFinite(z) || z<rear.z()+200)return rear;
         var flags=front.flags().stream().filter(f->f.owner()==Front.HUMAN && f.ready(time)
-                && f.progress()==0 && f.z>rear.z()+80 && f.z<=z)
+                && !f.disputed() && f.planting()==0 && f.progress()==0 && f.z>rear.z()+80 && f.z<=z)
                 .sorted(Comparator.comparingDouble(f->Math.hypot(f.x-x,f.z-z))).toList();
         int inspected=0;
         for(var flag:flags) {

@@ -21,6 +21,7 @@ import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.FieldCare;
 import ru.lastbahmut.medical.MedicalStation;
 import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.medical.Triage;
 
 import java.util.Comparator;
 import java.util.HashSet;
@@ -39,6 +40,9 @@ final class Medics {
         FieldCare care;
         double x, y, z;
         int recoveryPercent;
+        boolean returnHome;
+        long nextCall;
+        transient long confirmationUntil;
         transient UUID marker;
         transient boolean waitingForBed;
         transient boolean waitingForSupplies;
@@ -95,17 +99,38 @@ final class Medics {
                 ClipContext.Fluid.NONE, player)).getType() == HitResult.Type.MISS;
     }
 
-    private static Match.Member nearest(ServerLevel level, ServerPlayer player, Match match, boolean stableOnly) {
-        return roster(match).filter(entry -> !entry.getKey().equals(Match.id(player)))
-                .map(Map.Entry::getValue).filter(member -> member.down > 0 && injury(member).care != null)
-                .filter(member -> member.injury.care.phase() == FieldCare.Phase.STABLE
-                        || !stableOnly && member.injury.care.phase() == FieldCare.Phase.BLEEDING)
-                .filter(member -> reachable(level, player, member.injury))
-                .min(Comparator.<Match.Member>comparingInt(member -> {
-                    var care = member.injury.care;
-                    if (care.helper() != null || (stableOnly ? care.partner() != null : care.lead() != null)) return 2;
-                    return care.phase() == FieldCare.Phase.BLEEDING ? 0 : 1;
-                }).thenComparingDouble(member -> member.injury.distance(player))).orElse(null);
+    private static boolean medic(Match.Member me) {
+        return !me.basicKit && me.kit.equals("medic");
+    }
+
+    private static boolean aimed(ServerPlayer player,double x,double y,double z) {
+        var eye=player.getEyePosition();
+        var direction=player.getLookAngle();
+        return Triage.aimed(x-eye.x,y+.75-eye.y,z-eye.z,direction.x,direction.y,direction.z);
+    }
+
+    private static List<Triage.Target> nearby(ServerLevel level,ServerPlayer player,Match match) {
+        var targets=new java.util.ArrayList<Triage.Target>();
+        if(match.campaign!=null) {
+            var rescue=match.campaign.rescue();
+            var active=rescue.dressings();
+            for(var npc:rescue.patients()) {
+                if(npc.phase()!=Rescue.Phase.BLEEDING || !npcReachable(level,player,npc.x(),npc.z()))continue;
+                targets.add(new Triage.Target("n"+npc.id(),"№"+npc.id(),(int)(npc.deadline()-match.time()),
+                        player.distanceToSqr(npc.x(),64,npc.z()),aimed(player,npc.x(),64,npc.z()),true,
+                        active.stream().anyMatch(a->a.id()==npc.id()),false,false));
+            }
+        }
+        roster(match).forEach(entry->{
+            var member=entry.getValue();
+            var w=member.injury;
+            if(entry.getKey().equals(Match.id(player)) || member.down<=0 || w==null || w.care==null
+                    || w.care.phase()==FieldCare.Phase.IN_BED || !reachable(level,player,w))return;
+            targets.add(new Triage.Target("p"+entry.getKey(),member.name,member.down,w.distance(player),
+                    aimed(player,w.x,w.y,w.z),w.care.phase()==FieldCare.Phase.BLEEDING,
+                    w.care.helper()!=null || w.care.partner()!=null,!member.fieldRevived,w.care.lead()!=null));
+        });
+        return targets;
     }
 
     private static FieldCare assignment(Match match, String id) {
@@ -114,61 +139,99 @@ final class Medics {
                 .findFirst().orElse(null);
     }
 
-    static String help(ServerLevel level, ServerPlayer player, Match match, Match.Member me) {
-        if (me.down > 0 || me.respawn > 0 || player.isSpectator()) return "Вы временно выбыли из боя.";
-        String id = Match.id(player);
-        if (assignment(match, id) != null || match.campaign != null && match.campaign.rescue().busy(id))
-            return "Вы уже помогаете бойцу.";
-        Match.Member patient = nearest(level, player, match, false);
-        if (patient == null && match.campaign != null) {
-            var rescue = match.campaign.rescue();
-            for (var npc : rescue.patients()) {
-                if (npc.phase() != ru.lastbahmut.medical.Rescue.Phase.BLEEDING ||
-                        !npcReachable(level,player,npc.x(),npc.z())) continue;
-                if (slot(player,Items.PAPER) < 0) return "Нужен бинт (бумага).";
-                boolean skilled = !me.basicKit && me.kit.equals("medic");
-                if (rescue.aid(npc.id(),id,skilled,match.time()))
-                    return "Перевязка №" + npc.id() + " • " + (skilled ? 3 : 5) + " с. Оставайтесь рядом.";
-            }
+    static Triage.Prompt prompt(ServerLevel level,ServerPlayer player,Match match) {
+        String id=Match.id(player);
+        var me=match.s.team.get(id);
+        if(me==null || !match.active() || match.s.paused || level!=player.level())return Triage.Prompt.NONE;
+        if(me.down>0 || me.respawn>0) {
+            var wound=me.injury;
+            if(wound==null || wound.care!=null && wound.care.phase()==FieldCare.Phase.IN_BED)return Triage.Prompt.NONE;
+            boolean empty=me.respawn>0 && match.campaign!=null && match.campaign.reserve()==0;
+            boolean call=wound.nextCall<=match.time() && (me.down>0 || empty);
+            boolean confirm=wound.confirmationUntil>match.time();
+            return new Triage.Prompt(call?"aid request":"",call?empty?"Запросить смену у штаба":"Позвать на помощь":"",
+                    match.campaign==null?"":wound.returnHome?"carry front":"carry home",
+                    match.campaign==null?"":wound.returnHome?"Вернуться у безопасного знамени":"Вернуться в крепости",
+                    me.down<=0?"":confirm?"giveup confirm":"giveup");
         }
-        if (patient == null) return "Подойдите к раненому на четыре блока без преград.";
-        var care = patient.injury.care;
-        if (care.helper() != null || care.lead() != null) return "Бойцу уже помогают.";
-        boolean medic = !me.basicKit && me.kit.equals("medic");
-        boolean revive = care.phase() == FieldCare.Phase.STABLE;
-        if (revive && (!medic || patient.fieldRevived))
-            return patient.name + " стабилизирован. Доставьте в госпиталь через /lb carry.";
-        if (slot(player, revive ? Items.HONEY_BOTTLE : Items.PAPER) < 0)
-            return revive ? "Нужен лечебный комплект (бутылочка мёда)." : "Нужен бинт (бумага).";
-        if (!care.begin(id, medic, patient.fieldRevived)) return "Помощь недоступна.";
-        return (revive ? "Полевой подъём" : "Перевязка") + " • " + patient.name + " • " + care.work() / 20
-                + " с. Оставайтесь рядом.";
+        if(player.isSpectator() || match.s.transport.aboard(player))return Triage.Prompt.NONE;
+        var current=assignment(match,id);
+        if(current!=null) {
+            if(id.equals(current.helper()))return Triage.Prompt.NONE;
+            var target=roster(match).filter(e->e.getValue().injury!=null && e.getValue().injury.care==current)
+                    .findFirst().orElseThrow();
+            return new Triage.Prompt("","","carry drop p"+target.getKey(),"Отпустить · "+target.getValue().name,"");
+        }
+        if(match.campaign!=null && match.campaign.rescue().busy(id))return Triage.Prompt.NONE;
+        return Triage.suggest(nearby(level,player,match),medic(me),
+                slot(player,Items.PAPER)>=0,slot(player,Items.HONEY_BOTTLE)>=0);
     }
 
-    static String carry(ServerLevel level, ServerPlayer player, Match match, Match.Member me) {
-        if (me.down > 0 || me.respawn > 0 || player.isSpectator()) return "Вы временно выбыли из боя.";
-        String id = Match.id(player);
-        FieldCare work = assignment(match, id);
-        if (match.campaign != null && match.campaign.rescue().busy(id))
-            return "Сначала закончите перевязку или отойдите.";
-        if (work != null) {
-            if (id.equals(work.helper())) return "Сначала закончите перевязку или отойдите.";
-            work.release(id);
+    private static Match.Member patient(Match match,String token) {
+        String key=token.substring(1);
+        return match.s.team.getOrDefault(key,match.s.departed.get(key));
+    }
+
+    static String help(ServerLevel level, ServerPlayer player, Match match, Match.Member me,String[] args) {
+        var offer=prompt(level,player,match);
+        if(!Triage.matches(args,offer.aidCommand())) {
+            if(args.length>1)return "Цель или действие изменились. Проверьте подсказку.";
+            return offer.aidHint().isEmpty()?"Нужен раненый в четырёх блоках без преград.":offer.aidHint();
+        }
+        if(offer.aidCommand().equals("aid request")) {
+            me.injury.nextCall=match.time()+200;
+            String request=me.down>0?me.name+" просит помощи у "+(int)me.injury.x+" / "+(int)me.injury.z:
+                    me.name+" ждёт пополнения. Освободите бойца из смены или отряда.";
+            for(var ally:level.players())if(ally!=player && match.s.team.containsKey(Match.id(ally)))message(ally,request);
+            match.note(request);
+            return "Запрос передан в штаб.";
+        }
+        String id=Match.id(player), token=offer.aidCommand().split(" ")[2];
+        boolean skilled=medic(me);
+        if(token.startsWith("n")) {
+            long npc=Long.parseLong(token.substring(1));
+            if(!match.campaign.rescue().aid(npc,id,skilled,match.time()))return "Бойцу уже помогают.";
+            return "Перевязка №"+npc+" • "+(skilled?3:5)+" с. Оставайтесь рядом.";
+        }
+        var patient=patient(match,token);
+        var care=patient.injury.care;
+        if(!care.begin(id,skilled,patient.fieldRevived))return "Помощь недоступна.";
+        return (care.phase()==FieldCare.Phase.STABLE?"Полевой подъём":"Перевязка")+" • "+patient.name+" • "
+                +care.work()/20+" с. Оставайтесь рядом.";
+    }
+
+    static String carry(ServerLevel level, ServerPlayer player, Match match, Match.Member me,String[] args) {
+        var offer=prompt(level,player,match);
+        if(!Triage.matches(args,offer.carryCommand()))return args.length>1?
+                "Цель или действие изменились. Проверьте подсказку.":"Нет свободных носилок рядом.";
+        if(me.down>0 || me.respawn>0) {
+            if(args.length!=2)return "Выберите место пополнения.";
+            me.injury.returnHome=offer.carryCommand().equals("carry home");
+            return me.injury.returnHome?"Пополнение в крепости.":"Пополнение у безопасного знамени или в тылу.";
+        }
+        String id=Match.id(player);
+        var patient=patient(match,offer.carryCommand().split(" ")[2]);
+        var care=patient.injury.care;
+        if(care.occupied(id)) {
+            care.release(id);
             return "Перенос прекращён. Время раненого продолжает идти.";
         }
-        Match.Member patient = nearest(level, player, match, true);
-        if (patient == null) return "Рядом нет стабилизированного бойца.";
-        var care = patient.injury.care;
-        if (!care.carry(id)) return "Носилки заняты или идёт лечение.";
-        var ward = match.map.point("hospital");
-        return patient.name + (care.partner() == null ? " • Тащите в одиночку" : " • Взяли носилки вдвоём")
-                + ". Госпиталь " + ward.x() + ", " + ward.z() + ". /lb carry — отпустить.";
+        if(!care.carry(id))return "Носилки заняты или идёт лечение.";
+        var ward=match.map.point("hospital");
+        return patient.name+(care.partner()==null?" • Тащите в одиночку":" • Взяли носилки вдвоём")
+                +". Госпиталь "+ward.x()+", "+ward.z()+". /lb carry — отпустить.";
     }
 
-    static String giveUp(ServerLevel level, ServerPlayer player, Match match, Match.Member me) {
-        if (me.down <= 0 || injury(me).care == null || me.injury.care.phase() == FieldCare.Phase.IN_BED)
-            return "Отказ доступен только раненому до госпитализации.";
-        expire(level, match, me);
+    static String giveUp(ServerLevel level, ServerPlayer player, Match match, Match.Member me,String[] args) {
+        var action=prompt(level,player,match).giveUpCommand();
+        if(action.isEmpty())return "Отказ доступен только раненому до госпитализации.";
+        if(args.length==1) {
+            me.injury.confirmationUntil=match.time()+200;
+            return "Потеря жизни • "+(match.campaign==null?"15 с":match.campaign.respawnSeconds()+" с и 1 из резерва")
+                    +". Для отказа в течение 10 с нажмите ещё раз или /lb giveup confirm.";
+        }
+        if(!Triage.matches(args,action))return "Запросите отказ заново.";
+        expire(level,match,me);
         return "Вы отказались от эвакуации. Ожидайте пополнения.";
     }
 
@@ -195,10 +258,63 @@ final class Medics {
         wound.anchor(lead);
         if (care.partner() != null && !reachable(level, online(level, match, care.partner()), wound))
             care.release(care.partner());
-        if (care.partner() == null && level.getGameTime() % 5 == 0) {
+        if (care.partner() == null && !match.s.transport.aboard(lead) && level.getGameTime() % 5 == 0) {
             lead.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 8, 2, false, false, false));
             lead.setSprinting(false);
         }
+    }
+
+    record Ambulance(String patient,String name,int remaining,List<Ward> wards) {}
+    record Ward(String id,String title,int x,int z,int free,String blocked) {}
+
+    /** A single bearer can take the stretcher on a dedicated ride. No bed is reserved or paid en route. */
+    static Ambulance ambulance(Match match,ServerPlayer bearer) {
+        if(match.campaign==null)return null;
+        String id=Match.id(bearer);
+        var target=roster(match).filter(e->{
+            var patient=e.getValue();
+            return patient.down>0 && patient.injury!=null && patient.injury.care!=null
+                    && patient.injury.care.phase()==FieldCare.Phase.STABLE
+                    && id.equals(patient.injury.care.lead()) && patient.injury.care.partner()==null
+                    && reachable(bearer.serverLevel(),bearer,patient.injury);
+        }).findFirst().orElse(null);
+        if(target==null)return null;
+        var beds=new HashSet<String>();
+        roster(match).map(e->e.getValue().injury).filter(w->w!=null && w.care!=null && w.care.bed()!=null)
+                .forEach(w->beds.add(w.care.bed()));
+        var c=match.campaign;
+        var supplies=c.logistics();
+        c.rescue().reserveBeds(beds,match.time());
+        var result=new java.util.ArrayList<Ward>();
+        var field=c.rescue().field();
+        if(field!=null) {
+            int free=2-(int)beds.stream().filter(b->b.startsWith("field/")).count();
+            String reason=!c.rescue().fieldOpen(supplies)?"Нет снабжения":free==0?"Все койки заняты":
+                    supplies.available(field.store()).getOrDefault(ru.lastbahmut.economy.Depot.Item.BANDAGE,0)<1?
+                            "Нет бинта":"";
+            result.add(new Ward("field","Лазарет",field.x(),field.z()-5,free,reason));
+        }
+        for(String key:HOSPITALS) {
+            var at=match.map.points().get(key);
+            if(at==null || !friendly(match,at))continue;
+            int free=6-(int)beds.stream().filter(b->b.startsWith(key+"/")).count();
+            String reason=free==0?"Все койки заняты":Rescue.stocked(at,supplies)?"":"Нет припасов";
+            String title=switch(key) {
+                case "fieldHospital" -> "Полевой госпиталь";
+                case "cityHospital" -> "Городской госпиталь";
+                default -> "Госпиталь";
+            };
+            result.add(new Ward(key,title,at.x(),at.z()-10,free,reason));
+        }
+        var member=target.getValue();
+        return new Ambulance(target.getKey(),member.name,member.down,result);
+    }
+
+    /** Keep the stretcher on the same bank as the bearer after a bridge collapse or dismount. */
+    static void alight(Match match,ServerPlayer bearer) {
+        String id=Match.id(bearer);
+        roster(match).map(e->e.getValue().injury).filter(w->w!=null && w.care!=null && id.equals(w.care.lead()))
+                .forEach(w->w.anchor(bearer));
     }
 
     private static boolean friendly(Match match, BattleMap.Point site) {
@@ -406,7 +522,7 @@ final class Medics {
         marker(level, member);
         if (player != null) {
             pin(level, player, wound);
-            if (level.getGameTime() % 10 == 0) player.displayClientMessage(Component.literal(status(member)), true);
+            if (level.getGameTime() % 10 == 0) player.displayClientMessage(Component.literal(status(match,member)), true);
         }
     }
 
@@ -454,6 +570,21 @@ final class Medics {
             var player = online(level, match, entry.getKey());
             if (player != null && member.injury != null) pin(level, player, member.injury);
         }
+    }
+
+    static String status(Match match,Match.Member member) {
+        var wound=member.injury;
+        if(member.respawn>0) {
+            if(match.campaign!=null && match.campaign.reserve()==0)return "Пополнение · нет резерва · нужна смена";
+            return "Пополнение · "+Board.time(member.respawn)+(match.campaign==null?"":wound!=null && wound.returnHome?
+                    " · крепость":" · ближайший безопасный пост");
+        }
+        if(wound==null || wound.care==null)return "Ранение · "+Board.time(member.down);
+        var care=wound.care;
+        String person=care.helper()!=null?care.helper():care.lead();
+        var helper=person==null?null:match.s.team.get(person);
+        return "Ранение · "+status(member)+(helper==null?"":" · "+helper.name+
+                (care.work()>0?" · "+Math.ceilDiv(care.work(),20)+" с":" · несёт"));
     }
 
     private static String status(Match.Member member) {

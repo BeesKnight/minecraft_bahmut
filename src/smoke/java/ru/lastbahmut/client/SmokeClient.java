@@ -141,14 +141,18 @@ public final class SmokeClient {
                 }
                 if(board.ticks()<115)return;
                 if(PROFILE.equals("normal")) {
-                    visit(mc,288.5,71,1162.5,178,6);
-                    step(78);return;
+                    Link.command(board.revision(),"skip");
+                    step(91);return;
                 }
                 if(PROFILE.equals("long")) {
                     visit(mc,505.5,64,100.5,-90,18);
                     step(60);return;
                 }
                 cmd="menu";
+            }
+            case 91 -> {
+                    visit(mc,288.5,71,1162.5,178,6);
+                    step(78);return;
             }
             case 78 -> {
                 if(mc.player.getZ()<1150 || !mc.player.onGround()) {
@@ -248,8 +252,8 @@ public final class SmokeClient {
             case 76 -> {
                 if(mc.player.getY()<70.9 || !mc.player.onGround())throw new IllegalStateException("Missing wall walk");
                 shot(mc,"rampart");
-                visit(mc,538.5,71,4912.5,178,6);
-                step(77);return;
+                visit(mc,500.5,64,273.5,0,-4);
+                step(69);return;
             }
             case 77 -> {
                 if(mc.player.getZ()<4900 || !mc.player.onGround()) {
@@ -261,8 +265,7 @@ public final class SmokeClient {
                     throw new IllegalStateException("Missing terrain on first arrival");
                 System.out.println("LB-STREAM PASS far rampart + biome");
                 shot(mc,"citadel");
-                visit(mc,500.5,64,273.5,0,-4);
-                step(69);return;
+                step(8);return;
             }
             case 69 -> {
                 shot(mc,"road");
@@ -359,7 +362,8 @@ public final class SmokeClient {
                     return;
                 }
                 shot(mc,"capture");
-                step(8);return;
+                visit(mc,538.5,71,4912.5,178,6);
+                step(77);return;
             }
             case 74 -> {
                 if(board.ticks()<6550)return;
@@ -429,7 +433,7 @@ public final class SmokeClient {
                 s.map.release(u,v);
                 if(Math.abs(s.map.tx-258)>1 || Math.abs(s.map.tz-300)>1)
                     throw new IllegalStateException("Could not select the order target on the map");
-                Link.command(board.revision(),"order 0 hold "+s.target());
+                Link.command(board.revision(),"order "+board.squads().getFirst()+" hold "+s.target());
             }
             case 26 -> {
                 if(!(mc.screen instanceof OperationsScreen s))return;
@@ -437,15 +441,22 @@ public final class SmokeClient {
                 if(board.field().arrows().stream().noneMatch(a->a.toX()==s.map.tx && a.toZ()==s.map.tz))return;
                 shot(mc,"command");
                 mc.setScreen(null);
+                OrderWheel.remember(board.squads().getFirst());
                 OrderWheel.open(mc);
                 step(28);return;
             }
             case 28 -> {
-                if(!(mc.screen instanceof OrderWheel wheel))throw new IllegalStateException("Missing order wheel");
+                if(mc.screen!=null || !OrderWheel.showing() || mc.mouseHandler.isMouseGrabbed())
+                    throw new IllegalStateException("Missing order wheel overlay");
                 shot(mc,"wheel");
-                wheel.mouseScrolled(0,0,0,1);
-                wheel.mouseClicked(wheel.width*.5,wheel.height*.5,0);
-                wheel.mouseClicked(wheel.width*.5,wheel.height*.5-Math.min(88,wheel.height*.25),0);
+                OrderWheel.click(mc,1,77,0);
+                if(OrderWheel.showing() || !mc.mouseHandler.isMouseGrabbed())
+                    throw new IllegalStateException("Right-click did not cancel the order wheel");
+                OrderWheel.open(mc);
+                OrderWheel.click(mc,0,0,0);
+                if(OrderWheel.showing())throw new IllegalStateException("Centre did not cancel");
+                OrderWheel.open(mc);
+                OrderWheel.click(mc,0,0,-75);
                 step(29);return;
             }
             case 29 -> {

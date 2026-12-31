@@ -41,7 +41,12 @@ class TrophyTest {
         snapshot.getAsJsonObject("general").addProperty("nextOperation",ATTACK);
         var c=Campaign.load(snapshot.toString());
         assertTrue(c.skipPreparation());
-        run(c,1300);
+        // The engineer's party defeats the village patrol before inspecting the cache.
+        for(int i=0;i<1300;i++) {
+            if(i%20==0)for(var f:c.units())
+                if(!f.human() && Math.hypot(f.x()-X,f.z()-Z)<24)c.killed(f.id());
+            c.tick(CREW,List.of());
+        }
         assertEquals("human",c.objectives().get(4).owner());
         return c;
     }

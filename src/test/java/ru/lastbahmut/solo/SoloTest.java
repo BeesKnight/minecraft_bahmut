@@ -18,6 +18,14 @@ class SoloTest {
     private static List<Player> at(Point pos,boolean active) {
         return List.of(new Player(HERO,pos.x()+.5,pos.z()+.5,active));
     }
+    private static void secure(Campaign c,Point target) {
+        var players=at(target,true);
+        for(int t=0;t<1320;t++) {
+            if(t%20==0)for(var f:c.units())
+                if(!f.human() && Math.hypot(f.x()-target.x(),f.z()-target.z())<24)c.killed(f.id());
+            c.tick(players,List.of());
+        }
+    }
 
     @Test void onlyExplicitlyStartedSoloCampaignPaysForAnOrdinaryControllablePatrol() {
         var multi=Campaign.start("blitz",1,2,1);
@@ -111,7 +119,7 @@ class SoloTest {
             assertEquals(0,c.preparationLeft());
             assertEquals(target.x(),c.solo().order().x());
             assertEquals(target.z(),c.solo().order().z());
-            for(int t=0;t<1320;t++)c.tick(at(target,true),List.of());
+            secure(c,target);
             assertEquals("human",c.objectives().get(3+lane).owner());
             assertTrue(c.firstShift(HERO).waitSeconds()>0);
             assertFalse(c.startShift(HERO,lane));
@@ -119,6 +127,7 @@ class SoloTest {
             c=Campaign.load(c.save());
             assertEquals(0,c.preparationLeft());
             var offer=c.firstShift(HERO);
+            assertEquals(120,offer.seconds());
             assertEquals("",offer.blocked());
             assertFalse(c.startShift(HERO,(lane+1)%3));
             assertFalse(c.startShift("another",lane));
@@ -152,7 +161,7 @@ class SoloTest {
         assertNull(c.solo().order());
         assertTrue(c.skipPreparation());
         var flag=map.flags().get(4);
-        for(int i=0;i<1320;i++)c.tick(at(flag,true),List.of());
+        secure(c,flag);
         assertEquals("human",c.objectives().get(4).owner());
         assertEquals(1,c.solo().completed());
         int arrows=c.arrows();

@@ -18,6 +18,9 @@ class WinterOpeningTest {
             var c=Campaign.start("long",1,1,4107);
             c.solo(HERO);
             int reserve=c.enemyReserve();
+            assertEquals(9,c.units().stream().filter(u->!u.human() && u.z()<1500).count());
+            assertEquals(ru.lastbahmut.campaign.Profile.LONG.potential(1,1),
+                    reserve+c.units().stream().filter(u->!u.human()).count());
             assertTrue(c.openFront(HERO,lane));
             double x=c.solo().order().x();
             int first=-1;
@@ -27,7 +30,7 @@ class WinterOpeningTest {
                 double px=500+(x-500)*pct,pz=100+650*pct;
                 c.tick(at(px,pz),List.of());
                 if(t==0) {
-                    assertEquals(reserve-9,c.enemyReserve());
+                    assertEquals(reserve,c.enemyReserve());
                     c=Campaign.load(c.save());
                 }
                 if(t%20==0 && c.units().stream().anyMatch(u->!u.human() && Math.hypot(u.x()-px,u.z()-pz)<30)) {

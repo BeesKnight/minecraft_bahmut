@@ -57,9 +57,9 @@ class CommandPlanTest {
 
     @Test void signalAndArtilleryClockSurviveReloadAndLeadershipLoss() {
         long id=team(5).id;
-        cmd("0","hold",250,170);
-        cmd("0","add_SIGNAL_hold",250,184);
-        cmd("0","add_QUIET_assault",250,196);
+        cmd(""+id,"hold",250,170);
+        cmd(""+id,"add_SIGNAL_hold",250,184);
+        cmd(""+id,"add_QUIET_assault",250,196);
         run(200);
         assertEquals("Ожидает сигнала",view(id).waiting());
         reload();
@@ -103,7 +103,7 @@ class CommandPlanTest {
 
     @Test void formationOrdersSurviveLoadAndAllFiveHaveDistinctSlots() {
         long id=team(8).id;
-        cmd("0","hold",250,160);
+        cmd(""+id,"hold",250,160);
         var patterns=new java.util.HashSet<String>();
         for(var form:CommandPlan.Formation.values()) {
             cmd("0","form_"+form.name(),0,0);
@@ -115,6 +115,63 @@ class CommandPlanTest {
             patterns.add(slots.toString());
         }
         assertEquals(5,patterns.size());
+    }
+
+    @Test void movementAndRouteOrdersCannotRemoveAGarrisonByDefault() {
+        var fort=team(3);
+        var moving=team(3);
+        cmd(""+fort.id,"hold",250,169);
+        cmd(""+fort.id,"add_SIGNAL_cover",270,168);
+        for(var order:Army.ORDERS) {
+            cmd(""+moving.id,"follow",250,160);
+            assertTrue(cmd("0",order,200,198).contains("отрядов 1"));
+            assertEquals(order,moving.action);
+            assertEquals(169,fort.z);
+            assertEquals("hold",fort.action);
+            assertEquals(1,view(fort.id).queue().size());
+        }
+        cmd("0","add_ARRIVAL_assault",200,220);
+        assertEquals(1,view(fort.id).queue().size());
+        cmd(""+fort.id,"assault",250,203);
+        assertEquals("assault",fort.action);
+        assertTrue(view(fort.id).queue().isEmpty());
+    }
+
+    @Test void mobileChecksTheDisplayedRosterAgainBeforeIssuingAnyOrder() {
+        var a=team(4);
+        var b=team(4);
+        var fresh=team(3);
+        for(var s:List.of(a,b,fresh))cmd(""+s.id,"follow",250,160);
+        String selection="mobile:"+a.id+","+b.id;
+        assertTrue(view(a.id).mobile());
+        var wounded=army.fighter(b.members.getLast());
+        wounded.health=19;
+        assertFalse(view(b.id).mobile());
+        assertTrue(cmd(selection,"assault",250,206).contains("изменился"));
+        assertEquals("follow",a.action);
+        wounded.health=20;
+        b.demobilizing=true;
+        assertFalse(view(b.id).mobile());
+        assertTrue(cmd(selection,"assault",250,206).contains("изменился"));
+        b.demobilizing=false;
+        assertTrue(cmd(selection,"assault",250,206).contains("отрядов 2"));
+        assertEquals("assault",a.action);
+        assertEquals("follow",fresh.action);
+        cmd(""+b.id,"cover",250,160);
+        assertFalse(view(b.id).mobile());
+        assertTrue(cmd(selection,"retreat",250,155).contains("изменился"));
+        assertEquals("assault",a.action);
+        assertEquals("cover",b.action);
+    }
+
+    @Test void preparationBlocksEvenAQueuedMoveBeyondTheFirstSector() {
+        var a=team(3);
+        for(var action:List.of("hold","add_ARRIVAL_hold","add_GROUP_patrol","retreat")) {
+            assertEquals("Идёт подготовка",CommandPlan.apply(army,"a",""+a.id,action,250,200,
+                    map,time,true,s->true));
+        }
+        assertTrue(view(a.id).queue().isEmpty());
+        assertEquals(159,a.z);
     }
 
     @Test void garrisonStaysAfterAllFollowAndReassignsDamagedPositions() {
@@ -159,7 +216,7 @@ class CommandPlanTest {
         march.navigation().works(List.of(fort));
         march.navigation().unfinished(java.util.Set.of(fort));
         cmd("0","form_WEDGE",0,0);
-        cmd("0","hold",250,176);
+        cmd(""+id,"hold",250,176);
         boolean column=false;
         for(int i=0;i<240;i++) {
             run(1);

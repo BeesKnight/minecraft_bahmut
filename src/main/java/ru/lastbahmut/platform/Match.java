@@ -36,6 +36,7 @@ final class Match extends SavedData {
         String pausedKit;
         Participants.FieldState field;
         transient boolean needsRestore;
+        transient net.minecraft.world.phys.Vec3 trucePosition;
         float pausedHealth;
         int pausedFood;
         String role() { return basicKit ? "reserve" : kit; }
@@ -137,6 +138,8 @@ final class Match extends SavedData {
                 Classes.recordIssue(member);
                 campaign.setOfficer(id, member.kit.equals("officer"));
             });
+            campaign.roster(s.team.keySet());
+            campaign.commanders(s.leader,s.deputy);
             if(s.team.size()==1)campaign.solo(s.team.keySet().iterator().next());
         }
         s.phase = Phase.ACTIVE;
@@ -275,6 +278,10 @@ final class Match extends SavedData {
         builder = s.phase == Phase.BUILDING ? new MapBuilder(map, s.cursor) : null;
         mill = s.millData == null ? null : MillSession.load(s.millData);
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);
+        if(campaign!=null) {
+            campaign.roster(s.team.keySet());
+            campaign.commanders(s.leader,s.deputy);
+        }
         s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
         s.transport.validate(this);
