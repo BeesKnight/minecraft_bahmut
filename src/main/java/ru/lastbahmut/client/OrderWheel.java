@@ -26,6 +26,10 @@ final class OrderWheel extends Screen {
             new Order("assault","Штурм","squad"), new Order("retreat","Отход","pin"),
             new Order("cover","Прикрытие","flag"), new Order("patrol","Патруль","intel"));
     private static final double STEP=2*Math.PI/ORDERS.size();
+    static String label(String action) {
+        for(var order:ORDERS) if(order.name.equals(action)) return order.label;
+        return action;
+    }
     private static final int R=108, HUB=42;
     private static final int CENTER=-1, GAP=-2, RIM=-3, OUT=-4;
     private record Run(int x, int y, int width, int part) {}
@@ -127,7 +131,7 @@ final class OrderWheel extends Screen {
             panel(g,-80,-134,160,20,DEEP,EDGE);
             mid(g,location,0,-128,GOLD);
             panel(g,-144,114,288,20,DEEP,LINE);
-            mid(g,"Колесо  отряд     ЛКМ  приказ     ПКМ  отмена",0,120,PAPER);
+            mid(g,"0–5  отряд    ЛКМ  приказ    Shift  этап    ПКМ  держать",0,120,PAPER);
             g.pose().popPose();
         });
     }
@@ -143,17 +147,29 @@ final class OrderWheel extends Screen {
         return true;
     }
     @Override public boolean mouseClicked(double x,double y,int button) {
-        if(button==1 || !valid()) {onClose();return true;}
+        if(!valid()) {onClose();return true;}
+        if(button==1) {
+            Link.command(board.revision(),"command "+squad+" "+(hasShiftDown()?"add_ARRIVAL_hold":"hold")+" "+target);
+            onClose();return true;
+        }
         if(button!=0)return false;
         int choice=at(x,y);
         if(choice==CENTER)cycle(1);
         if(choice>=0) {
-            Link.command(board.revision(),ORDERS.get(choice).command(squad,target));
+            var order=ORDERS.get(choice);
+            Link.command(board.revision(),hasShiftDown()?"command "+squad+" add_ARRIVAL_"+order.name+" "+target:
+                    order.command(squad,target));
             onClose();
         }
         return true;
     }
     @Override public boolean keyPressed(int key,int scan,int mods) {
+        if(valid() && key>='0' && key<='5') {
+            int index=key-'0';
+            if(index==0) squad=0;
+            else if(index<=board.squads().size())squad=board.squads().get(index-1);
+            return true;
+        }
         if(FrontClient.WHEEL.matches(key,scan)) {onClose();return true;}
         return super.keyPressed(key,scan,mods);
     }

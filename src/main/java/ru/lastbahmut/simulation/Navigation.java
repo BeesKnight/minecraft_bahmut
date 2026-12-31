@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.Set;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 
@@ -42,7 +43,19 @@ public final class Navigation {
     }
 
     private final WalkGrid grid;
+    private Set<Blueprint> unfinished=Set.of();
+    private int workRevision;
+    public void unfinished(Set<Blueprint> pending) {
+        if (unfinished.equals(pending)) return;
+        workRevision++;
+        unfinished=Set.copyOf(pending);
+    }
+    int workVersion() { return workRevision+grid.worksVersion(); }
+    boolean complete(Blueprint plan) { return !unfinished.contains(plan); }
+    WalkGrid terrain() { return grid; }
     private final Map<Long,Path> paths=new HashMap<>();
+    private record Leg(int tick,int revision,double x,double z,double tx,double tz,double dx,double dz) {}
+    private final Map<Long,Leg> columns=new HashMap<>();
     private int expanded;
 
     public Navigation(BattleMap map) { grid=new WalkGrid(map); }
@@ -65,6 +78,7 @@ public final class Navigation {
         expanded=0;
         grid.advance();
         if (grid.tick()%200==0) paths.values().removeIf(p->grid.tick()-p.used>200);
+        if (grid.tick()%100==0) columns.values().removeIf(p->grid.tick()-p.tick>20);
     }
 
     /** Height of the standing surface. A blocked column has no standing surface. */
@@ -112,6 +126,24 @@ public final class Navigation {
     /** Vanilla navigation still moves projected mobs. This only supplies their next reachable corner. */
     public Step waypoint(long id,String role,double x,double z,double tx,double tz) {
         return travel(id,x,z,tx,tz,12,shape(role),true);
+    }
+
+    /** Reuse one local road leg for a moving squad. Everyone still checks their own swept body.
+     * Short approaches, doors, separate targets and every obstruction use the individual router. */
+    public Step shared(long squad,long id,String role,double x,double z,double tx,double tz) {
+        if (Math.hypot(tx-x,tz-z)<18) return waypoint(id,role,x,z,tx,tz);
+        var lead=columns.get(squad);
+        if (lead!=null && grid.tick()-lead.tick<=20 && lead.revision==grid.version()
+                && Math.hypot(lead.x-x,lead.z-z)<=6 && Math.hypot(lead.tx-tx,lead.tz-tz)<=6) {
+            double nx=x+lead.dx,nz=z+lead.dz;
+            Body b=shape(role);
+            grid.checkAhead(x,z,nx,nz,b.radius);
+            if (grid.clear(x,z,nx,nz,b.radius,b.height)) return new Step(nx,floor(nx,nz),nz,false);
+        }
+        var next=waypoint(id,role,x,z,tx,tz);
+        if (Math.hypot(next.x-x,next.z-z)>4)
+            columns.put(squad,new Leg(grid.tick(),grid.version(),x,z,tx,tz,next.x-x,next.z-z));
+        return next;
     }
 
     private Step waitAt(double x,double z) { return new Step(x,floor(x,z),z,false); }

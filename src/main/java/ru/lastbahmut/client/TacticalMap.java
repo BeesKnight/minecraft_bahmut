@@ -2,6 +2,7 @@ package ru.lastbahmut.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.Board.Mark;
 import ru.lastbahmut.maps.*;
@@ -21,6 +22,8 @@ final class TacticalMap {
     Chart chart;
     int x,y,w,h,tx=-1,tz=-1;
     long selected;
+    CommandPanel panel;
+    private boolean append,pick;
     private int ox,oy,ow,oh;
     String hint="";
     private boolean fresh;
@@ -82,6 +85,8 @@ final class TacticalMap {
             return true;
         }
         dragging=key==0 || key==2;moved=key!=0;
+        append=key==0 && panel!=null && panel.commanding() && Screen.hasShiftDown();
+        pick=key==0 && panel!=null && panel.commanding() && Screen.hasControlDown();
         px=mx;py=my;return true;
     }
     boolean drag(double mx,double my) {
@@ -97,7 +102,18 @@ final class TacticalMap {
         if(draft.release())return true;
         if(!dragging && !overviewDrag) return false;
         if(dragging && !moved && inside(mx,my) && lens.contains(mx-x,my-y)) {
-            tx=wx(mx);tz=wz(my);
+            if(pick && panel.commanding()) {
+                double closest=12;
+                long squad=0;
+                for(var a:FrontClient.board.field().arrows()) {
+                    double d=Math.hypot(sx(a.x())-mx,sy(a.z())-my);
+                    if(d<closest) {closest=d;squad=a.id();}
+                }
+                if(squad!=0) panel.pick(squad);
+            } else {
+                tx=wx(mx);tz=wz(my);
+                if(append) panel.stage(tx,tz);
+            }
         }
         dragging=overviewDrag=false;
         return true;
@@ -123,8 +139,16 @@ final class TacticalMap {
         if(!mini && grid) grid(g,l,t,r,d);
         if(!mini && lens.overview())directory(g,b,mx,my,l,t,r);
         if(!mini && routes) roads(g,b);
-        if(!mini && routes && forces) for(var order:b.field().arrows())
-            if((selected==0||order.id()==selected) && !order.task().equals("follow")) order(g,order);
+        if(!mini && routes && forces) for(var a:b.field().arrows()) if(chosen(a.id())) {
+            if(!a.task().equals("follow"))order(g,a);
+            var detail=b.field().commands().get(a.id());
+            if(detail==null) continue;
+            int prevX=a.toX(), prevZ=a.toZ();
+            for(var stage:detail.queue()) {
+                order(g,new Board.Arrow(a.id(),prevX,prevZ,stage.x(),stage.z(),stage.action()));
+                prevX=stage.x();prevZ=stage.z();
+            }
+        }
         if(b.field().broken()){
             var p=map.point("bridge");
             badge(g,sx(p.x()),sy(p.z()),mini?4:8,0xff842d28,RED);
@@ -216,6 +240,7 @@ final class TacticalMap {
             if(lens.scale()<1 && m.kind().equals("point"))continue;
             tag(g,name,symbol.x(),symbol.y(),m.color());
         }
+        if(!mini && forces && panel!=null && panel.commanding())commandMarks(g,b,mx,my);
         if(b.member() && Minecraft.getInstance().player!=null) {
             var p=Minecraft.getInstance().player;
             int a=sx(p.getX()-.5), c=sy(p.getZ()-.5);
@@ -225,6 +250,49 @@ final class TacticalMap {
         unclip(g);
         frame(g,x,y,w,h,EDGE);
     }
+    private boolean chosen(long id) {
+        return panel!=null && panel.commanding()?panel.chosen(id):selected==0||selected==id;
+    }
+
+    private void commandMarks(GuiGraphics g,Board b,int mx,int my) {
+        for(var a:b.field().arrows()) if(chosen(a.id())) {
+            int u=sx(a.x()),v=sy(a.z());
+            if(inside(u,v) && !overOverview(u,v)) {
+                frame(g,u-10,v-10,21,21,SEA);
+                if(hit(mx,my,u-10,v-10,21,21)) hint="№"+a.id()+" · "+OrderWheel.label(a.task())+" · Ctrl + ЛКМ  выбор";
+            }
+            var plan=b.field().commands().get(a.id());
+            if(plan==null)continue;
+            if(routes) {
+                int i=0;
+                for(var step:plan.queue()) {
+                    i++;
+                    u=sx(step.x());v=sy(step.z());
+                    if(!inside(u,v)||overOverview(u,v))continue;
+                    int color=step.gate()==ru.lastbahmut.military.CommandPlan.Gate.SIGNAL?GOLD:SEA;
+                    badge(g,u,v,7,INK,color);
+                    mid(g,""+i,u,v-4,color);
+                    if(hit(mx,my,u-9,v-9,19,19))hint="№"+a.id()+" · этап "+i+" · "+OrderWheel.label(step.action())
+                            +" · "+step.gate().label;
+                }
+            }
+            if(lens.scale()>=3) for(var post:plan.posts()) {
+                u=sx(post.x());v=sy(post.z());
+                if(!inside(u,v)||overOverview(u,v))continue;
+                int color=switch(post.role()) {
+                    case "Бойница","Стрелок" -> GOLD;
+                    case "Медик" -> SEA;
+                    case "Вход","Щит" -> RED;
+                    default -> BLUE;
+                };
+                int r=lens.scale()>=6?2:1;
+                box(g,u-r-1,v-r-1,2*r+3,2*r+3,INK);
+                box(g,u-r,v-r,2*r+1,2*r+1,color);
+                if(hit(mx,my,u-r-1,v-r-1,2*r+3,2*r+3))hint="Отряд №"+a.id()+" · "+post.role()+" №"+post.fighter();
+            }
+        }
+    }
+
     /** In overview the side margins are a sector index, never valid order coordinates. */
     private void directory(GuiGraphics g,Board b,int mx,int my,int left,int top,int right) {
         int margin=left-x;
@@ -268,7 +336,10 @@ final class TacticalMap {
         if(dist<15)return;
         double vx=(x1-x0)/dist,vy=(y1-y0)/dist;
         int tint=a.task().equals("assault")?RED:0xff9affed;
-        for(double k=6;k<dist-9;k+=7) {
+        // Skip the invisible prefixes of long arrows at high zoom.
+        double start=Math.max(6,Math.hypot(x0-Math.clamp(x0,x,x+w),y0-Math.clamp(y0,y,y+h)));
+        double stop=Math.min(dist-9,start+Math.hypot(w,h)+8);
+        for(double k=start;k<stop;k+=7) {
             int u=(int)Math.round(x0+vx*k),v=(int)Math.round(y0+vy*k);
             if(!hit(u,v,x,y,w,h))continue;
             box(g,u-2,v-2,4,4,0xc4123339);box(g,u-1,v-1,2,2,tint);

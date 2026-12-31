@@ -60,7 +60,7 @@ final class SiegeBunkers {
 
     private static void build(ServerLevel level,List<MapPlan.Change> changes) {
         for (var c : changes) {
-            level.setBlock(new BlockPos(c.x(),c.y(),c.z()),MapBuilder.state(c.tile()),
+            Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),MapBuilder.state(c.tile()),
                     Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
         }
     }
@@ -98,6 +98,7 @@ final class SiegeBunkers {
 
     void tick(ServerLevel level,Match m) {
         arena=m.map;
+        if(m.time()>0 && m.time()%200==0 && m.campaign!=null && !health.isEmpty()) engineers(level,m);
         if (jobs.isEmpty()) return;
         for (var it=jobs.iterator();it.hasNext();) {
             var job=it.next();
@@ -136,6 +137,33 @@ final class SiegeBunkers {
             else health.put(job.id,restored);
             m.campaign.navigation().bunkers(health);
             m.note("Бункер восстановлен до "+restored+"/1000.");
+            m.s.revision++;
+        }
+    }
+
+    /** A player repair reserves its objective. Never close a breach on a unit, including a virtual one. */
+    private void engineers(ServerLevel level,Match m) {
+        for(String id:List.copyOf(health.keySet())) {
+            int old=health.get(id);
+            if(old==0 || jobs.stream().anyMatch(j->j.id.equals(id)))continue;
+            var p=arena.point(id);
+            var c=m.campaign;
+            if(c.withdrawal().closed(p.x(),p.z()) || !c.friendlyAt(p.x(),p.z()) || !c.engineeringAt(p.x(),p.z())
+                    || !SiegeTerrain.ready(level,p.x(),p.z(),8)) continue;
+            int restored=Math.min(old+100,FixedFort.MAX);
+            var cells=MapPlan.bunkerChanges(arena,id,old,restored);
+            var area=new AABB(p.x()-7,64,p.z()-6,p.x()+8,74,p.z()+7);
+            var occupants=level.getEntitiesOfClass(LivingEntity.class,area,e->e.isAlive() && !e.isSpectator());
+            if(occupants.stream().anyMatch(e->cells.stream().anyMatch(b->
+                    e.getBoundingBox().intersects(new AABB(new BlockPos(b.x(),b.y(),b.z())))))) continue;
+            if(c.units().stream().anyMatch(u->cells.stream().anyMatch(b->b.y()<66
+                    && Math.abs(u.x()-b.x()-.5)<.81 && Math.abs(u.z()-b.z()-.5)<.81))) continue;
+            if(!c.fundWork(1,0))continue;
+            build(level,cells);
+            if(restored==FixedFort.MAX)health.remove(id);
+            else health.put(id,restored);
+            c.navigation().bunkers(health);
+            m.note("Инженер отряда восстановил бункер до "+restored+"/1000.");
             m.s.revision++;
         }
     }

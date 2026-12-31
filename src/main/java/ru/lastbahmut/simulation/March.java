@@ -14,6 +14,8 @@ public final class March {
     private final int width, length;
     private final Navigation navigation;
     public final Tactics tactics;
+    private final Drill drill;
+    private final Garrison garrison;
     public Navigation navigation() { return navigation; }
     private BiPredicate<Double,Double> crater, smoke;
 
@@ -39,6 +41,8 @@ public final class March {
 
     public March(BattleMap map) {
         navigation=new Navigation(map);
+        drill=new Drill(navigation);
+        garrison=new Garrison(navigation,map);
         tactics=new Tactics(map,navigation);
         width = map.width();
         length = map.length();
@@ -47,9 +51,13 @@ public final class March {
     public void move(Army army, boolean open, boolean hungry) {
         navigation.bridge(open);
         navigation.advance();
+        garrison.update(army);
         for (Squad s : army.squads()) {
-            if (s.action.equals("patrol") && army.lead(s).distance2(s.patrolBack ? s.originX : s.x,
+            if (s.leader!=0 && s.action.equals("patrol") && army.lead(s).distance2(s.patrolBack ? s.originX : s.x,
                     s.patrolBack ? s.originZ : s.z) < 9) s.patrolBack = !s.patrolBack;
+            double tx = s.patrolBack ? s.originX : s.x, tz = s.patrolBack ? s.originZ : s.z;
+            boolean controlled=s.human && !s.guard();
+            if (controlled && s.leader!=0) drill.begin(army,s,tx,tz);
             int slot = 0;
             for (long id : s.members) {
                 Fighter f = army.fighter(id);
@@ -58,9 +66,13 @@ public final class March {
                     f.targetZ = f.z;
                     continue;
                 }
-                double tx = s.patrolBack ? s.originX : s.x, tz = s.patrolBack ? s.originZ : s.z;
                 // Stagger the formation, leaving all assault positions within capture distance.
                 double offsetX = slot % 5 - 2, offsetZ = (slot / 5 - 1) * (s.human ? -1 : 1);
+                if (controlled) {
+                    drill.offset(f,slot);
+                    offsetX=drill.x;
+                    offsetZ=drill.z;
+                }
                 slot++;
                 if (f.role.equals("spider") && Math.abs(f.z-tz) > 16 && Math.abs(f.z-tz) <= 65) {
                     // Fan out once clear of bridges and gates, then converge on the objective.
@@ -70,6 +82,7 @@ public final class March {
                 }
                 f.targetX = tx+offsetX;
                 f.targetZ = tz+offsetZ;
+                if (controlled) drill.assign(s.plan,f,tx,tz);
                 tactics.position(s,f,offsetX,offsetZ);
                 f.targetX = Math.clamp(f.targetX, 1, width - 1);
                 f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
@@ -81,6 +94,7 @@ public final class March {
                 f.x=next.x();
                 f.z=next.z();
             }
+            if (controlled && s.leader!=0) s.plan.assigned=true;
         }
     }
 
@@ -105,6 +119,7 @@ public final class March {
                 }
             }
             if (target == null) continue;
+            f.service++;
             if (terrain!=null) terrain.tactics.contact(army.squad(f.squad),time);
             if (shoot) f.arrows--;
             double damage = shoot ? 3 : switch (f.role) {

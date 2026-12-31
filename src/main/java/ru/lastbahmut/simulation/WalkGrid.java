@@ -23,7 +23,7 @@ final class WalkGrid {
     private final short[] base;
     private short[] cells;
     private boolean open = true;
-    private int tick,version;
+    private int tick,version,worksVersion;
     private Map<Blueprint,Integer> works = Map.of();
     private Map<String,Integer> bunkers = Map.of();
     private Navigation.Probe probe;
@@ -88,6 +88,7 @@ final class WalkGrid {
     }
 
     private void rebuild() {
+        worksVersion++;
         if (works.isEmpty() && bunkers.isEmpty()) cells=base;
         else {
             if (cells==base) cells=base.clone();
@@ -133,6 +134,9 @@ final class WalkGrid {
     }
     boolean open() { return open; }
     int version() { return version; }
+    int worksVersion() { return worksVersion; }
+    Map<Blueprint,Integer> works() { return works; }
+    boolean standing(String id) { return bunkers.getOrDefault(id,1000)>0; }
     int tick() { return tick; }
 
     void probe(Navigation.Probe probe) {

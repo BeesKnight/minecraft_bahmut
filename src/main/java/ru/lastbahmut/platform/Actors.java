@@ -24,6 +24,7 @@ import net.minecraft.world.level.block.Block;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.simulation.Engagement;
+import ru.lastbahmut.simulation.Projection;
 import java.util.*;
 
 /** World actors are replaceable views. Re-entering a chunk must not replay old damage or spawn a second squad. */
@@ -32,6 +33,21 @@ final class Actors {
     static final String GENERAL = "lb.general", OFFICER = "lb.officer";
     final Skirmish fight=new Skirmish();
     private final Map<Long, Mob> soldiers = new HashMap<>();
+    private final Map<Long,Projection> bands=new HashMap<>();
+    private final Map<Long,List<Mob>> nearby=new HashMap<>();
+    private static long bucket(int x,int z) { return ((long)x<<32) | (z&0xffff_ffffL); }
+    String projectionReport() {
+        int full=0,local=0;
+        var ids=new HashSet<Integer>();
+        for(var e:soldiers.entrySet()) {
+            if(!e.getValue().isAlive()) continue;
+            ids.add(e.getValue().getId());
+            if(bands.get(e.getKey()).band()==Projection.Band.FULL) full++;
+            else local++;
+        }
+        return "Сущностей бойцов "+ids.size()+" · ближний бой "+full+" · упрощённый "+local
+                +" · повторов "+(full+local-ids.size());
+    }
     // Membership and orders are refreshed twice a second. Spread expensive LOS and path
     // searches over that same interval, leaving attack cooldowns on the campaign clock.
     private static final int THINK_PERIOD = 10;
@@ -82,8 +98,16 @@ final class Actors {
 
     List<Campaign.Presence> presence() {
         List<Campaign.Presence> result = new ArrayList<>();
-        soldiers.forEach((id, mob) -> {
-            if (mob.isAlive()) result.add(new Campaign.Presence(id, mob.getX(), mob.getZ(), mob.getHealth()));
+        soldiers.entrySet().removeIf(entry->{
+            Mob mob=entry.getValue();
+            if (activeLevel==null || !mob.isAlive() || !activeLevel.isPositionEntityTicking(mob.blockPosition())) {
+                bands.remove(entry.getKey());
+                fight.discard(mob);
+                if (mob.isAlive()) mob.discard();
+                return true;
+            }
+            result.add(new Campaign.Presence(entry.getKey(), mob.getX(), mob.getZ(), mob.getHealth()));
+            return false;
         });
         return result;
     }
@@ -93,6 +117,8 @@ final class Actors {
         carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
+        bands.clear();
+        nearby.clear();
         fight.clear();
         turns.forEach(List::clear);
         props.values().forEach(Entity::discard);
@@ -119,7 +145,8 @@ final class Actors {
         if (phase==0) refresh(level,m,players);
         for (var unit : turns.get(phase)) {
             var mob=soldiers.get(unit.id());
-            if (mob!=null && mob.isAlive()) act(level,mob,unit,players,now,m.campaign);
+            if (mob!=null && mob.isAlive() && bands.get(unit.id()).think(unit.id(),now))
+                act(level,mob,unit,players,now,m.campaign);
         }
     }
 
@@ -133,7 +160,16 @@ final class Actors {
         Set<Long> live = new HashSet<>();
         for (Campaign.Unit u : units) {
             var old = soldiers.get(u.id());
-            if (!near(players,u.x(),u.z(), old == null ? 90 : 108) || !loaded(level,u.x(),u.z())) continue;
+            double distance=Double.POSITIVE_INFINITY;
+            for(var player:players) {
+                double dx=player.getX()-u.x(),dz=player.getZ()-u.z();
+                distance=Math.min(distance,dx*dx+dz*dz);
+            }
+            if (old==null && distance>Projection.FAR*Projection.FAR) continue;
+            boolean active=loaded(level,u.x(),u.z())
+                    && level.isPositionEntityTicking(BlockPos.containing(u.x(),64,u.z()));
+            var band=bands.computeIfAbsent(u.id(),id->new Projection());
+            if (band.sample(distance,active,m.time())==Projection.Band.MODEL) continue;
             live.add(u.id());
             if (old == null || !old.isAlive()) {
                 var spawned = soldier(level,u,m.campaign.navigation());
@@ -150,6 +186,12 @@ final class Actors {
             entry.getValue().discard();
             return true;
         });
+        bands.keySet().retainAll(soldiers.keySet());
+        // Build once per refresh. A 32-block cell exceeds the longest sight range and leaves a
+        // movement margin between scans. Unloaded entries are discarded immediately by presence().
+        nearby.clear();
+        for(var actor:soldiers.values()) nearby.computeIfAbsent(bucket(actor.getBlockX()>>5,actor.getBlockZ()>>5),
+                k->new ArrayList<>()).add(actor);
         for (Campaign.Unit unit : units) {
             if (soldiers.containsKey(unit.id())) turns.get(Math.floorMod(unit.id(),THINK_PERIOD)).add(unit);
         }
@@ -158,7 +200,7 @@ final class Actors {
             if (obj.magnet()) {
                 if (obj.disabled() && flags.putIfAbsent(obj.id(), -1) == null) {
                     var p = m.map.point(obj.id());
-                    level.setBlockAndUpdate(new BlockPos(p.x(),p.y(),p.z()),Blocks.CRYING_OBSIDIAN.defaultBlockState());
+                    Battlefield.write(level,new BlockPos(p.x(),p.y(),p.z()),Blocks.CRYING_OBSIDIAN.defaultBlockState(),3);
                 }
             } else if (!Objects.equals(flags.put(obj.id(),side),side))
                 ru.lastbahmut.platform.map.MapBuilder.setFlag(level, m.map.point(obj.id()), side);
@@ -242,7 +284,8 @@ final class Actors {
         boolean post=c.holdPosition(u.id());
         boolean heavy=u.role().equals("heavy");
         double speed=c.movement(mob.getX(),mob.getZ());
-        if(shelter || c.withdrawing(u.id()) || c.preparationLeft()>0) {
+        double toPost=mob.distanceToSqr(u.targetX(),mob.getY(),u.targetZ());
+        if(shelter || c.withdrawing(u.id()) || c.preparationLeft()>0 || c.atPost(u.id()) && toPost>2.25) {
             lower(mob,duel);
             advance(mob,u,c,speed);
             return;
@@ -261,18 +304,24 @@ final class Actors {
             double threat=d*(duel.aimingAt(player.getId())?.24:player.isSprinting()?.56:.8);
             if(threat<score && visible(c,mob,player)) { score=threat;best=d;target=player; }
         }
-        for(var other:soldiers.values()) {
-            if(!other.isAlive() || other.getTags().contains(ALLY)==u.human())continue;
-            double d=mob.distanceToSqr(other);
-            if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,other,chase)))continue;
-            double threat=duel.aimingAt(other.getId())?d*.24:d;
-            if(threat<score && visible(c,mob,other)) { score=threat;best=d;target=other; }
+        int cx=mob.getBlockX()>>5,cz=mob.getBlockZ()>>5;
+        for(int z=cz-1;z<=cz+1;z++)for(int x=cx-1;x<=cx+1;x++) {
+            var section=nearby.get(bucket(x,z));
+            if(section==null) continue;
+            for(var other:section) {
+                if(!other.isAlive() || other.getTags().contains(ALLY)==u.human())continue;
+                double d=mob.distanceToSqr(other);
+                if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,other,chase)))continue;
+                double threat=duel.aimingAt(other.getId())?d*.24:d;
+                if(threat<score && visible(c,mob,other)) { score=threat;best=d;target=other; }
+            }
         }
         if(target==null) {
             lower(mob,duel);
             advance(mob,u,c,speed);
             return;
         }
+        bands.get(u.id()).fighting(tick);
         if(archer || best<chase*chase)c.contact(u.squad());
         mob.getLookControl().setLookAt(target,55,45);
         if(mob instanceof net.minecraft.world.entity.monster.Vindicator)mob.setAggressive(true);
@@ -288,6 +337,7 @@ final class Actors {
         if(best<reach) {
             mob.getNavigation().stop();
             if(!strike)return;
+            c.served(u.id());
             mob.swing(InteractionHand.MAIN_HAND);
             target.hurt(level.damageSources().mobAttack(mob),switch(u.role()) {
                 case "ravager" -> 7;
@@ -344,6 +394,7 @@ final class Actors {
         mob.stopUsingItem();
         state.shoot(tick);
         if(!c.shoot(u.id()))return;
+        c.served(u.id());
         mob.swing(InteractionHand.MAIN_HAND);
         Arrow arrow=new Arrow(level,mob,new ItemStack(Items.ARROW),mob.getMainHandItem());
         arrow.addTag(ACTOR);
@@ -356,13 +407,15 @@ final class Actors {
                 net.minecraft.sounds.SoundSource.HOSTILE,.5f,.9f+(u.id()%7)*.035f);
     }
 
-    private static void advance(Mob mob,Campaign.Unit u,Campaign c,double speed) {
+    private void advance(Mob mob,Campaign.Unit u,Campaign c,double speed) {
         double dx=u.targetX()-mob.getX(),dz=u.targetZ()-mob.getZ();
         if(dx*dx+dz*dz<.64) {
             mob.getNavigation().stop();
             return;
         }
-        var next=c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
+        var next=bands.get(u.id()).band()==Projection.Band.LOCAL && !c.atPost(u.id())
+                ? c.navigation().shared(u.squad(),u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ())
+                : c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
         if(next.y()==0 || Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ())<.35) {
             mob.getNavigation().stop();
             return;

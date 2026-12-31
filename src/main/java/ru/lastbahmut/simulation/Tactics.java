@@ -18,6 +18,7 @@ public final class Tactics {
     public Task task(Squad s) { return s.approach==null?Task.MARCH:s.approach.task; }
 
     public void validate(Army army,long time) {
+        for(var s:army.squads()) if(s.plan!=null) s.plan.validateTime(time);
         for(var s:army.squads())if(s.approach!=null)s.approach.validate(s,map.width(),map.length(),time);
         for(var f:army.fighters()) if(f.shelterUntil<0 || f.shelterUntil>time+40
                 || !(f.shelterX>=0 && f.shelterX<map.width() && f.shelterZ>=0 && f.shelterZ<map.length()))
