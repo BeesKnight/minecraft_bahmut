@@ -157,16 +157,22 @@ public final class FrontClient {
                 box(g,7,39,Math.min(u-17,len(where)+18),17,0xec18241c);
                 text(g,fit(where,u-31),15,44,GOLD);
             }
+            SoloHud.draw(g,board);
             if(!visible || board.width()==0 || !board.phase().equals("ACTIVE"))return;
-            panel(g,u-2,6,size+4,size+29,DEEP,LINE);
-            text(g,board.profile().equals("long")?ru.lastbahmut.campaign.Winter.at(board.ticks()).now().title:
-                    Board.title(board.profile()),u+3,10,PAPER);
+            var sky=board.profile().equals("long")?ru.lastbahmut.campaign.Winter.at(board.ticks()):null;
+            panel(g,u-2,6,size+4,size+(sky==null?29:42),DEEP,LINE);
+            text(g,fit(sky==null?Board.title(board.profile()):sky.now().title,size-24),u+3,10,PAPER);
             end(g,"С ↑",u+size-3,10,GOLD);
             radar.bounds(board.profile(),u,21,size,size);
             radar.paint(g,board,-1,-1,1);
             String loc=mc.player.getBlockX()+" / "+mc.player.getBlockZ();
-            text(g,loc,u+3,size+24,SOFT);
-            end(g,Board.time(board.ticks()),u+size-3,size+24,SEA);
+            text(g,fit(loc,size-6),u+3,size+24,SOFT);
+            if(sky!=null) {
+                String range=sky.sight(32)+" м";
+                text(g,len("Обзор мобов")+len(range)+10<size?"Обзор мобов":"Мобы",u+3,size+36,SOFT);
+                end(g,range,u+size-3,size+36,GOLD);
+            } else if(len(loc)+len(Board.time(board.ticks()))+10<size)
+                end(g,Board.time(board.ticks()),u+size-3,size+24,SEA);
         });
     }
 }

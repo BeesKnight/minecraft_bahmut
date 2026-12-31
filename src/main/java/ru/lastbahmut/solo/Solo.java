@@ -1,0 +1,151 @@
+package ru.lastbahmut.solo;
+
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.LongPredicate;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.front.Front;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.military.Army;
+import ru.lastbahmut.military.Army.Squad;
+
+/** Explicitly enabled at the start of a one-player campaign. The escort is an ordinary paid squad. */
+public final class Solo {
+    public static final int TREATMENT=120;
+    private String owner;
+    private long escort;
+    private int size;
+    private Objectives objectives=new Objectives();
+    private long orderly,treatedAt;
+    private int work;
+    private transient boolean following;
+    private transient double targetX,targetZ;
+    private transient String status="";
+    private transient String update="";
+    private transient long until;
+    private transient boolean medic;
+
+    private Solo() {}
+    public static Solo start(Campaign c,String owner,int sectors) {
+        if(owner==null || owner.isBlank() || owner.startsWith("@"))throw new IllegalArgumentException("Нет командира");
+        Solo mode=new Solo();
+        mode.owner=owner;
+        mode.size=sectors==3?3:6;
+        mode.call(c);
+        return mode;
+    }
+
+    public boolean owns(String id) { return owner.equals(id); }
+    public long escort() { return escort; }
+    public int work() { return work; }
+    public boolean medic() { return medic; }
+    public int completed() { return objectives.completed(); }
+    public record Order(int x,int z,String caption,String status) {}
+    public Order order() {
+        var target=objectives.current();
+        if(target==null)return null;
+        return new Order(target.x(),target.z(),objectives.caption(),status);
+    }
+    public String skip(long now) { return objectives.skip(now); }
+
+    /** Recalling an existing squad is an explicit new order. Never silently replace a user's route. */
+    public String call(Campaign c) {
+        var before=c.squads(owner);
+        if(before.contains(escort))return c.order(owner,escort,"follow",0,0);
+        String result=c.recruit(owner,size);
+        for(long id:c.squads(owner))if(!before.contains(id)) {
+            escort=id;
+            return "Охранение №"+id+" · "+size+" бойцов из резерва. Идут от казармы.";
+        }
+        return result;
+    }
+
+    public boolean keepWatch(Squad s,List<Campaign.Player> players) {
+        return s.id==escort && owns(s.controller()) && players.size()==1 && owns(players.getFirst().id());
+    }
+    /** A burst of speed only when lagging behind. Both projections keep their normal pathfinding. */
+    public double pace(long squad,double x,double z) {
+        if(!following || squad!=escort)return 1;
+        double d=(x-targetX)*(x-targetX)+(z-targetZ)*(z-targetZ);
+        return d>32*32?2.25:d>12*12?1.65:1;
+    }
+
+    public void tick(Campaign c,Army army,BattleMap map,Front front,List<Campaign.Player> online,Consumer<String> log) {
+        following=false;
+        if(online.size()!=1 || !owns(online.getFirst().id()))return;
+        var p=online.getFirst();
+        if(!(p.x()>0 && p.x()<map.width() && p.z()>0 && p.z()<map.length()))return;
+        var s=army.squad(escort);
+        long now=c.ticks();
+        if(now-treatedAt>1 || p.active())interrupt();
+        if(s!=null && owns(s.controller()) && s.action.equals("follow")) {
+            following=true;
+            if(!p.active()) { s.x=p.x();s.z=p.z(); }
+            else if(c.preparationLeft()==0) {
+                var point=objectives.cover(front,p);
+                if(point!=null) {
+                    // Occupy a flank of the same capture circle. No new order, no waypoint deletion.
+                    s.x=point.x+(p.x()<point.x?3:-3);
+                    s.z=point.z-2;
+                }
+            }
+            targetX=s.x;targetZ=s.z;
+        }
+        if(now%10!=1)return;
+        medic=false;
+        if(s==null)status="Новое охранение   /lb solo escort";
+        else {
+            var lead=army.lead(s);
+            int bandages=0;
+            for(long id:s.members)bandages+=army.fighter(id).dressings;
+            medic=following && bandages>0;
+            status=(following?"Охрана":"Отряд")+" №"+s.id+"   "+s.members.size()+" чел. · "+
+                    (int)Math.sqrt(lead.distance2(p.x(),p.z()))+" м"+(bandages>0?" · бинты "+bandages:"");
+        }
+        if(!p.active())return;
+        var completed=objectives.tick(c,army,map,front,p,s,log);
+        if(completed!=null) {
+            update=completed;
+            until=now+120;
+        }
+        if(now<until)status=update;
+        else if(now%400>=320 && s!=null)status="Сменить задачу   /lb solo next";
+    }
+
+    /** One uninterrupted six-second dressing. The platform checks the actual medic's line of sight. */
+    public boolean aid(Campaign c,Army army,double x,double z,LongPredicate reachable) {
+        long now=c.ticks();
+        if(work>0 && treatedAt==now)return false;
+        var s=army.squad(escort);
+        if(s==null || !s.action.equals("follow") || !owns(s.controller())) { interrupt();return false; }
+        for(var f:army.fighters()) if(!f.human && f.distance2(x,z)<25 && c.visible(f.x,f.z,x,z)) {
+            interrupt();
+            return false;
+        }
+        for(long id:s.members) {
+            var f=army.fighter(id);
+            if(!"medic".equals(f.duty) || f.dressings==0 || f.distance2(x,z)>16 || f.shelterUntil>now
+                    || !c.visible(f.x,f.z,x,z) || !reachable.test(id))continue;
+            if(id!=orderly || treatedAt!=now-1)work=0;
+            treatedAt=now;orderly=id;
+            if(++work<TREATMENT)return false;
+            f.dressings--;
+            f.service++;
+            interrupt();
+            return true;
+        }
+        interrupt();
+        return false;
+    }
+    public void interrupt() { work=0;orderly=0; }
+    public void validate(BattleMap map,Army army,long time) {
+        var s=army.squad(escort);
+        if(owner==null || owner.isBlank() || owner.length()>128 || owner.startsWith("@")
+                || escort<0 || escort!=0 && s==null && !army.wasIssued(escort)
+                || s!=null && (!s.human || !owner.equals(s.owner) || s.guard()) || size!=(map.sectors()==3?3:6)
+                || work<0 || work>=TREATMENT || orderly<0 || (work==0)!=(orderly==0)
+                || treatedAt<0 || treatedAt>time || objectives==null)
+            throw new IllegalArgumentException("Повреждено охранение");
+        objectives.validate(map,time);
+    }
+}

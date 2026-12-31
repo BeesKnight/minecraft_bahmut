@@ -70,6 +70,8 @@ final class Orders {
                 return s.paused ? "Дождитесь снятия паузы." : "Нет свободного резерва.";
             me = old == null ? new Match.Member(player.getGameProfile().getName()) : old;
             s.team.put(key,me);
+            if(m.campaign!=null && m.campaign.solo()!=null &&
+                    (s.team.size()>1 || !m.campaign.solo().owns(key)))m.campaign.solo(null);
             int down = me.down, respawn = me.respawn;
             boolean revived = me.fieldRevived;
             Participants.enter(level, player, m, me);
@@ -239,6 +241,7 @@ final class Orders {
             case "command" -> c.command(key,arg(a,1),arg(a,2),number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
             case "telegraph" -> Facilities.telegraph(player,m,arg(a,1));
             case "facility" -> Facilities.execute(level,player,m,a);
+            case "solo" -> SoloFront.command(player,m,a);
             case "priority" -> CommandDesk.priority(level,player,m,a);
             case "station" -> Stations.set(m,player,arg(a,1));
             case "store","route","request","quartermaster","shipment" -> Quartermaster.execute(level,player,m,a);

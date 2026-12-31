@@ -1,0 +1,80 @@
+package ru.lastbahmut.platform;
+
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.maps.BattleMap.Point;
+import ru.lastbahmut.solo.Solo;
+
+final class SoloFront {
+    private SoloFront() {}
+    private static Solo mode(ServerPlayer player,Match m) {
+        if(m.campaign==null || !m.active() || m.campaign.finished() || m.s.team.size()!=1)return null;
+        var s=m.campaign.solo();
+        return s!=null && s.owns(Match.id(player)) && m.s.team.containsKey(Match.id(player))?s:null;
+    }
+
+    static String command(ServerPlayer player,Match m,String[] args) {
+        var mode=mode(player,m);
+        if(mode==null || m.campaign.paused())return "Доступно в одиночной кампании";
+        if(args.length!=2)return "/lb solo next · другая задача. /lb solo escort · собрать охранение";
+        return switch(args[1]) {
+            case "next" -> mode.skip(m.time());
+            case "escort" -> mode.call(m.campaign);
+            default -> "Выберите next или escort";
+        };
+    }
+
+    static boolean aid(Match m,ServerPlayer casualty,Medics.Injury wound) {
+        if(mode(casualty,m)==null)return false;
+        return m.campaign.soloAid(wound.x,wound.z,id->m.actors.canTreat(id,casualty));
+    }
+
+    static void marks(ServerPlayer player,Match m,List<Board.Mark> marks) {
+        var mode=mode(player,m);
+        if(mode==null)return;
+        var member=m.s.team.get(Match.id(player));
+        if(member.down>0 || member.respawn>0) {
+            String aid=mode.work()>0?"Медик рядом · "+Math.ceilDiv(Solo.TREATMENT-mode.work(),20)+" с":
+                    mode.medic()?"Медик идёт к вам":"Нет медика · /lb giveup";
+            marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),
+                    member.respawn>0?"Проверяем путь к фронту":member.fieldRevived?"После госпиталя доступен подъём":aid,
+                    0xffdae7c8,"soloStatus"));
+            return;
+        }
+        var goal=mode.order();
+        if(goal==null)return;
+        marks.add(new Board.Mark(goal.x(),goal.z(),goal.caption(),0xffffc96b,"mission"));
+        marks.add(new Board.Mark(goal.x(),goal.z(),goal.status(),0xffdae7c8,"soloStatus"));
+    }
+
+    static Point post(ServerLevel level,Match m,ServerPlayer player,Medics.Injury wound) {
+        if(m.campaign==null)return m.map.spawn(true);
+        var rear=m.campaign.reinforcementPoint();
+        if(mode(player,m)==null)return rear;
+        var pos=m.campaign.soloPost(wound.x,wound.z,candidate->safe(level,player,m,candidate));
+        if(!pos.equals(rear))player.sendSystemMessage(Component.literal("Сбор у передового знамени · "+pos.x()+" / "+pos.z()));
+        return pos;
+    }
+
+    private static boolean safe(ServerLevel level,ServerPlayer player,Match m,Point at) {
+        var feet=new BlockPos(at.x(),at.y(),at.z());
+        var nav=m.campaign.navigation();
+        if(!level.getWorldBorder().isWithinBounds(feet) || !nav.free(at.x()+.5,at.z()+.5)
+                || nav.floor(at.x()+.5,at.z()+.5)!=at.y())return false;
+        var floor=level.getBlockState(feet.below());
+        if(!floor.isFaceSturdy(level,feet.below(),Direction.UP) || floor.is(Blocks.MAGMA_BLOCK)
+                || floor.is(Blocks.CAMPFIRE) || floor.is(Blocks.SOUL_CAMPFIRE)
+                || !level.isEmptyBlock(feet) || !level.isEmptyBlock(feet.above()))return false;
+        var box=new AABB(at.x()+.15,at.y(),at.z()+.15,at.x()+.85,at.y()+1.9,at.z()+.85);
+        return level.noCollision(player,box) && level.getEntitiesOfClass(LivingEntity.class,box.inflate(1),
+                e->e!=player && e.isAlive() && !e.isSpectator()).isEmpty();
+    }
+}
