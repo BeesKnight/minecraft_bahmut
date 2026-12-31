@@ -155,8 +155,9 @@ public final class WorldTestsWinter {
             leg(actor,39*sign,27*sign);
             leg(actor,34*sign,27*sign);
             test.assertTrue(Math.abs(actor.getY()-71)<.001,site+" incomplete wall walk");
-            leg(actor,34*sign,19*sign);
-            test.assertTrue(Math.abs(actor.getY()-64)<.001,site+" missed courtyard");
+            // Finish clear of the final stair. Vertical collision resolves before horizontal movement.
+            leg(actor,34*sign,18*sign);
+            test.assertTrue(Math.abs(actor.getY()-64)<.001,site+" missed courtyard at "+actor.position());
             climb(actor,sign);
         }
         // A shot through a gap clears the sill. The adjacent raised stone stops the same shot.
