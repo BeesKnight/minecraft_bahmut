@@ -36,7 +36,10 @@ final class BuilderRigTest {
             for (var phase:BuilderRig.Phase.values()) {
                 var job=BuilderRig.assignment("lastbahmut:builder:"+number+":"+phase+":100");
                 assertEquals(new BuilderRig.Assignment(number,phase,100),job);
-                boolean moving=phase==BuilderRig.Phase.walk || phase==BuilderRig.Phase.run;
+                boolean moving=switch(phase) {
+                    case walk,run,carry,fetch -> true;
+                    default -> false;
+                };
                 for (int i=-4;i<640;i++) {
                     var pose=BuilderRig.sample(job,100+Math.floorDiv(i,4),Math.floorMod(i,4)/4f,
                             phase==BuilderRig.Phase.dig);
@@ -51,6 +54,21 @@ final class BuilderRigTest {
                         if (!moving) assertEquals(0f,sole,.001f);
                     }
                 }
+            }
+        }
+    }
+
+    @Test void bothHandsKeepTheirGripOnTheLoadDuringEachStride() {
+        for (var phase:new BuilderRig.Phase[]{BuilderRig.Phase.carry,BuilderRig.Phase.hold}) {
+            var job=new BuilderRig.Assignment(3,phase,0);
+            for(int t=0;t<48;t++) {
+                var pose=BuilderRig.sample(job,t,.4f,false);
+                var right=pose.rightArm().end().getTranslation(new Vector3f());
+                var left=pose.leftArm().end().getTranslation(new Vector3f());
+                var bundle=pose.tool().getTranslation(new Vector3f());
+                assertEquals(11.52f,left.distance(right),.001f);
+                assertEquals(bundle.distance(left),bundle.distance(right),.001f);
+                assertTrue(bundle.z<-7 && bundle.y<-14 && bundle.y>-18);
             }
         }
     }

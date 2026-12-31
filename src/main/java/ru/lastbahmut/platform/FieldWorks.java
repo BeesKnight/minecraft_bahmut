@@ -24,6 +24,7 @@ import ru.lastbahmut.engineering.Shell;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.Logistics;
 import ru.lastbahmut.logistics.Transport;
+import ru.lastbahmut.maps.Grid;
 import ru.lastbahmut.platform.map.MapBuilder;
 
 /** Serialized in Match.State. World and player references may only live on the tick stack. */
@@ -56,6 +57,14 @@ final class FieldWorks {
     int builders(){return crew.size();}
     void restore(Match m) {
         prepareQueue();
+        var carriers=new HashSet<Integer>();
+        for(var job:jobs) if(job.delivery!=null) {
+            int carrier=job.delivery.carrier();
+            if(!job.paid || job.remaining!=job.total || job.cost<=0 && job.steel<=0
+                    || job.site<0 || job.site>=sites.size() || sites.get(job.site).complete
+                    || !job.delivery.valid(m.map,crew.size()) || carrier>=0 && !carriers.add(carrier))
+                throw new IllegalStateException("Неверная запись о доставке материалов");
+        }
         for(var site:sites)if(site.key==0)site.key=++nextOrder;
         if(sites.size()>CAP || sites.stream().anyMatch(s->s.plan==null || s.key<1 || s.key>nextOrder
                 || s.progress!=null && (s.complete || !s.progress.valid(s.plan))
@@ -120,7 +129,10 @@ final class FieldWorks {
                     available.getOrDefault(Item.REINFORCED,0),s.x(),s.z()));
         }
         int control=0;
-        for(int i=0;i<3*m.map.sectors();i++)if(c.friendlyAt(70+180*(i%3),100+200*(i/3)))control|=1<<i;
+        for(int i=0;i<m.map.flags().size();i++) {
+            var flag=m.map.flags().get(i);
+            if(c.friendlyAt(flag.x(),flag.z()))control|=1<<i;
+        }
         return new Board.Workshop(plots(),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
                 siege.report(m.time()),siege.batteries(p,m,sites));
     }
@@ -146,7 +158,7 @@ final class FieldWorks {
         var source=l.available(depot);
         var quote=Planner.quote(stroke,m.map,plots(),source.getOrDefault(Item.MATERIAL,0),
                 source.getOrDefault(Item.REINFORCED,0),plan->{
-            if(c.preparationLeft()>0 && plan.maxZ()>=400)return "Сектор подготовки закрыт";
+            if(c.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length())*2)return "Сектор подготовки закрыт";
             if(c.occupied(plan))return "На участке отряд";
             if(Recon.intersects(m,plan))return "На участке штаб";
             if(!c.friendlyAt(plan.x(),plan.z()))return "Нужен контроль участка и снабжение";
@@ -157,11 +169,12 @@ final class FieldWorks {
         var bill=new java.util.EnumMap<Item,Integer>(Item.class);
         if(quote.basic()>0)bill.put(Item.MATERIAL,quote.basic());
         if(quote.steel()>0)bill.put(Item.REINFORCED,quote.steel());
-        if(!bill.isEmpty() && !l.withdraw(depot,bill))return "Не хватает материалов.";
+        var pickup=l.store(depot);
+        if(pickup==null || !bill.isEmpty() && !l.withdraw(depot,bill))return "Не хватает материалов.";
         for(var part:quote.parts())if(part.allowed()){
             var job=new WorkOrder(++nextOrder,sites.size(),part.ticks(),priority,part.cost(),Match.id(p));
-            job.paid=true;
             job.steel=part.reinforced();
+            job.prepaid(depot,pickup.x(),pickup.z());
             Site site=new Site(part.plan());
             site.key=job.id;
             sites.add(site);
@@ -227,8 +240,7 @@ final class FieldWorks {
     private String line(WorkOrder job) {
         Site site=job.site<0?null:sites.get(job.site);
         String label=site==null?"Мост":(site.complete?"Ремонт ":"")+site.plan.kind().title;
-        return "№"+job.id+" П"+job.priority+" "+label+" "+job.percent()+"% · "+
-                (job.status==null?"В очереди":job.status);
+        return "№"+job.id+" П"+job.priority+" "+label+" "+job.percent()+"% · "+job.progress();
     }
 
     List<String> queue(int count) {
@@ -237,8 +249,15 @@ final class FieldWorks {
     }
 
     private String manage(ServerLevel level,ServerPlayer p,Match m,String[] args) {
-        if(args.length==3 && args[1].equals("crew"))return designer(p,m)?
-                crew.resize(Integer.parseInt(args[2]),m):"Назначает командир или инженер.";
+        if(args.length==3 && args[1].equals("crew")) {
+            if(!designer(p,m))return "Назначает командир или инженер.";
+            String result=crew.resize(Integer.parseInt(args[2]),m);
+            for(var job:jobs) if(job.delivery!=null && job.delivery.carrier()>=crew.size()) {
+                job.delivery.release();
+                job.status=job.delivery.status();
+            }
+            return result;
+        }
         if(args.length>1 && args[1].equals("load"))return stock(p,m,args);
         if(jobs.isEmpty()) return "Нет незавершённых работ.";
         if(args.length==1 || args.length==2 && args[1].matches("[0-9]+")) {
@@ -291,6 +310,7 @@ final class FieldWorks {
             return "Попросите бойцов освободить стройку перед отменой.";
         if(!selected.cancel(jobs,sites,player,id!=-1 && m.lead(p),construction))
             return "Эту работу уже завершили или отменили.";
+        crew.release(selected.id);
         if(partial!=null && partial.progress!=null)partial.progress.rollback(level);
         String text="Отменена работа №"+selected.id+".";
         m.note(text);
@@ -333,7 +353,7 @@ final class FieldWorks {
         if(m.campaign.occupied(plan))return "На участке отряд.";
         if (plan.protects(m.map)) return "Нельзя перекрывать дорогу, цель, границу или вход.";
         if(Recon.intersects(m,plan))return "На участке штаб.";
-        if (m.campaign.preparationLeft()>0 && plan.maxZ()>=400) return "До наступления стройте в тылу.";
+        if (m.campaign.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length())*2) return "До наступления стройте в тылу.";
         for (int i=0;i<sites.size();i++) {
             Site existing=sites.get(i);
             if (!plan.intersects(existing.plan)) continue;
@@ -495,7 +515,7 @@ final class FieldWorks {
             Construction.project(level,s,sites);
             m.s.revision++;
         }
-        crew.begin();
+        crew.begin(jobs);
         if(jobs.isEmpty()){crew.project(level,m);return;}
         prepareQueue();
         var assigned=new HashSet<String>();
@@ -522,6 +542,12 @@ final class FieldWorks {
             }
             available.removeIf(assigned::contains);
             boolean alarm=crew.danger(m,x,z);
+            if(job.delivery!=null && crew.size()>0) {
+                if(alarm)job.status="Тревога · доставка приостановлена";
+                else if(!m.campaign.friendlyAt(x,z))job.status="Нет контроля стройки";
+                else crew.deliver(level,job,site.plan,site.progress.next(site.plan),m);
+                continue;
+            }
             boolean routed=!needsEngineer && !alarm && m.campaign.friendlyAt(x,z)
                     && crew.assign(level,job.id,site.plan,site.progress.next(site.plan),digging,available,m);
             if(available.isEmpty()) {
@@ -540,6 +566,9 @@ final class FieldWorks {
                 }
             }
             int before=job.remaining;
+            // With no hired crew a player holding the required tool at a clear site can
+            // unpack the already-paid allocation as part of the first manual stroke.
+            if(job.delivery!=null)job.delivery=null;
             if(!job.paid && job.refill>0) {
                 int availableShells=job.refill;
                 while(availableShells>0 && !m.campaign.logistics().takeNear(x,z,Item.SHELLS,availableShells,24))

@@ -16,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.engineering.Blueprint.Cell;
+import ru.lastbahmut.engineering.WorkOrder;
 import ru.lastbahmut.simulation.Navigation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -45,6 +46,7 @@ final class ConstructionCrew {
     private final List<Builder> crew=new ArrayList<>();
     private final transient Map<Integer,Villager> actors=new HashMap<>();
     private final transient Set<Integer> assigned=new HashSet<>();
+    private final transient Map<Integer,WorkOrder> carrying=new HashMap<>();
     private final transient Map<String,Long> holding=new HashMap<>();
 
     int size(){return crew.size();}
@@ -71,14 +73,29 @@ final class ConstructionCrew {
         while(crew.size()<count)crew.add(new Builder(home.x()+crew.size()-3,home.z()+1));
         return "Строители в бригаде · "+crew.size();
     }
-    void begin(){assigned.clear();}
+    void begin(List<WorkOrder> jobs){
+        assigned.clear();
+        carrying.clear();
+        for(var job:jobs) if(job.delivery!=null && job.delivery.carrier()>=0)
+            carrying.put(job.delivery.carrier(),job);
+    }
+
+    void release(int job) {
+        for(int i=0;i<crew.size();i++) if(crew.get(i).job==job) {
+            crew.get(i).job=0;
+            crew.get(i).phase=null;
+            carrying.remove(i);
+            var actor=actors.remove(i);
+            if(actor!=null)actor.discard();
+        }
+    }
     boolean danger(Match m,int x,int z) {
         if(crew.isEmpty())return false;
         for(var unit:m.campaign.units())if(!unit.human() && Math.hypot(unit.x()-x,unit.z()-z)<18)return true;
         return false;
     }
     /** Work from solid ground behind a trench, or from the nearest reachable side of a building. */
-    private double[] stand(Navigation nav,Blueprint plan,Cell active,Builder b) {
+    private double[] stand(Navigation nav,Blueprint plan,Cell active,Builder b,int approach) {
         double best=Double.POSITIVE_INFINITY;
         double[] target=null;
         int l=plan.minX()-1,r=plan.maxX()+1,t=plan.minZ()-1,d=plan.maxZ()+1;
@@ -86,6 +103,7 @@ final class ConstructionCrew {
             if(x!=l && x!=r && z!=t && z!=d)continue;
             double u=x+.5,v=z+.5;
             double cost=Math.hypot(active.x()-x,active.z()-z)+Math.min(3,Math.hypot(b.x-u,b.z-v)*.28);
+            if(approach>0 && approach!=(x==l?1:x==r?2:z==t?3:4))cost+=64;
             if(plan.kind().line()) {
                 int side=(x-plan.x())*plan.forwardX()+(z-plan.z())*plan.forwardZ();
                 if(side!=-1)cost+=4;
@@ -114,21 +132,65 @@ final class ConstructionCrew {
         return true;
     }
 
-    boolean assign(ServerLevel level,int job,Blueprint plan,Cell cell,boolean digging,List<String> workers,Match m) {
-        if(crew.isEmpty() || assigned.size()==crew.size() || workers.size()>=3)return false;
+    private int candidate(int job,double x,double z) {
         int candidate=-1;
         double best=Double.POSITIVE_INFINITY;
         for(int i=0;i<crew.size();i++) {
-            if(assigned.contains(i))continue;
+            if(assigned.contains(i) || carrying.containsKey(i))continue;
             var b=crew.get(i);
-            double distance=Math.hypot(b.x-cell.x(),b.z-cell.z());
+            double distance=Math.hypot(b.x-x,b.z-z);
             if(b.job==job){candidate=i;break;}
             if(distance<best){candidate=i;best=distance;}
         }
+        return candidate;
+    }
+
+    /** A paid shipment does not mutate Logistics again. The assigned worker carries it to
+     * the same reachable edge used for the first stroke, never to the centre of a wall. */
+    void deliver(ServerLevel level,WorkOrder job,Blueprint plan,Cell cell,Match m) {
+        var load=job.delivery;
+        if(load.delayed(m.time())) {job.status="Путь перекрыт · ищем обход";return;}
+        var stores=m.campaign.logistics();
+        if (!load.picked() && !stores.supplied(load.depot())) {
+            job.status="Нет доступа к складу №"+load.depot();
+            return;
+        }
+        int i=load.carrier()>=0?load.carrier():candidate(job.id,load.x(),load.z());
+        if(i<0 || assigned.contains(i)) {job.status="Ждём бригадира";return;}
+        var b=crew.get(i);
+        var nav=m.campaign.navigation();
+        double[] target=stand(nav,plan,cell,b,load.approach());
+        if(target==null) {job.status="Нет подхода к стройке";return;}
+        var step=load.step(nav,i,b.x,b.z,target[0],target[1],true);
+        b.face(step.x()-b.x,step.z()-b.z);
+        b.x=step.x(); b.y=step.y(); b.z=step.z();
+        if(step.moving() || load.handling() || b.job!=job.id) b.stalled=0;
+        else b.stalled++;
+        assigned.add(i);
+        b.job=job.id;
+        b.phase(level,step.loaded()?(step.moving()?"carry":"hold"):(step.moving()?"fetch":"idle"));
+        job.status=step.status();
+        if(step.delivered()) {
+            job.delivery=null;
+            carrying.remove(i);
+            b.phase(level,"idle");
+        } else if(b.stalled>=24) {
+            job.status="Путь перекрыт · "+load.status();
+            load.blocked(m.time());
+            carrying.remove(i);
+            assigned.remove(i);
+            b.stalled=0;
+            b.phase(level,"idle");
+        }
+    }
+
+    boolean assign(ServerLevel level,int job,Blueprint plan,Cell cell,boolean digging,List<String> workers,Match m) {
+        if(crew.isEmpty() || assigned.size()==crew.size() || workers.size()>=3)return false;
+        int candidate=candidate(job,cell.x(),cell.z());
         if(candidate<0)return false;
         Builder b=crew.get(candidate);
         var nav=m.campaign.navigation();
-        double[] target=stand(nav,plan,cell,b);
+        double[] target=stand(nav,plan,cell,b,0);
         if(target==null)return false;
         assigned.add(candidate);
         b.job=job;
@@ -159,6 +221,10 @@ final class ConstructionCrew {
     }
 
     void project(ServerLevel level,Match m) {
+        for(var entry:carrying.entrySet()) {
+            var load=entry.getValue().delivery;
+            if(!assigned.contains(entry.getKey()) && load!=null)load.release();
+        }
         if(m.time()%2!=0 || crew.isEmpty())return;
         var home=m.map.spawn(true);
         var nav=m.campaign.navigation();
@@ -208,5 +274,13 @@ final class ConstructionCrew {
         }
     }
 
-    private static String label(Builder b){return b.job==0?"Строитель":"Строитель · №"+b.job;}
+    private static String label(Builder b){
+        if(b.job==0)return "Строитель";
+        String what=switch(b.phase) {
+            case "fetch" -> "Бригадир · за материалом";
+            case "carry","hold" -> "Бригадир · несёт груз";
+            default -> "Строитель";
+        };
+        return what+" · №"+b.job;
+    }
 }

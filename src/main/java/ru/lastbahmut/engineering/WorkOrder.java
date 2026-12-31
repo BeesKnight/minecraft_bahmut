@@ -18,6 +18,8 @@ public final class WorkOrder {
     public boolean rebuild;
     public String owner;
     public boolean paid;
+    /** Null for old saves, direct build/repair commands, free digs and completed deliveries. */
+    public MaterialDelivery delivery;
     public transient String status;
 
     public WorkOrder(int id, int site, int duration, int priority, int cost, String owner) {
@@ -49,11 +51,27 @@ public final class WorkOrder {
     public int percent() { return total==0?0:100-(remaining*100+total-1)/total; }
     public boolean canManage(String player,boolean lead) { return lead || player.equals(owner); }
 
+    /** Called once after Logistics has withdrawn the entire approved bill. */
+    public void prepaid(int depot,int x,int z) {
+        if (paid) return;
+        paid=true;
+        if (cost>0 || steel>0) {
+            delivery=new MaterialDelivery(depot,x,z);
+            status=delivery.status();
+        }
+    }
+
+    public String progress() {
+        if (status!=null) return status;
+        return delivery==null?"В очереди":delivery.status();
+    }
+
     /** A cancelled construction releases its footprint. Repairs never remove the underlying object. */
     public boolean cancel(List<WorkOrder> queue,List<?> sites,String actor,boolean lead,boolean construction) {
         if(!canManage(actor,lead) || !queue.contains(this)) return false;
         if(construction && (site<0 || site>=sites.size())) return false;
         queue.remove(this);
+        delivery=null;
         if(construction) {
             sites.remove(site);
             for(var job:queue) if(job.site>site) job.site--;
@@ -66,6 +84,7 @@ public final class WorkOrder {
      * to the next eligible job, including a different type of task.
      */
     public boolean advance(List<String> ready, Set<String> engineers, Set<String> assigned, IntPredicate spend) {
+        if (delivery!=null) { status=delivery.status(); return false; }
         if(ready.isEmpty()) { status="Нужен боец рядом"; return false; }
         int count=0,trained=0;
         for(String id:ready) if(!assigned.contains(id)) {

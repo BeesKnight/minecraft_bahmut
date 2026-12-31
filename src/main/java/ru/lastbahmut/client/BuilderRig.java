@@ -7,7 +7,7 @@ import org.joml.Vector3f;
 /** Feet at the origin, down along +Y and forward along -Z. One unit is one sixteenth of a block. */
 final class BuilderRig {
     private static final String PREFIX = "lastbahmut:builder:";
-    enum Phase { idle, walk, dig, build, run }
+    enum Phase { idle, walk, dig, build, run, fetch, carry, hold }
     record Assignment(int number,Phase phase,long started) {}
     record Limb(Matrix4f upper,Matrix4f lower,Matrix4f end) {}
     record Frame(Matrix4f belt,Matrix4f jacket,Matrix4f head,Limb rightLeg,Limb leftLeg,
@@ -74,8 +74,13 @@ final class BuilderRig {
         float blend=smooth((ticks+partial)/3f);
         float work=(a.phase==Phase.dig || a.phase==Phase.build) ? blend : 0;
         float run=a.phase==Phase.run ? blend : 0;
-        float moving=a.phase==Phase.walk || a.phase==Phase.run ? blend : 0;
-        float turn=(Math.floorMod(ticks,a.phase==Phase.run?9:10)+partial)/(a.phase==Phase.run?9:10);
+        boolean cargo=a.phase==Phase.carry || a.phase==Phase.hold;
+        float moving=switch(a.phase) {
+            case walk,run,fetch,carry -> blend;
+            default -> 0;
+        };
+        int period=cargo?12:a.phase==Phase.run?9:10;
+        float turn=(Math.floorMod(ticks,period)+partial)/period;
         float wave=sin((turn-.25)*Math.PI*2)*moving;
         float bounce=Math.abs(wave);
         float breath=sin((Math.floorMod(clock,90)+partial)*Math.PI/45+a.number*1.72);
@@ -89,6 +94,10 @@ final class BuilderRig {
         float pitch=.025f+.065f*moving+.105f*run+.19f*work-.185f*lift
                 +(shovel?.54f:.44f)*impact+.012f*breath;
         float twist=-.16f*wave-.22f*lift+.18f*impact+(shovel?.08f*work:0)-.26f*scoop;
+        if(cargo) {
+            pitch+=.065f;
+            twist*=.35f;
+        }
         var center=v(.20f*wave,-height,.60f*impact);
         var belt=new Matrix4f().translation(center).rotateY(twist*.38f);
         var coat=new Matrix4f().translation(center).rotateY(twist).rotateX(pitch);
@@ -101,6 +110,16 @@ final class BuilderRig {
 
         var rs=coat.transformPosition(v(-5.96f,-9.6f,0));
         var ls=coat.transformPosition(v(5.96f,-9.6f,0));
+        if(cargo) {
+            // Both hands follow the same rigid bundle. Keep the arms bent even at full stride.
+            var box=new Matrix4f().translation(.22f*wave,-height-4.1f+.10f*breath,-7.95f)
+                    .rotateY(twist).rotateX(-.05f+.025f*bounce);
+            var right=box.transformPosition(v(-5.76f,1.3f,.62f));
+            var left=box.transformPosition(v(5.76f,1.3f,.62f));
+            var r=limb(rs,right,v(-1,.9f,.85f),5.38f,new Matrix4f().translation(right).rotateX(-.9f));
+            var l=limb(ls,left,v(1,.9f,.85f),5.38f,new Matrix4f().translation(left).rotateX(-.9f));
+            return new Frame(belt,coat,head,rightLeg,leftLeg,r,l,box.rotateX((float)Math.PI).scale(10.9f,8,8.5f));
+        }
         var right=v(-6.48f,-11.9f-.6f*bounce,-1.85f-3.1f*wave);
         var left=v(6.48f,-11.87f-.8f*bounce,-1.25f+4.85f*wave);
         var shaft=v(-.49f,.52f-.15f*wave,-.70f-.21f*moving);

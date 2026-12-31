@@ -15,6 +15,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -32,6 +33,8 @@ public final class BuilderRenderer {
     static final ResourceLocation ATLAS=ResourceLocation.fromNamespaceAndPath(LastBahmut.ID,
             "textures/entity/builders.png");
     private static final BuilderModel[] MODELS=new BuilderModel[6];
+    // This stack is only a client render input. The server never equips, drops or gives a cargo item.
+    private static final ItemStack BUNDLE=new ItemStack(Items.BARREL);
     private BuilderRenderer() {}
 
     @SubscribeEvent
@@ -44,7 +47,10 @@ public final class BuilderRenderer {
         event.setCanceled(true);
         int index=assignment.number();
         if (MODELS[index]==null) MODELS[index]=new BuilderModel(index);
-        var tool=villager.getMainHandItem();
+        var tool=switch(assignment.phase()) {
+            case carry,hold -> BUNDLE;
+            default -> villager.getMainHandItem();
+        };
         float partial=event.getPartialTick();
         var rig=BuilderRig.sample(assignment,villager.level().getGameTime(),partial,
                 tool.is(Items.IRON_SHOVEL) || assignment.phase()==BuilderRig.Phase.dig);
