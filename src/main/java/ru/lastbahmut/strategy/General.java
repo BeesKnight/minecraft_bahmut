@@ -1,5 +1,6 @@
 package ru.lastbahmut.strategy;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiPredicate;
@@ -26,6 +27,24 @@ public final class General {
     private final Recon friendly = new Recon(), enemy = new Recon();
     private final Sergeants staff = new Sergeants();
     private final Crossing crossing = new Crossing();
+    private transient BiPredicate<Integer,Integer> safeMuster;
+    public void deployment(BiPredicate<Integer,Integer> safe) { safeMuster=safe; }
+
+    /** Reinforcements arrive on the road behind a supplied post. No existing squad changes position. */
+    private BattleMap.Point muster(Front front,BattleMap map,Point objective,long time,boolean starting) {
+        var rear=map.spawn(false);
+        if(front.lost(Front.MOB)>0 || !front.flag((map.sectors()-1)*3+1).ready(time))return rear;
+        if(safeMuster!=null && map.id().equals("long")) {
+            for(int index=lane;index<(map.sectors()-1)*3;index+=3) {
+                var post=front.flag(index);
+                if(post.owner()!=Front.MOB || !post.ready(time) || post.z<objective.z+300) continue;
+                if(!front.bridgeOpen() && post.z<map.point("bridge").z()) continue;
+                int x=Grid.laneX(lane,map.width()),z=post.z+2;
+                if(safeMuster.test(x,z))return new BattleMap.Point(x,64,z);
+            }
+        }
+        return starting ? rear : rear.offset(0,0,-26);
+    }
     public Crossing crossing() { return crossing; }
 
     // Gson also uses this constructor when reading campaigns from before field reporting.
@@ -36,6 +55,7 @@ public final class General {
     public long nextOperation() { return nextOperation; }
     public int lane() { return lane; }
     public Recon friendly() { return friendly; }
+    public void geography(BattleMap map) { friendly.geography(map); enemy.geography(map); }
     public List<Recon.Contact> reports(long time) { return enemy.reports(time); }
     public void conditions(March terrain, boolean relay, boolean command) {
         staff.conditions(terrain,relay,command);
@@ -86,7 +106,7 @@ public final class General {
             int distance = Math.abs(rear.x()-entry) + Math.abs(entry-target.x) + Math.abs(rear.z()-target.z);
             double supplySeconds = distance/6.0;
             double threat = enemy.defenders(i,target.z,time) / Math.max(1,available + .5*Math.min(equipment,available));
-            double priority = target.magnet ? 18 : target.z >= map.length()-200 ? 14 : 0;
+            double priority = target.magnet ? 18 : target.z >= map.length()-Grid.depth(map.length()) ? 14 : 0;
             // Keep a viable supply corridor. A broken bridge still leaves the western ford.
             double score = supplySeconds / 20 + 20*threat + recent(i,time)*.2
                 + (!front.bridgeOpen() && i != 0 ? 4 : 0) - priority;
@@ -215,9 +235,7 @@ public final class General {
             int wanted = Math.min(Math.min(reserve,goal-committed),cap);
             // Do not strand the last one or two soldiers in an unusable fragment.
             if (goal-committed-wanted < 3 && reserve >= goal-committed) wanted = goal-committed;
-            var rear = map.spawn(false);
-            if(!starting && front.lost(Front.MOB)==0 && front.flag((profile.sectors-1)*3+1).ready(time))
-                rear=rear.offset(0,0,-26);
+            var rear=muster(front,map,target,time,starting);
             while (wanted >= 3) {
                 // Earlier squads may already have issued the last spare kits to skeleton archers.
                 if (supplies != null) wanted = supplies.available(wanted);
@@ -248,12 +266,12 @@ public final class General {
                     Point p=front.flag(index);
                     if(p.x!=s.x || p.z!=s.z || p.owner()!=Front.MOB || p.capturedAt()==0)continue;
                     long age=time-p.capturedAt();
-                    boolean crossing=Math.abs(p.z-map.point("bridge").z())<=100 && index%3==1;
+                    boolean crossing=Math.abs(p.z-map.point("bridge").z())<=Grid.depth(map.length())/2+map.riverRadius() && index%3==1;
                     boolean cut=crossing && !front.bridgeOpen();
                     boolean threat=enemy.defenders(index%3,p.z,time)>=Math.max(3,s.members.size());
                     var cache=supplies==null?null:supplies.trophies();
                     Occupation policy=occupation(age>=300 && (cache==null || cache.checked(index)),
-                            p.supplied(),cut,crossing || p.z>=map.length()-200,
+                            p.supplied(),cut,crossing || p.z>=map.length()-Grid.depth(map.length()),
                             cache==null || cache.hasCargo(index),threat);
                     if(policy==Occupation.FALL_BACK) {
                         staff.withdraw(s,army,map,front,time,false);

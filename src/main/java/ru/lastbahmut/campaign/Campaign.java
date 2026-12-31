@@ -1,5 +1,6 @@
 package ru.lastbahmut.campaign;
 
+import ru.lastbahmut.maps.Grid;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -75,6 +76,23 @@ public final class Campaign {
     private long time, nextBriefing;
     private int potential, spentLives;
     private java.util.Map<String,Integer> captures=new java.util.HashMap<>();
+    private ru.lastbahmut.solo.Solo solo;
+    public ru.lastbahmut.solo.Solo solo() { return solo; }
+    public void solo(String player) {
+        if(player==null)solo=null;
+        else if(players==1 && time==0 && solo==null) {
+            solo=ru.lastbahmut.solo.Solo.start(this,player,map.sectors());
+            message("Охранение №"+solo.escort()+" следует за вами. Возврат отряда · /lb solo escort");
+        }
+    }
+    public boolean soloAid(double x,double z,java.util.function.LongPredicate reachable) {
+        return accepting() && solo!=null && solo.aid(this,army,x,z,reachable);
+    }
+    public BattleMap.Point soloPost(double x,double z,java.util.function.Predicate<BattleMap.Point> safe) {
+        return solo==null || preparationLeft()>0 ? reinforcementPoint() :
+                ru.lastbahmut.solo.Relay.select(front,army,time,x,z,reinforcementPoint(),
+                    pos->friendlyAt(pos.x(),pos.z()) && !withdrawal.closed(pos.x(),pos.z()) && safe.test(pos));
+    }
     public int captures(String id) { return captures.getOrDefault(id,0); }
 
     private Campaign(Profile profile, int difficulty, int players, long seed) {
@@ -94,6 +112,7 @@ public final class Campaign {
         army = new Army();
         connectMedics();
         general = new General(profile.preparation);
+        general.geography(map);
         int guard = Math.max(3, Profile.scale(profile.men * 8 / 100, players));
         guard = Math.min(guard, depot.reserve());
         if (!depot.enlist(guard, true)) throw new IllegalStateException("Нет начального гарнизона");
@@ -111,7 +130,7 @@ public final class Campaign {
     }
 
     private Front buildFront() {
-        Front result = new Front((seed & 1) == 0, map.point("bridge").z());
+        Front result = new Front((seed & 1) == 0, map);
         int index = 0;
         for (var point : map.flags()) {
             int sector = index++ / 3;
@@ -173,7 +192,7 @@ public final class Campaign {
     public void releaseWorkers(int count) { depot.releaseBuilders(count); }
     public boolean friendlyAt(int x,int z) {
         if (!inside(x,z)) return false;
-        var sector = front.flag(z/200*3 + (x < 160 ? 0 : x < 340 ? 1 : 2));
+        var sector = front.flag(front.slot(x,z));
         return sector.owner() == HUMAN && sector.supplied() && !sector.contested();
     }
     public boolean decisiveTick() { return front.decisiveTick(); }
@@ -190,6 +209,7 @@ public final class Campaign {
         march.terrain(crater,smoke);
         traffic.craters(crater);
     }
+    public int sightRange(int clearRange) { return march.sight(clearRange); }
     public boolean visible(double x,double z,double tx,double tz) { return march.visible(x,z,tx,tz); }
     public double movement(double x,double z) { return march.movement(x,z); }
     public void sight(BiPredicate<Long,Long> npc) { sight(npc,null); }
@@ -319,7 +339,7 @@ public final class Campaign {
     }
     public boolean batteryAccess(boolean inspected) {
         var p=enemyBattery();
-        int slot=p.z()/200*3+(p.x()<160?0:p.x()<340?1:2);
+        int slot=front.slot(p.x(),p.z());
         var flag=front.flag(slot);
         return flag.owner()==HUMAN && (!inspected || !flag.contested() && spoils().checked(slot) && flag.supplied());
     }
@@ -471,6 +491,7 @@ public final class Campaign {
     public boolean skipPreparation() {
         if (!accepting() || preparationLeft() == 0) return false;
         time = profile.preparation - 1;
+        march.weather(time);
         command.tick(army,map,front,time);
         return true;
     }
@@ -569,7 +590,7 @@ public final class Campaign {
         boolean doctrine = General.isDoctrine(action);
         if (!doctrine && !Army.ORDERS.contains(action)) return "Неизвестный приказ";
         if (!inside(x,z)) return "Цель за пределами карты";
-        if (!doctrine && preparationLeft() > 0 && (action.equals("assault") || z >= 400)) return "Идёт подготовка";
+        if (!doctrine && preparationLeft() > 0 && (action.equals("assault") || z >= 2*Grid.depth(map.length()))) return "Идёт подготовка";
         int count = 0;
         for (Squad s : army.squads()) {
             if (!s.human || !s.controller().equals(player) || (squad != 0 && squad != s.id)) continue;
@@ -666,8 +687,7 @@ public final class Campaign {
         // The small battlefield combines the coal pit and the iron mine.
         if (site.equals("coal") && !map.points().containsKey(site)) site = "mine";
         var at = map.point(site);
-        int lane = at.x() < 160 ? 0 : at.x() < 340 ? 1 : 2;
-        Front.Point p = front.flag((at.z()/200)*3 + lane);
+        Front.Point p = front.flag(front.slot(at.x(),at.z()));
         return p.owner() == side && p.ready(time);
     }
 
@@ -692,8 +712,9 @@ public final class Campaign {
             Player leader = null;
             for (Player p : online) if (s.controller().equals(p.id) && p.active && inside(p.x,p.z)) { leader = p; break; }
             if (leader == null) {
+                if(solo!=null && solo.keepWatch(s,online))continue;
                 s.rally(army.lead(s));
-            } else if (time >= profile.preparation || leader.z < 400) {
+            } else if (time >= profile.preparation || leader.z < 2*Grid.depth(map.length())) {
                 s.x = leader.x;
                 s.z = leader.z;
             }
@@ -746,10 +767,20 @@ public final class Campaign {
         if (spent != null) spent.forEach(this::killed);
     }
 
+    /** Veto spawning inside an observed area without disclosing any target to the opposing staff. */
+    private boolean clearMuster(List<Player> online,int x,int z) {
+        for(var p:online)if(p.active && Math.hypot(p.x-x,p.z-z)<192)return false;
+        for(var f:army.fighters())if(f.human && f.distance2(x,z)<96*96)return false;
+        for(int dx=-2;dx<=2;dx++)for(int dz=0;dz>=-3;dz--)
+            if(!navigation().canProject("ravager",x+dx,z+dz))return false;
+        return true;
+    }
+
     public void tick(List<Player> online, List<Presence> visible) {
         emptyPause = online.isEmpty();
         if (!accepting()) return;
         time++;
+        march.weather(time);
         traffic.witnesses(online,navigation());
         synchronize(visible);
         withdrawal.tick(time,map,front,army,depot,logistics(),rescue,this::message);
@@ -762,10 +793,11 @@ public final class Campaign {
         }
         command.tick(army,map,front,time);
         escort(online);
+        if(solo!=null)solo.tick(this,army,map,front,online,this::message);
         substitute(online);
-        CommandPlan.update(army,time,preparationLeft()>0,s -> general.canAssault(s,army,time),this::message);
+        CommandPlan.update(army,time,preparationLeft()>0,2*Grid.depth(map.length()),s -> general.canAssault(s,army,time),this::message);
         if (time>=profile.preparation) march.tactics.update(army,time);
-        march.move(army, front.bridgeOpen(), rations() == 0);
+        march.move(army, front.bridgeOpen(), rations() == 0,solo);
         if (time % SECOND == 0) {
             CommandPlan.aid(army,time,march);
             supplies();
@@ -812,10 +844,12 @@ public final class Campaign {
             assignGunners();
             boolean depotOpen = ready("enemyStore",MOB);
             boolean workshop = ready(map.points().containsKey("siege") ? "siege" : "foundry",MOB);
+            general.deployment((x,z)->clearMuster(online,x,z));
             int allocated = general.plan(army, front, map, profile, difficulty, players,
                 depotOpen ? traffic.available(strength==null?potential:strength.available()) : 0, traffic.weapons(), time, seed,
                 command,traffic,workshop,ready("crossingTower2",MOB));
             potential -= allocated;
+            general.deployment(null);
             if(strength!=null)strength.deploy(allocated,false);
         }
     }
@@ -855,6 +889,7 @@ public final class Campaign {
         if (map.version() != mapVersion || events.size() > 64 || events.stream().anyMatch(Objects::isNull)
             || officers.stream().anyMatch(p -> !validPlayer(p))) throw new IllegalArgumentException("Версия карты или игроки");
         march = new March(map);
+        march.weather(time);
         if(captures==null)captures=new java.util.HashMap<>();
         if(guardsOnRoad==null)guardsOnRoad=new ru.lastbahmut.strategy.GuardRecovery();
         guardsOnRoad.validate(army,time);
@@ -862,6 +897,10 @@ public final class Campaign {
         front.validate(buildFront(), time);
         navigation().bridge(front.bridgeOpen());
         army.validate(map.width(), map.length());
+        if(solo!=null) {
+            if(players!=1)throw new IllegalArgumentException("Число игроков в одиночной кампании");
+            solo.validate(map,army,time);
+        }
         march.tactics.validate(army,time);
         command.validate(army,time);
         industry.validate(map);

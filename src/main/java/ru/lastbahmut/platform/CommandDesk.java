@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.maps.Grid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -11,11 +12,12 @@ import ru.lastbahmut.network.Link;
 import java.util.List;
 
 final class CommandDesk {
-    static final BlockPos TABLE=new BlockPos(258,64,50);
+    private static final ru.lastbahmut.maps.BattleMap.Point DESK=Grid.desk(ru.lastbahmut.maps.BattleMap.load("long"));
+    static final BlockPos TABLE=new BlockPos(DESK.x(),DESK.y(),DESK.z());
     static boolean near(ServerPlayer p,Match m) {
         if(!m.active() || m.campaign==null || !m.s.profile.equals("long") || !m.s.team.containsKey(Match.id(p))
                 || !p.isAlive() || p.isSpectator() || !p.level().dimension().equals(MatchServer.FRONT)
-                || p.distanceToSqr(258.5,64.5,50.5)>25 || !m.campaign.friendlyAt(258,50)
+                || p.distanceToSqr(TABLE.getCenter())>25 || !m.campaign.friendlyAt(DESK.x(),DESK.z())
                 || !p.level().getBlockState(TABLE).is(Blocks.CARTOGRAPHY_TABLE))return false;
         return p.level().clip(new net.minecraft.world.level.ClipContext(p.getEyePosition(),TABLE.getCenter(),
                 net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,p))
@@ -40,7 +42,7 @@ final class CommandDesk {
             int x=Integer.parseInt(a[1]),z=Integer.parseInt(a[2]);
             if(x<0 || z<0 || x>=m.map.width() || z>=m.map.length())return "Вне карты";
             m.s.priorityX=x;m.s.priorityZ=z;m.s.priorityUntil=m.time()+6000;
-            message="Новая цель штаба · сектор "+(z/200+1)+" · "+x+" / "+z;
+            message="Новая цель штаба · сектор "+(Grid.sector(z,m.map.length())+1)+" · "+x+" / "+z;
         }
         m.note(message);
         for(var player:level.players())if(m.s.team.containsKey(Match.id(player)))
@@ -54,7 +56,7 @@ final class CommandDesk {
         int x=m.s.priorityX,z=m.s.priorityZ;
         long until=m.s.priorityUntil;
         if(until>m.time())marks.add(new Board.Mark(x,z,"Цель штаба",0xffffc556,"priority"));
-        marks.add(new Board.Mark(258,50,"Штаб · карта",0xffffd477,"desk"));
+        marks.add(new Board.Mark(DESK.x(),DESK.z(),"Штаб · карта",0xffffd477,"desk"));
         if(!here)return new Board.Desk(false,false,false,x,z,until,0,0,0,0,0,0,0,0,0);
         var l=c.logistics();
         int shells=l.stores().stream().filter(s->s.open()).mapToInt(s->l.available(s.id()).getOrDefault(Item.SHELLS,0)).sum();

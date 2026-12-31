@@ -1,5 +1,6 @@
 package ru.lastbahmut.evacuation;
 
+import ru.lastbahmut.maps.Grid;
 import com.google.gson.Gson;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,7 +42,7 @@ public final class Withdrawal {
     private record Site(int x,int z) {}
     private record World(long now,BattleMap map,Front front,Army army,Depot depot,
                          Logistics stocks,Rescue rescue,Consumer<String> event) {
-        Front.Point flag(int x,int z){return front.flag(z/200*3+(x<160?0:x<340?1:2));}
+        Front.Point flag(int x,int z){return front.flag(Grid.slot(x,z,map));}
         boolean own(int x,int z){return flag(x,z).owner()==Front.HUMAN;}
         boolean usable(Store s){
             return s!=null && s.open() && own(s.x(),s.z()) && flag(s.x(),s.z()).ready(now);

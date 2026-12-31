@@ -94,7 +94,7 @@ public final class MatchServer {
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
                                     "report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
-                                    "help","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
+                                    "help","solo next","solo escort","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
                                     "plan ","works crew ","works load ","fire status","fire cancel","fire clear","fire "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
@@ -228,6 +228,7 @@ public final class MatchServer {
         var level = event.getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
+        ru.lastbahmut.platform.map.CampaignChunks.detach(level);
         if (m.s.phase != Match.Phase.EMPTY) {
             Battlefield.detach(level);
             Medics.clear(level,m);

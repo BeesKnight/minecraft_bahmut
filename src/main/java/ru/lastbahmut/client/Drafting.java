@@ -1,5 +1,6 @@
 package ru.lastbahmut.client;
 
+import ru.lastbahmut.maps.Grid;
 import net.minecraft.client.gui.GuiGraphics;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.engineering.Blueprint;
@@ -85,8 +86,8 @@ final class Drafting {
         for(var mark:board.marks())if(mark.kind().equals("loft")
                 && p.intersects(new Blueprint(Kind.GUN,mark.x(),mark.z(),0,1)))return "На участке штаб";
         var info=board.field().workshop();
-        if(info.preparation() && p.maxZ()>=400)return "Закрыто до наступления";
-        int sector=p.z()/200*3+(p.x()<160?0:p.x()<340?1:2);
+        if(info.preparation() && p.maxZ()>=2*Grid.depth(map.chart.map.length()))return "Закрыто до наступления";
+        int sector=Grid.slot(p.x(),p.z(),map.chart.map);
         if((info.control()&(1<<sector))==0)return "Нет контроля или снабжения";
         if(p.kind()==Kind.ROOF)return null;
         var atlas=map.chart.atlas;

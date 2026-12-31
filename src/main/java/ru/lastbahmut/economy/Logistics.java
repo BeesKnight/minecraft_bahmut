@@ -1,5 +1,6 @@
 package ru.lastbahmut.economy;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -143,7 +144,7 @@ public final class Logistics {
     }
 
     private boolean friendly(int x,int z,boolean supply) {
-        var flag=front.flag(z/200*3+(x<160?0:x<340?1:2));
+        var flag=front.flag(Grid.slot(x,z,map));
         return flag.owner()==Front.HUMAN && !flag.contested() && (!supply || flag.supplied());
     }
     private boolean controlled(Location s,boolean supply) {

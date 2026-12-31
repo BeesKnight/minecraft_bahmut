@@ -1,5 +1,6 @@
 package ru.lastbahmut.strategy;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -74,13 +75,14 @@ final class Sergeants {
     private static boolean connected(Front front, Fighter f, BattleMap map) {
         if (front == null) return true;
         var rear = map.spawn(f.human);
-        if (f.distance2(rear.x(),rear.z()) <= 200*200) return true;
-        int lane = Recon.lane(f.x);
-        int sector = (int)f.z/200;
+        int depth=Grid.depth(map.length());
+        if (f.distance2(rear.x(),rear.z()) <= depth*depth) return true;
+        int lane = Grid.lane((int)f.x,map.width());
+        int sector = Grid.sector((int)f.z,map.length());
         for (int i = Math.max(0,sector-1); i <= Math.min(map.sectors()-1,sector+1); i++) {
             var post = front.flag(i*3+lane);
             if (post.owner() == (f.human ? Front.HUMAN : Front.MOB) && post.supplied()
-                    && f.distance2(post.x,post.z) <= 235*235) return true;
+                    && f.distance2(post.x,post.z) <= (depth+35)*(depth+35)) return true;
         }
         return false;
     }
@@ -131,6 +133,9 @@ final class Sergeants {
     void observe(Army army, List<General.Witness> players, BattleMap map, long time, boolean open,
                  Front front, Recon human, Recon enemy, Consumer<String> message) {
         orders.keySet().removeIf(id -> army.squad(id) == null);
+        human.geography(map);
+        enemy.geography(map);
+        int radius=map.id().equals("long") ? ru.lastbahmut.campaign.Winter.at(time).sight(32) : 32;
         human.deliver(time);
         enemy.deliver(time);
         int river = map.point("bridge").z(), ford = map.point("westA").x();
@@ -147,7 +152,7 @@ final class Sergeants {
                     if (f.archer()) { archers++; arrows += f.arrows; }
                     continue;
                 }
-                if (f.human == s.human || lead.distance2(f.x,f.z) > 32*32
+                if (f.human == s.human || lead.distance2(f.x,f.z) > radius*radius
                         || (terrain != null && !terrain.visible(lead.x,lead.z,f.x,f.z))
                         || (seeUnit != null && !seeUnit.test(lead.id,f.id))) continue;
                 count++;
@@ -158,7 +163,7 @@ final class Sergeants {
                 if (f.distance2(ford,river) < 64) blocked = true;
             }
             for (var p : players) {
-                if (lead.distance2(p.x(),p.z()) > 32*32) continue;
+                if (lead.distance2(p.x(),p.z()) > radius*radius) continue;
                 if (s.human) { link = true; continue; }
                 if (terrain != null && !terrain.visible(lead.x,lead.z,p.x(),p.z())) continue;
                 if (seePlayer != null && !seePlayer.test(lead.id,p.id())) continue;
@@ -171,7 +176,9 @@ final class Sergeants {
             }
             var home = map.spawn(s.human);
             boolean crossing = (river-lead.z)*direction > 0;
-            int delay = Math.max(100, (int)Math.ceil(Math.sqrt(lead.distance2(home.x(),home.z()))*20/12));
+            // A connected chain of relay posts forwards dispatches along the five-kilometre front.
+            int speed=link && (s.human || relay) && map.id().equals("long") ? 60 : 12;
+            int delay = Math.max(100, (int)Math.ceil(Math.sqrt(lead.distance2(home.x(),home.z()))*20/speed));
             if (!link) delay += 600;
             if (!s.human && !relay) delay += 300;
             if (!s.human && !command) link = false;

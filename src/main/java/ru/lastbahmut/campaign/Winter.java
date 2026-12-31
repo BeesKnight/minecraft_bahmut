@@ -8,7 +8,14 @@ public final class Winter {
         public final float snow;
         Weather(String title,float snow){this.title=title;this.snow=snow;}
     }
-    public record Forecast(Weather now, Weather next, int remaining, float snowfall,float gust) {}
+    public record Forecast(Weather now, Weather next, int remaining, float snowfall,float gust) {
+        /** Shared visual range in blocks. Close combat remains possible even in a whiteout. */
+        public int sight(int clearRange) {
+            if(clearRange<=12)return clearRange;
+            float loss=Math.clamp(.50f*snowfall+.60f*gust,0f,1f);
+            return 12+Math.round((clearRange-12)*(1-loss));
+        }
+    }
     private static final Weather[] STAGES={Weather.SNOW,Weather.CLEAR,Weather.WIND,Weather.BLIZZARD,
             Weather.SNOW,Weather.WIND,Weather.CLEAR};
     private static final int[] SECONDS={100,145,80,65,135,90,105};

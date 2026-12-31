@@ -49,7 +49,7 @@ final class WalkGrid {
         if (cached!=null) return cached;
         short[] result=new short[map.width()*map.length()];
         Arrays.fill(result,(short)GROUND);
-        for (var f : new MapPlan(map).fills()) {
+        for (var f : MapPlan.forMap(map).fills()) {
             int from=Math.max(f.y(),61),to=Math.min(f.y()+f.dy(),67);
             if (from>=to) continue;
             boolean solid=switch(f.tile()) {

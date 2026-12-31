@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.maps.Grid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -86,7 +87,7 @@ final class Recon {
 
     private static Target aim(ServerLevel level, ServerPlayer player, Match m) {
         var eye = player.getEyePosition();
-        var delta = player.getLookAngle().scale(RANGE);
+        var delta = player.getLookAngle().scale(m.campaign==null ? RANGE : m.campaign.sightRange(RANGE));
         double visible = Observation.loadedFraction(eye.x,eye.z,delta.x,delta.z,
                 (x,z) -> level.getChunkSource().getChunkNow(x,z) != null);
         if (visible <= 0) return null;
@@ -332,7 +333,7 @@ final class Recon {
         if (lot.protects(m.map) || m.s.works.occupied(lot))
             return "Отойдите от дороги, цели или края карты.";
         if(!m.campaign.friendlyAt(x,z))return "Для голубятни нужен свой снабжаемый участок.";
-        if (m.campaign.preparationLeft() > 0 && z + 2 >= 400) return "До наступления стройте в тылу.";
+        if (m.campaign.preparationLeft() > 0 && z + 2 >= 2*Grid.depth(m.map.length())) return "До наступления стройте в тылу.";
         for (int i = x-2; i <= x+2; i++) for (int j = z-2; j <= z+2; j++) {
             var floor = new BlockPos(i,63,j);
             var chunk = level.getChunkSource().getChunkNow(i >> 4,j >> 4);

@@ -1,5 +1,6 @@
 package ru.lastbahmut.front;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -113,9 +114,24 @@ public final class Front {
     public int gains(boolean human) { return human?humanGains:mobGains; }
     private final boolean humanPriority;
 
+    private transient ru.lastbahmut.maps.BattleMap map;
+
+    public Front(boolean humanPriority, ru.lastbahmut.maps.BattleMap map) {
+        this(humanPriority,map.point("bridge").z(),Grid.depth(map.length()));
+        this.map=map;
+    }
+
+    public int slot(int x,int z) {
+        return map==null ? Grid.slot(x,z,500,600) : Grid.slot(x,z,map);
+    }
+
     public Front(boolean humanPriority, int bridgeZ) {
+        this(humanPriority,bridgeZ,200);
+    }
+
+    private Front(boolean humanPriority, int bridgeZ,int depth) {
         this.humanPriority = humanPriority;
-        this.crossing = (bridgeZ + 100) / 200;
+        this.crossing = (bridgeZ + depth/2) / depth;
     }
 
     public void addFlag(int x, int z, int owner) {
@@ -214,6 +230,7 @@ public final class Front {
     }
 
     public void validate(Front geometry, long now) {
+        this.map=geometry.map;
         if (humanPriority != geometry.humanPriority || crossing != geometry.crossing
                 || flags.size() != geometry.flags.size() || magnets.size() != 6
                 || winner < -1 || winner > 1)

@@ -11,7 +11,8 @@ class ConstructionTest {
             var c = Campaign.start(profile.key,3,1,7);
             assertTrue(c.friendlyAt(250,50));
             assertFalse(c.friendlyAt(-1,30));
-            assertFalse(c.friendlyAt(250,300));
+            var neutral=c.objectives().get(4);
+            assertFalse(c.friendlyAt(neutral.x(),neutral.z()));
             int reserve=c.reserve(),basic=c.materials(),reinforced=c.reinforced();
             assertFalse(c.fundWork(-1,0));
             assertFalse(c.fundWork(basic+1,1));

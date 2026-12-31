@@ -35,16 +35,17 @@ class BattleDamageTest {
     @Test void distinguishesRoadRiverFortressAndProtectedFoundationsOnAllMaps() {
         for (String id : List.of("blitz","normal","long")) {
             var m=BattleMap.load(id);
-            assertTrue(BattleDamage.road(m,250,155));
-            assertTrue(BattleDamage.road(m,120,100));
-            assertFalse(BattleDamage.road(m,221,115));
+            int center=m.spawn(true).x(),start=m.spawn(true).z();
+            assertTrue(BattleDamage.road(m,center,start+105));
+            assertTrue(BattleDamage.road(m,m.point("westA").x()+50,m.flags().getFirst().z()));
+            assertFalse(BattleDamage.road(m,center-29,start+65));
             assertFalse(BattleDamage.road(m,0,100));
-            assertFalse(BattleDamage.road(m,250,m.point("bridge").z()));
-            assertTrue(BattleDamage.bridge(m,250.5,64,m.point("bridge").z()+.5));
-            assertFalse(BattleDamage.bridge(m,250.5,74,m.point("bridge").z()+.5));
-            assertNotNull(BattleDamage.gate(m,250.5,69,84.5));
-            assertNotNull(BattleDamage.gate(m,258,64,m.spawn(false).z()-34));
-            assertNull(BattleDamage.gate(m,280,64,84));
+            assertFalse(BattleDamage.road(m,center,m.point("bridge").z()));
+            assertTrue(BattleDamage.bridge(m,center+.5,64,m.point("bridge").z()+.5));
+            assertFalse(BattleDamage.bridge(m,center+.5,74,m.point("bridge").z()+.5));
+            assertNotNull(BattleDamage.gate(m,center+.5,69,start+34.5));
+            assertNotNull(BattleDamage.gate(m,center+8,64,m.spawn(false).z()-34));
+            assertNull(BattleDamage.gate(m,center+30,64,start+34));
             for (var p : m.flags()) assertFalse(BattleDamage.road(m,p.x(),p.z()));
             for (boolean side : List.of(true,false))
                 for (var p : m.magnets(side)) assertFalse(BattleDamage.road(m,p.x(),p.z()));

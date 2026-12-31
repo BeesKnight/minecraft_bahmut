@@ -1,5 +1,6 @@
 package ru.lastbahmut.simulation;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -213,17 +214,17 @@ public final class Navigation {
         var legs=new ArrayList<Point>();
         if (side*(tz-grid.river-.5)<0) {
             int gate=grid.open()?grid.bridge:grid.ford;
-            int distance=grid.open()?grid.bank+4:50;
+            int distance=grid.open()?grid.bank+4:Math.abs(grid.river-grid.map.point(side>0?"westB":"westA").z());
             double entry=grid.river+.5+side*distance;
             double exit=grid.river+.5-side*distance;
             if (Math.abs(z-grid.river-.5)>grid.bank+1) {
-                if (!grid.open() && Math.abs(z-grid.river-.5)>distance+40 && x>160)
+                if (!grid.open() && Math.abs(z-grid.river-.5)>distance+40 && Grid.lane((int)x,grid.width)>0)
                     legs.add(new Point(grid.bridge+lane,entry));
                 legs.add(new Point(gate+lane,entry));
             }
             if (Math.abs(tz-grid.river-.5)>grid.bank+1) {
                 legs.add(new Point(gate+lane,exit));
-                if (!grid.open() && Math.abs(tz-grid.river-.5)>distance+40 && tx>160)
+                if (!grid.open() && Math.abs(tz-grid.river-.5)>distance+40 && Grid.lane((int)tx,grid.width)>0)
                     legs.add(new Point(grid.bridge+lane,exit));
             }
         }

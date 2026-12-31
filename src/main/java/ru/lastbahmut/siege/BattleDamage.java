@@ -1,5 +1,6 @@
 package ru.lastbahmut.siege;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -78,8 +79,9 @@ public final class BattleDamage {
         if (x>=westA.x()-3 && x<=crossing.x()+3 && (Math.abs(z-westA.z())<=3 || Math.abs(z-westB.z())<=3))
             return true;
         if (Math.abs(x-westA.x())<=3 && z>=westA.z() && z<=westB.z()) return true;
-        if (x>=66 && x<=434 && Math.abs(z%200-100)<=2) return true;
-        return (Math.abs(x-70)<=2 || Math.abs(x-430)<=2) && z>=98 && z<=map.length()-98
+        int west=Grid.laneX(0,map.width()),east=Grid.laneX(2,map.width()),depth=Grid.depth(map.length());
+        if (x>=west-4 && x<=east+4 && Math.abs(z%depth-depth/2)<=2) return true;
+        return (Math.abs(x-west)<=2 || Math.abs(x-east)<=2) && z>=depth/2-2 && z<=map.length()-depth/2+2
                 && Math.abs(z-crossing.z())>=16;
     }
 

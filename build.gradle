@@ -34,7 +34,8 @@ tasks.register('playtestZip', Zip) {
     from 'README.md', 'TEMPLATE_LICENSE.txt'
 }
 tasks.named('assemble') { dependsOn 'playtestZip' }
-def serverFolder = smokeProfile == 'dedicated' ? 'run/server-check' : 'run/server'
+def serverFolder = smokeProfile == 'winter-server' ? 'run/server-check-winter' :
+        smokeProfile == 'dedicated' ? 'run/server-check' : 'run/server'
 repositories {
     mavenCentral()
     maven {
@@ -59,7 +60,8 @@ neoForge {
         server {
             server()
             gameDirectory = file(serverFolder)
-            if (smokeProfile == 'dedicated') systemProperty 'lastbahmut.serverCheck', 'true'
+            if (smokeProfile in ['dedicated','winter-server']) systemProperty 'lastbahmut.serverCheck', 'true'
+            if (smokeProfile == 'winter-server') systemProperty 'lastbahmut.winterCheck', 'true'
             programArgument '--nogui'
         }
         gameTestServer {
@@ -94,7 +96,7 @@ if (smokeProfile != null) {
     def marker = layout.projectDirectory.file('run/smoke/lb-smoke-result.txt')
     tasks.named('runClient') {
         doFirst {
-            if (!(smokeProfile in ['blitz','mill','assault','long'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz, -Psmoke=long or -Psmoke=assault')
+            if (!(smokeProfile in ['blitz','mill','assault','normal','long'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz, -Psmoke=normal, -Psmoke=long or -Psmoke=assault')
             marker.asFile.parentFile.mkdirs()
             marker.asFile.text = 'RUNNING'
         }

@@ -1,5 +1,6 @@
 package ru.lastbahmut.strategy;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.List;
 import ru.lastbahmut.maps.BattleMap;
@@ -19,7 +20,14 @@ public final class Recon {
     private final Contact[] latest = new Contact[3], previous = new Contact[3];
     private final List<Contact> mail = new ArrayList<>();
 
-    static int lane(double x) { return x < 160 ? 0 : x < 340 ? 1 : 2; }
+    private transient int width=500, depth=200, headquarters=50;
+
+    void geography(BattleMap map) {
+        width=map.width();
+        depth=Grid.depth(map.length());
+        headquarters=map.spawn(true).z();
+    }
+    private int lane(double x) { return Grid.lane((int)x,width); }
 
     /** At most one packet per lane per observation, even if several guards see the same group. */
     void send(int x, int z, int count, double strength, long seen, int delay) {
@@ -63,7 +71,7 @@ public final class Recon {
 
     double defenders(int index, int z, long time) {
         Contact c = latest[index];
-        if (c == null || c.expires() <= time || Math.abs(c.z-z) > 200) return 0;
+        if (c == null || c.expires() <= time || Math.abs(c.z-z) > depth) return 0;
         return c.strength * (c.expires()-time) / FRESH;
     }
 
@@ -75,7 +83,7 @@ public final class Recon {
         double speed = (old.z-c.z)/dt;
         if (Math.hypot(c.x-old.x,c.z-old.z) > dt*3.5 || Math.abs(speed) < .3) return "";
         if (speed < 0) return " • движение к тылу врага";
-        int eta = (int)Math.max(0, (c.z-50)/speed - (time-c.seen)/20.0);
+        int eta = (int)Math.max(0, (c.z-headquarters)/speed - (time-c.seen)/20.0);
         return eta < 30 ? " • у рубежа штаба" : " • к штабу через " + eta*3/4 + "–" + eta*5/4 + " с";
     }
 
@@ -100,6 +108,7 @@ public final class Recon {
     }
 
     void validate(BattleMap map, long time) {
+        geography(map);
         if (latest.length != 3 || previous.length != 3 || mail.size() > 72)
             throw new IllegalArgumentException("Состав почты");
         for (int i = 0; i < 3; i++) {
@@ -113,7 +122,7 @@ public final class Recon {
         for (Contact c : mail) check(c,lane(c.x),map,time,true);
     }
 
-    private static void check(Contact c, int i, BattleMap map, long time, boolean pending) {
+    private void check(Contact c, int i, BattleMap map, long time, boolean pending) {
         if (c.x < 0 || c.x >= map.width() || c.z < 0 || c.z >= map.length() || lane(c.x) != i
                 || c.seen < 0 || c.seen > time || c.due < c.seen || c.due >= c.expires()
                 || (!pending && c.due > time) || c.count < 0 || c.count > 36000

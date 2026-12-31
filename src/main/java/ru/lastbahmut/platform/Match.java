@@ -95,6 +95,9 @@ final class Match extends SavedData {
                 var copy=found.journal.replay(snapshot);
                 if (copy != null && copy.sequence() > found.s.generation) found.restore(copy.payload());
                 found.world=level;
+                // Fully built legacy worlds have no chunk stamps. Never repaint their construction.
+                if(found.s.buildVersion==MapBuilder.STREAMED)
+                    ru.lastbahmut.platform.map.CampaignChunks.bind(level,found.map);
                 found.disk = storage;
                 found.fallback=new Checkpoint(level.getServer().getWorldPath(LevelResource.ROOT)
                         .resolve("lastbahmut").resolve("rally"));
@@ -133,6 +136,7 @@ final class Match extends SavedData {
                 Classes.recordIssue(member);
                 campaign.setOfficer(id, member.kit.equals("officer"));
             });
+            if(s.team.size()==1)campaign.solo(s.team.keySet().iterator().next());
         }
         s.phase = Phase.ACTIVE;
         s.paused = false;
@@ -260,7 +264,7 @@ final class Match extends SavedData {
         UUID.fromString(s.campaignId);
         if (s.phase == Phase.EMPTY) return;
         map = BattleMap.load(s.profile);
-        if (s.mapVersion != map.version()) throw new IllegalStateException("Incorrect map version");
+        if (s.mapVersion != map.version()) throw new IllegalStateException("Другая редакция карты " + s.profile + ". Для нового поля создайте отдельный мир. Старый мир открывайте с прежним модом.");
         if (s.phase == Phase.BUILDING && s.buildVersion != MapBuilder.version(map)) {
             s.cursor = 0;
             s.buildVersion = MapBuilder.version(map);

@@ -176,7 +176,8 @@ final class Siege {
         if (m.campaign.reports().stream().anyMatch(r -> r.patrol() && r.expires()>now
                 && Math.abs(r.x()-x)<=5 && Math.abs(r.z()-z)<=5)) return true;
         Vec3 eye=p.getEyePosition(),target=new Vec3(x+.5,65.5,z+.5);
-        if (eye.distanceToSqr(target)>96*96 || !m.campaign.visible(eye.x,eye.z,x+.5,z+.5)
+        int sightRange=m.campaign.sightRange(96);
+        if (eye.distanceToSqr(target)>sightRange*sightRange || !m.campaign.visible(eye.x,eye.z,x+.5,z+.5)
                 || Observation.loadedFraction(eye.x,eye.z,target.x-eye.x,target.z-eye.z,
                 (cx,cz)->level.getChunkSource().getChunkNow(cx,cz)!=null)<1) return false;
         var sight=new ClipContext(eye,target,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p);

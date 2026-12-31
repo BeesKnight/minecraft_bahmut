@@ -1,5 +1,6 @@
 package ru.lastbahmut.client;
 
+import ru.lastbahmut.maps.Grid;
 import net.minecraft.client.gui.GuiGraphics;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.military.CommandPlan;
@@ -13,7 +14,7 @@ import static ru.lastbahmut.client.FrontClient.board;
 
 final class CommandPanel {
     private static final String[] MAPS={"mill","blitz","normal","long"};
-    private static final String[] SIZES={"288 × 480","500 × 600","500 × 1200","500 × 2000"};
+    private static final String[] SIZES={"288 × 480","500 × 600","500 × 1200","1000 × 5000"};
     private static final String[] SCENES={"Учения","Перекрытие","Обрыв моста","Оборона"};
     private static final String[] VARIANTS={"normal","close-entry","break-bridge","raid"};
     private static final String[] JOBS={"farm","mill","bakery","lumber","quarry","coal","iron","smelter","workshop","smith","arrows","reinforced"};
@@ -178,11 +179,11 @@ final class CommandPanel {
         int prev=-1;
         for(var id:offices) {
             var at=map.point(id);
-            if(prev!=at.z()/200) {
-                prev=at.z()/200;
+            if(prev!=Grid.sector(at.z(),map.length())) {
+                prev=Grid.sector(at.z(),map.length());
                 key("Сектор "+(prev+1));
             }
-            int flag=prev*3+(at.x()<160?0:at.x()<340?1:2);
+            int flag=Grid.slot(at.x(),at.z(),map);
             boolean ready=(board.field().workshop().control() & 1<<flag)!=0;
             tile(0,2,ru.lastbahmut.maps.Workstations.title(id),DEFAULT,()->focus(at.x(),at.z()));
             tile(1,2,ready?"Открыть смены":"Нет связи",ready?ACTIVE:LOCKED,()->send("telegraph "+id));
@@ -191,6 +192,8 @@ final class CommandPanel {
 
     private void headquarters() {
         var d=board.desk();
+        var desk=Grid.desk(screen.map.chart.map);
+        int depth=Grid.depth(board.length());
         if(d.manager() && telegraph) {telegraph();return;}
         var sky=ru.lastbahmut.campaign.Winter.at(board.ticks());
         boolean marked=d.until()>board.ticks();
@@ -198,10 +201,10 @@ final class CommandPanel {
         panel(g,x,y,w,35,fill,BRASS);
         icon(g,"desk",x+13,y+12,color);
         bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
-        text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    258 / 50",x+9,y+21,color);
+        text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    "+desk.x()+" / "+desk.z(),x+9,y+21,color);
         y+=40;
         if(!d.here()) {
-            tile(0,1,"Показать штаб",PRIMARY,()->focus(258,50));
+            tile(0,1,"Показать штаб",PRIMARY,()->focus(desk.x(),desk.z()));
             label("У стола доступны сводка и общая цель.",SOFT);
         }
         if(d.here()) {
@@ -215,11 +218,11 @@ final class CommandPanel {
         for(int i=0;i<10;i++) {
             int u=x+cell*i;
             int sector=i;
-            boolean over=y>=start && y+36<=bottom && screen.area(u,y,cell-2,36,"Сектор "+(i+1)+"   ·   перейти к рубежу",()->focus(250,sector*200+100));
+            boolean over=y>=start && y+36<=bottom && screen.area(u,y,cell-2,36,"Сектор "+(i+1)+"   ·   перейти к рубежу",()->focus(board.width()/2,sector*depth+depth/2));
             panel(g,u,y,cell-2,36,over?HOVER:INK,over?GOLD:LINE);
             mid(g,""+(i+1),u+(cell-2)/2,y+5,over?GOLD:PAPER);
-            for(var flag:board.marks())if(flag.kind().equals("flag") && flag.z()/200==i) {
-                int lane=flag.x()<160?0:flag.x()<340?1:2;
+            for(var flag:board.marks())if(flag.kind().equals("flag") && flag.z()/depth==i) {
+                int lane=Grid.lane(flag.x(),board.width());
                 box(g,u+3,y+17+lane*6,cell-8,4,flag.color());
             }
         }

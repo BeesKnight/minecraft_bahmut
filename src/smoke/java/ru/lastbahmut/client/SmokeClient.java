@@ -23,6 +23,7 @@ public final class SmokeClient {
     private static String world;
     private static boolean sprint;
     private static int beforeCrew;
+    private static long requested,orderedStart;
     private static void facilityClick(Minecraft mc,int x,int y) {
         if(!(mc.screen instanceof FacilityScreen s))throw new IllegalStateException("Missing facility window");
         double pixel=mc.getWindow().getGuiScale();
@@ -66,7 +67,7 @@ public final class SmokeClient {
     public static void onTick(ClientTickEvent.Post event) {
         if (PROFILE==null || PROFILE.equals("assault") || stage==99) return;
         var mc=Minecraft.getInstance();
-        if (++ticks>(PROFILE.equals("long")?12800:5600)) {
+        if (++ticks>(PROFILE.equals("long")?60000:5600)) {
             System.err.println("LB-CHECK TIMEOUT stage="+stage+" screen="+mc.screen);
             stage=99;
             if (mc.level!=null) mc.level.disconnect();
@@ -100,6 +101,7 @@ public final class SmokeClient {
             }
             case 21 -> {
                 shot(mc,"setup");
+                requested=System.nanoTime();
                 Link.command(board.revision(),"create "+PROFILE);
                 step(2);return;
             }
@@ -110,11 +112,16 @@ public final class SmokeClient {
                         if(Boolean.getBoolean("lastbahmut.fastCheck") && !sprint) {
                             sprint=true;
                             var server=mc.getSingleplayerServer();
-                            server.execute(()->server.tickRateManager().requestGameToSprint(4250));
+                            server.execute(()->server.tickRateManager().requestGameToSprint(33000));
                         }
                     }
                     return;
                 }
+                if(sprint) {
+                    var server=mc.getSingleplayerServer();
+                    server.execute(()->server.tickRateManager().stopSprinting());
+                }
+                System.out.println("LB-LOBBY "+PROFILE+" "+(System.nanoTime()-requested)/1_000_000+" ms");
                 cmd="join";
             }
             case 3 -> {
@@ -125,14 +132,34 @@ public final class SmokeClient {
                 }
                 shot(mc,"lobby");cmd="ready yes";
             }
-            case 4 -> { if (!board.ready()) return; cmd="start"; }
+            case 4 -> { if (!board.ready()) return; orderedStart=System.nanoTime(); cmd="start"; }
             case 5 -> {
-                if (!board.phase().equals("ACTIVE") || board.ticks()<115) return;
+                if(!board.phase().equals("ACTIVE")) return;
+                if(orderedStart!=0 && board.ticks()>0) {
+                    System.out.println("LB-ACTIVE "+PROFILE+" "+(System.nanoTime()-orderedStart)/1_000_000+" ms");
+                    orderedStart=0;
+                }
+                if(board.ticks()<115)return;
+                if(PROFILE.equals("normal")) {
+                    visit(mc,288.5,71,1162.5,178,6);
+                    step(78);return;
+                }
                 if(PROFILE.equals("long")) {
-                    visit(mc,255.5,64,50.5,-90,18);
+                    visit(mc,505.5,64,100.5,-90,18);
                     step(60);return;
                 }
                 cmd="menu";
+            }
+            case 78 -> {
+                if(mc.player.getZ()<1150 || !mc.player.onGround()) {
+                    if(ticks>wait+150)throw new IllegalStateException("Missing far fortress");
+                    return;
+                }
+                if(mc.player.getY()<70.9 || mc.level.getBiome(mc.player.blockPosition())
+                        .is(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS))
+                    throw new IllegalStateException("Wrong terrain in the temperate campaign");
+                System.out.println("LB-STREAM PASS temperate citadel");
+                step(8);return;
             }
             case 60 -> {
                 if(!board.desk().here()) {
@@ -140,16 +167,16 @@ public final class SmokeClient {
                     return;
                 }
                 shot(mc,"table");
-                interact(mc,258,64,50);
+                interact(mc,508,64,100);
                 step(61);return;
             }
             case 61 -> {
                 if(!(mc.screen instanceof OperationsScreen s) || s.tab!=7)
                     throw new IllegalStateException("Desk did not open the command map");
                 if(s.map.lens==null)return;
-                s.map.lens.near(250,190,420);
-                s.map.tx=252;s.map.tz=242;
-                Link.command(board.revision(),"priority 252 242");
+                s.map.lens.near(500,225,554);
+                s.map.tx=508;s.map.tz=750;
+                Link.command(board.revision(),"priority 508 750");
                 step(62);return;
             }
             case 62 -> {
@@ -169,12 +196,12 @@ public final class SmokeClient {
             }
             case 71 -> {
                 if(!(mc.screen instanceof OperationsScreen))throw new IllegalStateException("No return to command table");
-                visit(mc,277.5,64,62.5,180,17);
+                visit(mc,527.5,64,112.5,180,17);
                 step(64);return;
             }
             case 64 -> {
                 shot(mc,"furnace");
-                interact(mc,277,64,59);
+                interact(mc,527,64,109);
                 step(65);return;
             }
             case 65 -> {
@@ -199,7 +226,7 @@ public final class SmokeClient {
                 step(66);return;
             }
             case 66 -> {
-                visit(mc,250.5,64,79.5,180,-5);
+                visit(mc,500.5,64,159.5,180,-5);
                 step(67);return;
             }
             case 67 -> {
@@ -210,7 +237,31 @@ public final class SmokeClient {
                 step(68);return;
             }
             case 68 -> {
-                visit(mc,250.5,64,180.5,0,-4);
+                visit(mc,534.5,64,114.5,0,-16);
+                step(75);return;
+            }
+            case 75 -> {
+                shot(mc,"stairs");
+                visit(mc,538.5,71,112.5,178,6);
+                step(76);return;
+            }
+            case 76 -> {
+                if(mc.player.getY()<70.9 || !mc.player.onGround())throw new IllegalStateException("Missing wall walk");
+                shot(mc,"rampart");
+                visit(mc,538.5,71,4912.5,178,6);
+                step(77);return;
+            }
+            case 77 -> {
+                if(mc.player.getZ()<4900 || !mc.player.onGround()) {
+                    if(ticks>wait+150)throw new IllegalStateException("Distant wall not loaded");
+                    return;
+                }
+                if(mc.player.getY()<70.9 || !mc.level.getBiome(mc.player.blockPosition())
+                        .is(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS))
+                    throw new IllegalStateException("Missing terrain on first arrival");
+                System.out.println("LB-STREAM PASS far rampart + biome");
+                shot(mc,"citadel");
+                visit(mc,500.5,64,273.5,0,-4);
                 step(69);return;
             }
             case 69 -> {
@@ -245,7 +296,8 @@ public final class SmokeClient {
                 s.map.press(u+30,v+15,1);
                 if(TacticalMap.pins.size()!=1)throw new IllegalStateException("Personal mark not created");
                 s.select(1);
-                if (!PROFILE.equals("mill")) cmd="recruit 3";
+                // Solo already paid for its first squad. A redundant hire would consume the wagon crew.
+                if (!PROFILE.equals("mill") && board.squads().isEmpty()) cmd="recruit 3";
             }
             case 7 -> {
                 if (!PROFILE.equals("mill") && board.squads().isEmpty()) return;
@@ -419,7 +471,10 @@ public final class SmokeClient {
             }
             case 45 -> {
                 if(!new com.google.gson.Gson().fromJson(board.withdrawal(),
-                        ru.lastbahmut.evacuation.Withdrawal.Panel.class).active())return;
+                        ru.lastbahmut.evacuation.Withdrawal.Panel.class).active()) {
+                    if(ticks>wait+80)throw new IllegalStateException("Withdrawal did not start");
+                    return;
+                }
                 shot(mc,"convoy");
                 step(27);return;
             }

@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.maps.Grid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import com.mojang.authlib.GameProfile;
@@ -83,9 +84,10 @@ public final class WorldTests {
         Orders.execute(level,player,m,"works crew 1");
         test.assertTrue(m.campaign.reserve()==reserve-1,"Builder was not hired");
         var online=java.util.List.of(new Campaign.Player(Match.id(player),104,153,true));
-        for(int i=0;i<4400;i++) {
+        for(int i=0;i<7200;i++) {
             m.s.works.tick(level,m);
             m.campaign.tick(online,java.util.List.of());
+            if(i==300)test.assertTrue(m.s.works.queue(1).getFirst().contains("несёт"),"No physical construction delivery");
             if(i==1090)m.restore(m.bytes());
             if(m.s.works.queue(1).isEmpty())break;
         }
@@ -231,7 +233,7 @@ public final class WorldTests {
         Orders.execute(world,engineer,m,"claim");
         test.assertTrue(!m.s.works.siege.captured(),"Battery claimed before capture");
         c.skipPreparation();
-        int slot=gun.z()/200*3+(gun.x()<160?0:gun.x()<340?1:2);
+        int slot=Grid.slot(gun.x(),gun.z(),m.map);
         var flag=c.objectives().get(slot);
         var men=new java.util.ArrayList<Campaign.Player>();
         for(int i=slot;i>=3;i-=3) {

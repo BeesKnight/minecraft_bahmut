@@ -96,6 +96,12 @@ final class Actors {
         return p!=null && !p.isSpectator() && p.isAlive() && a.hasLineOfSight(p);
     }
 
+    boolean canTreat(long id,ServerPlayer casualty) {
+        var medic=soldiers.get(id);
+        return medic!=null && medic.isAlive() && medic.distanceToSqr(casualty)<=16
+                && medic.hasLineOfSight(casualty);
+    }
+
     List<Campaign.Presence> presence() {
         List<Campaign.Presence> result = new ArrayList<>();
         soldiers.entrySet().removeIf(entry->{
@@ -196,6 +202,12 @@ final class Actors {
             if (soldiers.containsKey(unit.id())) turns.get(Math.floorMod(unit.id(),THINK_PERIOD)).add(unit);
         }
         for (var obj : m.campaign.objectives()) {
+            // Simulation owns distant objectives. Project their latest colour when a player
+            // actually loads the area instead of synchronously generating thirty outposts.
+            if(!loaded(level,obj.x(),obj.z())) {
+                flags.remove(obj.id());
+                continue;
+            }
             int side = obj.owner().equals("human") ? 1 : obj.owner().equals("mob") ? 2 : 0;
             if (obj.magnet()) {
                 if (obj.disabled() && flags.putIfAbsent(obj.id(), -1) == null) {
@@ -294,7 +306,7 @@ final class Actors {
         double reach=u.role().equals("ravager")?10:5;
         double chase=c.pursuit(u.id());
         boolean bound=c.anchored(u.id());
-        double range=archer?24:heavy?18:Math.max(3.2,chase);
+        double range=archer?c.sightRange(24):heavy?c.sightRange(18):Math.min(c.sightRange(32),Math.max(3.2,chase));
         double best=range*range,score=best;
         if(!u.human())for(ServerPlayer player:players) {
             if(player.isSpectator() || !player.isAlive())continue;
@@ -408,6 +420,7 @@ final class Actors {
     }
 
     private void advance(Mob mob,Campaign.Unit u,Campaign c,double speed) {
+        if(c.solo()!=null)speed*=Math.min(1.42,c.solo().pace(u.squad(),mob.getX(),mob.getZ()));
         double dx=u.targetX()-mob.getX(),dz=u.targetZ()-mob.getZ();
         if(dx*dx+dz*dz<.64) {
             mob.getNavigation().stop();

@@ -1,5 +1,6 @@
 package ru.lastbahmut.military;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -129,7 +130,7 @@ public final class CommandPlan {
             action=parts[2];
         }
         if (!Army.ORDERS.contains(action)) return "Неизвестный приказ";
-        if (preparation && (action.equals("assault") || z>=400)) return "Идёт подготовка";
+        if (preparation && (action.equals("assault") || z>=2*Grid.depth(map.length()))) return "Идёт подготовка";
         if (all && action.equals("follow")) {
             selected.removeIf(Squad::pinned);
             if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
@@ -199,14 +200,14 @@ public final class CommandPlan {
         return count*3>=squad.members.size()*2;
     }
 
-    private boolean ready(Army army,Squad s,long time,boolean prep,Predicate<Squad> assaultAllowed) {
+    private boolean ready(Army army,Squad s,long time,boolean prep,int boundary,Predicate<Squad> assaultAllowed) {
         if (queue.isEmpty() || s.leader==0) return false;
         Stage first=queue.getFirst();
         if (reached<0 && arrived(army,s,first.gate==Gate.GROUP,time)) {
             reached=time;
             if (first.gate==Gate.QUIET) quietUntil=Math.max(quietUntil,time+QUIET);
         }
-        if (reached<0 || prep && (first.action.equals("assault") || first.z>=400)
+        if (reached<0 || prep && (first.action.equals("assault") || first.z>=boundary)
                 || first.action.equals("assault") && !assaultAllowed.test(s)) return false;
         return switch(first.gate) {
             case ARRIVAL -> true;
@@ -220,6 +221,10 @@ public final class CommandPlan {
      * Resolve readiness before mutating any squad so simultaneous departures do not depend on map order. */
     public static void update(Army army,long time,boolean preparation,Predicate<Squad> assaultAllowed,
                               Consumer<String> message) {
+        update(army,time,preparation,400,assaultAllowed,message);
+    }
+    public static void update(Army army,long time,boolean preparation,int boundary,Predicate<Squad> assaultAllowed,
+                              Consumer<String> message) {
         if(time%5!=0) return;
         List<Squad> active=null;
         for (Squad s:army.squads()) if (s.plan!=null && !s.plan.queue.isEmpty()) {
@@ -228,7 +233,7 @@ public final class CommandPlan {
         }
         if (active==null) return;
         var ready=new ArrayList<Squad>();
-        for (Squad s:active) if(s.plan.ready(army,s,time,preparation,assaultAllowed)) ready.add(s);
+        for (Squad s:active) if(s.plan.ready(army,s,time,preparation,boundary,assaultAllowed)) ready.add(s);
         var depart=new ArrayList<Squad>();
         outer: for(Squad s:ready) {
             Stage first=s.plan.queue.getFirst();

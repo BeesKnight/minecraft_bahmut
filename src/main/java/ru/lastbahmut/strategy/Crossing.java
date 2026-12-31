@@ -71,6 +71,7 @@ public final class Crossing {
         }
         if(crew<3)return false;
         int alarm=map.riverRadius()+16;
+        if(map.id().equals("long"))alarm=ru.lastbahmut.campaign.Winter.at(time).sight(alarm);
         for(var p:players) if(p.active() && Math.hypot(p.x()-x,p.z()-bridge.z())<=alarm)return false;
         for(var f:army.fighters()) if(f.human && f.distance2(x,bridge.z())<=alarm*alarm)return false;
         if(worked<DURATION)worked++;

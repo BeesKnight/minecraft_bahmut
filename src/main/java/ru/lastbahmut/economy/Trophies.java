@@ -48,13 +48,13 @@ public final class Trophies {
 
     public Trophies(Front front) {
         for (var point : front.flags()) {
-            int lane = point.x < 160 ? 0 : point.x < 340 ? 1 : 2;
+            int lane = sites.size()%3;
             sites.add(new Cache(Crate.values()[lane], point.owner()));
         }
     }
 
     private int nearby(Front front, double x, double z) {
-        int i = ((int)z/200)*3 + (x < 160 ? 0 : x < 340 ? 1 : 2);
+        int i = front.slot((int)x,(int)z);
         if (i < 0 || i >= sites.size()) return -1;
         var point = front.flag(i);
         return point.owner() == Front.HUMAN && !point.contested() && Math.hypot(x-point.x,z-point.z) <= 12 ? i : -1;

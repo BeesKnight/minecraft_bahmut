@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
@@ -197,7 +198,7 @@ final class Quartermaster {
         var c=m.campaign;
         if (!p.onGround() || p.getBlockY()!=64 || site.protects(m.map) || m.s.works.occupied(site)
                 || Recon.intersects(m,site) || c.occupied(site) || !c.friendlyAt(x,z)
-                || c.withdrawal().closed(x,z) || c.preparationLeft()>0 && z>=400)
+                || c.withdrawal().closed(x,z) || c.preparationLeft()>0 && z>=2*Grid.depth(m.map.length()))
             return "Нужна свободная площадка в снабжаемом тылу, вне дороги и целей.";
         var at=new BlockPos(x,64,z);
         var chunk=level.getChunkSource().getChunkNow(x>>4,z>>4);

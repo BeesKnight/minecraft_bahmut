@@ -204,7 +204,9 @@ final class Medics {
     private static boolean friendly(Match match, BattleMap.Point site) {
         if (match.campaign == null) return true;
         return match.campaign.objectives().stream().anyMatch(obj -> !obj.magnet()
-                && obj.z() / 200 == site.z() / 200 && obj.x() >= 160 && obj.x() < 340
+                && ru.lastbahmut.maps.Grid.sector(obj.z(),match.map.length())==
+                        ru.lastbahmut.maps.Grid.sector(site.z(),match.map.length())
+                && ru.lastbahmut.maps.Grid.lane(obj.x(),match.map.width())==1
                 && obj.owner().equals("human") && obj.progress() == 0);
     }
 
@@ -319,9 +321,9 @@ final class Medics {
                 if (player != null) pin(level, player, injury(member));
                 if (member.respawn > 1) member.respawn--;
                 else if (player != null && (match.campaign == null || match.campaign.respawn())) {
+                    var point=SoloFront.post(level,match,player,injury(member));
                     member.injury = new Injury();
-                    Participants.spawn(level, player, match.campaign==null ? match.map.spawn(true)
-                            : match.campaign.reinforcementPoint(), member);
+                    Participants.spawn(level,player,point,member);
                     if (match.campaign!=null) Classes.reissue(player,match,member);
                 } else if (player != null) member.respawn = 20;
             } else if (player != null && member.injury != null && member.injury.recoveryPercent > 0) {
@@ -357,6 +359,12 @@ final class Medics {
         }
         var care = wound.care;
         transport(level, match, wound);
+        if(player!=null && !member.fieldRevived && care.helper()==null && care.phase()==FieldCare.Phase.BLEEDING
+                && SoloFront.aid(match,player,wound)) {
+            member.down=0;
+            finish(level,player,member,40);
+            return;
+        }
         if (!admit(level,match,member,player,beds)) {
             var helper = online(level, match, care.helper());
             boolean revive = care.phase() == FieldCare.Phase.STABLE;

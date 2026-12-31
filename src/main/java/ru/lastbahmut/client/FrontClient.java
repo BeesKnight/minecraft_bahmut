@@ -52,6 +52,8 @@ public final class FrontClient {
             if(!update.profile().equals(TacticalMap.campaign) || (old!=null && old.member() && !update.member())){
                 TacticalMap.clear();TacticalMap.campaign=update.profile();
             }
+            if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
+                Chart.preload(update.profile());
             board = update;
             if (mc.screen instanceof OperationsScreen screen) {
                 screen.update(old);

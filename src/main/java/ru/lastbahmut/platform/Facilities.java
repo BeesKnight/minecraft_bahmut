@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -121,7 +122,7 @@ final class Facilities {
         manager=Quartermaster.canManage(m,p);
         role=m.s.team.get(Match.id(p)).role();
         var at=m.map.point(stop.id());
-        int index=at.z()/200*3+(at.x()<160?0:at.x()<340?1:2);
+        int index=Grid.slot(at.x(),at.z(),m.map);
         var flag=c.objectives().get(index);
         online=c.ready(stop.id()) && c.friendlyAt(at.x(),at.z()) && !c.withdrawal().closed(at.x(),at.z());
         status=online?"В строю":!flag.owner().equals("human")?"Нужен захват сектора":

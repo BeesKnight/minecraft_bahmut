@@ -1,5 +1,6 @@
 package ru.lastbahmut.economy;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -174,13 +175,14 @@ public final class Freight {
 
     private static Surface surface(BattleMap map,double x,double z) {
         var b=map.point("bridge");
+        int west=Grid.laneX(0,map.width()),east=Grid.laneX(2,map.width()),depth=Grid.depth(map.length());
         if (Math.abs(x-b.x())<4 && (Math.abs(z-b.z())<=map.riverRadius()+4 ||
                 Math.abs(z-map.spawn(true).z())<20 || Math.abs(z-map.spawn(false).z())<20))
             return Surface.STONE;
         if (Math.abs(x-b.x())<4 || Math.abs(x-map.point("westA").x())<3 ||
-                Math.abs(x-430)<3 && Math.abs(z-b.z())>18 ||
-                x>67 && x<433 && Math.abs(z%200-100)<3 ||
-                x>67 && x<253 && (Math.abs(z-map.point("yard").z())<4 || Math.abs(z-map.point("ward").z())<4))
+                Math.abs(x-east)<3 && Math.abs(z-b.z())>18 ||
+                x>west-3 && x<east+3 && Math.abs(z%depth-depth/2)<3 ||
+                x>west-3 && x<b.x()+3 && (Math.abs(z-map.point("yard").z())<4 || Math.abs(z-map.point("ward").z())<4))
             return Surface.DIRT;
         return Surface.OFF_ROAD;
     }

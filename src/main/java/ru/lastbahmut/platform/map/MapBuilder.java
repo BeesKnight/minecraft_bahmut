@@ -27,10 +27,12 @@ import ru.lastbahmut.maps.MapPlan.Tile;
 /** Server-thread adapter for the dedicated flat arena. Never invoke against a player's overworld. */
 public final class MapBuilder {
     public static final int VERSION = 3;
-    public static int version(BattleMap map) { return map.id().equals("long") ? 4 : VERSION; }
+    public static final int STREAMED=6;
+    public static int version(BattleMap map) { return map.sectors()>0 ? STREAMED : VERSION; }
     private final BattleMap map;
-    private final boolean winter;
-    private long lastSnowChunk=Long.MIN_VALUE;
+    private final boolean streamed;
+    private static final int RADIUS=4, SIDE=RADIUS*2+1;
+    private long started;
     private static final int UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
     private static final int CHUNKS_PER_TICK = 4;
     private static final TicketType<ChunkPos> BUILD_TICKET = TicketType.create(
@@ -45,8 +47,17 @@ public final class MapBuilder {
 
     public MapBuilder(BattleMap map, int cursor) {
         this.map=map;
-        winter=map.id().equals("long");
-        MapPlan plan = new MapPlan(map);
+        streamed=map.sectors()>0;
+        if(streamed) {
+            // Complete the fortress and its approaches first. All other chunks are seeded on load.
+            this.fills=List.of();
+            this.total=SIDE*SIDE;
+            if(cursor<0 || cursor>total)throw new IllegalArgumentException("Invalid campaign staging cursor");
+            this.cursor=cursor;
+            this.nextChunk=cursor;
+            return;
+        }
+        MapPlan plan = MapPlan.forMap(map);
         this.fills = plan.fills();
         this.total = plan.total();
         if (cursor<0 || cursor>total) throw new IllegalArgumentException("Invalid construction cursor " + cursor);
@@ -75,9 +86,37 @@ public final class MapBuilder {
             level.getChunkSource().addRegionTicket(BUILD_TICKET,pos,0,pos);
     }
 
+    private boolean stage(ServerLevel level) {
+        if(started==0)started=System.nanoTime();
+        CampaignChunks.bind(level,map);
+        var base=map.spawn(true);
+        var source=level.getChunkSource();
+        while(nextChunk<total && window.size()<16) {
+            var pos=new ChunkPos(Math.max(0,(base.x()>>4)-RADIUS)+nextChunk%SIDE,
+                    Math.max(0,(base.z()>>4)-RADIUS)+nextChunk/SIDE);
+            window.addLast(pos);
+            nextChunk++;
+        }
+        for(var pos:window)source.addRegionTicket(BUILD_TICKET,pos,0,pos);
+        while(!window.isEmpty()) {
+            var pos=window.getFirst();
+            var chunk=source.getChunkNow(pos.x,pos.z);
+            if(chunk==null)return false;
+            CampaignChunks.prepare(level,chunk);
+            source.removeRegionTicket(BUILD_TICKET,pos,0,pos);
+            window.removeFirst();
+            cursor++;
+        }
+        if(cursor<total)return false;
+        com.mojang.logging.LogUtils.getLogger().info("{} fortress ready · {} chunks in {} ms",
+                map.id(),total,(System.nanoTime()-started)/1_000_000);
+        return true;
+    }
+
     /** Respect both a hard write limit and a soft 8 ms budget. */
     public boolean tick(ServerLevel level, int budget) {
         if (budget <= 0) throw new IllegalArgumentException("Non-positive build budget");
+        if(streamed)return stage(level);
         int chunks=0;
         long start = System.nanoTime();
         prefetch(level);
@@ -90,13 +129,6 @@ public final class MapBuilder {
                 current=window.getFirst();
                 var loaded=level.getChunkSource().getChunkNow(current.x,current.z);
                 if (loaded==null) break;
-                if(winter && current.toLong()!=lastSnowChunk) {
-                    var snowy=level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME)
-                            .getHolderOrThrow(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS);
-                    loaded.fillBiomesFromNoise((x,y,z,sampler)->snowy,level.getChunkSource().randomState().sampler());
-                    loaded.setUnsaved(true);
-                    lastSnowChunk=current.toLong();
-                }
             }
             int amount = Math.min(256, Math.min(budget, fill.volume()-inFill));
             place(level,fill,inFill,amount,pos);
@@ -117,19 +149,24 @@ public final class MapBuilder {
         return cursor == total;
     }
 
+    public static BlockState material(BattleMap map,Fill f) {
+        BlockState material=state(f.tile());
+        if(f.tile()==Tile.FURNACE || f.tile()==Tile.BLAST_FURNACE || f.tile()==Tile.SMOKER) {
+            var station=ru.lastbahmut.maps.Workstations.at(map,f.x(),f.y(),f.z());
+            if(station!=null) {
+                var center=map.point(station.id());
+                var facing=center.z()>f.z()?Direction.SOUTH:Direction.NORTH;
+                material=material.setValue(BlockStateProperties.HORIZONTAL_FACING,facing)
+                        .setValue(BlockStateProperties.LIT,true);
+            }
+        }
+        return material;
+    }
+
     private void place(ServerLevel level, Fill f, int first, int count, BlockPos.MutableBlockPos pos) {
-        BlockState material = state(f.tile());
+        BlockState material=material(map,f);
         for (int i=first;i<first+count;i++) {
             pos.set(f.x()+i%f.dx(),f.y()+i/(f.dx()*f.dz()),f.z()+i/f.dx()%f.dz());
-            if(f.tile()==Tile.FURNACE || f.tile()==Tile.BLAST_FURNACE || f.tile()==Tile.SMOKER) {
-                var station=ru.lastbahmut.maps.Workstations.at(map,pos.getX(),pos.getY(),pos.getZ());
-                if(station!=null) {
-                    var center=map.point(station.id());
-                    var facing=center.z()>pos.getZ()?Direction.SOUTH:Direction.NORTH;
-                    material=material.setValue(BlockStateProperties.HORIZONTAL_FACING,facing)
-                            .setValue(BlockStateProperties.LIT,true);
-                }
-            }
             level.setBlock(pos,material,UPDATE);
         }
     }

@@ -90,7 +90,7 @@ class CampaignTest {
 
     @Test void twoIndependentPausesNoRefillAndNoCaptureDuringPreparation() {
         var c = Campaign.start("long", 1, 6, 4107);
-        var invader = List.of(new Player("alex", 250, 1970, true));
+        var invader = List.of(new Player("alex", 500, 4920, true));
         run(c, invader, 19*1200);
         assertEquals(60, c.preparationLeft());
         assertTrue(c.objectives().stream().noneMatch(o -> o.disabled() || o.progress() != 0));
@@ -137,8 +137,8 @@ class CampaignTest {
         c.recruit("alex",4);
         c.recruit("alex",4);
         long first = c.squads("alex").getFirst();
-        c.order("alex",first,"hold",245,55);
-        c.order("alex",0,"follow",250,60);
+        c.order("alex",first,"hold",495,105);
+        c.order("alex",0,"follow",500,110);
         assertEquals("Нет доступных отрядов", c.order("steve",first,"hold",220,44));
         assertEquals(initial-8, c.reserve());
         c.recruit("alex",4);
@@ -152,10 +152,10 @@ class CampaignTest {
         c.killed(sergeant);
         c.killed(sergeant);
         assertEquals(1,c.losses(true));
-        var march = List.of(new Player("alex", 250, 160, true));
+        var march = List.of(new Player("alex", 500, 210, true));
         run(c,march,220);
-        assertTrue(c.units().stream().filter(u -> u.squad()==first).allMatch(u -> u.z() < 60));
-        assertTrue(c.units().stream().filter(u -> u.squad()==follower).allMatch(u -> u.z() > 60));
+        assertTrue(c.units().stream().filter(u -> u.squad()==first).allMatch(u -> u.z() < 110));
+        assertTrue(c.units().stream().filter(u -> u.squad()==follower).allMatch(u -> u.z() > 110));
         assertEquals("Верните весь отряд к казарме",c.demobilize("alex",follower));
         c.demobilize("alex",first);
         assertEquals(initial-12,c.reserve());

@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.maps.Grid;
 import net.minecraft.server.level.ServerPlayer;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.Board.Mark;
@@ -37,7 +38,7 @@ final class Views {
             rows.add("Обычная · 6 секторов, 15 мин");
             rows.add("Зимний фронт · 10 секторов, 20 мин");
         } else if (m.builder != null) {
-            headline = "Строим карту · " + (100L*m.builder.cursor()/Math.max(1,m.builder.total())) + "%";
+            headline = (m.map.sectors()>0?"Готовим крепость · ":"Строим карту · ") + (100L*m.builder.cursor()/Math.max(1,m.builder.total())) + "%";
             detail = Board.title(s.profile) + "  " + width + " × " + length;
             advice = "Можно закрыть штаб и продолжать игру.";
         } else if (s.phase == Match.Phase.LOBBY || !member) {
@@ -110,8 +111,8 @@ final class Views {
                 if (o.magnet()) { if (o.owner().equals("human")) human++; else enemy++; }
                 if (!s.stalled && !s.stopped && !c.finished() && o.progress()>0) advice = "Захват "+o.x()+" "+o.z()+" · "+o.progress()*100/o.required()+"%";
                 int color = switch (o.owner()) {case "human" -> 0xff63c5ef; case "mob" -> 0xffed7159; default -> 0xffdad4b3;};
-                String lane=o.x()<160?"Запад":o.x()<340?"Центр":"Восток";
-                String name=(o.magnet()?"Магнетит "+(o.x()<240?"I":o.x()<260?"II":"III"):lane+" "+(o.z()/200+1))+" · "+
+                String lane=switch(Grid.lane(o.x(),m.map.width())) { case 0 -> "Запад"; case 1 -> "Центр"; default -> "Восток"; };
+                String name=(o.magnet()?"Магнетит "+(o.id().endsWith("0")?"I":o.id().endsWith("1")?"II":"III"):lane+" "+(Grid.sector(o.z(),m.map.length())+1))+" · "+
                         (o.owner().equals("human")?"наш":o.owner().equals("mob")?"вражеский":"свободен");
                 if(o.progress()>0) name+=" · "+o.progress()*100/o.required()+"%";
                 if(!o.magnet() && o.owner().equals("human") && !o.supplied()) name+=" · изолирован";
@@ -174,6 +175,7 @@ final class Views {
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
             if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
+        SoloFront.marks(p,m,marks);
         var desk=CommandDesk.view(p,m,marks);
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,

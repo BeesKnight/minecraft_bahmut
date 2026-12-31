@@ -51,7 +51,7 @@ final class TacticalMap {
     void region(Board b) {
         int length=chart.map.length(), width=chart.map.width();
         var player=Minecraft.getInstance().player;
-        double z=b.member() && player!=null ? player.getZ() : 50;
+        double z=b.member() && player!=null ? player.getZ() : chart.map.spawn(true).z();
         if(length==480 && z<90) lens.near(width/2.,Math.min(133,16+width*.5*h/w),width);
         else lens.near(width/2.,z,Math.min(width,Math.max(285,225.*w/h)));
     }
@@ -176,6 +176,8 @@ final class TacticalMap {
                 default -> true;
             };
             if(draft.active && m.kind().equals("work") && lens.scale()>2)continue;
+            if(m.kind().equals("soloStatus"))continue;
+            if(m.kind().equals("mission")) { SoloHud.marker(g,sx(m.x()),sy(m.z()),mini); continue; }
             if(on)shown.add(m);
         }
         if(b.member())shown.addAll(pins);
@@ -317,7 +319,7 @@ final class TacticalMap {
             if(dx>89) {
                 text(g,name,xx+4,row-6,color);
                 int u=xx+4;
-                for(var mark:b.marks()) if(mark.kind().equals("flag") && mark.z()/200==i){
+                for(var mark:b.marks()) if(mark.kind().equals("flag") && mark.z()/slice==i){
                     box(g,u,row+4,13,3,mark.color());u+=15;
                 }
                 end(g,""+(i*slice+slice/2),left-10,row-5,SOFT);

@@ -1,5 +1,6 @@
 package ru.lastbahmut.engineering;
 
+import ru.lastbahmut.maps.Grid;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -14,7 +15,7 @@ public final class Planner {
     public record Stroke(Kind kind,int x,int z,int turn,int blocks,int removed) {
         public Stroke {
             if(kind==null || turn<0 || turn>3 || blocks<1 || blocks>MAX || (!kind.line() && blocks!=1)
-                    || removed<0 || removed>=(1<<((blocks+3)/4)) || x<0 || z<0 || x>2000 || z>2000)
+                    || removed<0 || removed>=(1<<((blocks+3)/4)) || x<0 || z<0 || x>=Grid.LONG_WIDTH || z>=Grid.LONG_LENGTH)
                 throw new IllegalArgumentException("Чертёж вне поля или слишком длинный.");
         }
         public List<Blueprint> plans() {
@@ -71,7 +72,7 @@ public final class Planner {
             boolean roof=b.kind()==Kind.ROOF && other.kind()==Kind.DITCH && site.ready && site.health>0;
             if(!roof && !(b.kind().cut() && other.kind().cut()))return deny(b,"Занято сооружением");
             for(int x=b.minX();x<=b.maxX();x++)for(int z=b.minZ();z<=b.maxZ();z++)
-                if(other.covers(x,z))common.add(x*2048+z);
+                if(other.covers(x,z))common.add(x*Grid.LONG_LENGTH+z);
         }
         int full=b.size()*b.depth(), units=full;
         if(b.kind()==Kind.ROOF && common.size()!=full)return deny(b,"Нужна готовая траншея");

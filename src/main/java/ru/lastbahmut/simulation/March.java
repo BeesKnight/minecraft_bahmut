@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.campaign.Winter;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
@@ -12,6 +13,14 @@ import ru.lastbahmut.military.Army.Squad;
 /** Road waypoints are shared between live entities and the remote march. */
 public final class March {
     private final int width, length;
+    private final boolean winter;
+    private Winter.Forecast sky;
+
+    public void weather(long ticks) {
+        if(winter)sky=Winter.at(ticks);
+    }
+
+    public int sight(int clearRange) { return sky==null ? clearRange : sky.sight(clearRange); }
     private final Navigation navigation;
     public final Tactics tactics;
     public final AssaultSupport support;
@@ -31,6 +40,10 @@ public final class March {
 
     /** Smoke can screen a unit anywhere along the ray. Adjacent fighters can still engage. */
     public boolean visible(double x,double z,double tx,double tz) {
+        if(sky!=null) {
+            double dx=tx-x,dz=tz-z,range=sight(96);
+            if(dx*dx+dz*dz>range*range)return false;
+        }
         if (!navigation.visible(x,z,tx,tz)) return false;
         if (smoke == null) return true;
         double d = Math.hypot(tx-x,tz-z);
@@ -41,6 +54,8 @@ public final class March {
     }
 
     public March(BattleMap map) {
+        winter=map.id().equals("long");
+        weather(0);
         navigation=new Navigation(map);
         drill=new Drill(navigation);
         garrison=new Garrison(navigation,map);
@@ -51,6 +66,10 @@ public final class March {
     }
 
     public void move(Army army, boolean open, boolean hungry) {
+        move(army,open,hungry,null);
+    }
+
+    public void move(Army army, boolean open, boolean hungry,ru.lastbahmut.solo.Solo solo) {
         navigation.bridge(open);
         navigation.advance();
         garrison.update(army);
@@ -92,6 +111,7 @@ public final class March {
                 if (f.local) continue; // the platform alone moves an active entity
                 if (f.distance2(f.targetX,f.targetZ)==0) continue;
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;
+                if(solo!=null && s.action.equals("follow"))pace*=solo.pace(s.id,f.x,f.z);
                 double speed = pace * (f.human && hungry ? .7 : 1) * movement(f.x,f.z);
                 var next=navigation.step(f.id,f.x,f.z,f.targetX,f.targetZ,speed,f.role);
                 f.x=next.x();
@@ -111,7 +131,8 @@ public final class March {
         for (Fighter f : army.fighters()) {
             if (f.local || f.shelterUntil>time) continue;
             boolean shoot = f.archer() && f.arrows > 0;
-            double range = shoot ? 24 * 24 : 4 * 4;
+            int radius=shoot ? (terrain==null ? 24 : terrain.sight(24)) : 4;
+            double range = radius*radius;
             Fighter target = null;
             for (Fighter other : army.fighters()) {
                 if (other.local || other.human == f.human || Math.abs(other.z - f.z) > 24) continue;
