@@ -57,13 +57,13 @@ final class Quartermaster {
                 if (shipped>0) incoming.put(item,shipped);
             }
             return new SupplyView.Balance(s.id(),s.x(),s.z(),s.slots(),Logistics.slots(s.goods()),
-                !s.open()?"Закрыт":l.supplied(s.id())?"В сети":"Отрезан",available,incoming,held);
+                !s.open()?"Закрыт":l.supplied(s.id())?"В сети":"Отрезан",available,incoming,held,l.wagons(s.id()));
         }).toList();
         return Match.JSON.toJson(new SupplyView(canManage(m,p),m.lead(p),officer(m),
             m.s.team.values().stream().map(t->t.name).toList(),stores,l.orders(),l.trips(),l.shifts(site->{
                 var at=m.map.point(site.equals("coal") && !m.map.points().containsKey(site)?"mine":site);
                 return c.friendlyAt(at.x(),at.z()) && !c.withdrawal().closed(at.x(),at.z());
-            }),l.players(),l.shipment(),l.nextSupplies(),l.bonus(),c.reserve()));
+            }),l.players(),l.shipment(),l.nextSupplies(),l.bonus(),c.reserve(),l.vehicleAt(p.getX(),p.getZ())));
     }
 
     static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
@@ -96,6 +96,10 @@ final class Quartermaster {
                         !member.basicKit && member.kit.equals("engineer"))) return create(level,p,m,num(a[2]));
             }
             if (!canManage(m,p)) return "Нужны полномочия интенданта, заместителя или командующего.";
+            if (a[0].equals("route") && a.length==3 && a[1].equals("refit")) {
+                if (Math.abs(p.getY()-64)>5) return "Подойдите к повозке на земле.";
+                return l.refit(num(a[2]),p.getX(),p.getZ());
+            }
             if (a[0].equals("store") && a.length==7 && a[1].equals("production")) {
                 boolean ok=l.production(Recipe.valueOf(upper(a[2])),num(a[3]),num(a[4]),num(a[5]),num(a[6]));
                 return ok?"Смена назначена · склад №"+a[4]:"Проверьте штат, лимит, склад и ожидающую партию.";

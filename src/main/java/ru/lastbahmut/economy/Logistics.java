@@ -156,6 +156,12 @@ public final class Logistics {
         var s=sites.get(id);
         return s!=null && s.redirect<0 && !s.damaged && controlled(s);
     }
+    boolean canRecover(double x,double z) {
+        return inside((int)x,(int)z) && (front==null || friendly((int)x,(int)z,true));
+    }
+    public String refit(int store,double x,double z) { return traffic.refit(store,x,z); }
+    public int wagons(int store) { return freight.parked(store); }
+    public String vehicleAt(double x,double z) { return traffic.vehicleAt(x,z); }
     /** A withdrawal wagon already applied damage. Do not halve survivors a second time. */
     public void wreck(double x,double z,Map<Item,Integer> goods) {
         if (goods==null || goods.isEmpty()) return;

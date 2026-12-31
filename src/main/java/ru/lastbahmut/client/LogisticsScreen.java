@@ -126,7 +126,7 @@ final class LogisticsScreen extends Screen {
         for (var s:view.stores()) row(n++,label(s.id())+"  ·  "+s.used()+" / "+s.slots(),
                 s.status()+"    X "+s.x()+"   Z "+s.z(),s.id()==store,()->store=s.id());
         var s=selected(store);
-        heading(label(s.id())+"     "+s.used()+" / "+s.slots()+" мест    ·    "+s.status());
+        heading(label(s.id())+"   "+s.used()+" / "+s.slots()+" мест  ·  "+s.status()+"  ·  Восстановлено "+s.wagons());
         text(g,"Доступно  /  в пути  /  бронь",270,102,SOFT);
         end(g,"Выберите груз",666,102,SOFT);
         for (int i=0;i<ITEMS.length;i++) {
@@ -201,6 +201,9 @@ final class LogisticsScreen extends Screen {
     }
     private void trips() {
         left("В ПУТИ",view.trips().size());
+        number(270,289,193,"Склад с ремкомплектом",label(store),d->store=cycle(store,d,false));
+        button(470,301,196,"Восстановить повозку",false,view.manager()?()->send("route refit "+store):null);
+        hint(view.vehicle());
         int n=0;
         for (var t:view.trips()) row(n++,"№"+t.id()+" · "+Logistics.vehicle(t.type())+" → №"+t.target(),
             t.label(),trip==t.id(),()->trip=t.id());
@@ -221,7 +224,6 @@ final class LogisticsScreen extends Screen {
         number(270,207,193,"Новый получатель",label(target),d->target=cycle(target,d,false));
         button(470,219,196,"Перенаправить",false,view.manager()?()->send("route redirect "+t.id()+" "+target):null);
         button(270,260,396,"Вернуть груз отправителю",false,view.manager()?()->send("route recall "+t.id()):null);
-        hint("При отзыве потребность прежнего склада откроется вновь.");
     }
     private void production() {
         left("ПРЕДПРИЯТИЯ",RECIPES.length);

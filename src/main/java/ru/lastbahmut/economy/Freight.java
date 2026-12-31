@@ -36,7 +36,7 @@ public final class Freight {
         long next;
     }
     private static final class Trip {
-        long id;
+        long id,chassis;
         int order,source,target,home,crew,guards,count,leg,wait,danger,stuck;
         double x,z;
         Item item,back;
@@ -49,14 +49,45 @@ public final class Freight {
         String label() {
             String state=paused?"Стоп":booked?"Погрузка":!driver.isEmpty()?"За игроком":stuck>=60?"Нужен обход":
                 returning?"Обратно":"В пути";
-            return state+" · "+(count==0?"порожняком":Logistics.name(item)+" × "+count);
+            return (chassis==0?"":"Рама №"+chassis+" · ")+state+" · "+(count==0?"порожняком":Logistics.name(item)+" × "+count);
         }
     }
 
     private final Map<Integer,Order> orders=new LinkedHashMap<>();
     private final Map<Long,Trip> vehicles=new LinkedHashMap<>();
+    private final Map<Long,Integer> wagons=new LinkedHashMap<>();
     private final List<Threat> threats=new ArrayList<>();
     private int sequence;
+
+    void park(long chassis,int warehouse) {
+        if (chassis<=0 || wagons.putIfAbsent(chassis,warehouse)!=null)
+            throw new IllegalStateException("Дублирование повозки");
+    }
+    int parked(int warehouse) {
+        int n=0;
+        for (int id:wagons.values()) if (id==warehouse) n++;
+        return n;
+    }
+    private long take(int warehouse) {
+        var it=wagons.entrySet().iterator();
+        while (it.hasNext()) {
+            var e=it.next();
+            if (e.getValue()!=warehouse) continue;
+            long id=e.getKey();
+            it.remove();
+            return id;
+        }
+        return 0;
+    }
+    void checkChassis(Logistics l,java.util.Set<Long> known) {
+        for (var entry:wagons.entrySet())
+            if (!l.ids().contains(entry.getValue()) || !l.traffic().freeId(entry.getKey())
+                    || entry.getKey()<1 || !known.add(entry.getKey()))
+                throw new IllegalArgumentException("Повреждён реестр повозок");
+        for (var v:vehicles.values()) if (v.chassis!=0 && (v.chassis<1 || v.chassis>=v.id
+                || !l.traffic().freeId(v.chassis) || v.type!=Transport.WAGON || !known.add(v.chassis)))
+            throw new IllegalArgumentException("Повозка задействована дважды");
+    }
 
     int add(Mode mode,int source,int target,Item item,int minimum,int goal,int priority,
             Transport type,int guards,Path path,Item back,int interval,String driver) {
@@ -82,6 +113,7 @@ public final class Freight {
                 for (var v:List.copyOf(vehicles.values())) if (v.order==id) {
                     if (v.booked) {
                         l.release(v.source,Map.of(v.item,v.count));
+                        if (v.chassis>0) park(v.chassis,v.source);
                         for (int i=0;i<v.crew;i++) l.depot().releaseDriver(true);
                         vehicles.remove(v.id);
                     } else v.order=0;
@@ -224,6 +256,7 @@ public final class Freight {
             var p=l.point(id);
             int requested=Math.min(space,Math.min(need,supply));
             var type=o.type!=null?o.type:auto(Math.ceilDiv(requested,units),Math.hypot(p.x()-end.x(),p.z()-end.z()));
+            if (o.type==null && requested<=20*units && parked(id)>0) type=Transport.WAGON;
             var candidate=plan(l,p.x()+.5,p.z()+.5,o.target,o.path,type);
             int payload=Math.min(requested,units*type.slots());
             // Compare time per delivered unit. A nearly empty but closer cache should not
@@ -240,6 +273,7 @@ public final class Freight {
         var t=new Trip();
         t.id=l.traffic().allocate(); t.order=o.id; t.source=t.home=from; t.target=o.target;
         t.crew=crew; t.guards=guards; t.type=vehicle; t.item=o.item; t.back=o.back; t.count=qty;
+        if (vehicle==Transport.WAGON) t.chassis=take(from);
         t.x=l.point(from).x()+.5; t.z=l.point(from).z()+.5; t.route=best.way; t.path=o.path;
         t.wait=20*t.boxes(); t.driver=o.driver; t.booked=true;
         vehicles.put(t.id,t);
@@ -261,7 +295,8 @@ public final class Freight {
         reopen(t);
         for (int i=0;i<t.crew;i++) l.depot().releaseDriver(false);
         if (t.booked) l.release(t.source,Map.of(t.item,t.count));
-        l.traffic().lostFreight(t.id,t.x,t.z,t.item,t.booked?0:t.count);
+        long chassis=t.chassis>0?t.chassis:!t.booked && t.type==Transport.WAGON?t.id:0;
+        l.traffic().lostFreight(t.id,t.x,t.z,t.item,t.booked?0:t.count,chassis);
         message.accept("Нет связи с обозом №"+id+" · нужна разведка маршрута");
         return true;
     }
@@ -343,6 +378,7 @@ public final class Freight {
             }
         } else {
             vehicles.remove(t.id);
+            if (t.chassis>0) park(t.chassis,t.target);
             for (int i=0;i<t.crew;i++) l.depot().releaseDriver(true);
         }
     }
@@ -362,6 +398,7 @@ public final class Freight {
                 t.booked=false;
                 if (!l.open(t.source) || t.source==t.target || !l.withdraw(t.source,goods)) {
                     reopen(t);
+                    if (t.chassis>0) park(t.chassis,t.source);
                     vehicles.remove(t.id);
                     for (int i=0;i<t.crew;i++) l.depot().releaseDriver(true);
                     continue;
