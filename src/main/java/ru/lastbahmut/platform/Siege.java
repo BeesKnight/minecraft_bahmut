@@ -38,20 +38,54 @@ final class Siege {
     private final SiegeBunkers bunkers=new SiegeBunkers();
     private long enemyReload, lastReport=-1;
     private int enemyHealth=Kind.GUN.maxHealth, enemyAmmo;
-    private boolean deployed;
+    private boolean deployed, captured;
     private final transient SiegeEffects effects=new SiegeEffects();
     private transient boolean attached;
 
     void clear() { effects.clear(); }
     boolean smoke(double x,double z) { return terrain.smoke(x,z); }
     boolean crater(double x,double z) { return terrain.crater(x,z); }
-    boolean hostileGun() { return deployed && enemyHealth>0; }
+    boolean hostileGun() { return !captured && deployed && enemyHealth>0; }
+    boolean captured() { return captured; }
+    static Blueprint trophyGun(Campaign c) {
+        var pos=c.enemyBattery();
+        return new Blueprint(Kind.GUN,pos.x(),pos.z(),0,1);
+    }
+    Site claim(ServerLevel level,Match m) {
+        if(captured || !deployed || !m.campaign.batteryAccess(true))return null;
+        var enemy=enemyGun(m.campaign);
+        if(!SiegeTerrain.ready(level,enemy.x(),enemy.z(),3))return null;
+        control.retire(enemy);
+        var site=new Site(trophyGun(m.campaign));
+        site.complete=true;
+        site.trophy=true;
+        site.health=enemyHealth;
+        site.ammunition=enemyAmmo;
+        site.nextShot=enemyReload;
+        captured=true;
+        enemyHealth=enemyAmmo=0;
+        SiegeTerrain.deploy(level,enemy,false);
+        return site;
+    }
+    void lose(ServerLevel level,Match m,Site site) {
+        control.retire(site.plan);
+        enemyAmmo=site.ammunition;
+        enemyHealth=site.health;
+        enemyReload=site.nextShot;
+        captured=false;
+        deployed=false;
+        SiegeTerrain.deploy(level,site.plan,false);
+    }
 
     /** A ram or sapper can assault the defenders' fortifications even outside an artillery mission. */
     boolean breach(ServerLevel level,Match m,int x,int z) {
+        return breach(level,m,x,z,false);
+    }
+
+    boolean breach(ServerLevel level,Match m,int x,int z,boolean player) {
         var pos=new Shell.Position(x+.5,65,z+.5);
         var gate=BattleDamage.gate(m.map,pos.x(),pos.y(),pos.z());
-        if (gate!=null && Math.abs(z-m.map.spawn(true).z())<=38) {
+        if (gate!=null && Math.abs(z-m.map.spawn(!player).z())<=38) {
             if (!SiegeTerrain.ready(level,x,z,12)) return false;
             int before=terrain.damage().size();
             SiegeTerrain.strike(level,m,terrain,pos,Round.HE);
@@ -60,7 +94,8 @@ final class Siege {
             String id=FixedFort.nearest(m.map,pos.x(),pos.z());
             if (id==null || !bunkers.near(m,x,z)) return false;
             var p=m.map.point(id);
-            if (!id.equals("bunker") && !m.campaign.friendlyAt(p.x(),p.z())) return false;
+            boolean friendly=id.equals("bunker") || m.campaign.friendlyAt(p.x(),p.z());
+            if (player==friendly) return false;
             if (!SiegeTerrain.ready(level,p.x(),p.z(),8)) return false;
             bunkers.hit(level,m,pos,150);
         }
@@ -159,7 +194,7 @@ final class Siege {
             return summary()+"\n"+String.join("\n",lines)+"\n"+USAGE;
         }
         if (args.length==2 && args[1].equals("clear")) {
-            if (!m.s.team.get(id).kit.equals("engineer")) return "Ремонт доступен инженеру.";
+            if (!m.s.team.get(id).role().equals("engineer")) return "Ремонт доступен инженеру.";
             String result=bunkers.assign(p,m,terrain);
             return result==null ? SiegeTerrain.assign(p,m,terrain) : result;
         }
@@ -180,7 +215,7 @@ final class Siege {
         int count=args.length>4 ? Integer.parseInt(args[4]) : 1;
         int delay=args.length>5 ? Integer.parseInt(args[5]) : 0;
         int selected=args.length>6?Integer.parseInt(args[6]):0;
-        boolean commander=m.lead(p) || m.s.team.get(id).kit.equals("officer");
+        boolean commander=m.lead(p) || m.s.team.get(id).role().equals("officer");
         var guns=sites.stream().filter(Siege::viable).sorted(Comparator.comparingDouble(s -> s.distance(p))).toList();
         var units=m.campaign.units();
         Site gun=null;
@@ -219,15 +254,17 @@ final class Siege {
                 || !pair(gun,units,new HashSet<>(),c.enemyGunners())) return;
         var reports=c.enemyTargets().stream().filter(r -> inside(m,r.x(),r.z()))
                 .map(r -> new Contact(r.x(),r.z(),r.seen(),r.due(),r.expires(),r.strength())).toList();
-        var target=FireControl.target(gun,reports,now,lastReport);
+        var target=FireControl.target(gun,c.breachTargets(),now,lastReport);
+        boolean support=target!=null;
+        if(!support)target=FireControl.target(gun,reports,now,lastReport);
         if (target==null) return;
         if (enemyAmmo==0) {
             int amount=Math.min(FireControl.MAGAZINE,c.enemyShells());
             if (amount<1 || !c.enemyFireMission(amount)) return;
             enemyAmmo=amount;
         }
-        Round type=bunkers.near(m,target.x(),target.z()) ? Round.SIEGE : Round.HE;
-        int count=Math.min(enemyAmmo,target.strength()>=5 ? 3 : 2);
+        Round type=support || bunkers.near(m,target.x(),target.z()) ? Round.SIEGE : Round.HE;
+        int count=support ? 1 : Math.min(enemyAmmo,target.strength()>=5 ? 3 : 2);
         control.schedule(new Station(gun,enemyAmmo,enemyReload,true,true),FireControl.ENEMY,
                 target.x(),target.z(),type,count,3,now,true);
         lastReport=target.seen();
@@ -249,7 +286,7 @@ final class Siege {
         SiegeTerrain.repair(level,m,terrain);
         bunkers.tick(level,m);
         var gun=enemyGun(c);
-        if (!deployed && enemyHealth>0 && now%20==0) deployed=SiegeTerrain.deploy(level,gun,true);
+        if (!captured && !deployed && enemyHealth>0 && now%20==0) deployed=SiegeTerrain.deploy(level,gun,true);
         if (c.preparationLeft()==0 && (control.active()>0 || now%20==0)) {
             var units=c.units();
             planAttack(m,gun,units);

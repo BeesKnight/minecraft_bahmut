@@ -96,18 +96,19 @@ final class Views {
                 marks.add(new Mark(report.x(),report.z(),report.label()+" · "+Board.time(report.seen()),
                         fresh?0xfff4775d:0xff939e98,fresh?"intel":"stale"));
             }
+            Quartermaster.marks(m,marks);
             CampaignRescue.marks(c,marks);
             rescue.addAll(CampaignRescue.report(c).stream().limit(16).toList());
-            headline = c.finished() ? c.winner().equals("human") ? "Победа" : "Крепость потеряна" :
+            headline = s.stopped ? "Без результата" : s.stalled ? "Тупик" : c.finished() ? c.winner().equals("human") ? "Победа" : "Крепость потеряна" :
                     c.preparationLeft()>0 ? "Подготовка  "+ Board.time(c.preparationLeft()*20L) : "Бой за крепости";
             detail = "Резерв "+c.reserve()+"   Пайки "+c.rations()+"   Строймат. "+c.materials();
-            advice = c.finished() ? "Потери людей "+c.losses(true)+", противника "+c.losses(false) :
+            advice = s.stalled ? "Ведущий · /lb recover или /lb close" : c.finished() ? "Потери людей "+c.losses(true)+", противника "+c.losses(false) :
                     "Отметьте цель на карте для приказа.";
             int human = 0, enemy = 0;
             for (var o : c.objectives()) {
                 if (o.disabled()) continue;
                 if (o.magnet()) { if (o.owner().equals("human")) human++; else enemy++; }
-                if (o.progress()>0) advice = "Захват "+o.x()+" "+o.z()+" · "+o.progress()*100/o.required()+"%";
+                if (!s.stalled && !s.stopped && !c.finished() && o.progress()>0) advice = "Захват "+o.x()+" "+o.z()+" · "+o.progress()*100/o.required()+"%";
                 int color = switch (o.owner()) {case "human" -> 0xff63c5ef; case "mob" -> 0xffed7159; default -> 0xffdad4b3;};
                 String lane=o.x()<160?"Запад":o.x()<340?"Центр":"Восток";
                 String name=(o.magnet()?"Магнетит "+(o.x()<240?"I":o.x()<260?"II":"III"):lane+" "+(o.z()/200+1))+" · "+
@@ -125,12 +126,22 @@ final class Views {
                     && c.visible(p.getX(),p.getZ(),w.x(),w.z())).limit(12).toList())
                 marks.add(new Mark((int)wreck.x(),(int)wreck.z(),"Обломки №"+wreck.id()+" · "+wreck.boxes()+" ящ.",0xffffa669,"crate"));
             if (!trophy.isBlank()) rows.add(trophy);
+            if(c.spoils().holding(id))jobs.add("Списание · удерживайте топор ПКМ");
             jobs.addAll(s.works.queue(16));
             ledger.addAll(Arrays.asList(c.stock().split(" • ")));
-            if (c.finished()) {
+            if (c.finished() || s.stopped) {
                 rows.addAll(Arrays.asList(c.status().split(" • ")));
+                rows.add("Спасено бойцов "+c.rescue().saved()+" · потеряно раненых "+c.rescue().lost());
+                rows.add("Смена флагов · свои "+c.gains(true)+" · противник "+c.gains(false));
                 rows.add(c.commandReport());
                 rows.add(c.enemyLogistics());
+                var all=new LinkedHashMap<>(s.departed);
+                all.putAll(s.team);
+                for(var entry:all.entrySet()) {
+                    var v=entry.getValue();
+                    rows.add(v.name+" · устранений "+v.kills+" · помощь "+v.aid+" · захваты "+c.captures(entry.getKey()));
+                    rows.add("Приказов "+v.orders+" · выбытий "+v.falls);
+                }
             }
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
             s.works.marks(marks,p.getBlockX(),p.getBlockZ());
@@ -161,14 +172,21 @@ final class Views {
             }
             Medics.marks(m,marks);
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
-            if (me.down>0 || me.respawn>0) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
+            if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
                 new Board.Briefing(broken,closed,limit,wagons,forecast,post,rescue,cards,arrows,
                         s.team.values().stream().map(t->t.name).toList(),name(m,s.leader),name(m,s.deputy),
-                        member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY));
+                        member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY,
+                        member && m.campaign!=null?m.campaign.commands(id,lead,k->name(m,k)):Map.of()),
+                member && m.campaign!=null?Quartermaster.view(m,p):"",
+                member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
+                s.campaignId,member ? Stations.status(m,p) : "",
+                member && m.campaign!=null ? "Комплекты "+m.campaign.kits()+" · стрелы "+m.campaign.arrows()+
+                    (me.basicKit?" · запасной меч":""):"",
+                member && m.campaign!=null && Classes.near(p,m));
     }
     private static String name(Match m,String id) {
         var member=m.s.team.get(id);

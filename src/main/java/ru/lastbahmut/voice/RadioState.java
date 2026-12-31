@@ -49,6 +49,11 @@ final class RadioState {
     }
 
     Set<UUID> recipients(UUID sender, Transmission tx, Function<UUID,String> channel) {
+        return recipients(sender,tx,channel,(id,freq)->false);
+    }
+
+    Set<UUID> recipients(UUID sender, Transmission tx, Function<UUID,String> channel,
+                         java.util.function.BiPredicate<UUID,String> station) {
         if (!connected.contains(sender) || tx == null || tx != active.get(sender)
                 || !tx.frequency.equals(channel.apply(sender))) return Set.of();
         var result = new java.util.HashSet<UUID>();
@@ -56,7 +61,7 @@ final class RadioState {
             if (id.equals(sender)) continue;
             String selected = channel.apply(id);
             if (selected == null || selected.isBlank()) continue;
-            if (tx.frequency.equals("sos") || tx.frequency.equals(selected)) result.add(id);
+            if (tx.frequency.equals("sos") || tx.frequency.equals(selected) || station.test(id,tx.frequency)) result.add(id);
         }
         return result;
     }

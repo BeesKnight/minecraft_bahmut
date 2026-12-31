@@ -13,6 +13,7 @@ import ru.lastbahmut.evacuation.MillSession;
 import ru.lastbahmut.intelligence.Dispatch;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.persistence.Checkpoint;
+import ru.lastbahmut.persistence.CommandLog;
 import ru.lastbahmut.platform.map.MapBuilder;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,24 +27,37 @@ final class Match extends SavedData {
         String name, kit = "knight", channel = "all";
         boolean ready, fieldRevived;
         int down, respawn;
+        boolean basicKit, medicIssued, chargeIssued;
+        int sparePaper, spareMedicine, spareCharges;
+        long rageEnd, nextRage;
+        transient long aimedAt = -1;
+        int kills, aid, orders, falls;
         Medics.Injury injury = new Medics.Injury();
         String pausedKit;
+        Participants.FieldState field;
+        transient boolean needsRestore;
         float pausedHealth;
         int pausedFood;
+        String role() { return basicKit ? "reserve" : kit; }
         Member(String name) { this.name = name; }
     }
     static final class State {
+        String campaignId = UUID.randomUUID().toString();
         int schema = 1, mapVersion, buildVersion, cursor, difficulty = 1;
         String profile = "", variant = "normal", leader = "", founder="", deputy="";
         Phase phase = Phase.EMPTY;
         boolean paused, mobs, broken, combat;
         MillScene.State scene = new MillScene.State();
         long revision, generation;
+        Map<Integer,Stations.Receiver> receivers=new HashMap<>();
         Map<String,Member> team = new LinkedHashMap<>();
         Map<String,Member> departed = new LinkedHashMap<>();
         Requests requests = new Requests();
         Dispatch intel = new Dispatch();
         List<String> history = new ArrayList<>();
+        Battlefield terrain=new Battlefield();
+        boolean resetting, stopped, stalled;
+        int returnIn;
         FieldWorks works = new FieldWorks();
         String millData, campaignData;
     }
@@ -56,7 +70,11 @@ final class Match extends SavedData {
     final Actors actors = new Actors();
     final CampaignRescue rescue = new CampaignRescue();
     MillScene scene = new MillScene(s.scene);
+    private ServerLevel world;
     private Checkpoint disk;
+    private CommandLog journal;
+    private Checkpoint fallback;
+    private long snapshotIndex;
     private static final Factory<Match> FACTORY = new Factory<>(Match::new, Match::decodeTag);
 
     private static Match decodeTag(CompoundTag tag, HolderLookup.Provider registries) {
@@ -69,9 +87,15 @@ final class Match extends SavedData {
         if (found.disk == null) {
             var storage = new Checkpoint(level.getServer().getWorldPath(LevelResource.ROOT).resolve("lastbahmut"));
             try {
-                var copy = storage.read();
+                var snapshot=storage.read();
+                found.snapshotIndex=snapshot==null?0:snapshot.sequence();
+                found.journal=new CommandLog(level.getServer().getWorldPath(LevelResource.ROOT).resolve("lastbahmut"));
+                var copy=found.journal.replay(snapshot);
                 if (copy != null && copy.sequence() > found.s.generation) found.restore(copy.payload());
+                found.world=level;
                 found.disk = storage;
+                found.fallback=new Checkpoint(level.getServer().getWorldPath(LevelResource.ROOT)
+                        .resolve("lastbahmut").resolve("rally"));
             } catch (IOException ex) { throw new UncheckedIOException(ex); }
         }
         return found;
@@ -103,21 +127,119 @@ final class Match extends SavedData {
         if (s.profile.equals("mill")) mill = MillSession.create(s.variant, s.mobs);
         else {
             campaign = Campaign.start(s.profile, s.difficulty, s.team.size(), 4107);
-            s.team.forEach((id, member) -> campaign.setOfficer(id, member.kit.equals("officer")));
+            s.team.forEach((id, member) -> {
+                Classes.recordIssue(member);
+                campaign.setOfficer(id, member.kit.equals("officer"));
+            });
         }
         s.phase = Phase.ACTIVE;
         s.paused = false;
+    }
+    void replay(ServerLevel level) {
+        actors.clear();
+        rescue.clear();
+        Medics.clear(level,this);
+        Recon.clear(this);
+        s.works.clear();
+        Stations.clear();
+        State old=s;
+        var fresh=new State();
+        fresh.profile=old.profile;
+        fresh.mapVersion=old.mapVersion;
+        fresh.buildVersion=MapBuilder.VERSION;
+        fresh.difficulty=old.difficulty;
+        fresh.founder=old.founder;
+        fresh.leader=old.leader;
+        fresh.generation=old.generation;
+        fresh.revision=old.revision+1;
+        fresh.phase=Phase.BUILDING;
+        fresh.resetting=true;
+        fresh.terrain=old.terrain;
+        fresh.terrain.prepare(map.width(),map.length(),true);
+        for(var player:List.copyOf(level.players())) {
+            String id=id(player);
+            var prior=old.team.get(id);
+            if(prior==null) continue;
+            var member=new Member(prior.name);
+            member.kit=prior.kit;
+            fresh.team.put(id,member);
+            Participants.spawn(level,player,map.spawn(true),member);
+        }
+        if(!fresh.team.isEmpty() && !fresh.team.containsKey(fresh.leader))
+            fresh.leader=fresh.team.keySet().iterator().next();
+        s=fresh;
+        scene=new MillScene(s.scene);
+        builder=new MapBuilder(map,0);
+        campaign=null;
+    }
+
+    String recover(ServerLevel level) {
+        if(!s.stalled || fallback==null)return "Нет доступной контрольной точки";
+        try {
+            var copy=fallback.read();
+            if(copy==null)return "Не найдено пригодной контрольной точки";
+            var candidate=new Match();
+            candidate.restore(copy.payload());
+            if(!candidate.s.campaignId.equals(s.campaignId) || !candidate.active()
+                    || !candidate.s.team.keySet().equals(s.team.keySet()))return "Состав партии изменился";
+            var previous=s;
+            actors.clear();
+            rescue.clear();
+            Medics.clear(level,this);
+            restore(copy.payload());
+            s.terrain.rollbackMissing(previous.terrain);
+            s.terrain.prepare(map.width(),map.length(),false);
+            s.terrain.bind(level);
+            s.terrain.reconcile(level);
+            s.generation=previous.generation;
+            s.revision=previous.revision+1;
+            s.campaignId=UUID.randomUUID().toString();
+            s.paused=true;
+            campaign.pause(true);
+            for(var p:level.players()) {
+                var member=s.team.get(id(p));
+                if(member!=null && !Participants.reconcile(level,p,member)
+                        && member.down==0 && member.respawn==0 && p.isSpectator())
+                    Participants.spawn(level,p,map.spawn(true),member);
+            }
+            return "Восстановлена последняя играбельная точка. Продолжить — /lb pause";
+        } catch(IOException ex) { throw new UncheckedIOException(ex); }
+    }
+
+    void commit(UUID request) {
+        setDirty();
+        if(disk==null)return;
+        long start=System.nanoTime();
+        s.generation++;
+        try {
+            if(journal.append(request,s.generation,bytes()))checkpoint();
+        } catch(IOException ex) { throw new UncheckedIOException(ex); }
+        MatchServer.metrics.save(System.nanoTime()-start);
     }
     void checkpoint() {
         setDirty();
         if (disk == null) return;
         long start = System.nanoTime();
         s.generation++;
-        try { disk.write(s.generation, bytes()); }
+        if((s.generation&1)==(snapshotIndex&1))s.generation++;
+        try {
+            var image=bytes();
+            disk.write(s.generation,image);
+            if(campaign!=null && active() && !s.stalled && !s.paused && time()%1200==0
+                    && (campaign.reserve()>0 || s.team.values().stream().anyMatch(me->me.respawn==0)))
+                fallback.write(s.generation,image);
+            snapshotIndex=s.generation;
+            journal.compact(s.generation);
+        }
         catch (IOException ex) { throw new UncheckedIOException(ex); }
         MatchServer.metrics.save(System.nanoTime()-start);
     }
     byte[] bytes() {
+        if(world!=null)for(var player:world.players()) {
+            var member=s.team.get(id(player));
+            if(member!=null && !member.needsRestore && Participants.enrolled(player))
+                Participants.capture(player,member);
+        }
         if (builder != null) s.cursor = builder.cursor();
         s.millData = mill == null ? null : mill.save();
         s.campaignData = campaign == null ? null : campaign.save();
@@ -130,8 +252,10 @@ final class Match extends SavedData {
         Recon.clear(this);
         s.works.clear();
         s = loaded;
+        s.team.values().forEach(member->member.needsRestore=member.field!=null);
         if(s.founder.isEmpty())s.founder=s.leader;
         scene = new MillScene(s.scene);
+        UUID.fromString(s.campaignId);
         if (s.phase == Phase.EMPTY) return;
         map = BattleMap.load(s.profile);
         if (s.mapVersion != map.version()) throw new IllegalStateException("Incorrect map version");
@@ -142,6 +266,7 @@ final class Match extends SavedData {
         builder = s.phase == Phase.BUILDING ? new MapBuilder(map, s.cursor) : null;
         mill = s.millData == null ? null : MillSession.load(s.millData);
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);
+        s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
         if(campaign!=null && s.works.builders()!=campaign.workersHired())
             throw new IllegalStateException("Construction crew does not match the reserve");

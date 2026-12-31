@@ -7,7 +7,7 @@ public record Board(String phase, String profile, String variant, int difficulty
                     boolean leader, boolean member, boolean ready, String kit, int players, int readyCount,
                     long ticks, String headline, String detail, String advice, List<String> rows,
                     int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
-                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field) {
+                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange) {
     public record Mark(int x, int z, String label, int color, String kind) {
         public Mark(int x, int z, String label, int color) {
             this(x,z,label,color,label.startsWith("✚")?"care":"point");
@@ -30,7 +30,8 @@ public record Board(String phase, String profile, String variant, int difficulty
     }
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
                            Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
-                           List<Arrow> arrows,List<String> roster,String leader,String deputy,Workshop workshop) {}
+                           List<Arrow> arrows,List<String> roster,String leader,String deputy,Workshop workshop,
+                           java.util.Map<Long,ru.lastbahmut.military.CommandPlan.View> commands) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

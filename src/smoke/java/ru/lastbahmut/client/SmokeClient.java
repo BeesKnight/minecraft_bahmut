@@ -229,7 +229,10 @@ public final class SmokeClient {
             case 39 -> {
                 if(board.field().workshop().plots().stream().noneMatch(p->p.plan().kind()==ru.lastbahmut.engineering.Blueprint.Kind.GUN))
                     throw new IllegalStateException("Gun placement denied");
-                if(board.field().workshop().guns().isEmpty())return;
+                if(board.field().workshop().guns().isEmpty()) {
+                    if(ticks%200==0)System.out.println("LB-WORKS waiting "+board.ticks()+" "+board.jobs());
+                    return;
+                }
                 if(!(mc.screen instanceof OperationsScreen s))return;
                 System.out.println("LB-WORKS built="+board.field().workshop().plots().stream().filter(p->p.ready()).count());
                 s.panel.page=2;
@@ -238,6 +241,37 @@ public final class SmokeClient {
             }
             case 40 -> {
                 shot(mc,"battery");
+                if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Missing command screen");
+                s.select(2);
+                step(41);return;
+            }
+            case 41 -> {
+                if(!(mc.screen instanceof OperationsScreen s))return;
+                shot(mc,"supply");
+                mc.setScreen(new LogisticsScreen(s));
+                step(42);return;
+            }
+            case 42 -> {
+                if(!(mc.screen instanceof LogisticsScreen s))throw new IllegalStateException("Missing logistics screen");
+                shot(mc,"logistics");
+                s.onClose();
+                step(43);return;
+            }
+            case 43 -> {
+                if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Cannot return to headquarters");
+                mc.setScreen(new WithdrawalScreen(s));
+                step(44);return;
+            }
+            case 44 -> {
+                if(!(mc.screen instanceof WithdrawalScreen s))throw new IllegalStateException("Missing withdrawal screen");
+                shot(mc,"withdrawal");
+                Link.command(board.revision(),"withdraw move 0 1 120 1 bridge 4 food");
+                step(45);return;
+            }
+            case 45 -> {
+                if(!new com.google.gson.Gson().fromJson(board.withdrawal(),
+                        ru.lastbahmut.evacuation.Withdrawal.Panel.class).active())return;
+                shot(mc,"convoy");
                 step(27);return;
             }
             case 27 -> {

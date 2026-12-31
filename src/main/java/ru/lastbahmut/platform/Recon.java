@@ -47,7 +47,7 @@ final class Recon {
             new Landmark("citadel","Штаб",43,37,18));
 
     private static boolean scout(Match.Member me) {
-        return me.kit.equals("scout") || me.kit.equals("sniper");
+        return me.role().equals("scout") || me.role().equals("sniper");
     }
 
     private static boolean fit(ServerLevel level, ServerPlayer player, Match.Member me) {
@@ -57,7 +57,7 @@ final class Recon {
 
     private static Point here(ServerPlayer p) { return new Point(p.getX(),p.getY(),p.getZ()); }
 
-    private static PostOffice office(Match m) {
+    static PostOffice office(Match m) {
         var office = m.s.intel.office();
         var home = m.map.spawn(true);
         office.start(new Point(home.x() + .5,home.y(),home.z() + .5));
@@ -298,7 +298,7 @@ final class Recon {
             office.train(id,at,turn,m.time());
             return "Учебный вылет на 24 блока. Голубь вернётся к вам.";
         }
-        String kit = m.s.team.get(id).kit;
+        String kit = m.s.team.get(id).role();
         if (!m.lead(p) && !kit.equals("engineer") && !kit.equals("officer"))
             return "Нужен инженер, офицер или командующий.";
         if (op.equals("build")) return buildLoft(level,p,m);

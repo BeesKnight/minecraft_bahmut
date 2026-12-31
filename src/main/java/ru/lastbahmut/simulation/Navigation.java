@@ -88,6 +88,18 @@ public final class Navigation {
         return grid.clear(x,z,tx,tz,WALKER.radius,WALKER.height);
     }
     public int expanded() { return expanded; }
+    /** A complete A* path trumps an apparent obstacle on the direct line to the objective. */
+    boolean bypass(ru.lastbahmut.military.Army.Fighter lead) {
+        var path=paths.get(lead.id);
+        if(path==null || path.version!=grid.version() || grid.tick()-path.used>40
+                || Math.hypot(path.tx-lead.targetX,path.tz-lead.targetZ)>1.5) {
+            waypoint(lead.id,lead.role,lead.x,lead.z,lead.targetX,lead.targetZ);
+            path=paths.get(lead.id);
+        }
+        // A frame budget exhausted by another squad is not evidence that the route is blocked.
+        return path==null || path.version!=grid.version() || expanded>=FRAME_LIMIT
+                || path.complete && path.cursor<path.steps.size();
+    }
 
     public boolean intersects(List<Blueprint.Cell> cells,String role,double x,double z) {
         Body body=shape(role);

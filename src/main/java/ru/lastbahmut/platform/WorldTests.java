@@ -155,6 +155,110 @@ public final class WorldTests {
         System.out.println("LB-BUILD PASS authorization + payment + crew + restore + flight + smoke + cancellation");
     }
 
+    private static void campaignServices(GameTestHelper test,Match m,FakePlayer officer,FakePlayer medic) {
+        var world=test.getLevel();
+        var home=m.map.spawn(true);
+        var barracks=m.map.point("barracks");
+        officer.setPos(home.x(),home.y(),home.z());
+        medic.setPos(home.x(),home.y(),home.z());
+        var id=Match.id(officer);
+        var kit=m.s.team.get(id).kit;
+        Orders.execute(world,officer,m,"kit archer");
+        test.assertTrue(kit.equals(m.s.team.get(id).kit),"Kit changed away from barracks");
+        String text=Orders.execute(world,officer,m,"station listen");
+        test.assertTrue(text.contains("динамик"),"HQ receiver not working: "+text);
+        Stations.update(world,m);
+        test.assertTrue(Stations.hears(medic.getUUID(),"all"),"Wrong station audience");
+        officer.setPos(barracks.x(),barracks.y(),barracks.z());
+        int before=m.campaign.arrows();
+        text=Orders.execute(world,officer,m,"kit archer");
+        test.assertTrue(officer.getInventory().countItem(Items.CROSSBOW)==1
+                && m.campaign.arrows()==before-64,"Missing or unpaid crossbow: "+text);
+        Orders.execute(world,officer,m,"kit engineer");
+        test.assertTrue(m.campaign.arrows()==before,"Exchange did not recover ammunition");
+        Orders.execute(world,officer,m,"kit sapper");
+        Orders.execute(world,officer,m,"kit engineer");
+        Orders.execute(world,officer,m,"kit sapper");
+        test.assertTrue(officer.getInventory().countItem(Items.FIRE_CHARGE)==1,"Stowed charge lost");
+        for(var item:officer.getInventory().items) if(item.is(Items.FIRE_CHARGE))item.shrink(1);
+        Orders.execute(world,officer,m,"kit engineer");
+        Orders.execute(world,officer,m,"kit sapper");
+        test.assertTrue(officer.getInventory().countItem(Items.FIRE_CHARGE)==0,"Spent charge reissued");
+        m.s.team.get(id).basicKit=true;
+        test.assertTrue("reserve".equals(m.s.team.get(id).role()),"Backup kit retained class privileges");
+        m.s.team.get(id).basicKit=false;
+        var pos=new BlockPos(109,79,180);
+        var old=world.getBlockState(pos);
+        m.s.terrain.bind(world);
+        Battlefield.write(world,pos,Blocks.ANDESITE.defaultBlockState(),2);
+        Participants.capture(officer,m.s.team.get(id));
+        var saved=m.bytes();
+        officer.getInventory().clearContent();
+        Battlefield.detach(world);
+        world.setBlock(pos,old,2);
+        m.restore(saved);
+        var member=m.s.team.get(id);
+        test.assertTrue(Participants.reconcile(world,officer,member)
+                && officer.getInventory().countItem(Items.IRON_SWORD)==1
+                && officer.getInventory().countItem(Items.FIRE_CHARGE)==0,"Inventory did not match the journal");
+        test.assertTrue(!Participants.reconcile(world,officer,member),"Inventory applied twice");
+        m.s.terrain.reconcile(world);
+        test.assertTrue(world.getBlockState(pos).is(Blocks.ANDESITE),"Block projection was not restored");
+        m.s.terrain.prepare(m.map.width(),m.map.length(),true);
+        m.s.terrain.reconcile(world);
+        test.assertTrue(world.getBlockState(pos).equals(old),"Original terrain did not return");
+        var view=Views.forPlayer(officer,m);
+        var json=Match.JSON.toJson(view);
+        test.assertTrue(!view.logistics().isEmpty() && !view.withdrawal().isEmpty()
+            && Match.JSON.fromJson(json,Board.class).campaignId().equals(m.s.campaignId),"Incomplete command board");
+        Stations.clear();
+        System.out.println("LB-SERVICES PASS station + class exchange + ammunition + terrain replay + board");
+    }
+
+    private static void trophyBattery(GameTestHelper test,Match m,FakePlayer engineer) {
+        var world=test.getLevel();
+        var id=Match.id(engineer);
+        var c=Campaign.start("blitz",1,2,4107);
+        m.campaign=c;
+        m.s.works=new FieldWorks();
+        m.s.team.get(id).kit="engineer";
+        var gun=c.enemyBattery();
+        for(int x=gun.x()-4;x<=gun.x()+4;x++)for(int z=gun.z()-4;z<=gun.z()+4;z++)
+            for(int y=64;y<=69;y++)world.setBlock(new BlockPos(x,y,z),Blocks.AIR.defaultBlockState(),2);
+        m.s.works.tick(world,m);
+        test.assertTrue(m.s.works.siege.hostileGun(),"Enemy gun not deployed");
+        engineer.setPos(gun.x()+5,64,gun.z());
+        Orders.execute(world,engineer,m,"claim");
+        test.assertTrue(!m.s.works.siege.captured(),"Battery claimed before capture");
+        c.skipPreparation();
+        int slot=gun.z()/200*3+(gun.x()<160?0:gun.x()<340?1:2);
+        var flag=c.objectives().get(slot);
+        var men=new java.util.ArrayList<Campaign.Player>();
+        for(int i=slot;i>=3;i-=3) {
+            var next=c.objectives().get(i);
+            men.add(new Campaign.Player(i==slot?id:"support"+i,next.x(),next.z(),true));
+        }
+        // This fixture starts after the defenders have been cleared. Keep the two flags uncontested.
+        for(int i=0;i<1600 && !c.batteryAccess(false);i++) {
+            if(i%10==0)for(var unit:c.units())if(!unit.human() && men.stream().anyMatch(
+                    p->Math.hypot(unit.x()-p.x(),unit.z()-p.z())<32))c.killed(unit.id());
+            c.tick(men,java.util.List.of());
+        }
+        test.assertTrue(c.batteryAccess(false) && !c.batteryAccess(true),"Uninspected sector "+slot+" "+c.objectives().get(slot));
+        engineer.setPos(flag.x(),64,flag.z());
+        var reply=Orders.execute(world,engineer,m,"inspect");
+        for(int i=0;i<300;i++)c.tick(men,java.util.List.of());
+        test.assertTrue(c.batteryAccess(true),"Inspection failed: "+reply);
+        engineer.setPos(gun.x()+5,64,gun.z());
+        reply=Orders.execute(world,engineer,m,"claim");
+        test.assertTrue(m.s.works.siege.captured(),"Unable to claim gun: "+reply);
+        m.restore(m.bytes());
+        test.assertTrue(m.s.works.siege.captured() && !m.s.works.siege.hostileGun(),"Two owners after restore");
+        Orders.execute(world,engineer,m,"claim");
+        test.assertTrue(m.s.works.workshop(engineer,m).guns().size()==1,"Duplicate trophy gun");
+        System.out.println("LB-TROPHY PASS flag + inspection + claim + reload + duplicate");
+    }
+
     private static void mail(GameTestHelper test, Match m, FakePlayer scout, FakePlayer medic) {
         var world=test.getLevel();
         var id=Match.id(scout);
@@ -248,7 +352,11 @@ public final class WorldTests {
             for(int i=0;i<1200;i++) Medics.tick(world,m,players);
             test.assertTrue(ally.getHealth()==20 && !patient.fieldRevived && patient.down==0,"Hospital discharge failed");
         }
-        if(m.campaign!=null)buildAndFire(test,m,medic,ally);
+        if(m.campaign!=null) {
+            buildAndFire(test,m,medic,ally);
+            campaignServices(test,m,medic,ally);
+            trophyBattery(test,m,medic);
+        }
         for (var player:players) {
             Orders.execute(world,player,m,"leave");
             test.assertTrue(!Participants.enrolled(player) && player.getInventory().countItem(Items.EMERALD)==7,

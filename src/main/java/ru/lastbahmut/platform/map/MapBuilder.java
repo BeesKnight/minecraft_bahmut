@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import net.minecraft.core.BlockPos;
+import ru.lastbahmut.platform.Battlefield;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -112,7 +113,13 @@ public final class MapBuilder {
 
     public static void setBridge(ServerLevel level, BattleMap map, boolean intact) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (Fill f : MapPlan.bridge(map,intact)) place(level,f,0,f.volume(),pos);
+        for(Fill f:MapPlan.bridge(map,intact)) {
+            var block=state(f.tile());
+            for(int i=0;i<f.volume();i++) {
+                pos.set(f.x()+i%f.dx(),f.y()+i/(f.dx()*f.dz()),f.z()+i/f.dx()%f.dz());
+                Battlefield.write(level,pos,block,UPDATE);
+            }
+        }
     }
 
     public static void setFlag(ServerLevel level, BattleMap.Point pos, int side) {
@@ -124,13 +131,13 @@ public final class MapBuilder {
         };
         var centre=new BlockPos(pos.x(),pos.y(),pos.z());
         var colour=state(flag);
-        level.setBlock(centre,colour,UPDATE);
+        Battlefield.write(level,centre,colour,UPDATE);
         // Keep a crowded objective legible. Older maps have no elevated standards.
         for(int dx:new int[]{-3,3}) {
             var top=centre.offset(dx,4,3);
             var old=level.getBlockState(top);
             if (old.is(Blocks.WHITE_BANNER) || old.is(Blocks.BLUE_BANNER) || old.is(Blocks.RED_BANNER))
-                level.setBlock(top,colour,UPDATE);
+                Battlefield.write(level,top,colour,UPDATE);
         }
     }
 

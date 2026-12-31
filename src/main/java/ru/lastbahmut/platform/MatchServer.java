@@ -35,6 +35,7 @@ public final class MatchServer {
     static Timings metrics = new Timings();
 
     /** Audio callbacks may run off-thread. Never access a ServerLevel on that thread. */
+    public static boolean hearsStation(UUID id,String frequency) { return Stations.hears(id,frequency); }
     public static String radio(UUID id) { return channels.getOrDefault(id,""); }
 
     private static void updateChannels(ServerLevel level, Match m) {
@@ -45,6 +46,7 @@ public final class MatchServer {
                 online.put(player.getUUID(),member.channel);
         }
         channels = Map.copyOf(online);
+        Stations.update(level,m);
     }
 
     public static void register(IEventBus bus) {
@@ -57,6 +59,8 @@ public final class MatchServer {
         bus.addListener(MatchServer::stop);
         bus.addListener(MatchServer::joinWorld);
         bus.addListener(MatchServer::damage);
+        bus.addListener(Classes::loose);
+        bus.addListener(Classes::charge);
         bus.addListener(Skirmish::block);
         bus.addListener(Skirmish::before);
         bus.addListener(Skirmish::after);
@@ -83,6 +87,7 @@ public final class MatchServer {
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
                                     "report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
+                                    "help","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
                                     "plan ","works crew ","works load ","fire status","fire cancel","fire clear","fire "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
@@ -93,7 +98,15 @@ public final class MatchServer {
         if(action.command().equals("labor") || action.command().equals("release")) {
             if(p.serverLevel().dimension().equals(FRONT)){
                 var match=Match.of(p.serverLevel());
-                match.s.works.labor(p,match,action.command().equals("labor"));
+                if(!match.s.campaignId.equals(action.campaignId()))return;
+                boolean held=action.command().equals("labor");
+                if(match.campaign!=null && match.campaign.spoils().holding(Match.id(p))) {
+                    var me=match.s.team.get(Match.id(p));
+                    match.campaign.spoils().hold(Match.id(p),match.time(),held && match.active() && !match.s.paused
+                            && me!=null && me.role().equals("engineer") && !p.isSpectator()
+                            && p.getMainHandItem().is(net.minecraft.world.item.Items.IRON_AXE));
+                    match.s.works.labor(p,match,false);
+                } else match.s.works.labor(p,match,held);
             }
             return;
         }
@@ -115,8 +128,19 @@ public final class MatchServer {
             Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
             return 1;
         }
+        if (action!=null && !m.s.campaignId.equals(action.campaignId())) {
+            Link.send(p,Views.forPlayer(p,m),false,"Кампания сменилась. Проверьте обновлённый штаб.");
+            return 0;
+        }
+        if (line.equals("help")) {
+            tell(p,"B → Снабжение · склады, рейсы, отход, казарма. Связь · станция и частоты.");
+            tell(p,"/lb withdraw move|base <откуда> <куда> [срокСек] [повозки] [bridge|ford] [мест] [товар] [idПрикрытия]");
+            tell(p,"/lb withdraw rush|cancel|repair|tow|route|reopen");
+            return 1;
+        }
         if (line.equals("metrics") && m.lead(p)) {
             tell(p,metrics.report());
+            if(m.campaign!=null)tell(p,m.actors.projectionReport());
             return 1;
         }
         if (line.equals("status") || line.equals("report") || line.equals("journal")) {
@@ -139,12 +163,17 @@ public final class MatchServer {
             long before = m.s.revision;
             String reply = m.s.requests.execute(p.getUUID(),id,rev,before,line,()->{
                 String outcome = Orders.execute(level,p,m,line);
+                var who=m.s.team.get(Match.id(p));
+                if(who!=null && (outcome.startsWith("Приказ получен") || outcome.startsWith("Приказ принят")
+                        || outcome.startsWith("Этап добавлен")))who.orders++;
                 m.s.revision++;
                 return outcome;
             });
             if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) {
                 updateChannels(level,m);
-                m.checkpoint();
+                if(line.equals("save") || line.equals("pause") || line.startsWith("create ") || line.equals("start")
+                        || line.startsWith("replay "))m.checkpoint();
+                else m.commit(id);
             }
             tell(p,reply);
             notice=reply;
@@ -167,6 +196,9 @@ public final class MatchServer {
         if (level == null) return;
         var m = Match.of(level);
         if (Participants.enrolled(p) && (!m.s.team.containsKey(Match.id(p)) || p.serverLevel()!=level)) Participants.leave(p);
+        var member=m.s.team.get(Match.id(p));
+        if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
+            tell(p,"У вас есть сохранённая позиция на фронте. Введите /lb join для возврата.");
         if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,"B или /lb — открыть штаб. /lb leave — вернуться.");
         Link.send(p,Views.forPlayer(p,m),false);
     }
@@ -174,17 +206,23 @@ public final class MatchServer {
         if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
         var m = Match.of(p.serverLevel());
         m.s.works.labor(p,m,false);
-        if (m.s.team.containsKey(Match.id(p))) m.checkpoint();
+        var member=m.s.team.get(Match.id(p));
+        if (member!=null) {
+            if(Participants.enrolled(p) && !member.needsRestore)Participants.capture(p,member);
+            m.checkpoint();
+        }
         LAST_INPUT.remove(p);
     }
     private static void stop(ServerStoppingEvent event) {
         channels = Map.of();
+        Stations.clear();
         LAST_INPUT.clear();
         metrics = new Timings();
         var level = event.getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
         if (m.s.phase != Match.Phase.EMPTY) {
+            Battlefield.detach(level);
             Medics.clear(level,m);
             m.actors.clear();
             m.rescue.clear();
@@ -202,6 +240,15 @@ public final class MatchServer {
         var m = Match.of(level);
         if (m.s.phase == Match.Phase.EMPTY) return;
         int now = server.getTickCount();
+        m.s.terrain.bind(level);
+        boolean restored=m.s.terrain.reconcile(level);
+        if(m.s.resetting) {
+            if(!restored)return;
+            m.s.resetting=false;
+            m.s.terrain=new Battlefield();
+            m.s.terrain.bind(level);
+            m.checkpoint();
+        }
         if (now % 5 == 0) updateChannels(level,m);
         if (m.builder != null) {
             if (m.builder.tick(level,4096)) {
@@ -223,7 +270,13 @@ public final class MatchServer {
                 m.scene.freeze();
                 if (players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
             } else advance(level,m,players);
-        } else if (m.s.phase == Match.Phase.FINISHED) Medics.hold(level,m);
+        } else if (m.s.phase == Match.Phase.FINISHED) {
+            Medics.hold(level,m);
+            if(m.campaign!=null && m.s.returnIn>0 && !level.players().isEmpty() && --m.s.returnIn==0) {
+                m.replay(level);
+                m.checkpoint();
+            }
+        }
         if (now % 10 == 0) for (var p : server.getPlayerList().getPlayers()) {
             if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p))
                 Link.send(p,Views.forPlayer(p,m),false);
@@ -267,10 +320,11 @@ public final class MatchServer {
             done = m.mill.view().finished();
         } else {
             var c = m.campaign;
-            c.breach((x,z)->m.s.works.impact(level,m,new ru.lastbahmut.engineering.Shell.Position(x+.5,65,z+.5),150)
+            c.breach((x,z)->m.s.works.impact(level,m,new ru.lastbahmut.engineering.Shell.Position(x+.5,65,z+.5),200)
                     || m.s.works.siege.breach(level,m,x,z));
             c.sight(m.actors::canSee,m.actors::canSeePlayer);
             m.s.works.tick(level,m);
+            c.commanders(m.s.leader,m.s.deputy);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator())).toList(),m.actors.presence());
             m.rescue.update(level,c,players);
@@ -279,6 +333,13 @@ public final class MatchServer {
                 if (text.contains("магнетит") || text.contains("штурм")) players.forEach(p -> tell(p,text));
             }
             done = c.finished();
+            if(!done && m.time()%100==0 && c.exhausted(players.stream().anyMatch(p->!p.isSpectator() && p.isAlive()),
+                    m.s.team.values().stream().anyMatch(v->v.down>0))) {
+                m.s.stalled=m.s.paused=true;
+                c.pause(true);
+                players.forEach(p->tell(p,"Обе стороны исчерпали силы. Ведущий · /lb recover или /lb close"));
+                m.checkpoint();
+            }
         }
         m.actors.update(level,m,players);
         Recon.tick(level,m,players);
@@ -287,6 +348,7 @@ public final class MatchServer {
         if (done) {
             Medics.clear(level,m);
             m.s.phase = Match.Phase.FINISHED;
+            if(m.campaign!=null)m.s.returnIn=1200;
             m.s.revision++;
             m.actors.clear();
             m.rescue.clear();
@@ -299,11 +361,16 @@ public final class MatchServer {
                 Link.send(p,Views.forPlayer(p,m),true);
             }
         }
-        if (done || m.time()%1200 == 0) m.checkpoint();
+        if (done || m.time()%1200 == 0)m.checkpoint();
+        else if(m.campaign!=null && m.campaign.decisiveTick() ||
+                m.time()%20==0 && (m.mill!=null || m.campaign.withdrawal().active()))
+            m.commit(new UUID(0,m.time()));
     }
 
     private static void joinWorld(EntityJoinLevelEvent e) {
         if (!(e.getLevel() instanceof ServerLevel level) || !level.dimension().equals(FRONT)) return;
+        if (!e.loadedFromDisk() && e.getEntity() instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow
+                && arrow.getOwner() instanceof ServerPlayer) Classes.shot(arrow,Match.of(level));
         if (e.getEntity() instanceof Mob && !e.getEntity().getTags().contains(Actors.ACTOR) ||
                 e.loadedFromDisk() && e.getEntity().getTags().contains(Actors.ACTOR)) e.setCanceled(true);
     }
@@ -330,6 +397,11 @@ public final class MatchServer {
             Medics.wound(level,p,m,member);
         } else if (e.getEntity().getTags().contains(Actors.ACTOR)) {
             long id = e.getEntity().getPersistentData().getLong("lbUnit");
+            if (id>0 && e.getEntity().getTags().contains(Actors.ENEMY)
+                    && e.getSource().getEntity() instanceof ServerPlayer attacker) {
+                var member=m.s.team.get(Match.id(attacker));
+                if(member!=null)member.kills++;
+            }
             if (m.campaign != null) {
                 var tag = e.getEntity().getPersistentData();
                 if (tag.contains("lbConvoy")) m.campaign.destroyConvoy(tag.getLong("lbConvoy"));

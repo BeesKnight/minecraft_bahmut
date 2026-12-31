@@ -26,6 +26,42 @@ class TrophyTest {
         return c;
     }
 
+    @Test void cancellingAtSevenSecondsLeavesTheBoxAndCompletionIsUnique() {
+        var c=inspect();
+        c.mark("officer",258,300,false);
+        c.mark("engineer",258,300,true);
+        for(int i=0;i<140;i++) { c.spoils().hold("engineer",c.ticks(),true);run(c,1); }
+        c.spoils().hold("engineer",c.ticks(),false);
+        run(c,20);
+        assertTrue(c.spoils().hasCargo(4));
+        c.mark("engineer",258,300,true);
+        for(int i=0;i<160;i++) { c.spoils().hold("engineer",c.ticks(),true);run(c,1); }
+        assertFalse(Campaign.load(c.save()).spoils().hasCargo(4));
+        assertFalse(c.spoils().holding("engineer"));
+    }
+
+    @Test void aRepeatedIssueCannotMintKitsOrArrows() {
+        var c=Campaign.start("blitz",1,6,3);
+        int kits=c.kits(),arrows=c.arrows();
+        assertTrue(c.exchangeKit(false,0,64));
+        assertEquals(kits-1,c.kits());
+        assertTrue(c.exchangeKit(true,45,0));
+        assertEquals(arrows-19,c.arrows());
+        assertFalse(c.exchangeKit(true,65,0));
+        assertEquals(arrows-19,c.arrows());
+        while(c.kits()>0)assertTrue(c.exchangeKit(false,0,0));
+        assertFalse(c.exchangeKit(false,0,64));
+        assertEquals(arrows-19,c.arrows());
+    }
+
+    @Test void emptyReservesAloneDoNotStopTheWar() {
+        assertFalse(Campaign.stalled(1,0,0,0,0,false));
+        assertFalse(Campaign.stalled(0,0,0,0,0,true));
+        assertFalse(Campaign.stalled(0,1,0,0,0,false));
+        assertFalse(Campaign.stalled(0,0,0,0,1,false));
+        assertTrue(Campaign.stalled(0,0,0,0,0,false));
+    }
+
     @Test void inspectionNeedsAnActiveEngineerForFifteenSecondsAndRestoresMidway() {
         var c = capture();
         assertTrue(c.trophies(258,300).contains("inspect"));

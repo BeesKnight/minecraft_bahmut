@@ -11,6 +11,14 @@ class RadioStateTest {
     private final RadioState state = new RadioState();
     private final Map<UUID,String> squad = Map.of(sender,"west",peer,"west",other,"east");
 
+    @Test void stationAddsNearbyListenersWithoutEcho() {
+        squad.keySet().forEach(state::join);
+        state.press(sender,true,"west",1);
+        var tx=state.transmission(sender,1);
+        assertEquals(Set.of(peer,other),state.recipients(sender,tx,squad::get,(id,freq)->freq.equals("west")));
+        assertEquals(Set.of(peer),state.recipients(sender,tx,squad::get,(id,freq)->false));
+    }
+
     @Test void disconnectedAndOutsidePlayersCannotTransmit() {
         assertEquals("",state.press(sender,true,"west",1));
         state.join(sender);

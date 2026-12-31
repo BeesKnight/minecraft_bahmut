@@ -20,6 +20,44 @@ final class Participants {
     static final String HOME = "lastbahmut_return";
     static boolean enrolled(ServerPlayer p) { return p.getPersistentData().contains(HOME, Tag.TAG_COMPOUND); }
 
+    /** Match inventory only. The player's original inventory stays in their personal HOME tag. */
+    record FieldState(String items,int selected,float health,int food,double x,double y,double z,float yaw,float pitch) {}
+
+    static void capture(ServerPlayer p,Match.Member member) {
+        var tag=new CompoundTag();
+        tag.put("items",p.getInventory().save(new ListTag()));
+        // The carried stack is not part of Inventory.save.
+        var carried=p.containerMenu.getCarried();
+        if(!carried.isEmpty())tag.put("carried",carried.save(p.registryAccess()));
+        member.field=new FieldState(tag.toString(),p.getInventory().selected,p.getHealth(),p.getFoodData().getFoodLevel(),
+                p.getX(),p.getY(),p.getZ(),p.getYRot(),p.getXRot());
+    }
+
+    static boolean reconcile(ServerLevel level,ServerPlayer p,Match.Member member) {
+        var snapshot=member.field;
+        if(!member.needsRestore || snapshot==null || !enrolled(p) || p.serverLevel()!=level)return false;
+        try {
+            var tag=net.minecraft.nbt.TagParser.parseTag(snapshot.items());
+            p.containerMenu.setCarried(ItemStack.EMPTY);
+            p.closeContainer();
+            p.getInventory().load(tag.getList("items",Tag.TAG_COMPOUND));
+            if(tag.contains("carried")) {
+                var item=ItemStack.parseOptional(p.registryAccess(),tag.getCompound("carried"));
+                if(!item.isEmpty())p.getInventory().add(item);
+            }
+            p.getInventory().selected=Math.clamp(snapshot.selected(),0,8);
+            p.setGameMode(member.down>0 || member.respawn>0 ? GameType.SPECTATOR : GameType.ADVENTURE);
+            p.teleportTo(level,snapshot.x(),snapshot.y(),snapshot.z(),snapshot.yaw(),snapshot.pitch());
+            p.setHealth(Math.max(1,Math.min(p.getMaxHealth(),snapshot.health())));
+            p.getFoodData().setFoodLevel(snapshot.food());
+            member.needsRestore=false;
+            p.inventoryMenu.broadcastChanges();
+            return true;
+        } catch(com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
+            throw new IllegalStateException("Cannot restore match inventory",ex);
+        }
+    }
+
     static void stash(ServerPlayer p, Match.Member member) {
         p.closeContainer();
         CompoundTag contents = new CompoundTag();
@@ -109,7 +147,12 @@ final class Participants {
             case "officer" -> List.of(Items.IRON_SWORD, Items.COMPASS, Items.MAP);
             default -> List.of(Items.IRON_SWORD, Items.SHIELD);
         };
-        for (Item item : tools) p.getInventory().add(new ItemStack(item));
+        for (Item item : tools) {
+            var stack = new ItemStack(item);
+            if (item == Items.CROSSBOW) stack.enchant(p.registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
+                    .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.QUICK_CHARGE),2);
+            p.getInventory().add(stack);
+        }
         if(!tools.contains(Items.IRON_SHOVEL))p.getInventory().add(new ItemStack(Items.IRON_SHOVEL));
         if(!tools.contains(Items.IRON_AXE))p.getInventory().add(new ItemStack(Items.IRON_AXE));
         if (tools.contains(Items.BOW) || tools.contains(Items.CROSSBOW)) p.getInventory().add(new ItemStack(Items.ARROW,64));

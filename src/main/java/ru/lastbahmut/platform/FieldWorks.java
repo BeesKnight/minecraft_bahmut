@@ -21,6 +21,9 @@ import net.minecraft.world.phys.AABB;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.engineering.Blueprint.Kind;
 import ru.lastbahmut.engineering.Shell;
+import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.logistics.Transport;
 import ru.lastbahmut.platform.map.MapBuilder;
 
 /** Serialized in Match.State. World and player references may only live on the tick stack. */
@@ -30,7 +33,7 @@ final class FieldWorks {
     static final class Site {
         Blueprint plan;
         Construction progress;
-        boolean complete;
+        boolean complete, trophy;
         int health, ammunition, key, basic, steel;
         long nextShot;
         Site(Blueprint plan) { this.plan=plan; }
@@ -56,19 +59,40 @@ final class FieldWorks {
         for(var site:sites)if(site.key==0)site.key=++nextOrder;
         if(sites.size()>CAP || sites.stream().anyMatch(s->s.plan==null || s.key<1 || s.key>nextOrder
                 || s.progress!=null && (s.complete || !s.progress.valid(s.plan))
-                || s.plan.protects(m.map) || s.health<0 || s.health>s.plan.kind().maxHealth
+                || (s.trophy ? m.campaign==null || !s.complete || !s.plan.equals(Siege.trophyGun(m.campaign)) : s.plan.protects(m.map))
+                || s.health<0 || s.health>s.plan.kind().maxHealth
                 || s.ammunition<0 || s.ammunition>6 || s.basic<0 || s.steel<0 || s.basic+s.steel>30)
                 || sites.stream().map(s->s.key).distinct().count()!=sites.size()
                 || jobs.stream().anyMatch(j->j.site< -1 || j.site>=sites.size() || j.priority<1 || j.priority>5))
             throw new IllegalStateException("Invalid construction ledger");
+        if(sites.stream().filter(s->s.trophy).count()!=(siege.captured()?1:0))
+            throw new IllegalStateException("Дублирование батареи");
         siege.validate(m);
+        if(m.campaign!=null)for(var site:sites) link(m,site);
+    }
+
+    /** Old saves stored two integer counters inside each finished field depot. Import once. */
+    private static void link(Match m,Site site) {
+        if(!site.complete)return;
+        var plan=site.plan;
+        int size=switch(plan.kind()) {
+            case STORE->30;
+            case FORT,BUNKER->8;
+            default->0;
+        };
+        if(size==0)return;
+        int d=plan.kind().radius+2;
+        int x=Math.clamp(plan.x()-plan.forwardX()*d,2,m.map.width()-3);
+        int z=Math.clamp(plan.z()-plan.forwardZ()*d,2,m.map.length()-3);
+        m.campaign.logistics().field(site.key,x,z,size,site.health>0,site.basic,site.steel,plan.x(),plan.z());
+        site.basic=site.steel=0;
     }
     boolean occupied(Blueprint b) {return sites.stream().anyMatch(s->s.plan.intersects(b));}
     void labor(ServerPlayer p,Match m,boolean active) {
         crew.hold(Match.id(p),m.time(),active && m.active() && !m.s.paused && m.s.team.containsKey(Match.id(p)));
     }
     private static boolean designer(ServerPlayer p,Match m) {
-        return m.lead(p) || switch(m.s.team.get(Match.id(p)).kit) {
+        return m.lead(p) || switch(m.s.team.get(Match.id(p)).role()) {
             case "engineer","officer" -> true;
             default -> false;
         };
@@ -89,41 +113,39 @@ final class FieldWorks {
         var spawn=m.map.spawn(true);
         var c=m.campaign;
         stores.add(new Board.Storage(0,c.materials(),c.reinforced(),spawn.x(),spawn.z()));
-        for(var s:sites)if(s.complete && s.health>0 && s.plan.kind()==Kind.STORE)
-            stores.add(new Board.Storage(s.key,s.basic,s.steel,s.plan.x(),s.plan.z()));
+        var network=c.logistics();
+        for(var s:network.stores()) if(s.id()!=0 && s.open() && network.supplied(s.id())) {
+            var available=network.available(s.id());
+            stores.add(new Board.Storage(s.id(),available.getOrDefault(Item.MATERIAL,0),
+                    available.getOrDefault(Item.REINFORCED,0),s.x(),s.z()));
+        }
         int control=0;
         for(int i=0;i<3*m.map.sectors();i++)if(c.friendlyAt(70+180*(i%3),100+200*(i/3)))control|=1<<i;
         return new Board.Workshop(plots(),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
                 siege.report(m.time()),siege.batteries(p,m,sites));
     }
-    private Site storage(int key) {
-        for(var site:sites)if(site.key==key && site.complete && site.health>0 && site.plan.kind()==Kind.STORE)return site;
-        throw new IllegalArgumentException("Полевой склад недоступен.");
-    }
     private String stock(ServerPlayer p,Match m,String[] args) {
         if(args.length!=4 || !designer(p,m))return "Пополнение склада доступно командиру или инженеру.";
-        Site store=storage(Integer.parseInt(args[2]));
-        if(!m.campaign.friendlyAt(store.plan.x(),store.plan.z()))return "Склад отрезан.";
-        int room=30-store.basic-store.steel;
-        int n=Math.min(5,room);
-        if(n==0)return "Склад заполнен.";
+        int store=Integer.parseInt(args[2]);
+        var l=m.campaign.logistics();
+        if(store==0 || !l.supplied(store))return "Полевой склад закрыт или отрезан.";
         boolean steel=args[3].equals("steel");
         if(!steel && !args[3].equals("basic"))return "Укажите basic или steel.";
-        if(!m.campaign.fundWork(steel?0:n,steel?n:0))return "Недостаточно материалов в тылу.";
-        if(steel)store.steel+=n;
-        else store.basic+=n;
-        return "Запас склада №"+store.key+" · "+store.basic+" + "+store.steel+" усил.";
+        var item=steel?Item.REINFORCED:Item.MATERIAL;
+        int order=l.order(Logistics.Mode.ONCE,0,store,item,5,5,2,Transport.PORTER,0,Logistics.Path.AUTO,null,15,"");
+        return order<0?"Очередь снабжения заполнена.":"Заявка №"+order+" · носильщик доставит 5 ед. на склад №"+store;
     }
     private String approve(ServerLevel level,ServerPlayer p,Match m,String[] args) {
         if(!designer(p,m))return "Утверждает ведущий, офицер или инженер.";
         Planner.Stroke stroke=Planner.parse(args);
         int priority=Integer.parseInt(args[7]);
         int depot=args.length==9?Integer.parseInt(args[8]):0;
-        Site source=depot==0?null:storage(depot);
-        if(source!=null && !m.campaign.friendlyAt(source.plan.x(),source.plan.z()))return "Полевой склад отрезан.";
         var c=m.campaign;
-        var quote=Planner.quote(stroke,m.map,plots(),source==null?c.materials():source.basic,
-                source==null?c.reinforced():source.steel,plan->{
+        var l=c.logistics();
+        if(!l.supplied(depot))return "Склад закрыт или отрезан.";
+        var source=l.available(depot);
+        var quote=Planner.quote(stroke,m.map,plots(),source.getOrDefault(Item.MATERIAL,0),
+                source.getOrDefault(Item.REINFORCED,0),plan->{
             if(c.preparationLeft()>0 && plan.maxZ()>=400)return "Сектор подготовки закрыт";
             if(c.occupied(plan))return "На участке отряд";
             if(Recon.intersects(m,plan))return "На участке штаб";
@@ -132,12 +154,10 @@ final class FieldWorks {
         });
         if(quote.accepted()==0)return quote.reason()+". Секции не приняты.";
         if(sites.size()+quote.accepted()>CAP)return "Достигнут предел полевых объектов.";
-        if(source==null) {
-            if(!c.fundWork(quote.basic(),quote.steel()))return "Не хватает материалов.";
-        } else {
-            source.basic-=quote.basic();
-            source.steel-=quote.steel();
-        }
+        var bill=new java.util.EnumMap<Item,Integer>(Item.class);
+        if(quote.basic()>0)bill.put(Item.MATERIAL,quote.basic());
+        if(quote.steel()>0)bill.put(Item.REINFORCED,quote.steel());
+        if(!bill.isEmpty() && !l.withdraw(depot,bill))return "Не хватает материалов.";
         for(var part:quote.parts())if(part.allowed()){
             var job=new WorkOrder(++nextOrder,sites.size(),part.ticks(),priority,part.cost(),Match.id(p));
             job.paid=true;
@@ -169,7 +189,7 @@ final class FieldWorks {
             return "Полевые работы доступны в действующей кампании.";
         if (!available(level,player,m)) return "Строительство и огонь сейчас недоступны.";
         prepareQueue();
-        String kit=m.s.team.get(Match.id(player)).kit;
+        String kit=m.s.team.get(Match.id(player)).role();
         if(args.length==0) return "Не указан вид работ.";
         try {
             return switch(args[0]) {
@@ -252,7 +272,7 @@ final class FieldWorks {
                 var bridge=m.map.point("bridge");
                 var site=job.site<0?null:sites.get(job.site);
                 double distance=site==null?p.distanceToSqr(bridge.x()+.5,64,bridge.z()+.5):site.distance(p);
-                String kit=m.s.team.get(player).kit;
+                String kit=m.s.team.get(player).role();
                 if ((site==null || site.complete) && !kit.equals("engineer"))continue;
                 if(id==-1 && job.workers.contains(player)) continue;
                 if(distance<nearest && distance<=(site==null?144:64)) {selected=job;nearest=distance;}
@@ -409,10 +429,52 @@ final class FieldWorks {
         return (selected==-1?"Восстанавливаем мост. ":"Обслуживаем объект. ")+"Оставайтесь рядом.";
     }
 
+    String claim(ServerLevel level,ServerPlayer p,Match m) {
+        if(siege.captured())return "Батарея уже наша";
+        var gun=Siege.trophyGun(m.campaign);
+        if(p.distanceToSqr(gun.x()+.5,64,gun.z()+.5)>36)return "Подойдите к батарее на шесть блоков";
+        if(sites.size()>=CAP || occupied(gun) || busy(level,gun))return "Освободите место вокруг батареи";
+        Site site=siege.claim(level,m);
+        if(site==null)return "Нужны контроль сектора, снабжение и осмотр знамени";
+        site.key=++nextOrder;
+        sites.add(site);
+        Construction.project(level,site,sites);
+        return "Трофейная батарея №"+site.key+" · прочность "+site.health+" · снаряды "+site.ammunition;
+    }
+    private void loseBattery(ServerLevel level,Match m) {
+        int i=0;
+        while(i<sites.size() && !sites.get(i).trophy)i++;
+        if(i==sites.size())throw new IllegalStateException("Утеряна запись батареи");
+        Site site=sites.remove(i);
+        siege.lose(level,m,site);
+        int target=i;
+        jobs.removeIf(job->job.site==target);
+        for(var job:jobs)if(job.site>i)job.site--;
+        m.note("Контроль над трофейной батареей потерян");
+        m.s.revision++;
+    }
+
+    private static boolean restoreSpan(ServerLevel level,Match m) {
+        if(!m.s.broken || m.campaign.bridgeOpen())return false;
+        var b=m.map.point("bridge");
+        int x=b.x(), z=b.z(), r=m.map.bridgeRadius();
+        var area=new AABB(x-r,63,z-r,x+r+1,64,z+r+1);
+        if(!level.getEntitiesOfClass(LivingEntity.class,area,e->!e.isSpectator() && e.isAlive()).isEmpty())return false;
+        MapBuilder.setBridge(level,m.map,true);
+        m.s.broken=false;
+        return true;
+    }
+
     void tick(ServerLevel level,Match m) {
         if (m.campaign==null || !m.active() || m.s.paused || m.campaign.finished()) return;
         long now=m.time();
+        if(siege.captured() && !m.campaign.batteryAccess(false))loseBattery(level,m);
         siege.tick(level,m,sites,shells);
+        if(m.s.broken) m.campaign.bridgeWork(jobs.stream().anyMatch(j->j.site<0) ? null : ()->{
+            if(!restoreSpan(level,m))return false;
+            m.s.revision++;
+            return true;
+        });
         var plans=new java.util.HashMap<Blueprint,Integer>();
         for(var site:sites)plans.put(site.plan,site.complete?site.health:site.plan.kind().maxHealth);
         if(siege.hostileGun()) {
@@ -420,6 +482,19 @@ final class FieldWorks {
             plans.put(new Blueprint(Kind.GUN,enemy.x(),enemy.z(),0,-1),Kind.GUN.maxHealth);
         }
         m.campaign.navigation().works(plans);
+        m.campaign.navigation().unfinished(sites.stream().filter(s->!s.complete)
+                .map(s->s.plan).collect(java.util.stream.Collectors.toSet()));
+        if(now%200==0)for(int index=0;index<sites.size();index++) {
+            Site s=sites.get(index);
+            Kind kind=s.plan.kind();
+            if(!s.complete || s.health<=0 || s.health>=kind.maxHealth || kind!=Kind.BUNKER && kind!=Kind.FORT)continue;
+            int x=s.plan.x(),z=s.plan.z(),key=index;
+            if(m.campaign.withdrawal().closed(x,z) || !m.campaign.friendlyAt(x,z) || !m.campaign.engineeringAt(x,z)
+                    || jobs.stream().anyMatch(j->j.site==key) || busy(level,s.plan) || !m.campaign.fundWork(1,0))continue;
+            s.health=Math.min(s.health+100,kind.maxHealth);
+            Construction.project(level,s,sites);
+            m.s.revision++;
+        }
         crew.begin();
         if(jobs.isEmpty()){crew.project(level,m);return;}
         prepareQueue();
@@ -430,6 +505,7 @@ final class FieldWorks {
             var bridge=m.map.point("bridge");
             Site site=job.site<0?null:sites.get(job.site);
             int x=site==null?bridge.x():site.plan.x(),z=site==null?bridge.z():site.plan.z();
+            if(m.campaign.withdrawal().closed(x,z)) { job.status="Отход базы"; continue; }
             var available=new ArrayList<String>(3);
             var engineers=new HashSet<String>();
             boolean digging=site!=null && site.plan.kind().cut() && !site.complete &&
@@ -440,9 +516,9 @@ final class FieldWorks {
                 var p=level.getServer().getPlayerList().getPlayer(java.util.UUID.fromString(id));
                 if (!available(level,p,m) || p.distanceToSqr(x+0.5,64,z+0.5)>(site==null?144:64)) continue;
                 if(!crew.working(id,now) || !p.getMainHandItem().is(digging?Items.IRON_SHOVEL:Items.IRON_AXE))continue;
-                if(needsEngineer && !m.s.team.get(id).kit.equals("engineer"))continue;
+                if(needsEngineer && !m.s.team.get(id).role().equals("engineer"))continue;
                 available.add(id);
-                if(m.s.team.get(id).kit.equals("engineer")) engineers.add(id);
+                if(m.s.team.get(id).role().equals("engineer")) engineers.add(id);
             }
             available.removeIf(assigned::contains);
             boolean alarm=crew.danger(m,x,z);
@@ -464,6 +540,17 @@ final class FieldWorks {
                 }
             }
             int before=job.remaining;
+            if(!job.paid && job.refill>0) {
+                int availableShells=job.refill;
+                while(availableShells>0 && !m.campaign.logistics().takeNear(x,z,Item.SHELLS,availableShells,24))
+                    availableShells--;
+                if(availableShells==0) {
+                    job.status="Нужны снаряды на складе в радиусе 24 блоков";
+                    continue;
+                }
+                job.refill=availableShells;
+                job.paid=true;
+            }
             if(!job.paid && !m.campaign.fundWork(job.cost,job.steel)) {
                 job.status="Нужно "+job.cost+" + "+job.steel+" усил.";
                 continue;
@@ -485,13 +572,10 @@ final class FieldWorks {
             }
             if(!finished) continue;
             if(site==null) {
-                var area=new AABB(x-4,63,z-4,x+5,64,z+5);
-                if(!level.getEntitiesOfClass(LivingEntity.class,area,e->!e.isSpectator() && e.isAlive()).isEmpty()) {
+                if(!restoreSpan(level,m)) {
                     job.status="Освободите пролёт";
                     continue;
                 }
-                MapBuilder.setBridge(level,m.map,true);
-                m.s.broken=false;
                 m.campaign.bridge(true);
                 m.note("Мост восстановлен.");
             } else {
@@ -499,13 +583,14 @@ final class FieldWorks {
                 if (!site.complete || job.rebuild) {
                     site.complete=true;
                     site.health=site.plan.kind().maxHealth;
-                    if (site.plan.kind()==Kind.GUN) site.ammunition=6;
+                    if (site.plan.kind()==Kind.GUN)site.ammunition=job.rebuild?0:6;
                 } else if(job.refill>0) {
                     site.ammunition=Math.min(6,site.ammunition+job.refill);
                 } else if (site.health<site.plan.kind().maxHealth) {
                     site.health=Math.min(site.health+100,site.plan.kind().maxHealth);
-                } else if(site.plan.kind()==Kind.GUN) site.ammunition=6;
+                }
                 if(needsEngineer)Construction.project(level,site,sites);
+                link(m,site);
                 site.progress=null;
                 m.note(site.plan.kind().title+" · готово "+x+" "+z);
             }
@@ -530,6 +615,7 @@ final class FieldWorks {
             if(site.health==0 && site.plan.kind()==Kind.GUN) site.ammunition=0;
             if(site.health==0) {
                 site.basic=site.steel=0;
+                link(m,site);
                 int index=sites.indexOf(site);
                 jobs.removeIf(job->job.site==index);
             }

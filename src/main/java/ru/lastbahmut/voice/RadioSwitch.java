@@ -1,5 +1,6 @@
 package ru.lastbahmut.voice;
 
+import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -21,6 +22,7 @@ public final class RadioSwitch {
     private static Consumer<String> onReply = ignored -> {};
 
     public static void onReply(Consumer<String> listener) { onReply = listener; }
+    public static boolean transmitting(UUID player) { return SERVER.transmission(player,System.nanoTime())!=null; }
     public static boolean available() { return voiceAvailable; }
     public static long timeout() { return RadioState.TIMEOUT; }
     public static void acknowledged(long deadline) { readyUntil = deadline; }

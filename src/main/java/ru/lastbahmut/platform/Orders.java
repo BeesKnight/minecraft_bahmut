@@ -35,6 +35,9 @@ final class Orders {
         if (action.equals("leave")) {
             if (me != null) {
                 if (m.active() && Participants.enrolled(player)) Participants.stash(player,me);
+                if(m.campaign!=null) m.campaign.logistics().dismiss(key);
+                me.field=null;
+                me.needsRestore=false;
                 s.team.remove(key);
                 me.ready = false;
                 s.departed.put(key,me);
@@ -47,6 +50,17 @@ final class Orders {
         }
         if (s.phase == Match.Phase.EMPTY || s.phase == Match.Phase.BUILDING) return "Карта ещё не готова.";
         if (action.equals("join")) {
+            if(me!=null && me.needsRestore && !Participants.enrolled(player) && player.isAlive()
+                    && !player.isSleeping() && !player.isPassenger()) {
+                int down=me.down,respawn=me.respawn;
+                boolean revived=me.fieldRevived;
+                Participants.enter(level,player,m,me);
+                me.down=down;
+                me.respawn=respawn;
+                me.fieldRevived=revived;
+                Participants.reconcile(level,player,me);
+                return "Позиция в матче восстановлена.";
+            }
             if (me != null) return "Вы уже в отряде.";
             if (s.phase == Match.Phase.FINISHED) return "Матч завершён.";
             if (s.team.size() >= 12) return "Все 12 мест заняты.";
@@ -60,6 +74,7 @@ final class Orders {
             boolean revived = me.fieldRevived;
             Participants.enter(level, player, m, me);
             if (m.active() && old != null) Participants.unstash(player,me);
+            if (old==null && m.campaign!=null) Classes.reissue(player,m,me);
             me.down = down;
             me.respawn = respawn;
             me.fieldRevived = revived;
@@ -67,6 +82,18 @@ final class Orders {
             return "Добро пожаловать. Откройте штаб клавишей B.";
         }
         if (action.equals("save") && lead) return "Контрольная точка сохранена.";
+        if(s.stalled) {
+            if(!lead)return "Решение о завершении принимает ведущий";
+            if(action.equals("recover"))return m.recover(level);
+            if(action.equals("close")) {
+                s.stalled=false;
+                s.stopped=true;
+                s.phase=Match.Phase.FINISHED;
+                s.returnIn=1200;
+                return "Партия закрыта без результата";
+            }
+            return "Нет сил для продолжения · /lb recover или /lb close";
+        }
         if (action.equals("pause") && lead && m.active()) {
             s.paused = !s.paused;
             if (m.campaign != null) m.campaign.pause(s.paused);
@@ -111,6 +138,10 @@ final class Orders {
             m.start();
             return "Операция началась!";
         }
+        if(line.equals("replay campaign") && lead && s.phase==Match.Phase.FINISHED && m.campaign!=null) {
+            m.replay(level);
+            return "Возвращаемся в лобби. Идёт восстановление карты.";
+        }
         if (action.equals("replay") && s.phase == Match.Phase.FINISHED && m.mill != null && lead) {
             String variant = arg(a,1);
             if (!VARIANTS.contains(variant)) return "Неизвестный сценарий.";
@@ -147,7 +178,7 @@ final class Orders {
             if (text.isBlank() || text.contains("§")) return "Введите сообщение.";
             for (var p : level.players()) {
                 var member = s.team.get(Match.id(p));
-                if (member != null && (member.channel.equals(me.channel) || me.channel.equals("sos")))
+                if (member != null && (member.channel.equals(me.channel) || me.channel.equals("sos") || Stations.hears(p.getUUID(),me.channel)))
                     p.sendSystemMessage(Component.literal("§6[" + me.channel + "] §f" + me.name + " » " + text));
             }
             return "Передано в эфир.";
@@ -163,7 +194,7 @@ final class Orders {
         if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish"))
             return Recon.execute(level,player,m,a);
         if (m.mill != null) {
-            if (!lead) return "Изменять план эвакуации может командующий.";
+            if (!lead && !key.equals(s.deputy)) return "Приказ доступен командующему и заместителю.";
             var mill = m.mill;
             boolean changed = switch (action) {
                 case "close-entry" -> mill.closeEntry();
@@ -182,6 +213,19 @@ final class Orders {
             return changed ? "Приказ принят." : "Изменение недоступно. Проверьте связь и состояние колонны.";
         }
         var c = m.campaign;
+        if(action.equals("delegate") || action.equals("revoke")) {
+            if(!s.leader.equals(key))return "Передача отрядов доступна командующему";
+            c.commanders(s.leader,s.deputy);
+            long id=number(a,1,1,Integer.MAX_VALUE);
+            if(action.equals("revoke"))return c.transfer(key,id,null);
+            String name=arg(a,2);
+            for(var p:level.players()) {
+                var target=s.team.get(Match.id(p));
+                if(target!=null && target.name.equalsIgnoreCase(name))return c.transfer(key,id,Match.id(p));
+            }
+            return "Боец должен находиться в партии";
+        }
+        if (action.equals("kit")) return Classes.exchange(player,m,me,arg(a,1));
         if (action.equals("skip") && lead && !net.neoforged.fml.loading.FMLEnvironment.production
                 && (player.hasPermissions(2) || !level.getServer().isDedicatedServer())) {
             c.skipPreparation();
@@ -192,11 +236,19 @@ final class Orders {
             case "disband" -> c.demobilize(key,number(a,1,1,Integer.MAX_VALUE));
             case "order" -> c.order(key,number(a,1,0,Integer.MAX_VALUE),arg(a,2),
                     number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
-            case "work" -> lead ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
+            case "command" -> c.command(key,arg(a,1),arg(a,2),number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
+            case "station" -> Stations.set(m,player,arg(a,1));
+            case "store","route","request","quartermaster","shipment" -> Quartermaster.execute(level,player,m,a);
+            case "withdraw" -> lead || key.equals(s.deputy) ? c.withdraw(key,a) : "Приказ об отходе доступен ведущему и заместителю";
+            case "work" -> Quartermaster.canManage(m,player) ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
             case "stock" -> c.stock();
             case "rescue" -> c.rescue(a.length==1?0:number(a,1,1,Integer.MAX_VALUE));
             case "plan","build","fire","repair","works" -> s.works.execute(level,player,m,a);
-            case "inspect" -> me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";
+            case "claim" -> !me.basicKit && me.kit.equals("engineer") ? s.works.claim(level,player,m) : "Нужен инженер";
+            case "documents" -> c.documents(player.getX(),player.getZ());
+            case "condemn","discard" -> !me.basicKit && me.kit.equals(action.equals("discard")?"engineer":"officer")
+                    ? c.mark(key,player.getX(),player.getZ(),action.equals("discard")) : "Нужен соответствующий класс";
+            case "inspect" -> !me.basicKit && me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";
             case "salvage" -> c.salvage(key,player.getX(),player.getZ());
             default -> "Нет такого приказа. Откройте штаб клавишей B.";
         };

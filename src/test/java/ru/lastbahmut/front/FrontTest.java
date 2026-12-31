@@ -48,6 +48,19 @@ class FrontTest {
         assertEquals(1,f.lost(-1));
     }
 
+    @Test void contestedLastSecondDoesNotWriteARecordEveryTick() {
+        var f=setup(false);
+        int writes=0;
+        for(int i=0;i<800;i++) {
+            f.present(220,570,true,true);
+            if(i>=580)f.present(220,570,false,true);
+            f.advance(++tick,events::add);
+            if(f.decisiveTick())writes++;
+        }
+        assertEquals(1,writes);
+        assertEquals(0,f.lost(-1));
+    }
+
     @Test void earlierStartWinsAndEqualStartUsesSeedPriority() {
         for (boolean priority : List.of(true,false)) for (boolean earlier : List.of(true,false)) {
             var f = setup(priority);

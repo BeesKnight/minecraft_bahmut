@@ -63,7 +63,7 @@ final class Construction {
     }
 
     void rollback(ServerLevel level) {
-        undo.forEach((key,entry)->level.setBlock(BlockPos.of(key),entry.original(),WRITE));
+        undo.forEach((key,entry)->Battlefield.write(level,BlockPos.of(key),entry.original(),WRITE));
     }
 
     static boolean overlaps(Site site,List<Site> all) {
@@ -100,7 +100,7 @@ final class Construction {
         BlockState old=level.getBlockState(pos);
         if(old==next)return;
         if(partial!=null)partial.undo.computeIfAbsent(pos.asLong(),k->new Change(old));
-        level.setBlock(pos,next,WRITE);
+        Battlefield.write(level,pos,next,WRITE);
         if(partial!=null) {
             var material=next.isAir()?old:next;
             var sound=material.getSoundType(level,pos,null);

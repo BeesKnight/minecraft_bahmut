@@ -14,6 +14,7 @@ public final class March {
     private final int width, length;
     private final Navigation navigation;
     public final Tactics tactics;
+    public final AssaultSupport support;
     private final Drill drill;
     private final Garrison garrison;
     public Navigation navigation() { return navigation; }
@@ -44,6 +45,7 @@ public final class March {
         drill=new Drill(navigation);
         garrison=new Garrison(navigation,map);
         tactics=new Tactics(map,navigation);
+        support=new AssaultSupport(this,map);
         width = map.width();
         length = map.length();
     }
@@ -84,6 +86,7 @@ public final class March {
                 f.targetZ = tz+offsetZ;
                 if (controlled) drill.assign(s.plan,f,tx,tz);
                 tactics.position(s,f,offsetX,offsetZ);
+                support.direct(f,s);
                 f.targetX = Math.clamp(f.targetX, 1, width - 1);
                 f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
                 if (f.local) continue; // the platform alone moves an active entity

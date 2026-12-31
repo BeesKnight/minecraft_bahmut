@@ -20,7 +20,8 @@ public final class Link {
     public static BiConsumer<Board, Boolean> receive = (board, open) -> {};
     public static java.util.function.Consumer<String> notice = s -> {};
 
-    public record Action(String id, long revision, String command) implements CustomPacketPayload {
+    private static volatile String current="";
+    public record Action(String campaignId, String id, long revision, String command) implements CustomPacketPayload {
         public static final Type<Action> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(LastBahmut.ID, "action"));
         @Override public Type<Action> type() { return TYPE; }
     }
@@ -31,8 +32,9 @@ public final class Link {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         ru.lastbahmut.voice.RadioSwitch.register(event);
-        var channel = event.registrar("4");
+        var channel = event.registrar("5");
         channel.playToServer(Action.TYPE, StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(36), Action::campaignId,
                 ByteBufCodecs.stringUtf8(36), Action::id, ByteBufCodecs.VAR_LONG, Action::revision,
                 ByteBufCodecs.stringUtf8(160), Action::command, Action::new), (msg, ctx) -> {
             if (ctx.player() instanceof ServerPlayer player) MatchServer.input(player, msg);
@@ -40,13 +42,15 @@ public final class Link {
         channel.playToClient(Update.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(220000), Update::json, ByteBufCodecs.BOOL, Update::open,
                 ByteBufCodecs.stringUtf8(2048),Update::message,Update::new), (msg, ctx) -> {
-                    receive.accept(JSON.fromJson(msg.json(), Board.class), msg.open());
+                    Board incoming=JSON.fromJson(msg.json(), Board.class);
+                    current=incoming.campaignId();
+                    receive.accept(incoming, msg.open());
                     if (!msg.message().isEmpty()) notice.accept(msg.message());
                 });
     }
 
     public static void command(long revision, String value) {
-        PacketDistributor.sendToServer(new Action(UUID.randomUUID().toString(), revision, value));
+        PacketDistributor.sendToServer(new Action(current,UUID.randomUUID().toString(), revision, value));
     }
 
     public static void send(ServerPlayer player, Board view, boolean open) {

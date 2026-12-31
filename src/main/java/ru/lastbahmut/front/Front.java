@@ -107,9 +107,10 @@ public final class Front {
     }
 
     private final List<Point> flags = new ArrayList<>(), magnets = new ArrayList<>();
-    private boolean bridgeOpen = true;
+    private boolean bridgeOpen = true, decisive;
     private int crossing;
-    private int winner;
+    private int winner, humanGains, mobGains;
+    public int gains(boolean human) { return human?humanGains:mobGains; }
     private final boolean humanPriority;
 
     public Front(boolean humanPriority, int bridgeZ) {
@@ -123,6 +124,10 @@ public final class Front {
 
     public void addMagnet(boolean human, int index, int x, int z) {
         magnets.add(new Point((human ? "human" : "mob") + index, x, z, true, human ? HUMAN : MOB));
+    }
+
+    public boolean decisiveTick() {
+        return decisive;
     }
 
     public boolean bridgeOpen() { return bridgeOpen; }
@@ -147,19 +152,25 @@ public final class Front {
     }
 
     public void advance(long now, Consumer<String> message) {
+        decisive=false;
         if (winner != NEUTRAL) return;
         boolean changed = false;
         for (Point point : flags) {
             int before = point.owner;
             point.advance(now, message);
-            if (point.owner != before) changed = true;
+            if (point.owner != before) {
+                if(point.owner==HUMAN)humanGains++; else mobGains++;
+                changed=true;
+            }
             clear(point);
         }
         if (changed) supply();
         long humanStart = Long.MAX_VALUE, mobStart = Long.MAX_VALUE;
         for (Point p : magnets) {
             boolean before = p.disabled;
+            int previous=p.progress;
             p.advance(now, message);
+            if(previous<MAGNET-20 && p.progress==MAGNET-20) decisive=true;
             if (!before && p.disabled) {
                 if (p.owner == MOB) humanStart = Math.min(humanStart, p.started);
                 else mobStart = Math.min(mobStart, p.started);

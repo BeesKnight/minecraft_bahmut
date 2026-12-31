@@ -106,7 +106,7 @@ final class SiegeBunkers {
             var worker=level.getServer().getPlayerList().getPlayer(UUID.fromString(job.worker));
             var member=m.s.team.get(job.worker);
             if (worker==null || worker.serverLevel()!=level || !worker.isAlive() || worker.isSpectator()
-                    || worker.distanceToSqr(p.x()+.5,64,p.z()+.5)>64 || member==null || !member.kit.equals("engineer")
+                    || worker.distanceToSqr(p.x()+.5,64,p.z()+.5)>64 || member==null || !member.role().equals("engineer")
                     || member.down>0 || member.respawn>0 || !m.campaign.friendlyAt(p.x(),p.z())) {
                 it.remove();
                 if (worker!=null) worker.displayClientMessage(Component.literal("Ремонт бункера прерван."),true);

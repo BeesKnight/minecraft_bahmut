@@ -52,10 +52,14 @@ public final class FrontClient {
             }
             board = update;
             if (mc.screen instanceof OperationsScreen screen) screen.update(old);
+            else if ((mc.screen instanceof LogisticsScreen || mc.screen instanceof WithdrawalScreen)
+                    && update.member() && update.phase().equals("ACTIVE")) return;
             else if (open && mc.player != null) mc.setScreen(new OperationsScreen());
         };
         Link.notice = s -> {
             if (Minecraft.getInstance().screen instanceof OperationsScreen screen)screen.feedback(s);
+            else if (Minecraft.getInstance().screen instanceof LogisticsScreen screen) screen.feedback(s);
+            else if (Minecraft.getInstance().screen instanceof WithdrawalScreen screen) screen.feedback(s);
         };
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
             if (Minecraft.getInstance().player == null) return;
@@ -131,6 +135,7 @@ public final class FrontClient {
                 box(g,g.guiWidth()/2-hw-7,g.guiHeight()-83,hw*2+14,17,0xe0122024);
                 mid(g,hint,g.guiWidth()/2,g.guiHeight()-79,GOLD);
             }
+            if(board.station().contains("В ЭФИРЕ"))text(g,fit(board.station(),u-20),14,41,RED);
             if(!visible || board.width()==0 || !board.phase().equals("ACTIVE"))return;
             panel(g,u-2,6,size+4,size+29,DEEP,LINE);
             text(g,Board.title(board.profile()),u+3,10,PAPER);

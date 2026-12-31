@@ -20,6 +20,10 @@ public final class Tactics {
     public void validate(Army army,long time) {
         for(var s:army.squads()) if(s.plan!=null) s.plan.validateTime(time);
         for(var s:army.squads())if(s.approach!=null)s.approach.validate(s,map.width(),map.length(),time);
+        for(var s:army.squads())if(s.obstruction!=null) {
+            if(!s.assault())throw new IllegalArgumentException("Поддержка без штурма");
+            s.obstruction.validate(map.width(),map.length(),time);
+        }
         for(var f:army.fighters()) if(f.shelterUntil<0 || f.shelterUntil>time+40
                 || !(f.shelterX>=0 && f.shelterX<map.width() && f.shelterZ>=0 && f.shelterZ<map.length()))
             throw new IllegalArgumentException("Повреждено укрытие бойца");

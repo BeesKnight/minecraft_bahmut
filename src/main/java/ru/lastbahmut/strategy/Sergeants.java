@@ -176,6 +176,7 @@ final class Sergeants {
             if (!s.human && !relay) delay += 300;
             if (!s.human && !command) link = false;
             if (!open && crossing) delay += 300;
+            if (!s.human && command && s.assault() && s.obstruction!=null) s.obstruction.send(time,delay);
             if (count > 0) {
                 (s.human ? human : enemy).send((int)(x/count),(int)(z/count),count,danger,time,delay);
             }

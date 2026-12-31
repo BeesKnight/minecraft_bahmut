@@ -20,6 +20,7 @@ import ru.lastbahmut.api.Board;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.FieldCare;
 import ru.lastbahmut.medical.MedicalStation;
+import ru.lastbahmut.medical.Rescue;
 
 import java.util.Comparator;
 import java.util.HashSet;
@@ -40,6 +41,7 @@ final class Medics {
         int recoveryPercent;
         transient UUID marker;
         transient boolean waitingForBed;
+        transient boolean waitingForSupplies;
 
         void anchor(ServerPlayer player) {
             x = player.getX();
@@ -124,7 +126,7 @@ final class Medics {
                 if (npc.phase() != ru.lastbahmut.medical.Rescue.Phase.BLEEDING ||
                         !npcReachable(level,player,npc.x(),npc.z())) continue;
                 if (slot(player,Items.PAPER) < 0) return "Нужен бинт (бумага).";
-                boolean skilled = me.kit.equals("medic");
+                boolean skilled = !me.basicKit && me.kit.equals("medic");
                 if (rescue.aid(npc.id(),id,skilled,match.time()))
                     return "Перевязка №" + npc.id() + " • " + (skilled ? 3 : 5) + " с. Оставайтесь рядом.";
             }
@@ -132,7 +134,7 @@ final class Medics {
         if (patient == null) return "Подойдите к раненому на четыре блока без преград.";
         var care = patient.injury.care;
         if (care.helper() != null || care.lead() != null) return "Бойцу уже помогают.";
-        boolean medic = me.kit.equals("medic");
+        boolean medic = !me.basicKit && me.kit.equals("medic");
         boolean revive = care.phase() == FieldCare.Phase.STABLE;
         if (revive && (!medic || patient.fieldRevived))
             return patient.name + " стабилизирован. Доставьте в госпиталь через /lb carry.";
@@ -207,6 +209,12 @@ final class Medics {
     }
 
     private static String hospitalAt(Match match, double x, double y, double z) {
+        if(match.campaign!=null){
+            var rescue=match.campaign.rescue();
+            var f=rescue.field();
+            if(f!=null && Math.hypot(f.x()+.5-x,f.z()+.5-z)<=4 && Math.abs(y-64)<3
+                    && rescue.fieldOpen(match.campaign.logistics()))return "field";
+        }
         for (String id : HOSPITALS) {
             var site = match.map.points().get(id);
             if (site != null && Math.abs(site.x() + .5 - x) <= 7 && Math.abs(site.z() + .5 - z) <= 7
@@ -215,22 +223,45 @@ final class Medics {
         return null;
     }
 
-    private static boolean admit(Match match, Match.Member patient, Set<String> occupied) {
+    private static boolean admit(ServerLevel level, Match match, Match.Member patient, ServerPlayer player,
+                                 Set<String> occupied) {
         var wound = patient.injury;
         if (wound.care.phase() != FieldCare.Phase.STABLE) return false;
         String id = hospitalAt(match, wound.x, wound.y, wound.z);
         wound.waitingForBed = false;
+        boolean alreadyWaiting=wound.waitingForSupplies;
+        wound.waitingForSupplies=false;
         if (id == null) return false;
-        var site = match.map.point(id);
-        for (int index = 0; index < 6; index++) {
+        boolean field=id.equals("field");
+        var site = field?match.campaign.rescue().field().site():match.map.point(id);
+        for (int index = 0; index < (field?2:6); index++) {
             String bed = id + "/" + index;
-            if (!occupied.add(bed)) continue;
+            if (occupied.contains(bed)) continue;
+            String cost="";
+            if(match.campaign!=null){
+                var supply=field?match.campaign.rescue().payField(match.campaign.logistics())
+                        :Rescue.payForBed(site,match.campaign.logistics());
+                if(supply==Rescue.Supply.MISSING){
+                    wound.waitingForSupplies=true;
+                    if(!alreadyWaiting){
+                        String reason=field?"Лазарету нужен бинт на складе №"+match.campaign.rescue().field().store():Rescue.SHORTAGE;
+                        match.note(patient.name+" • "+reason);
+                        message(player,reason);
+                        message(online(level,match,wound.care.lead()),reason);
+                        message(online(level,match,wound.care.partner()),reason);
+                    }
+                    return false;
+                }
+                cost=" • "+supply.label;
+            }
+            occupied.add(bed);
             wound.care.admit(bed);
-            wound.x = site.x() + .5 + (index < 3 ? -5.5 : 5.5);
+            wound.x = site.x() + .5 + (field ? (index==0?-2:2) : index < 3 ? -5.5 : 5.5);
             wound.y = site.y() + .6;
-            wound.z = site.z() + .5 + (index % 3 - 1) * 4;
+            wound.z = site.z() + .5 + (field?0:(index % 3 - 1) * 4);
             patient.down = MedicalStation.TREATMENT_TICKS;
-            match.note(patient.name + " в госпитале.");
+            match.note(patient.name + (field?" в лазарете":" в госпитале")+cost);
+            message(player, "Койка занята. Лечение займёт минуту"+cost);
             return true;
         }
         wound.waitingForBed = true;
@@ -253,6 +284,7 @@ final class Medics {
             var player = online(level,match,action.player());
             int bandage = npcReachable(level,player,action.x(),action.z()) ? slot(player,Items.PAPER) : -1;
             if (rescue.continueAid(action,bandage >= 0,next)) {
+                match.s.team.get(Match.id(player)).aid++;
                 player.getInventory().removeItem(bandage,1);
                 player.inventoryMenu.broadcastChanges();
                 message(player,"№" + action.id() + " перевязан. Вызовите обоз через /lb rescue " + action.id());
@@ -288,7 +320,9 @@ final class Medics {
                 if (member.respawn > 1) member.respawn--;
                 else if (player != null && (match.campaign == null || match.campaign.respawn())) {
                     member.injury = new Injury();
-                    Participants.spawn(level, player, match.map.spawn(true), member);
+                    Participants.spawn(level, player, match.campaign==null ? match.map.spawn(true)
+                            : match.campaign.reinforcementPoint(), member);
+                    if (match.campaign!=null) Classes.reissue(player,match,member);
                 } else if (player != null) member.respawn = 20;
             } else if (player != null && member.injury != null && member.injury.recoveryPercent > 0) {
                 recover(level, player, member);
@@ -323,9 +357,7 @@ final class Medics {
         }
         var care = wound.care;
         transport(level, match, wound);
-        if (admit(match, member, beds)) {
-            message(player, "Койка занята. Лечение займёт минуту.");
-        } else {
+        if (!admit(level,match,member,player,beds)) {
             var helper = online(level, match, care.helper());
             boolean revive = care.phase() == FieldCare.Phase.STABLE;
             int item = reachable(level, helper, wound) ? slot(helper, revive ? Items.HONEY_BOTTLE : Items.PAPER) : -1;
@@ -334,6 +366,7 @@ final class Medics {
             switch (progress.event()) {
                 case INTERRUPTED -> message(helper, "Помощь прервана. Материалы сохранены.");
                 case BANDAGED, REVIVED -> {
+                    match.s.team.get(Match.id(helper)).aid++;
                     helper.getInventory().removeItem(item, 1);
                     helper.inventoryMenu.broadcastChanges();
                     if (revive) {
@@ -343,7 +376,7 @@ final class Medics {
                     }
                     message(player, "Стабилизация завершена. До эвакуации восемь минут.");
                     message(helper, member.name + " стабилизирован. /lb carry — перенести."
-                            + (match.s.team.get(Match.id(helper)).kit.equals("medic") && !member.fieldRevived
+                            + (match.s.team.get(Match.id(helper)).role().equals("medic") && !member.fieldRevived
                             ? " H — поднять за комплект." : ""));
                 }
                 case DISCHARGED -> {
@@ -391,6 +424,7 @@ final class Medics {
         discard(level, member.injury);
         member.down = 0;
         member.injury.care = null;
+        member.falls++;
         member.respawn = 20 * (match.campaign == null ? 15 : match.campaign.respawnSeconds());
         match.note(member.name + " погиб от ран.");
     }
@@ -418,7 +452,8 @@ final class Medics {
         var care = member.injury.care;
         String stage = switch (care.phase()) {
             case BLEEDING -> "§cДо перевязки";
-            case STABLE -> member.injury.waitingForBed ? "§eОчередь на койку" :
+            case STABLE -> member.injury.waitingForSupplies ? "§cГоспиталь без припасов" :
+                    member.injury.waitingForBed ? "§eОчередь на койку" :
                     care.lead() == null ? "§eДо эвакуации" : "§eВ пути";
             case IN_BED -> "§aЛечение";
             default -> "";

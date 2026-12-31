@@ -79,6 +79,7 @@ public final class Army {
         public final List<Long> members = new ArrayList<>();
         public long leader, replaceAt, resumeAt;
         public Approach approach;
+        public BreachRequest obstruction;
         public CommandPlan plan;
         public CommandPlan plan() {
             if (plan==null) {
@@ -117,6 +118,7 @@ public final class Army {
 
         void advance(String order,double tx,double tz,Fighter at) {
             approach=null;
+            obstruction=null;
             if(plan!=null)plan.defaultRadius(order);
             action = order;
             x = tx;

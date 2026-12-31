@@ -52,7 +52,7 @@ public final class RadioPlugin implements VoicechatPlugin {
         if (tx == null || !event.cancel()) return;
         // Never relay a private group conversation, a whisper, or a disabled speaker.
         if (!enabled(speaker) || event.getPacket().isWhispering()) return;
-        var listeners = radio.recipients(id, tx, MatchServer::radio);
+        var listeners = radio.recipients(id, tx, MatchServer::radio, MatchServer::hearsStation);
         if (listeners.isEmpty()) return;
         var packet = event.getPacket().staticSoundPacketBuilder().channelId(tx.stream()).sender(id).build();
         var api = event.getVoicechat();

@@ -61,6 +61,9 @@ final class Skirmish {
 
     static void block(LivingShieldBlockEvent event) {
         var defender=event.getEntity();
+        if(event.getBlocked() && defender instanceof ServerPlayer p && p.level().dimension().equals(MatchServer.FRONT)
+                && Classes.active(p, Match.of(p.serverLevel()),"knight")!=null)
+            event.setShieldDamage(event.shieldDamage()*.5f);
         if(!event.getBlocked() || !soldier(defender)
                 || !(event.getDamageSource().getDirectEntity() instanceof LivingEntity attacker)
                 || !attacker.getMainHandItem().is(ItemTags.AXES)
@@ -85,6 +88,13 @@ final class Skirmish {
         var state=fight.of(who);
         var dir=bearing(who,src);
         float damage=state.damage(event.getNewDamage(),src.getEntity().getId(),m.time(),dir.x,dir.z);
+        if (src.getEntity() instanceof ServerPlayer p && src.getDirectEntity()==p) {
+            var berserker=Classes.active(p,m,"viking");
+            if( berserker!=null && berserker.rageEnd>m.time() ) {
+                damage*=1.35f;
+                event.setNewDamage(damage);
+            }
+        }
         if(damage>event.getNewDamage()) {
             event.setNewDamage(damage);
             if(who instanceof ServerPlayer p)
@@ -100,6 +110,14 @@ final class Skirmish {
         var src=event.getSource();
         var m=match(who,src);
         if(m==null)return;
+        if(who instanceof ServerPlayer p && p.getHealth()>0 && p.getHealth()<=p.getMaxHealth()*.35f) {
+            var me=Classes.active(p,m,"viking");
+            if(me!=null && me.nextRage<=m.time()) {
+                me.rageEnd=m.time()+100;
+                me.nextRage=m.time()+600;
+                p.displayClientMessage(Component.literal("§6Ярость · +35% к ближнему урону на 5 с"),true);
+            }
+        }
         var state=m.actors.fight.of(who);
         var dir=bearing(who,src);
         if(state.hit(src.getEntity().getId(),m.time(),dir.x,dir.z)) {

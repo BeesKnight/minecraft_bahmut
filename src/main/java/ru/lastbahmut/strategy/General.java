@@ -25,6 +25,8 @@ public final class General {
     private final int[] cost = {0,0,0};
     private final Recon friendly = new Recon(), enemy = new Recon();
     private final Sergeants staff = new Sergeants();
+    private final Crossing crossing = new Crossing();
+    public Crossing crossing() { return crossing; }
 
     // Gson also uses this constructor when reading campaigns from before field reporting.
     private General() {}
@@ -131,12 +133,27 @@ public final class General {
             || (cutSince >= 0 && time-cutSince > Profile.MINUTE);
     }
 
-    private static int budget(int number, int difficulty, int players, int equipment) {
+    enum Occupation { INSPECT, FALL_BACK, REOPEN, FORTIFY, RECOVER, RELEASE }
+
+    /** Use only owned positions, completed inspection, traffic and reported pressure. */
+    static Occupation occupation(boolean inspected, boolean supplied, boolean brokenCrossing,
+                                 boolean valuable, boolean cargo, boolean threatened) {
+        if(!supplied && threatened)return Occupation.FALL_BACK;
+        if(!inspected)return Occupation.INSPECT;
+        if(!supplied || brokenCrossing)return Occupation.REOPEN;
+        if(valuable || threatened)return Occupation.FORTIFY;
+        return cargo ? Occupation.RECOVER : Occupation.RELEASE;
+    }
+    static int budget(Profile profile,int number, int difficulty, int players, int equipment) {
         int full = switch (number) {
             case 1 -> 12 + difficulty*4;
             case 2,3 -> 30 + difficulty*8;
             default -> Math.min(150,80 + (number-4)*5 + difficulty*10);
         };
+        if(profile!=Profile.BLITZ && number>=6) {
+            if(profile==Profile.LONG && number%5==0)full=new int[]{400,500,650,800}[difficulty];
+            else if(number%3==0)full=new int[]{150,220,280,350}[difficulty];
+        }
         int requested = Math.max(3,Profile.scale(full,players));
         return equipment < requested/2 ? Math.max(3,requested*2/3) : requested;
     }
@@ -167,7 +184,7 @@ public final class General {
             return 0;
         }
         boolean starting = !operating;
-        int available = Math.min(reserve+size,starting ? budget(number+1,difficulty,players,equipment) : goal);
+        int available = Math.min(reserve+size,starting ? budget(profile,number+1,difficulty,players,equipment) : goal);
         int preferred = bestLane(front,map,time,available,equipment);
         if (starting) {
             if (size == 0 && reserve < 3) return 0;
@@ -175,7 +192,7 @@ public final class General {
             lane = preferred;
             bridgeAtStart = front.bridgeOpen();
             redirected = false;
-            goal = budget(++number,difficulty,players,equipment);
+            goal = budget(profile,++number,difficulty,players,equipment);
             committed = size;
             startLosses = army.losses(false);
             nextWave = time;
@@ -199,6 +216,8 @@ public final class General {
             // Do not strand the last one or two soldiers in an unusable fragment.
             if (goal-committed-wanted < 3 && reserve >= goal-committed) wanted = goal-committed;
             var rear = map.spawn(false);
+            if(!starting && front.lost(Front.MOB)==0 && front.flag((profile.sectors-1)*3+1).ready(time))
+                rear=rear.offset(0,0,-26);
             while (wanted >= 3) {
                 // Earlier squads may already have issued the last spare kits to skeleton archers.
                 if (supplies != null) wanted = supplies.available(wanted);
@@ -214,26 +233,44 @@ public final class General {
                 spent += count;
             }
             committed += spent;
-            nextWave = time + (starting ? 600 : 300) + (relay ? 0 : 300);
+            nextWave = time + (starting ? 600 : 300) + (relay ? 0 : 300)
+                    + (front.lost(Front.MOB)>=2?200:0);
         }
+        long repair=crossing.dispatch(mobile,army,front,map,supplies,time);
         boolean posted = false;
         for (Squad s : mobile) {
             if (!starting && s.retreating()) continue;
             staff.state(s).operation = number;
-            // Everyone waits through inspection. One real squad covers the captured flag for a minute.
+            if (s.id==repair) continue;
             if (!starting && s.assault()) {
-                boolean stay = false;
-                for (Point p : front.flags()) {
-                    if (p.x != s.x || p.z != s.z || p.owner() != Front.MOB || p.capturedAt() == 0) continue;
-                    if (!p.supplied() || time-p.capturedAt() < 300) stay = true;
-                    else if (!posted && mobile.size()>1 && time-p.capturedAt() < Profile.MINUTE
-                            && army.lead(s).distance2(p.x,p.z) <= 144) {
-                        posted = true;
-                        stay = true;
+                boolean stay=false;
+                for(int index=0;index<profile.sectors*3;index++) {
+                    Point p=front.flag(index);
+                    if(p.x!=s.x || p.z!=s.z || p.owner()!=Front.MOB || p.capturedAt()==0)continue;
+                    long age=time-p.capturedAt();
+                    boolean crossing=Math.abs(p.z-map.point("bridge").z())<=100 && index%3==1;
+                    boolean cut=crossing && !front.bridgeOpen();
+                    boolean threat=enemy.defenders(index%3,p.z,time)>=Math.max(3,s.members.size());
+                    var cache=supplies==null?null:supplies.trophies();
+                    Occupation policy=occupation(age>=300 && (cache==null || cache.checked(index)),
+                            p.supplied(),cut,crossing || p.z>=map.length()-200,
+                            cache==null || cache.hasCargo(index),threat);
+                    if(policy==Occupation.FALL_BACK) {
+                        staff.withdraw(s,army,map,front,time,false);
+                        stay=true;
+                    } else if(policy==Occupation.INSPECT && age<600)stay=true;
+                    else if(!posted && mobile.size()>1 && army.lead(s).distance2(p.x,p.z)<=144) {
+                        long duration=switch(policy) {
+                            case FORTIFY -> profile==Profile.BLITZ ? Profile.MINUTE : 10L*Profile.MINUTE;
+                            case REOPEN -> 2L*Profile.MINUTE;
+                            case RECOVER -> Profile.MINUTE;
+                            default -> 0;
+                        };
+                        if(age<duration) { posted=true; stay=true; }
                     }
                     break;
                 }
-                if (stay) continue;
+                if(stay)continue;
             }
             if (!s.assault() || s.x != target.x || s.z != target.z)
                 s.issue("assault",target.x,target.z,army.lead(s));
@@ -252,7 +289,8 @@ public final class General {
 
     public void validate(BattleMap map, long time) {
         validate();
-        if (cutSince > time) throw new IllegalArgumentException("Время потери связи");
+        if (cutSince > time || crossing==null) throw new IllegalArgumentException("Повреждены сведения о переправе");
+        crossing.validate(time);
         for (int i=0;i<3;i++) if (lastFailure[i] < -1 || lastFailure[i] > time || cost[i] < 0 || cost[i] > 36000)
             throw new IllegalArgumentException("Потери на направлении");
         staff.validate(map,time);
