@@ -10,6 +10,8 @@ import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
@@ -30,9 +32,9 @@ import static ru.lastbahmut.maps.MapPlan.Tile.*;
 @GameTestHolder(LastBahmut.ID)
 @PrefixGameTestTemplate(false)
 public final class WorldTestsWinter {
-    // All slices share the same four chunks, well clear of the Mill GameTest.
+    // Reuse a single disposable plot, well clear of the Mill GameTest.
     private static final BlockPos ORIGIN=new BlockPos(960,64,960);
-    private static final int R=14;
+    private int radius=14, top=4;
     private static final int FLAGS=Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
 
     private final GameTestHelper test;
@@ -40,7 +42,7 @@ public final class WorldTestsWinter {
     private final BattleMap map=BattleMap.load("long");
     private final List<MapPlan.Fill> fills=new MapPlan(map).fills();
     private final FakePlayer player;
-    private final Entity skeleton;
+    private final LivingEntity skeleton;
     private String site;
 
     private WorldTestsWinter(GameTestHelper test) {
@@ -60,7 +62,9 @@ public final class WorldTestsWinter {
         try {
             route.buildings();
             route.crossings();
-            System.out.println("LB-WINTER PASS player + skeleton, workstations, quarry, bridge, ford");
+            route.ramparts("fort",1);
+            route.ramparts("citadel",-1);
+            System.out.println("LB-WINTER PASS player + skeleton, workstations, quarry, bridge, ford, walls, arrows");
             test.succeed();
         } finally {
             route.skeleton.discard();
@@ -132,13 +136,70 @@ public final class WorldTestsWinter {
         back(0,-distance,0,distance);
     }
 
+    private void ramparts(String id,int sign) {
+        site=id;
+        radius=44;
+        top=16;
+        project(map.point(id));
+        // Climb from the courtyard, walk the complete upper ring without a teleport, then descend.
+        for (var actor:List.of(player,skeleton)) {
+            actor.setPos(Vec3.atBottomCenterOf(ORIGIN.offset(sign*34,0,sign*19)));
+            actor.setOnGround(true);
+            leg(actor,34*sign,27*sign);
+            test.assertTrue(Math.abs(actor.getY()-71)<.001,site+" stair stops at "+actor.position());
+            leg(actor,39*sign,27*sign);
+            leg(actor,39*sign,33*sign);
+            leg(actor,-39*sign,33*sign);
+            leg(actor,-39*sign,-33*sign);
+            leg(actor,39*sign,-33*sign);
+            leg(actor,39*sign,27*sign);
+            leg(actor,34*sign,27*sign);
+            test.assertTrue(Math.abs(actor.getY()-71)<.001,site+" incomplete wall walk");
+            leg(actor,34*sign,19*sign);
+            test.assertTrue(Math.abs(actor.getY()-64)<.001,site+" missed courtyard");
+            climb(actor,sign);
+        }
+        // A shot through a gap clears the sill. The adjacent raised stone stops the same shot.
+        shot(sign,0,72.50,true);
+        shot(sign,2,72.50,false);
+        shot(sign,0,71.80,false);
+    }
+
+    private void climb(LivingEntity actor,int sign) {
+        // South gate tower in local coordinates. Climb through the gallery and step onto the roof.
+        actor.setPos(Vec3.atBottomCenterOf(ORIGIN.offset(sign*7,0,sign*36)));
+        for(int i=0;i<13*4;i++) {
+            test.assertTrue(actor.onClimbable(),site+" missing rung at "+actor.position());
+            actor.move(MoverType.SELF,new Vec3(0,.25,0));
+        }
+        test.assertTrue(Math.abs(actor.getY()-77)<.001,site+" blocked shaft at "+actor.position());
+        actor.move(MoverType.SELF,new Vec3(sign,0,0));
+        actor.move(MoverType.SELF,new Vec3(0,-.25,0));
+        test.assertTrue(actor.onGround() && actor.getBlockX()==ORIGIN.getX()+8*sign,
+                site+" no roof landing at "+actor.position());
+    }
+
+    private void shot(int sign,int offset,double height,boolean clear) {
+        Arrow arrow=new Arrow(EntityType.ARROW,level);
+        try {
+            arrow.setPos(ORIGIN.getX()+.5+39*sign,height,ORIGIN.getZ()+.5+offset*sign);
+            arrow.setDeltaMovement(3*sign,-.3,0);
+            arrow.setNoGravity(true);
+            arrow.tick();
+            double range=sign*(arrow.getX()-ORIGIN.getX()-.5);
+            test.assertTrue(clear?range>41:range<40,site+" cover at "+offset+" height "+height);
+        } finally {
+            arrow.discard();
+        }
+    }
+
     private void project(BattleMap.Point centre) {
         // The disposable GameTest world has a different flat preset. Supply the undisturbed
         // foundation first, then replay all overlapping writes including explicit air.
-        for(int y=-3;y<=4;y++) {
+        for(int y=-3;y<=top;y++) {
             var state=MapBuilder.state(y<0?DIRT:AIR);
-            for (var p : BlockPos.betweenClosed(ORIGIN.offset(-R,y,-R),ORIGIN.offset(R,y,R)))
-                level.setBlock(p,state,FLAGS);
+            for (var p : BlockPos.betweenClosed(ORIGIN.offset(-radius,y,-radius),ORIGIN.offset(radius,y,radius)))
+                if (!state.isAir() || !level.isEmptyBlock(p)) level.setBlock(p,state,FLAGS);
         }
         write(centre,fills);
     }
@@ -146,10 +207,10 @@ public final class WorldTestsWinter {
     private void write(BattleMap.Point c,List<MapPlan.Fill> program) {
         for (var f:program) {
             int x=f.x()-c.x(), z=f.z()-c.z(), y=f.y()-c.y();
-            if (x>R || x+f.dx()<=-R || z>R || z+f.dz()<=-R || y>4 || y+f.dy()<=-3) continue;
+            if (x>radius || x+f.dx()<=-radius || z>radius || z+f.dz()<=-radius || y>top || y+f.dy()<=-3) continue;
             var state=MapBuilder.state(f.tile());
-            BlockPos lo=ORIGIN.offset(Math.max(-R,x),Math.max(-3,y),Math.max(-R,z));
-            BlockPos hi=ORIGIN.offset(Math.min(R,x+f.dx()-1),Math.min(4,y+f.dy()-1),Math.min(R,z+f.dz()-1));
+            BlockPos lo=ORIGIN.offset(Math.max(-radius,x),Math.max(-3,y),Math.max(-radius,z));
+            BlockPos hi=ORIGIN.offset(Math.min(radius,x+f.dx()-1),Math.min(top,y+f.dy()-1),Math.min(radius,z+f.dz()-1));
             for (var p:BlockPos.betweenClosed(lo,hi)) level.setBlock(p,state,FLAGS);
         }
     }

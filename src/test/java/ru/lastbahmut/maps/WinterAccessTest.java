@@ -21,24 +21,37 @@ final class WinterAccessTest {
     /** Sixteenths of a block. Only accept surfaces a walker can reach without jumping.
      * Keep the ice off the graph so it cannot hide a severed ford or a missing deck. */
     private static final class Field {
-        final BattleMap map = BattleMap.load("long");
-        final int width = map.width(), size = width * map.length();
-        final Tile[][] blocks = new Tile[HIGH-LOW+1][size];
-        final byte[] floor = new byte[size], ceiling = new byte[size];
-        final int[] queue = new int[size];
-        final int[] directions = {-1,1,-width,width};
+        private static final Tile[] PALETTE=Tile.values();
+        final BattleMap map;
+        final int width,size;
+        final byte[][] blocks;
+        final byte[] floor,ceiling;
+        final int[] queue,directions;
 
-        Field() {
-            for (int y=LOW; y<=HIGH; y++) Arrays.fill(blocks[y-LOW], y<64 ? DIRT : AIR);
-            apply(new MapPlan(map).fills());
+        Field(String profile) {
+            assertTrue(PALETTE.length<=256,"Block index requires more than one byte");
+            map=BattleMap.load(profile);
+            width=map.width();
+            size=width*map.length();
+            blocks=new byte[HIGH-LOW+1][size];
+            floor=new byte[size];
+            ceiling=new byte[size];
+            queue=new int[size];
+            directions=new int[]{-1,1,-width,width};
+            for (int y=LOW; y<=HIGH; y++) Arrays.fill(blocks[y-LOW],(byte)(y<64 ? DIRT : AIR).ordinal());
+            var plan=new MapPlan(map);
+            for (var site : map.sites()) if (site.kind().equals("fort")) new Ramparts(plan,site).check();
+            apply(plan.fills());
         }
+
+        Tile tile(int layer,int i) { return PALETTE[Byte.toUnsignedInt(blocks[layer][i])]; }
 
         void apply(List<MapPlan.Fill> program) {
             for (var f : program)
                 for (int y=Math.max(LOW,f.y()); y<=HIGH && y<f.y()+f.dy(); y++)
                     for (int z=f.z(); z<f.z()+f.dz(); z++) {
                         int start=z*width+f.x();
-                        Arrays.fill(blocks[y-LOW],start,start+f.dx(),f.tile());
+                        Arrays.fill(blocks[y-LOW],start,start+f.dx(),(byte)f.tile().ordinal());
                     }
         }
 
@@ -52,16 +65,16 @@ final class WinterAccessTest {
             for (int z=1; z<map.length()-1; z++) for (int x=1; x<width-1; x++) {
                 int i=z*width+x;
                 int y=63-LOW;
-                while (y>=0 && open(blocks[y][i])) y--;
+                while (y>=0 && open(tile(y,i))) y--;
                 if (y<0) continue;
-                Tile soil=blocks[y][i];
+                Tile soil=tile(y,i);
                 if (soil==WATER || soil==PACKED_ICE || soil==BARRIER) continue;
                 int height=16*(y+1)-(soil==MUD ? 2 : 0);
                 y++;
-                var surface=blocks[y][i];
+                var surface=tile(y,i);
                 if (surface!=AIR && surface.name().endsWith("_CARPET")) { height++; y++; }
                 if (surface!=AIR && surface.name().endsWith("_SLAB")) { height+=8; y++; }
-                while (y<blocks.length && open(blocks[y][i])) y++;
+                while (y<blocks.length && open(tile(y,i))) y++;
                 floor[i]=(byte)height;
                 ceiling[i]=(byte)(y*16);
             }
@@ -78,7 +91,7 @@ final class WinterAccessTest {
             int direction=floor[a]>floor[b]?a-b:b-a;
             int high=floor[a]>floor[b]?a:b;
             // Down into a quarry, or up out of it. The high side of the stair must face uphill.
-            var stair=blocks[floor[high]/16-1][high];
+            var stair=tile(floor[high]/16-1,high);
             return stair==(direction==1 ? STONE_STAIRS_EAST : direction==-1 ? STONE_STAIRS_WEST :
                     direction==width ? STONE_STAIRS_SOUTH : STONE_STAIRS_NORTH);
         }
@@ -104,8 +117,8 @@ final class WinterAccessTest {
 
         void visit(boolean[] seen, String label, Point p) {
             int i=index(p);
-            assertTrue(seen[i],()->label+" unreachable at "+p+" ("+blocks[63-LOW][i]+", "
-                    +blocks[64-LOW][i]+", "+blocks[65-LOW][i]+")");
+            assertTrue(seen[i],()->label+" unreachable at "+p+" ("+tile(63-LOW,i)+", "
+                    +tile(64-LOW,i)+", "+tile(65-LOW,i)+")");
         }
 
         boolean beside(boolean[] seen, int i) {
@@ -136,22 +149,27 @@ final class WinterAccessTest {
                         int r=map.bridgeRadius();
                         for (int x=-r;x<=r;x++) for (int z=-r;z<=r;z++) {
                             int i=index(p.offset(x,0,z));
-                            assertEquals(intact ? SPRUCE_PLANKS : AIR,blocks[63-LOW][i],
+                            assertEquals(intact ? SPRUCE_PLANKS : AIR,tile(63-LOW,i),
                                     "Bridge deck at "+(p.x()+x)+"/"+(p.z()+z));
                             if (Math.abs(x)<r) assertEquals(intact,seen[i],s.id());
                         }
                     }
                     case "human","mob" -> {
-                        assertEquals(LODESTONE,blocks[64-LOW][index(p)],s::id);
+                        assertEquals(LODESTONE,tile(64-LOW,index(p)),s::id);
                         assertTrue(beside(seen,index(p)),s::id);
                     }
                     case "fort" -> {
                         for (int sign : new int[]{-1,1}) {
                             for (int z=31;z<=37;z++) visit(seen,s.id(),local(s,0,z*sign));
-                            for (int x : new int[]{-40,-9,9,40}) visit(seen,s.id(),local(s,x,34*sign));
+                            for (int x : new int[]{-40,-9,9,40}) {
+                                visit(seen,s.id(),local(s,x,34*sign));
+                                visit(seen,s.id()+" ladder",local(s,x-1,36*sign));
+                            }
+                            for (int x : new int[]{-35,-34,34,35})
+                                visit(seen,s.id()+" stair",local(s,x,19*sign));
                         }
                         visit(seen,s.id(),local(s,7,0));
-                        assertEquals(CARTOGRAPHY_TABLE,blocks[64-LOW][index(local(s,8,0))],s::id);
+                        assertEquals(CARTOGRAPHY_TABLE,tile(64-LOW,index(local(s,8,0))),s::id);
                     }
                     case "tower","bunker","house","store","smith","mill","hospital","tent" -> {
                         int d=switch(s.kind()) {
@@ -187,7 +205,7 @@ final class WinterAccessTest {
                     case "battery" -> visit(seen,s.id(),local(s,0,-4));
                     case "ruin" -> visit(seen,s.id(),local(s,0,2));
                     case "flag" -> {
-                        assertEquals(WHITE_BANNER,blocks[64-LOW][index(p)],s::id);
+                        assertEquals(WHITE_BANNER,tile(64-LOW,index(p)),s::id);
                         visit(seen,s.id(),p);
                     }
                     case "spawn","junction","pad" -> visit(seen,s.id(),p);
@@ -204,8 +222,8 @@ final class WinterAccessTest {
                     case 1 -> "EAST";
                     default -> j>i?"SOUTH":"NORTH";
                 };
-                assertEquals("BED_FOOT_"+dir,blocks[64-LOW][i].name(),s::id);
-                assertEquals("BED_HEAD_"+dir,blocks[64-LOW][j].name(),s::id);
+                assertEquals("BED_FOOT_"+dir,tile(64-LOW,i).name(),s::id);
+                assertEquals("BED_HEAD_"+dir,tile(64-LOW,j).name(),s::id);
                 assertTrue(beside(seen,i),s+" bed "+x+"/"+z);
             }
         }
@@ -214,7 +232,7 @@ final class WinterAccessTest {
             var working=new HashSet<String>();
             for(var stop : Workstations.all(map)) {
                 int i=stop.x()+stop.z()*width;
-                assertEquals(stop.tile(),blocks[stop.y()-LOW][i],stop::toString);
+                assertEquals(stop.tile(),tile(stop.y()-LOW,i),stop::toString);
                 assertEquals(stop,Workstations.at(map,stop.x(),stop.y(),stop.z()),stop::toString);
                 assertTrue(beside(seen,i),"No free cell beside "+stop);
                 working.add(stop.id());
@@ -228,6 +246,75 @@ final class WinterAccessTest {
         }
     }
 
+    /** Query high blocks only inside the actual fort footprints. No second 5M-cell height map. */
+    private record Ramparts(MapPlan plan,Site site) {
+        Tile at(int x,int y,int z) {
+            var p=local(site,x,z);
+            return plan.tileAt(p.x(),p.y()+y,p.z());
+        }
+
+        void floor(int x,int h,int z) {
+            Tile base=at(x,h-1,z);
+            boolean supported=switch(base) {
+                case STONE_BRICKS, DEEPSLATE_BRICKS, STRIPPED_BEAM_Z, STRIPPED_BEAM_X,
+                        SPRUCE_PLANKS, POLISHED_DEEPSLATE, WEATHERED_COPPER, COPPER_GRATE,
+                        COBBLESTONE, TUFF_BRICKS -> true;
+                default -> false;
+            };
+            if (!supported || at(x,h,z)!=AIR || at(x,h+1,z)!=AIR)
+                fail(site.id()+" blocked walk at "+local(site,x,z).offset(0,h,0)
+                        +" floor="+base+" legs="+at(x,h,z)+" head="+at(x,h+1,z));
+        }
+
+        void check() {
+            for (int side : new int[]{-1,1}) {
+                // Both complete rectangular loops include the eight tower interiors and both gates.
+                for (int lane=1;lane<=2;lane++) {
+                    for (int z=-34+lane;z<=34-lane;z++) floor(side*(40-lane),7,z);
+                    for (int x=-40+lane;x<=40-lane;x++) floor(x,7,side*(34-lane));
+                }
+                for (int sign : new int[]{-1,1}) {
+                    flight(sign,side);
+                    tower(9*sign,side,12);
+                    tower(40*sign,side,11);
+                }
+                // The embrasure must clear a standing shot, the next merlon must stop one.
+                assertNotEquals(AIR,at(40*side,7,0));
+                assertEquals(AIR,at(40*side,8,0));
+                assertNotEquals(AIR,at(40*side,8,2));
+            }
+        }
+
+        void flight(int sx,int sz) {
+            var stair=(sz>0?STONE_STAIRS_SOUTH:STONE_STAIRS_NORTH).rotated(site.rotation());
+            for(int x=34;x<=35;x++) for (int n=0;n<7;n++) {
+                int z=(20+n)*sz;
+                assertEquals(stair,at(x*sx,n,z),site.id()+" uphill at "+local(site,x*sx,z));
+                for (int dy=1;dy<=3;dy++) assertEquals(AIR,at(x*sx,n+dy,z),site::id);
+            }
+            for (int x=34;x<=39;x++) for (int z=27;z<=28;z++) floor(x*sx,7,z*sz);
+        }
+
+        void tower(int x,int sz,int roof) {
+            int z=36*sz;
+            var ladder=(sz>0?LADDER_NORTH:LADDER_SOUTH).rotated(site.rotation());
+            for (int h=0;h<=roof;h++) {
+                assertEquals(ladder,at(x-2,h,z),site.id()+" ladder at "+local(site,x-2,z));
+                assertNotEquals(AIR,at(x-2,h,z+sz),site.id()+" missing backing");
+            }
+            for (int h : new int[]{7,roof+1}) {
+                floor(x-1,h,z);
+                floor(x-1,h,z-sz);
+                if (h==7) {
+                    floor(x-1,h,z-2*sz);
+                    floor(x-1,h,z-3*sz);
+                }
+            }
+            assertEquals(AIR,at(x-2,roof+1,z));
+            assertEquals(AIR,at(x-2,roof+2,z));
+        }
+    }
+
     private static Point local(Site site,int x,int z) {
         return switch (site.rotation()) {
             case 0 -> site.at().offset(x,0,z);
@@ -238,7 +325,7 @@ final class WinterAccessTest {
     }
 
     @Test void lateOverwritesCanReduceHeadroomOrSealAnEntrance() {
-        var grid=new Field();
+        var grid=new Field("blitz");
         var p=grid.map.spawn(true);
         var hall=grid.map.point("hospital");
         grid.apply(List.of(new MapPlan.Fill(WHITE_CARPET,p.x(),64,p.z(),1,1,1),
@@ -252,10 +339,10 @@ final class WinterAccessTest {
     }
 
     @Test void bothArmiesReachEveryObjectiveEvenAfterLosingTheBridge() {
-        var grid=new Field();
+        var grid=new Field("long");
         var map=grid.map;
-        assertEquals(500,map.width());
-        assertEquals(2000,map.length());
+        assertEquals(1000,map.width());
+        assertEquals(5000,map.length());
         assertEquals(30,map.flags().size());
         for (boolean intact : new boolean[]{true,false}) {
             if (!intact) grid.apply(MapPlan.bridge(map,false));
@@ -272,12 +359,12 @@ final class WinterAccessTest {
         grid.apply(MapPlan.bridge(map,true));
         grid.scan();
         grid.route("main");
-        for (int z=100;z<map.length();z+=200)
-            grid.road(new Point(68,64,z),new Point(432,64,z),1);
-        for (int x : new int[]{70,430}) {
+        for (int z=250;z<map.length();z+=500)
+            grid.road(new Point(138,64,z),new Point(862,64,z),1);
+        for (int x : new int[]{140,860}) {
             int z=map.point("bridge").z();
-            grid.road(new Point(x,64,100),new Point(x,64,z-18),1);
-            grid.road(new Point(x,64,z+18),new Point(x,64,map.length()-100),1);
+            grid.road(new Point(x,64,250),new Point(x,64,z-18),1);
+            grid.road(new Point(x,64,z+18),new Point(x,64,map.length()-250),1);
         }
     }
 }
