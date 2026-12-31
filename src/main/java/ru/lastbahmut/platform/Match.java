@@ -43,6 +43,8 @@ final class Match extends SavedData {
     }
     static final class State {
         String campaignId = UUID.randomUUID().toString();
+        int priorityX,priorityZ;
+        long priorityUntil;
         int schema = 1, mapVersion, buildVersion, cursor, difficulty = 1;
         String profile = "", variant = "normal", leader = "", founder="", deputy="";
         Phase phase = Phase.EMPTY;
@@ -116,7 +118,7 @@ final class Match extends SavedData {
         builder = new MapBuilder(map, 0);
         s.profile = profile;
         s.mapVersion = map.version();
-        s.buildVersion = MapBuilder.VERSION;
+        s.buildVersion = MapBuilder.version(map);
         s.variant = variant;
         s.difficulty = difficulty;
         s.mobs = mobs;
@@ -146,7 +148,7 @@ final class Match extends SavedData {
         var fresh=new State();
         fresh.profile=old.profile;
         fresh.mapVersion=old.mapVersion;
-        fresh.buildVersion=MapBuilder.VERSION;
+        fresh.buildVersion=MapBuilder.version(map);
         fresh.difficulty=old.difficulty;
         fresh.founder=old.founder;
         fresh.leader=old.leader;
@@ -259,9 +261,9 @@ final class Match extends SavedData {
         if (s.phase == Phase.EMPTY) return;
         map = BattleMap.load(s.profile);
         if (s.mapVersion != map.version()) throw new IllegalStateException("Incorrect map version");
-        if (s.phase == Phase.BUILDING && s.buildVersion != MapBuilder.VERSION) {
+        if (s.phase == Phase.BUILDING && s.buildVersion != MapBuilder.version(map)) {
             s.cursor = 0;
-            s.buildVersion = MapBuilder.VERSION;
+            s.buildVersion = MapBuilder.version(map);
         }
         builder = s.phase == Phase.BUILDING ? new MapBuilder(map, s.cursor) : null;
         mill = s.millData == null ? null : MillSession.load(s.millData);

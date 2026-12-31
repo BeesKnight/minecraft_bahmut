@@ -181,6 +181,7 @@ final class TacticalMap {
         if(b.member())shown.addAll(pins);
         // Place the top priority symbols first, keeping a clear ring around each.
         shown.sort(Comparator.comparingInt(m->switch(m.kind()) {
+            case "priority","desk"->-1;
             case "player"->0;
             case "pin","care","intel","wagon","friend"->1;
             case "magnet","flag","hospital","bridge"->2;
@@ -201,6 +202,11 @@ final class TacticalMap {
                 continue;
             }
             int ink=m.color();
+            if(m.kind().equals("priority")) {
+                int halo=mini?5:12;
+                frame(g,a-halo,c-halo,2*halo+1,2*halo+1,INK);
+                corners(g,a-halo,c-halo,2*halo+1,2*halo+1);
+            }
             if(mini) {
                 int radius=m.kind().equals("flag")||m.kind().equals("magnet")?3:2;
                 box(g,a-radius-1,c-radius-1,radius*2+3,radius*2+3,INK);
@@ -208,7 +214,7 @@ final class TacticalMap {
                 continue;
             }
             int radius=7;
-            boolean compact= lens.scale()<.62 && !m.kind().equals("intel") && !m.kind().equals("pin")
+            boolean compact= lens.scale()<.62 && !m.kind().equals("priority") && !m.kind().equals("desk") && !m.kind().equals("intel") && !m.kind().equals("pin")
                     && !m.kind().equals("care") && !m.kind().equals("wagon");
             if(!available(a-radius,c-radius,15,15) && (m.kind().equals("wagon")||m.kind().equals("care"))) {
                 for(int[] offset:new int[][]{{0,20},{-21,0},{21,0},{0,-20},{-21,20},{21,20}}) {

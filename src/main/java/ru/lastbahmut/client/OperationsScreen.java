@@ -14,6 +14,8 @@ import static ru.lastbahmut.client.FrontClient.board;
 /** Field table. Hit testing uses the same logical coordinates as paint, independently of GUI scale. */
 final class OperationsScreen extends Screen {
     private static final List<String> FIGHT=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал");
+    private static final List<String> WINTER=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал","Штаб");
+    private static final String[] EMBLEMS={"squad","work","crate","intel","care","radio","paper","desk"};
     private static final List<String> MILL=List.of("Эвакуация","Груз","Маршрут","Медицина","Связь","Журнал");
     private static final List<String> END=List.of("Итоги","Журнал");
     private record Area(int x,int y,int w,int h,Runnable action) {}
@@ -31,7 +33,10 @@ final class OperationsScreen extends Screen {
 
     OperationsScreen(){
         super(Component.literal("Штаб · Последний Бахмут"));
-        if(board!=null)panel.limit=board.field().limit();
+        if(board!=null) {
+            panel.limit=board.field().limit();
+            if(board.desk().here())tab=7;
+        }
     }
     @Override public boolean isPauseScreen() {return false;}
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){}
@@ -45,7 +50,8 @@ final class OperationsScreen extends Screen {
     }
     void update(Board previous) {
         if(previous!=null && previous.field().limit()!=board.field().limit()) panel.limit=board.field().limit();
-        if(previous==null || !previous.phase().equals(board.phase()) || previous.member()!=board.member()) {
+        if(previous==null || !previous.phase().equals(board.phase()) || previous.member()!=board.member()
+                || !previous.campaignId().equals(board.campaignId())) {
             select(0);panel.squad=0;map.tx=map.tz=-1;panel.limit=board.field().limit();
             if(previous==null || !previous.member() && board.member())map.lens=null;
             map.chart=null;
@@ -61,7 +67,7 @@ final class OperationsScreen extends Screen {
     List<String> tabs(){
         if(board.member() && board.phase().equals("FINISHED"))return END;
         if(!board.member() || !board.phase().equals("ACTIVE"))return List.of();
-        return board.profile().equals("mill")?MILL:FIGHT;
+        return board.profile().equals("mill")?MILL:board.profile().equals("long")?WINTER:FIGHT;
     }
     void send(String command){Link.command(board.revision(),command);}
     private void aim(){map.tx=map.tz=-1;}
@@ -86,15 +92,27 @@ final class OperationsScreen extends Screen {
         if(!label.isEmpty())mid(g,label,x+(width+(icon==null?0:12))/2,top-17,color);
     }
     private void frameTop() {
-        box(g,0,0,w,h,0xf9121d22);
+        box(g,0,0,w,h,INK);
         box(g,0,0,w,31,DEEP);
+        box(g,0,29,w,1,BRASS);
         box(g,0,30,w,1,LINE);
-        badge(g,20,15,10,GOLD,GOLD);icon(g,"base",20,15,DEEP);
+        badge(g,20,15,11,INK,BRASS);
+        icon(g,"priority",20,15,GOLD);
+        box(g,17,22,7,1,BRASS);
         bold(g,"ПОСЛЕДНИЙ БАХМУТ",38,11,PAPER);
         int col=38+len("ПОСЛЕДНИЙ БАХМУТ")+29;
         box(g,col-10,9,1,13,LINE);
         String profile=board.profile().isBlank()?panel.profile:board.profile();
         icon(g,"pin",col+3,15,GOLD);text(g,Board.title(profile),col+14,11,GOLD);
+        if(profile.equals("long") && board.member()) {
+            var sky=ru.lastbahmut.campaign.Winter.at(board.ticks());
+            int a=col+len(Board.title(profile))+39;
+            if(a+len(sky.now().title)+10<w-268) {
+                String icon=switch(sky.now()) {case CLEAR->"sun";case SNOW->"frost";default->"storm";};
+                icon(g,icon,a,15,BLUE);
+                text(g,sky.now().title,a+10,11,BLUE);
+            }
+        }
         String time=Board.time(board.ticks());
         int right=w-42;
         boolean close=area(w-32,4,23,23,"Закрыть штаб",this::onClose);
@@ -105,30 +123,36 @@ final class OperationsScreen extends Screen {
         String people=board.players()+" / 12";
         end(g,people,right-83,11,PAPER);icon(g,"friend",right-93-len(people),15,SEA);
         String ready=board.paused()?"ПАУЗА":switch(board.phase()){
-            case "ACTIVE"->"В БОЮ";case "BUILDING"->"ПОДГОТОВКА"; case "FINISHED"->"ЗАВЕРШЕНО";default->"СБОР";
+            case "ACTIVE"->board.field().workshop().preparation()?"СБОР СИЛ":"В БОЮ";case "BUILDING"->"ПОДГОТОВКА"; case "FINISHED"->"ЗАВЕРШЕНО";default->"СБОР";
         };
         end(g,ready,right-155,11,board.paused()?GOLD:SEA);
         box(g,right-165-len(ready),13,4,4,board.paused()?GOLD:SEA);
         box(g,0,31,w,21,PANEL);box(g,0,51,w,1,LINE);
         var tabs=tabs();
+        int lastTab=0;
         if(tabs.isEmpty()) {
             text(g,"ШТАБ",12,37,GOLD);
             text(g,board.phase().equals("EMPTY")?" /  Новая операция":" /  "+board.headline(),46,37,SOFT);
         } else {
             int pos=10;
             for(int i=0;i<tabs.size();i++){
-                final int choice=i;String name=tabs.get(i);int width=len(name)+20;
+                final int choice=i;
+                String name=tabs.get(i);
+                boolean iconRow=(tabs==FIGHT || tabs==WINTER) && w>=735;
+                int width=len(name)+(iconRow?32:18);
                 boolean hover=area(pos,31,width,20,"",()->select(choice));
-                if(hover||i==tab)box(g,pos,31,width,20,hover?HOVER:SURFACE);
-                text(g,name,pos+10,37,i==tab?GOLD:hover?PAPER:SOFT);
-                if(i==tab)box(g,pos,50,width,2,GOLD);
+                if(hover||i==tab)box(g,pos,31,width,20,i==tab?PARCHMENT:HOVER);
+                if(iconRow)icon(g,EMBLEMS[i],pos+11,41,i==tab?PRINT:i==7?GOLD:SOFT);
+                text(g,name,pos+(iconRow?22:9),37,i==tab?PRINT:i==7?GOLD:hover?PAPER:SOFT);
+                if(i==tab)box(g,pos,50,width,2,BRASS);
                 pos+=width;
+                lastTab=pos;
             }
         }
         if(board.member()){
             String role=Board.ROLES.get(Math.max(0,Board.KITS.indexOf(board.kit())));
             if(w>725 && board.leader())role+="   ·   Ведущий";
-            end(g,role,w-13,37,SOFT);
+            if(lastTab+len(role)+20<w)end(g,role,w-13,37,SOFT);
         }
     }
     private void tools() {
@@ -136,7 +160,7 @@ final class OperationsScreen extends Screen {
         tool(10,58,"Слои","layers",layers,"Настроить слои карты",()->layers=!layers);
         tool(70,70,"К себе","intel",false,"Центрировать на игроке",()->map.focus(board));
         tool(142,60,"Район",null,false,"Вернуть исходный масштаб",()->map.region(board));
-        tool(204,56,"Вся","crop",map.lens.overview(),"Показать весь фронт",map.lens::all);
+        tool(204,63,"Фронт","crop",map.lens.overview(),"Показать весь фронт",map.lens::all);
         int r=split-4;
         tool(r-22,22,"+",null,false,"Приблизить",()->keyZoom(1.34));
         tool(r-91,22,"-",null,false,"Отдалить",()->keyZoom(1/1.34));
@@ -213,6 +237,7 @@ final class OperationsScreen extends Screen {
             map.draft.aiming=board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
                     && tab==1 && panel.page==2;
             map.paint(g,board,mx,my,scale);
+            corners(g,10,top,split-14,bottom-top);
             if(!layers && map.inside(mx,my) && !map.overOverview(mx,my))tip=map.hint;
             tools();
             panel.render(g,split,top-23,w-split-10,bottom+17,scale);

@@ -171,6 +171,14 @@ public final class Atlas {
                 int c;
                 if (t == WATER || t == PACKED_ICE) {
                     c = water(x, z, t == PACKED_ICE);
+                } else if (t == SNOW_BLOCK && top[i] == 63 && map.id().equals("long")) {
+                    c = snowfield(x,z,i);
+                } else if (t == SNOW_BLOCK && top[i] == 63) {
+                    int pasture=meadow(x,z,i);
+                    float value=(((pasture>>16)&255)*.28f+((pasture>>8)&255)*.62f+(pasture&255)*.1f)/190;
+                    c=mix(0x446268,0xeee9d9,value*.87f+.09f);
+                    if(road[i]<11)c=mix(c,0xb08e67,.55f-road[i]*.05f);
+                    if(Math.abs(z-river)<map.riverRadius()+7)c=mix(c,0x6a949e,.42f);
                 } else if (t == DIRT && top[i] == 63) {
                     c = meadow(x, z, i);
                 } else if (road[i] == 0 && top[i] == 63 &&
@@ -191,6 +199,20 @@ public final class Atlas {
                 }
                 pixels[i] = 0xff000000 | tone(c, grain / 2);
             }
+        }
+
+        private int snowfield(int x,int z,int i) {
+            float streak = noise(x*.42f,z*1.6f,12)*.17f + noise(x,z,7)*.09f;
+            int c = mix(0x9caec0,0xf5f2e3,.60f + wash[i]*.56f + streak);
+            if (wood[i]<60) {
+                c = mix(c,0x597c78,.75f-wood[i]/74f+streak);
+                c = mix(c,0x2d514f,.78f-wood[i]/20f+streak);
+            }
+            if (ash[i]<42) c=mix(c,0x6a6561,.80f-ash[i]/45f+streak);
+            int bank=Math.abs(z-river)-map.riverRadius();
+            if (bank<12) c=mix(c,0x749aa9,.60f-bank/18f+streak);
+            if (road[i]<13) c=mix(c,0x846e58,.85f-road[i]/16f+streak);
+            return c;
         }
 
         // A flat plain has no elevation isolines. Use fine ink washes following changes in
@@ -282,7 +304,8 @@ public final class Atlas {
                 case DARK_OAK_LOG, DARK_OAK_PLANKS, SPRUCE_LOG -> 0x5c4230;
                 case GRAVEL -> 0xadac94;
                 case CLAY -> 0xb9c7af;
-                case SNOW_BLOCK -> 0xd5dfcd;
+                case SNOW_BLOCK -> map.id().equals("long") ? 0xdce9ed : 0xd5dfcd;
+                case WHITE_CARPET -> map.id().equals("long") ? 0xdee8e7 : 0xbb915f;
                 case PODZOL -> 0xb68b53;
                 case COARSE_DIRT -> ash[i] < 9 ? 0x594e40 : 0xcaa565;
                 case PACKED_MUD, DIRT -> 0x9b805b;
@@ -292,6 +315,8 @@ public final class Atlas {
             int y = top[i], north = top[i - w], west = top[i - 1], south = top[i + w], east = top[i + 1];
             int light = slope(y, north) + slope(y, west) - slope(y, south) - slope(y, east);
             if (leaf(t)) {
+                if (map.id().equals("long"))
+                    return tone(c, light * 12 + (hash(x,z) & 31) - 7);
                 if (north < y || west < y) c = mix(c, 0x8aac5b, .49f);
                 if (north < y && west < y && south < y && east < y) c = 0x94b662;
                 return tone(c, light * 11 + (hash(x, z) & 31) - 16);

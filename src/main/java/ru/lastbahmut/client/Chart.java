@@ -38,14 +38,19 @@ final class Chart {
             add("battery","Батарея","work");
         }
         add("farm","Ферма","point"); add("store","Склад","crate"); add("barracks","Казарма","base");
-        add("bunker","Бункер","base"); add("workshop","Мастерская","work");
+        add("bunker","Бункер","base"); add("workshop","Полковая кузница","work");
         add("farmEast","Восточная ферма","point"); add("sawmill","Лесопилка","work");
         add("village","Деревня","point"); add("ruin","Развалины","point");
         add("bakery","Пекарня","point"); add("quarry","Карьер","work"); add("coal","Уголь","work");
         add("mine","Рудник","work"); add("arsenal","Арсенал","crate");
-        add("ironworks","Кузница","work"); add("stronghold","Форт","base");
+        add("ironworks","Железоделательный завод","work"); add("stronghold","Форт","base");
         add("fieldHospital","Лазарет","hospital"); add("cityHospital","Госпиталь","hospital");
         add("cityStore","Городской склад","crate"); add("passMine","Шахта","work");
+        if(profile.equals("long")) {
+            for(String id:List.of("cityForge","largeSawmill","foundry","lineWest","lineEast","gunWest",
+                    "gunEast","outworks","enemyBunker","enemyBarracks","enemyStore","necropolis"))
+                add(id,ru.lastbahmut.maps.Workstations.title(id),"work");
+        }
         add("passWest","Перевал","point"); add("siege","Осадный цех","work");
     }
     private void add(String key,String label,String kind) {

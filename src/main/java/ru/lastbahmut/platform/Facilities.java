@@ -52,10 +52,27 @@ final class Facilities {
         return true;
     }
 
+    static String telegraph(ServerPlayer p,Match m,String site) {
+        if(!CommandDesk.near(p,m) || !Quartermaster.canManage(m,p))return "Нужны полномочия у штабного стола";
+        Stop station=Workstations.all(m.map).stream().filter(a->a.id().equals(site)).findFirst().orElse(null);
+        if(station==null || java.util.Arrays.stream(ru.lastbahmut.economy.Depot.Recipe.values())
+                .noneMatch(r->Logistics.produces(m.map,site,r)))return "У этого объекта нет производственных смен";
+        var desk=new Facilities(m,p,station);
+        if(!desk.online)return desk.status;
+        var s=FacilityLink.start(p,m.s.campaignId,station,true);
+        FacilityLink.send(p,desk.view(s.token()),true);
+        return "Штабной телеграф · "+station.label();
+    }
+    private static boolean connected(ServerPlayer p,Match m,FacilityLink.Session s) {
+        if(!s.remote())return accessible(p,m,s.station());
+        return CommandDesk.near(p,m) && Quartermaster.canManage(m,p) && !m.s.paused
+                && m.campaign.ready(s.station().id()) && Participants.enrolled(p);
+    }
+
     static void refresh(ServerPlayer p,Match m) {
         var s=FacilityLink.session(p);
         if(s==null)return;
-        if(!s.campaign().equals(m.s.campaignId) || !accessible(p,m,s.station())) {
+        if(!s.campaign().equals(m.s.campaignId) || !connected(p,m,s)) {
             FacilityLink.send(p,null,false);
             return;
         }
@@ -65,7 +82,7 @@ final class Facilities {
     static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
         var session=FacilityLink.session(p);
         if(a.length<3 || session==null || !session.token().equals(a[1]) || !session.campaign().equals(m.s.campaignId)
-                || p.serverLevel()!=level || !accessible(p,m,session.station()))return "Подойдите к рабочему месту и откройте его заново";
+                || p.serverLevel()!=level || !connected(p,m,session))return "Подойдите к рабочему месту и откройте его заново";
         var desk=new Facilities(m,p,session.station());
         if(!desk.online)return desk.status;
         var choice=desk.rows.stream().filter(r->r.id().equals(a[2])).findFirst().orElse(null);
@@ -74,6 +91,7 @@ final class Facilities {
             return FacilityBook.order(desk.c,m.map,desk.stop.id(),desk.manager,choice.id(),
                     Integer.parseInt(a[3]),Integer.parseInt(a[4]),Integer.parseInt(a[5]),Integer.parseInt(a[6]));
         }
+        if(session.remote())return "По телеграфу доступны только производственные смены";
         if(a.length!=3)return "Проверьте параметры";
         if(choice.id().equals("openStore")) {
             int[] bay=desk.bay();

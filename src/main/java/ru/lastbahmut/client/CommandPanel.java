@@ -22,7 +22,7 @@ final class CommandPanel {
     private static final String[] CHANS={"all","hq","intel","supply","engineer","guns","west","center","east","sos"};
     private static final String[] CHANNELS={"Общий","Штаб","Разведка","Снабжение","Инженеры","Артиллерия","Запад","Центр","Восток","Бедствие"};
     final OperationsScreen screen;
-    String profile="mill";
+    String profile="long";
     int squad,limit;
     private int scenario,difficulty=1,job,size=3;
     private boolean mobs;
@@ -72,6 +72,12 @@ final class CommandPanel {
         int ink=switch(type){case PRIMARY->DEEP;case ACTIVE->SEA;case DANGER->RED;case LOCKED->EDGE;default->over?GOLD:PAPER;};
         int border=switch(type){case PRIMARY->bg;case ACTIVE->0xff618f82;case DANGER->0xff875249;default->over?GOLD:LINE;};
         panel(g,u,y,tw,20,bg,border);
+        if(type==ACTIVE)box(g,u,y,3,20,SEA);
+        if(type==PRIMARY) {
+            box(g,u+1,y+1,tw-2,1,0xffffe0a9);
+            box(g,u+1,y+18,tw-2,1,BRASS);
+        }
+        if(type==LOCKED && screen.hot(u,y,tw,20) && y>=start && y+20<=bottom)screen.tooltip(name);
         mid(g,fit(name,tw-7),u+tw/2,y+6,ink);
         if(i==n-1)y+=24;
     }
@@ -100,7 +106,7 @@ final class CommandPanel {
         String title=empty?"Новая операция":building?"Развёртывание":lobby||!board.member()?"Сбор отряда":pages.get(screen.tab);
         String symbol=switch(title){
             case "Снабжение","Груз"->"crate"; case "Эвакуация","Маршрут"->"wagon";
-            case "Медицина"->"care"; case "Связь"->"radio"; case "Работы"->"work";
+            case "Штаб"->"desk";case "Медицина"->"care"; case "Связь"->"radio"; case "Работы"->"work";
             case "Разведка"->"intel";case "Журнал"->"paper";default->"squad";
         };
         icon(g,symbol,x+5,top+12,GOLD);
@@ -125,6 +131,7 @@ final class CommandPanel {
         else if(title.equals("Журнал")) journal();
         else if(ended) results(mill);
         else switch(title) {
+            case "Штаб"->headquarters();
             case "Эвакуация"->evacuate();
             case "Груз"->cargo();
             case "Маршрут"->road();
@@ -145,18 +152,121 @@ final class CommandPanel {
             box(g,left+width-6,start+(track-thumb)*screen.scroll/screen.scrollMax,3,thumb,SOFT);
         }
     }
+    private void focus(int u,int v) {
+        var map=screen.map;
+        if(map.lens==null)return;
+        map.tx=u;
+        map.tz=v;
+        map.lens.near(u,v,300);
+    }
+
+    private void logistics(int page) {
+        net.minecraft.client.Minecraft.getInstance().setScreen(new LogisticsScreen(screen,page));
+    }
+
+    private boolean telegraph;
+    private java.util.List<String> offices;
+    private void telegraph() {
+        var map=screen.map.chart.map;
+        if(offices==null) offices=ru.lastbahmut.maps.Workstations.all(map).stream()
+                .map(ru.lastbahmut.maps.Workstations.Stop::id).distinct()
+                .filter(id->java.util.Arrays.stream(ru.lastbahmut.economy.Depot.Recipe.values())
+                        .anyMatch(r->ru.lastbahmut.economy.Logistics.produces(map,id,r)))
+                .sorted(java.util.Comparator.comparingInt(id->map.point(id).z())).toList();
+        tile(0,1,"←   К сводке",DEFAULT,()->{telegraph=false;screen.scroll=0;});
+        key("Штабной телеграф");
+        int prev=-1;
+        for(var id:offices) {
+            var at=map.point(id);
+            if(prev!=at.z()/200) {
+                prev=at.z()/200;
+                key("Сектор "+(prev+1));
+            }
+            int flag=prev*3+(at.x()<160?0:at.x()<340?1:2);
+            boolean ready=(board.field().workshop().control() & 1<<flag)!=0;
+            tile(0,2,ru.lastbahmut.maps.Workstations.title(id),DEFAULT,()->focus(at.x(),at.z()));
+            tile(1,2,ready?"Открыть смены":"Нет связи",ready?ACTIVE:LOCKED,()->send("telegraph "+id));
+        }
+    }
+
+    private void headquarters() {
+        var d=board.desk();
+        if(d.manager() && telegraph) {telegraph();return;}
+        var sky=ru.lastbahmut.campaign.Winter.at(board.ticks());
+        boolean marked=d.until()>board.ticks();
+        int fill=d.here()?PARCHMENT:SURFACE, color=d.here()?PRINT:PAPER;
+        panel(g,x,y,w,35,fill,BRASS);
+        icon(g,"desk",x+13,y+12,color);
+        bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
+        text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    258 / 50",x+9,y+21,color);
+        y+=40;
+        if(!d.here()) {
+            tile(0,1,"Показать штаб",PRIMARY,()->focus(258,50));
+            label("У стола доступны сводка и общая цель.",SOFT);
+        }
+        if(d.here()) {
+            line("В строю   "+d.troops(),"Резерв   "+d.reserve(),SEA);
+            line("Пайки   "+d.food(),"Материалы   "+d.material(),GOLD);
+            line("Снаряды   "+d.shells(),"Раненые   "+d.wounded(),d.wounded()>0?RED:SOFT);
+            line(sky.now().title,sky.next().title+" через "+Board.time(sky.remaining()),BLUE);
+        }
+        key("Секторы   •   запад / центр / восток");
+        int cell=(w+2)/10;
+        for(int i=0;i<10;i++) {
+            int u=x+cell*i;
+            int sector=i;
+            boolean over=y>=start && y+36<=bottom && screen.area(u,y,cell-2,36,"Сектор "+(i+1)+"   ·   перейти к рубежу",()->focus(250,sector*200+100));
+            panel(g,u,y,cell-2,36,over?HOVER:INK,over?GOLD:LINE);
+            mid(g,""+(i+1),u+(cell-2)/2,y+5,over?GOLD:PAPER);
+            for(var flag:board.marks())if(flag.kind().equals("flag") && flag.z()/200==i) {
+                int lane=flag.x()<160?0:flag.x()<340?1:2;
+                box(g,u+3,y+17+lane*6,cell-8,4,flag.color());
+            }
+        }
+        y+=40;
+        if(marked) {
+            tile(0,d.command()?2:1,"Цель   "+d.x()+" / "+d.z(),ACTIVE,()->focus(d.x(),d.z()));
+            if(d.command())cmd(1,2,"Снять цель","priority clear");
+        }
+        if(d.command()) {
+            if(screen.map.tx<0)tile(0,1,"Выберите точку на карте",LOCKED,null);
+            else primary("Общая цель    "+screen.map.tx+" / "+screen.map.tz+"   ·   5 мин","priority "+screen.target());
+        }
+        key("Приказы и службы");
+        tile(0,2,"Отряды",DEFAULT,()->screen.select(0));
+        tile(1,2,"Огонь   ·   "+board.field().workshop().guns().size(),DEFAULT,()->{screen.select(1);page=2;});
+        tile(0,2,"Склады",DEFAULT,()->logistics(0));
+        tile(1,2,"Обозы"+(d.here()?"   ·   "+d.deliveries():""),DEFAULT,()->logistics(2));
+        if(d.manager())tile(0,2,"Телеграф цехов",ACTIVE,()->{telegraph=true;screen.scroll=0;});
+        else tile(0,2,"Смены и заказы",DEFAULT,()->logistics(3));
+        tile(1,2,"Тыловая поставка",DEFAULT,()->logistics(4));
+        tile(0,2,"Госпиталь",DEFAULT,()->screen.select(4));
+        tile(1,2,"Вывод базы",DEFAULT,()->net.minecraft.client.Minecraft.getInstance().setScreen(new WithdrawalScreen(screen)));
+        tile(0,2,"Разведка"+(d.here()?"   ·   "+d.mail():""),DEFAULT,()->screen.select(3));
+        tile(1,2,"Приём и передача",DEFAULT,()->screen.select(5));
+        if(!board.field().forecast().isBlank()) {
+            key("Сведения с фронта");
+            wrap(board.field().forecast(),SOFT);
+        }
+        if(d.here() && d.mail()>0)cmd(0,1,"Опубликовать донесения","publish all");
+        if(!board.journal().isEmpty()) {
+            key("Последние события");
+            board.journal().stream().limit(3).forEach(s->wrap(s,SOFT));
+        }
+    }
+
     private void create(){
         if(!board.leader()){
             wrap(board.detail(),PAPER);wrap(board.advice(),SOFT);
             cmd(0,1,"Обновить","view");return;
         }
-        key("Карта");
+        key("Театр военных действий");
         for(int i=0;i<4;i++){
             int k=i;boolean on=MAPS[i].equals(profile);
             boolean over=y>=start && y+21<=bottom && screen.area(x,y,w,21,"",()->profile=MAPS[k]);
             box(g,x,y,w,21,over?HOVER:on?0xff27423f:SURFACE);
             if(on)box(g,x,y,3,21,SEA);
-            icon(g,i==0?"mill":"flag",x+13,y+10,on?SEA:SOFT);
+            icon(g,i==0?"mill":i==3?"frost":"flag",x+13,y+10,on?SEA:SOFT);
             text(g,Board.title(MAPS[i]),x+25,y+6,on?PAPER:SOFT);
             end(g,SIZES[i],x+w-7,y+6,on?SEA:SOFT);
             y+=24;
@@ -198,7 +308,7 @@ final class CommandPanel {
             }
             tile(0,board.leader()?2:1,board.ready()?"Снять готовность":"Готов",board.ready()?ACTIVE:PRIMARY,
                     ()->send(board.ready()?"ready no":"ready yes"));
-            if(board.leader())tile(1,2,"Начать",board.players()==board.readyCount()?PRIMARY:LOCKED,()->send("start"));
+            if(board.leader())tile(1,2,board.players()==board.readyCount()?"Начать":"Готовы "+board.readyCount()+" / "+board.players(),board.players()==board.readyCount()?PRIMARY:LOCKED,()->send("start"));
         }
         key("Участники");
         for(int i=1;i<board.rows().size();i++) label(board.rows().get(i),board.rows().get(i).startsWith("✓")?SEA:SOFT);
@@ -349,8 +459,8 @@ final class CommandPanel {
                     ?append(order.name()):order.name(),screen.target()));
         }
         if(signalling())tile(0,1,"Подать сигнал",PRIMARY,()->issue("signal"));
-        wrap("Новый приказ заменит маршрут. Shift добавит этап. «Все за мной» оставит гарнизон на месте.",SOFT);
-        wrap("Выберите номера вверху или Ctrl + ЛКМ на отряде. Нажмите повторно, чтобы снять выделение.",SOFT);
+        line("Добавить этап","Shift + приказ",SOFT);
+        line("Выбрать на карте","Ctrl + ЛКМ",SOFT);
     }
 
     private void stages() {

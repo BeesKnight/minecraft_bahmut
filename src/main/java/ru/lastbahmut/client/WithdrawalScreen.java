@@ -193,7 +193,7 @@ final class WithdrawalScreen extends Screen {
         g.pose().pushPose();
         g.pose().translate(ox,oy,0);
         g.pose().scale(scale,scale,1);
-        panel(g,0,0,W,H,DEEP,EDGE);
+        brass(g,0,0,W,H);
         panel(g,10,35,330,317,PANEL,LINE);
         panel(g,347,35,347,317,PANEL,LINE);
         icon(g,"wagon",22,17,GOLD);

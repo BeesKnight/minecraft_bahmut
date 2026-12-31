@@ -44,6 +44,8 @@ public final class FrontClient {
             event.register(SPOT);
             event.register(CARRY);
         });
+        ru.lastbahmut.network.FacilityLink.receive=FacilityScreen::receive;
+        NeoForge.EVENT_BUS.addListener(FrontWeather::fog);
         Link.receive = (update, open) -> {
             var mc = Minecraft.getInstance();
             Board old = board;
@@ -51,17 +53,22 @@ public final class FrontClient {
                 TacticalMap.clear();TacticalMap.campaign=update.profile();
             }
             board = update;
-            if (mc.screen instanceof OperationsScreen screen) screen.update(old);
+            if (mc.screen instanceof OperationsScreen screen) {
+                screen.update(old);
+                if(open && board.desk().here())screen.select(7);
+            }
             else if ((mc.screen instanceof LogisticsScreen || mc.screen instanceof WithdrawalScreen)
                     && update.member() && update.phase().equals("ACTIVE")) return;
             else if (open && mc.player != null) mc.setScreen(new OperationsScreen());
         };
         Link.notice = s -> {
             if (Minecraft.getInstance().screen instanceof OperationsScreen screen)screen.feedback(s);
+            else if (Minecraft.getInstance().screen instanceof FacilityScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof LogisticsScreen screen) screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof WithdrawalScreen screen) screen.feedback(s);
         };
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+            FrontWeather.update(Minecraft.getInstance(),board);
             if (Minecraft.getInstance().player == null) return;
             while (OPEN.consumeClick()) Link.command(-1,"menu");
             while (MAP.consumeClick()) toggle();
@@ -78,7 +85,7 @@ public final class FrontClient {
             while (CARRY.consumeClick()) Link.command(board.revision(),"carry");
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
-            working=false;board=null;TacticalMap.clear();Chart.release();radar.chart=null;
+            working=false;board=null;FrontWeather.reset();TacticalMap.clear();Chart.release();radar.chart=null;
         });
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
         NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered event)->{
@@ -106,6 +113,13 @@ public final class FrontClient {
     }
 
     private static String tip(Minecraft mc){
+        if(board!=null && board.member() && board.phase().equals("ACTIVE") && mc.player!=null && mc.screen==null
+                && mc.hitResult instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
+            var b=hit.getBlockPos();
+            if(board.desk().here() && b.getX()==258 && b.getY()==64 && b.getZ()==50)return "ПКМ  ·  Открыть штабную карту";
+            var hint=ru.lastbahmut.maps.Workstations.hint(board.profile(),b.getX(),b.getY(),b.getZ());
+            if(!hint.isEmpty())return hint;
+        }
         var gun=aimedGun(mc);
         if(gun!=null)return "ПКМ  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
         if(mc.player==null || mc.level==null || mc.player.getY()>=64)return null;
@@ -125,20 +139,28 @@ public final class FrontClient {
             int size=Math.clamp(g.guiWidth()/6,82,132),u=g.guiWidth()-size-8;
             String header = (board.paused()?"ПАУЗА":Board.time(board.ticks()))+"   "+board.headline();
             int width=Math.min(u-17,Math.max(len(header),len(board.detail()))+18);
-            box(g,7,7,width,32,0xe0122024);box(g,7,7,2,32,GOLD);
+            box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
             text(g,fit(header,width-14),15,12,GOLD);
             text(g,fit(board.detail(),width-14),15,25,PAPER);
             String hint=tip(mc);
             if(hint!=null) {
                 hint=fit(hint,g.guiWidth()-36);
                 int hw=len(hint)/2;
-                box(g,g.guiWidth()/2-hw-7,g.guiHeight()-83,hw*2+14,17,0xe0122024);
-                mid(g,hint,g.guiWidth()/2,g.guiHeight()-79,GOLD);
+                box(g,g.guiWidth()/2-hw-7,g.guiHeight()-100,hw*2+14,17,0xe0122024);
+                mid(g,hint,g.guiWidth()/2,g.guiHeight()-96,GOLD);
             }
             if(board.station().contains("В ЭФИРЕ"))text(g,fit(board.station(),u-20),14,41,RED);
+            else if(board.desk().until()>board.ticks()) {
+                var d=board.desk();
+                var where="Цель штаба   "+d.x()+" / "+d.z()+"   ·   "+
+                        Math.round(Math.hypot(d.x()-mc.player.getX(),d.z()-mc.player.getZ()))+" м";
+                box(g,7,39,Math.min(u-17,len(where)+18),17,0xec18241c);
+                text(g,fit(where,u-31),15,44,GOLD);
+            }
             if(!visible || board.width()==0 || !board.phase().equals("ACTIVE"))return;
             panel(g,u-2,6,size+4,size+29,DEEP,LINE);
-            text(g,Board.title(board.profile()),u+3,10,PAPER);
+            text(g,board.profile().equals("long")?ru.lastbahmut.campaign.Winter.at(board.ticks()).now().title:
+                    Board.title(board.profile()),u+3,10,PAPER);
             end(g,"С ↑",u+size-3,10,GOLD);
             radar.bounds(board.profile(),u,21,size,size);
             radar.paint(g,board,-1,-1,1);

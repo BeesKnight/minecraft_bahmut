@@ -8,9 +8,10 @@ import net.minecraft.ChatFormatting;
 
 /** Geometry in logical map pixels. All icons are original 9 by 9 stencils. */
 final class Ink {
-    static final int PAPER=0xfff1f0df, SOFT=0xffa4bbb9, GOLD=0xffffc66a, SEA=0xff7fdfc5,
-            RED=0xffff8c73, BLUE=0xff81cff3, INK=0xff101b20, DEEP=0xff0a1318, PANEL=0xff16252b,
-            LINE=0xff394d50, EDGE=0xff567071, HOVER=0xff35494c, SURFACE=0xff22353b;
+    static final int PAPER=0xfffaf0d6, SOFT=0xffc7c9b3, GOLD=0xffecc27b, SEA=0xffa5ddba,
+            RED=0xffff9881, BLUE=0xff91d6f2, INK=0xff17201c, DEEP=0xff101611, PANEL=0xff202c25,
+            LINE=0xff505c4b, EDGE=0xff8a937d, HOVER=0xff455640, SURFACE=0xff303e34,
+            BRASS=0xffac8951, PARCHMENT=0xffe6d6ad, PRINT=0xff3d3325;
     static final Font FONT=Minecraft.getInstance().font;
     static int len(String text) { return FONT.width(text); }
     static String fit(String text,int w) {
@@ -32,6 +33,19 @@ final class Ink {
     static void panel(GuiGraphics g,int x,int y,int w,int h,int c,int border) {
         box(g,x,y,w,h,c); frame(g,x,y,w,h,border);
     }
+    static void corners(GuiGraphics g,int x,int y,int w,int h) {
+        for(int dx:new int[]{0,w-9})for(int dy:new int[]{0,h-9}) {
+            int u=x+dx,v=y+dy;
+            box(g,u,v+(dy==0?0:7),9,2,BRASS);
+            box(g,u+(dx==0?0:7),v,2,9,BRASS);
+            box(g,u+(dx==0?1:6),v+(dy==0?1:6),2,2,GOLD);
+        }
+    }
+    static void brass(GuiGraphics g,int x,int y,int w,int h) {
+        panel(g,x,y,w,h,DEEP,BRASS);
+        frame(g,x+3,y+3,w-6,h-6,LINE);
+        corners(g,x,y,w,h);
+    }
     static void clip(GuiGraphics g,int x,int y,int w,int h,float scale) {
         g.flush();
         g.enableScissor(Math.round(x*scale),Math.round(y*scale),Math.round((x+w)*scale),Math.round((y+h)*scale));
@@ -44,6 +58,11 @@ final class Ink {
     }
     static void icon(GuiGraphics g,String id,int x,int y,int color) {
         int[] bits=switch(id) {
+            case "desk" -> new int[]{16,56,124,254,511,146,146,511,511};
+            case "priority" -> new int[]{16,16,56,511,254,124,108,198,130};
+            case "frost" -> new int[]{16,146,84,56,511,56,84,146,16};
+            case "storm" -> new int[]{6,2,510,0,124,0,511,1,3};
+            case "sun" -> new int[]{16,130,56,124,381,124,56,130,16};
             case "loft" -> new int[]{16,56,124,254,511,146,238,238,254};
             case "pigeon" -> new int[]{0,6,14,415,242,126,60,224,0};
             case "base" -> new int[]{325,325,511,511,495,455,455,455,455};

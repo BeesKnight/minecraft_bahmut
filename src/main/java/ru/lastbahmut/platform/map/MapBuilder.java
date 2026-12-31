@@ -27,6 +27,10 @@ import ru.lastbahmut.maps.MapPlan.Tile;
 /** Server-thread adapter for the dedicated flat arena. Never invoke against a player's overworld. */
 public final class MapBuilder {
     public static final int VERSION = 3;
+    public static int version(BattleMap map) { return map.id().equals("long") ? 4 : VERSION; }
+    private final BattleMap map;
+    private final boolean winter;
+    private long lastSnowChunk=Long.MIN_VALUE;
     private static final int UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS;
     private static final int CHUNKS_PER_TICK = 4;
     private static final TicketType<ChunkPos> BUILD_TICKET = TicketType.create(
@@ -40,6 +44,8 @@ public final class MapBuilder {
     private int cursor;
 
     public MapBuilder(BattleMap map, int cursor) {
+        this.map=map;
+        winter=map.id().equals("long");
         MapPlan plan = new MapPlan(map);
         this.fills = plan.fills();
         this.total = plan.total();
@@ -82,7 +88,15 @@ public final class MapBuilder {
             if (current==null) {
                 if (++chunks > CHUNKS_PER_TICK) break;
                 current=window.getFirst();
-                if (level.getChunkSource().getChunkNow(current.x,current.z)==null) break;
+                var loaded=level.getChunkSource().getChunkNow(current.x,current.z);
+                if (loaded==null) break;
+                if(winter && current.toLong()!=lastSnowChunk) {
+                    var snowy=level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME)
+                            .getHolderOrThrow(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS);
+                    loaded.fillBiomesFromNoise((x,y,z,sampler)->snowy,level.getChunkSource().randomState().sampler());
+                    loaded.setUnsaved(true);
+                    lastSnowChunk=current.toLong();
+                }
             }
             int amount = Math.min(256, Math.min(budget, fill.volume()-inFill));
             place(level,fill,inFill,amount,pos);
@@ -103,10 +117,19 @@ public final class MapBuilder {
         return cursor == total;
     }
 
-    private static void place(ServerLevel level, Fill f, int first, int count, BlockPos.MutableBlockPos pos) {
+    private void place(ServerLevel level, Fill f, int first, int count, BlockPos.MutableBlockPos pos) {
         BlockState material = state(f.tile());
         for (int i=first;i<first+count;i++) {
             pos.set(f.x()+i%f.dx(),f.y()+i/(f.dx()*f.dz()),f.z()+i/f.dx()%f.dz());
+            if(f.tile()==Tile.FURNACE || f.tile()==Tile.BLAST_FURNACE || f.tile()==Tile.SMOKER) {
+                var station=ru.lastbahmut.maps.Workstations.at(map,pos.getX(),pos.getY(),pos.getZ());
+                if(station!=null) {
+                    var center=map.point(station.id());
+                    var facing=center.z()>pos.getZ()?Direction.SOUTH:Direction.NORTH;
+                    material=material.setValue(BlockStateProperties.HORIZONTAL_FACING,facing)
+                            .setValue(BlockStateProperties.LIT,true);
+                }
+            }
             level.setBlock(pos,material,UPDATE);
         }
     }

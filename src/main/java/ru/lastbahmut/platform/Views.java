@@ -35,7 +35,7 @@ final class Views {
             rows.add("Мельница · эвакуация раненых");
             rows.add("Блиц · 3 сектора, 10 мин на сбор");
             rows.add("Обычная · 6 секторов, 15 мин");
-            rows.add("Долгая · 10 секторов, 20 мин");
+            rows.add("Зимний фронт · 10 секторов, 20 мин");
         } else if (m.builder != null) {
             headline = "Строим карту · " + (100L*m.builder.cursor()/Math.max(1,m.builder.total())) + "%";
             detail = Board.title(s.profile) + "  " + width + " × " + length;
@@ -174,6 +174,7 @@ final class Views {
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
             if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
+        var desk=CommandDesk.view(p,m,marks);
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
@@ -186,7 +187,7 @@ final class Views {
                 s.campaignId,member ? Stations.status(m,p) : "",
                 member && m.campaign!=null ? "Комплекты "+m.campaign.kits()+" · стрелы "+m.campaign.arrows()+
                     (me.basicKit?" · запасной меч":""):"",
-                member && m.campaign!=null && Classes.near(p,m));
+                member && m.campaign!=null && Classes.near(p,m),desk);
     }
     private static String name(Match m,String id) {
         var member=m.s.team.get(id);

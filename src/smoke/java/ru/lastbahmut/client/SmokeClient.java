@@ -21,6 +21,38 @@ public final class SmokeClient {
     private static final String PROFILE = System.getProperty("lastbahmut.smoke");
     private static int stage, ticks, wait;
     private static String world;
+    private static boolean sprint;
+    private static int beforeCrew;
+    private static void facilityClick(Minecraft mc,int x,int y) {
+        if(!(mc.screen instanceof FacilityScreen s))throw new IllegalStateException("Missing facility window");
+        double pixel=mc.getWindow().getGuiScale();
+        double fit=Math.min((s.width-8d)/526,(s.height-8d)/326);
+        float scale=(float)Math.min(fit,Math.max(1,Math.floor(fit*pixel))/pixel);
+        int left=Math.round((s.width/scale-526)/2),top=Math.round((s.height/scale-326)/2);
+        if(!s.mouseClicked((left+x)*scale,(top+y)*scale,0))
+            throw new IllegalStateException("Control unavailable at "+x+"/"+y);
+    }
+
+    private static void visit(Minecraft mc,double x,double y,double z,float yaw,float pitch) {
+        mc.setScreen(null);
+        var server=mc.getSingleplayerServer();
+        var id=mc.player.getUUID();
+        server.execute(()->{
+            var p=server.getPlayerList().getPlayer(id);
+            if(p!=null && p.serverLevel().dimension().equals(ru.lastbahmut.platform.MatchServer.FRONT))
+                p.teleportTo(p.serverLevel(),x,y,z,yaw,pitch);
+        });
+    }
+    private static void interact(Minecraft mc,int x,int y,int z) {
+        var pos=new net.minecraft.core.BlockPos(x,y,z);
+        var look=pos.getCenter().subtract(mc.player.getEyePosition());
+        mc.player.setYRot((float)Math.toDegrees(Math.atan2(-look.x,look.z)));
+        mc.player.setXRot((float)Math.toDegrees(Math.atan2(-look.y,look.horizontalDistance())));
+        if(!(mc.player.pick(4.5,1,false) instanceof net.minecraft.world.phys.BlockHitResult aim) ||
+                !aim.getBlockPos().equals(pos))
+            throw new IllegalStateException("Workplace obscured at "+pos+" from "+mc.player.position());
+        mc.gameMode.useItemOn(mc.player,net.minecraft.world.InteractionHand.MAIN_HAND,aim);
+    }
     private static void step(int next) {
         stage=next;
         wait=ticks+15;
@@ -34,7 +66,7 @@ public final class SmokeClient {
     public static void onTick(ClientTickEvent.Post event) {
         if (PROFILE==null || PROFILE.equals("assault") || stage==99) return;
         var mc=Minecraft.getInstance();
-        if (++ticks>5600) {
+        if (++ticks>(PROFILE.equals("long")?12800:5600)) {
             System.err.println("LB-CHECK TIMEOUT stage="+stage+" screen="+mc.screen);
             stage=99;
             if (mc.level!=null) mc.level.disconnect();
@@ -71,7 +103,20 @@ public final class SmokeClient {
                 Link.command(board.revision(),"create "+PROFILE);
                 step(2);return;
             }
-            case 2 -> { if (!board.phase().equals("LOBBY")) return; cmd="join"; }
+            case 2 -> {
+                if (!board.phase().equals("LOBBY")) {
+                    if(PROFILE.equals("long") && board.phase().equals("BUILDING")) {
+                        if(ticks%200==0)System.out.println("LB-WINTER "+board.headline());
+                        if(Boolean.getBoolean("lastbahmut.fastCheck") && !sprint) {
+                            sprint=true;
+                            var server=mc.getSingleplayerServer();
+                            server.execute(()->server.tickRateManager().requestGameToSprint(4250));
+                        }
+                    }
+                    return;
+                }
+                cmd="join";
+            }
             case 3 -> {
                 if (!board.member() || !mc.level.dimension().location().toString().equals("lastbahmut:front")) return;
                 if(PROFILE.equals("blitz") && !board.kit().equals("scout")) {
@@ -81,7 +126,111 @@ public final class SmokeClient {
                 shot(mc,"lobby");cmd="ready yes";
             }
             case 4 -> { if (!board.ready()) return; cmd="start"; }
-            case 5 -> { if (!board.phase().equals("ACTIVE") || board.ticks()<115) return; cmd="menu"; }
+            case 5 -> {
+                if (!board.phase().equals("ACTIVE") || board.ticks()<115) return;
+                if(PROFILE.equals("long")) {
+                    visit(mc,255.5,64,50.5,-90,18);
+                    step(60);return;
+                }
+                cmd="menu";
+            }
+            case 60 -> {
+                if(!board.desk().here()) {
+                    if(ticks>wait+80)throw new IllegalStateException("Missing command desk: "+mc.player.position());
+                    return;
+                }
+                shot(mc,"table");
+                interact(mc,258,64,50);
+                step(61);return;
+            }
+            case 61 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=7)
+                    throw new IllegalStateException("Desk did not open the command map");
+                if(s.map.lens==null)return;
+                s.map.lens.near(250,190,420);
+                s.map.tx=252;s.map.tz=242;
+                Link.command(board.revision(),"priority 252 242");
+                step(62);return;
+            }
+            case 62 -> {
+                if(board.desk().until()<=board.ticks())throw new IllegalStateException("No command objective");
+                shot(mc,"command");
+                step(63);return;
+            }
+            case 63 -> {
+                Link.command(board.revision(),"telegraph workshop");
+                step(70);return;
+            }
+            case 70 -> {
+                if(!(mc.screen instanceof FacilityScreen menu))throw new IllegalStateException("Telegraph not connected");
+                shot(mc,"telegraph");
+                menu.onClose();
+                step(71);return;
+            }
+            case 71 -> {
+                if(!(mc.screen instanceof OperationsScreen))throw new IllegalStateException("No return to command table");
+                visit(mc,277.5,64,62.5,180,17);
+                step(64);return;
+            }
+            case 64 -> {
+                shot(mc,"furnace");
+                interact(mc,277,64,59);
+                step(65);return;
+            }
+            case 65 -> {
+                if(!(mc.screen instanceof FacilityScreen))throw new IllegalStateException("Smithy not interactive: "+mc.screen);
+                shot(mc,"smithy-open");
+                beforeCrew=board.field().workshop().reserve();
+                facilityClick(mc,350,181);
+                step(72);return;
+            }
+            case 72 -> {
+                shot(mc,"smithy");
+                facilityClick(mc,353,270);
+                step(73);return;
+            }
+            case 73 -> {
+                if(board.field().workshop().reserve()!=beforeCrew-1) {
+                    if(ticks>wait+50)throw new IllegalStateException("Shift not charged");
+                    return;
+                }
+                shot(mc,"shift");
+                System.out.println("LB-SMITH PASS telegraph + controls + staff");
+                step(66);return;
+            }
+            case 66 -> {
+                visit(mc,250.5,64,79.5,180,-5);
+                step(67);return;
+            }
+            case 67 -> {
+                if(board.desk().here())throw new IllegalStateException("Desk benefits persisted in field");
+                if(!mc.level.getBiome(mc.player.blockPosition()).is(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS))
+                    throw new IllegalStateException("Not a snow biome");
+                shot(mc,"fort");
+                step(68);return;
+            }
+            case 68 -> {
+                visit(mc,250.5,64,180.5,0,-4);
+                step(69);return;
+            }
+            case 69 -> {
+                shot(mc,"road");
+                System.out.println("LB-WINTER PASS snow + desk + shared objective + smithy + field");
+                var server=mc.getSingleplayerServer();
+                if(Boolean.getBoolean("lastbahmut.fastCheck")) {
+                    int advance=(int)(6610-board.ticks());
+                    if(advance>0)server.execute(()->server.tickRateManager().requestGameToSprint(advance));
+                    step(74);return;
+                }
+                step(8);return;
+            }
+            case 74 -> {
+                if(board.ticks()<6550)return;
+                if(mc.level.getRainLevel(1)<.95)throw new IllegalStateException("Snowstorm did not start");
+                shot(mc,"blizzard");
+                System.out.println("LB-STORM PASS weather cycle");
+                step(8);return;
+            }
             case 6 -> {
                 if (!(mc.screen instanceof OperationsScreen s) || s.map.chart==null || !s.map.chart.ready()) return;
                 shot(mc,"hq");

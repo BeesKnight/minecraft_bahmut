@@ -17,11 +17,14 @@ import ru.lastbahmut.maps.Workstations.Stop;
 public final class FacilityLink {
     private static final Gson JSON=new Gson();
     public static BiConsumer<Facility,Boolean> receive=(v,b)->{};
-    public record Session(String campaign,Stop station,String token) {}
+    public record Session(String campaign,Stop station,String token,boolean remote) {}
     private static final WeakHashMap<ServerPlayer,Session> WATCH=new WeakHashMap<>();
     public static Session session(ServerPlayer p) { return WATCH.get(p); }
     public static Session start(ServerPlayer p,String campaign,Stop at) {
-        var next=new Session(campaign,at,java.util.UUID.randomUUID().toString());
+        return start(p,campaign,at,false);
+    }
+    public static Session start(ServerPlayer p,String campaign,Stop at,boolean remote) {
+        var next=new Session(campaign,at,java.util.UUID.randomUUID().toString(),remote);
         WATCH.put(p,next);
         return next;
     }

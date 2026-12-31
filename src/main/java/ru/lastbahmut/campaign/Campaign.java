@@ -657,7 +657,7 @@ public final class Campaign {
         return List.copyOf(result);
     }
 
-    private boolean ready(String site) { return ready(site,HUMAN); }
+    public boolean ready(String site) { return ready(site,HUMAN); }
     private boolean ready(String site, int side) {
         if(side==HUMAN && !site.equals("hospital") && withdrawal.closed(map,site))return false;
         return (side != MOB || industry.running(site)) && supplied(site,side);

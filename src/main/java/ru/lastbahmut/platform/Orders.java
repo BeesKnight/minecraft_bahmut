@@ -237,6 +237,9 @@ final class Orders {
             case "order" -> c.order(key,number(a,1,0,Integer.MAX_VALUE),arg(a,2),
                     number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
             case "command" -> c.command(key,arg(a,1),arg(a,2),number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
+            case "telegraph" -> Facilities.telegraph(player,m,arg(a,1));
+            case "facility" -> Facilities.execute(level,player,m,a);
+            case "priority" -> CommandDesk.priority(level,player,m,a);
             case "station" -> Stations.set(m,player,arg(a,1));
             case "store","route","request","quartermaster","shipment" -> Quartermaster.execute(level,player,m,a);
             case "withdraw" -> lead || key.equals(s.deputy) ? c.withdraw(key,a) : "Приказ об отходе доступен ведущему и заместителю";

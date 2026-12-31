@@ -94,7 +94,7 @@ if (smokeProfile != null) {
     def marker = layout.projectDirectory.file('run/smoke/lb-smoke-result.txt')
     tasks.named('runClient') {
         doFirst {
-            if (!(smokeProfile in ['blitz','mill','assault'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz or -Psmoke=assault')
+            if (!(smokeProfile in ['blitz','mill','assault','long'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz, -Psmoke=long or -Psmoke=assault')
             marker.asFile.parentFile.mkdirs()
             marker.asFile.text = 'RUNNING'
         }

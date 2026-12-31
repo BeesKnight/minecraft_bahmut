@@ -74,7 +74,14 @@ public final class MatchServer {
             if (event.getTarget().getTags().contains(Actors.ACTOR)) event.setCanceled(true);
         });
         bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
-            if (event.getLevel().dimension().equals(FRONT)) event.setCanceled(true);
+            if (!event.getLevel().dimension().equals(FRONT))return;
+            if(event.getEntity() instanceof ServerPlayer p && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
+                var level=p.serverLevel();
+                var m=Match.of(level);
+                if(!CommandDesk.open(level,p,m,event.getPos()))Facilities.open(level,p,m,event.getPos());
+            }
+            event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+            event.setCanceled(true);
         });
     }
 
@@ -277,9 +284,13 @@ public final class MatchServer {
                 m.checkpoint();
             }
         }
-        if (now % 10 == 0) for (var p : server.getPlayerList().getPlayers()) {
-            if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p))
+        if (now % 5 == 0) for (var p : server.getPlayerList().getPlayers()) {
+            boolean desk=CommandDesk.near(p,m);
+            if(now%10!=0 && !desk)continue;
+            if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p)) {
                 Link.send(p,Views.forPlayer(p,m),false);
+                Facilities.refresh(p,m);
+            }
         }
     }
 

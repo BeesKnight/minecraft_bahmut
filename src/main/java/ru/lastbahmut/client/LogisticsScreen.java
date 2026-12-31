@@ -49,6 +49,10 @@ final class LogisticsScreen extends Screen {
         super(Component.literal("Штаб снабжения"));
         this.parent=parent;
     }
+    LogisticsScreen(Screen parent,int page) {
+        this(parent);
+        tab=Math.clamp(page,0,TABS.length-1);
+    }
     void feedback(String response) { toast=response; until=System.currentTimeMillis()+4500; }
     private void send(String line) { Link.command(board.revision(),line); }
     @Override public boolean isPauseScreen() { return false; }
@@ -68,7 +72,7 @@ final class LogisticsScreen extends Screen {
     }
     private void button(int x,int y,int w,String label,boolean primary,Runnable action) {
         boolean hot=area(x,y,w,19,action);
-        panel(g,x,y,w,19,action==null?INK:hot?HOVER:primary?0xff28554c:SURFACE,
+        panel(g,x,y,w,19,action==null?INK:hot?HOVER:primary?0xff40583b:SURFACE,
                 action==null?LINE:hot?GOLD:primary?SEA:EDGE);
         mid(g,fit(label,w-8),x+w/2,y+6,action==null?SOFT:primary?SEA:PAPER);
         if (hot && len(label)>w-8) tip=label;
@@ -293,7 +297,7 @@ final class LogisticsScreen extends Screen {
         g.pose().pushPose();
         g.pose().scale(scale,scale,1);
         g.pose().translate(left,top,0);
-        panel(g,0,0,W,H,INK,EDGE);
+        brass(g,0,0,W,H);
         box(g,1,1,W-2,30,DEEP);
         icon(g,"crate",20,16,GOLD);
         bold(g,"СЛУЖБА СНАБЖЕНИЯ",34,12,PAPER);

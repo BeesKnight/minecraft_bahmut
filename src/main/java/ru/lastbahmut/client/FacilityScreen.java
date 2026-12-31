@@ -21,6 +21,7 @@ final class FacilityScreen extends Screen {
         SHEET=0xfff0dfb8,TAN=0xffe6d2a8,PRINT=0xff352e24,FAINT=0xff746344,RULE=0xffc5ac7d;
     private record Button(int x,int y,int w,int h,Runnable doIt) {}
     private final List<Button> controls=new ArrayList<>();
+    private final Screen previous;
     private Facility view;
     private Entry selected;
     private GuiGraphics g;
@@ -32,8 +33,10 @@ final class FacilityScreen extends Screen {
 
     private FacilityScreen(Facility next) {
         super(Component.literal(next.title()));
+        previous=Minecraft.getInstance().screen instanceof OperationsScreen screen ? screen : null;
         update(next);
     }
+    @Override public void onClose() { minecraft.setScreen(previous); }
     static void receive(Facility next,boolean open) {
         var mc=Minecraft.getInstance();
         if(mc.player==null)return;
@@ -69,7 +72,9 @@ final class FacilityScreen extends Screen {
         else choose(active);
         first=Math.clamp(first,0,Math.max(0,view.entries().size()-VISIBLE));
         pending=0;
-        controls.clear();
+        // The current frame remains clickable between the snapshot and the next render.
+        // Invalidate only when the selection or available actions have actually changed.
+        if(active==null)controls.clear();
     }
     private void choose(Entry e) {
         selected=e;edited=false;
@@ -197,9 +202,10 @@ final class FacilityScreen extends Screen {
         text(g,"Позиция  "+view.location(),58,31,SOFT);
         end(g,view.status(),467,17,view.online()?BRIGHT:RED);
         end(g,"Резерв  "+view.reserve(),467,31,PAPER);
-        key(481,16,27,24,"×",false,this::onClose);
+        key(481,16,27,24,previous==null?"×":"←",false,this::onClose);
         list();ledger();
         String hint=selected.batch()==null?"Esc  ·  Закрыть":"Shift +/−  ·  По 10 партий       Esc  ·  Закрыть";
+        if(previous!=null)hint="Штабной телеграф     Esc  ·  К карте";
         text(g,fit(until>System.currentTimeMillis()?toast:hint,491),17,305,until>System.currentTimeMillis()?BRIGHT:SOFT);
         g.pose().popPose();
     }

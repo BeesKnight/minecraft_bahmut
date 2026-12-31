@@ -7,7 +7,11 @@ public record Board(String phase, String profile, String variant, int difficulty
                     boolean leader, boolean member, boolean ready, String kit, int players, int readyCount,
                     long ticks, String headline, String detail, String advice, List<String> rows,
                     int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
-                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange) {
+                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk) {
+    public record Desk(boolean here, boolean command, boolean manager, int x, int z, long until, int troops, int wounded,
+                       int deliveries, int reserve, int food, int material, int shells, int mail, int orders) {
+        public static final Desk NONE=new Desk(false,false,false,0,0,0,0,0,0,0,0,0,0,0,0);
+    }
     public record Mark(int x, int z, String label, int color, String kind) {
         public Mark(int x, int z, String label, int color) {
             this(x,z,label,color,label.startsWith("✚")?"care":"point");
@@ -40,7 +44,7 @@ public record Board(String phase, String profile, String variant, int difficulty
             case "mill" -> "Мельница";
             case "blitz" -> "Блиц";
             case "normal" -> "Обычная";
-            case "long" -> "Долгая";
+            case "long" -> "Зимний фронт";
             default -> "Последний Бахмут";
         };
     }

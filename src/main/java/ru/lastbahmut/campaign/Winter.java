@@ -1,0 +1,26 @@
+package ru.lastbahmut.campaign;
+
+/** Stateless weather clock, shared by every participant and frozen with the match. */
+public final class Winter {
+    public enum Weather {
+        SNOW("Снег",.50f), CLEAR("Ясно",0), WIND("Позёмка",.28f), BLIZZARD("Метель",1);
+        public final String title;
+        public final float snow;
+        Weather(String title,float snow){this.title=title;this.snow=snow;}
+    }
+    public record Forecast(Weather now, Weather next, int remaining, float snowfall,float gust) {}
+    private static final Weather[] STAGES={Weather.SNOW,Weather.CLEAR,Weather.WIND,Weather.BLIZZARD,
+            Weather.SNOW,Weather.WIND,Weather.CLEAR};
+    private static final int[] SECONDS={100,145,80,65,135,90,105};
+    private static final int PERIOD=java.util.Arrays.stream(SECONDS).sum()*20;
+    private static float blend(float a,float b,float t) { return a+(b-a)*t*t*(3-2*t); }
+    private static float wind(Weather w) {return w==Weather.BLIZZARD?1:w==Weather.WIND?.42f:0;}
+    public static Forecast at(long ticks) {
+        int phase=Math.floorMod(ticks,PERIOD),i=0;
+        while(phase>=20*SECONDS[i])phase-=20*SECONDS[i++];
+        int left=20*SECONDS[i]-phase;
+        Weather now=STAGES[i],next=STAGES[(i+1)%STAGES.length];
+        float t=Math.max(0,1-left/200f);
+        return new Forecast(now,next,left,blend(now.snow,next.snow,t),blend(wind(now),wind(next),t));
+    }
+}
