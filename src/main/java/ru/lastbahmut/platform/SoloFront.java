@@ -50,7 +50,11 @@ final class SoloFront {
             return;
         }
         var goal=mode.order();
-        if(goal==null)return;
+        if(goal==null) {
+            String wait=mode.waiting(m.time());
+            if(!wait.isEmpty())marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),wait,0xffdae7c8,"soloStatus"));
+            return;
+        }
         marks.add(new Board.Mark(goal.x(),goal.z(),goal.caption(),0xffffc96b,"mission"));
         marks.add(new Board.Mark(goal.x(),goal.z(),goal.status(),0xffdae7c8,"soloStatus"));
     }

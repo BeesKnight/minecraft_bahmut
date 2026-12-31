@@ -1,6 +1,7 @@
 package ru.lastbahmut.solo;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -14,6 +15,7 @@ import ru.lastbahmut.military.Army;
 
 /** Events follow the actual map. No reads of unseen enemy units or generation of quest-only entities. */
 final class Objectives {
+    private static final long DEFER=2L*ru.lastbahmut.campaign.Profile.MINUTE;
     private enum Duty {
         MUSTER("Соберите охранение у казармы"), FORGE("Запустите смену в кузнице"),
         WATCH("Дойдите до сторожевого знамени"), ESCORT("Ведите обоз"), RESCUE("Перевяжите раненого · H"),
@@ -29,6 +31,8 @@ final class Objectives {
 
     private Target target;
     private Set<String> paid=new HashSet<>();
+    private Map<String,Long> deferred=new LinkedHashMap<>();
+    // Load saves that only remembered the last postponed objective.
     private String skipped;
     private int step;
     private long started,ignoreUntil,lastPresent=-1;
@@ -50,14 +54,25 @@ final class Objectives {
     }
 
     private boolean available(Target t,long now) {
-        return !paid.contains(t.key()) && (ignoreUntil<=now || !t.key().equals(skipped));
+        return (t.task==Duty.PUSH || !paid.contains(t.key())) && deferred.getOrDefault(t.key(),0L)<=now;
     }
-    String skip(long now) {
-        if(target==null)return "Ожидайте следующую задачу";
-        skipped=target.key();
-        ignoreUntil=now+2400;
+    private void defer(long now) {
+        deferred.put(target.key(),now+DEFER);
         target=null;
-        return "Выбрана другая задача. Прежняя отложена на две минуты.";
+    }
+
+    String waiting(long now) {
+        long next=deferred.values().stream().mapToLong(Long::longValue).filter(t->t>now).min().orElse(0);
+        return next==0?"":"Задачи отложены · "+Math.ceilDiv(next-now,20)+" с";
+    }
+
+    String skip(long now) {
+        if(target==null) {
+            String wait=waiting(now);
+            return wait.isEmpty()?"Ожидайте следующую задачу":wait;
+        }
+        defer(now);
+        return "Задача отложена на две минуты.";
     }
 
     Front.Point cover(Front front,Player p) {
@@ -122,7 +137,7 @@ final class Objectives {
                 var flag=front.flag(i);
                 if(flag.owner()==Front.HUMAN)continue;
                 Target post=flag(Duty.PUSH,i,flag);
-                if(ignoreUntil>now && post.key().equals(skipped))break;
+                if(!available(post,now))break;
                 double travel=post.distance(p);
                 if(travel<score) { best=post;score=travel; }
                 break;
@@ -162,7 +177,7 @@ final class Objectives {
                        Consumer<String> log) {
         double d=target.distance(p);
         if(d<=12)lastPresent=now;
-        if(now-started>12000 && d>64) { target=null;return; }
+        if(now-started>12000 && d>64) { defer(now);return; }
         switch(target.task) {
             case MUSTER -> {
                 if(team==null || !team.action.equals("follow")) {target=null;return;}
@@ -182,7 +197,8 @@ final class Objectives {
             }
             case DEFEND -> {
                 var flag=front.flag((int)target.id);
-                if(flag.owner()!=Front.HUMAN || d>320 || now-started>2400 && d>24)target=null;
+                if(flag.owner()!=Front.HUMAN || d>320)target=null;
+                else if(now-started>2400 && d>24)defer(now);
                 else {
                     step=!flag.contested() && d<=12?step+1:0;
                     if(step>=20)finish(c,log);
@@ -206,7 +222,8 @@ final class Objectives {
             }
             case ESCORT -> {
                 var cart=c.convoys().stream().filter(t->t.human() && t.id()==target.id).findFirst().orElse(null);
-                if(cart==null || now-started>1800 || d>48) {target=null;return;}
+                if(cart==null || d>48) {target=null;return;}
+                if(now-started>1800) {defer(now);return;}
                 var updated=new Target(Duty.ESCORT,cart.id(),(int)cart.x(),(int)cart.z());
                 if(nearby && updated.distance(p)<=16)
                     distance+=Math.min(5,Math.hypot(target.x-updated.x,target.z-updated.z));
@@ -219,6 +236,7 @@ final class Objectives {
     String tick(Campaign c,Army army,BattleMap map,Front front,Player p,Army.Squad team,Consumer<String> log) {
         notice=null;
         long now=c.ticks();
+        if(!deferred.isEmpty())deferred.values().removeIf(until->until<=now);
         if(target!=null && c.preparationLeft()==0 && switch(target.task) {
             case MUSTER,FORGE,WATCH->true;
             default->false;
@@ -231,10 +249,15 @@ final class Objectives {
     }
 
     void validate(BattleMap map,long now) {
-        if(started<0 || started>now || ignoreUntil<0 || ignoreUntil>now+2400 || lastPresent< -1 || lastPresent>now
+        if(started<0 || started>now || ignoreUntil<0 || ignoreUntil>now+DEFER || lastPresent< -1 || lastPresent>now
                 || step<0 || step>100 || !(distance>=0 && distance<=38) || paid==null || paid.size()>96
+                || deferred==null || deferred.size()>256 || deferred.entrySet().stream().anyMatch(e->
+                    e.getKey()==null || e.getKey().length()>48 || e.getValue()==null || e.getValue()<0 || e.getValue()>now+DEFER)
                 || paid.stream().anyMatch(k->k==null || k.length()>48) || skipped!=null && skipped.length()>48)
             throw new IllegalArgumentException("Повреждён журнал задач");
+        if(skipped!=null && ignoreUntil>now && deferred.isEmpty())deferred.put(skipped,ignoreUntil);
+        skipped=null;
+        ignoreUntil=0;
         if(target==null)return;
         if(target.task==null || target.id<0 || target.x<0 || target.z<0 || target.x>=map.width() || target.z>=map.length()
                 || switch(target.task) {

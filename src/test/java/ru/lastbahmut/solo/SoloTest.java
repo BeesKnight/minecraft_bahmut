@@ -3,6 +3,7 @@ package ru.lastbahmut.solo;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonParser;
+import java.util.HashSet;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
@@ -115,6 +116,55 @@ class SoloTest {
         for(var p:map.flags())isolated.addFlag(p.x(),p.z(),p.z()==flag.z()?Front.HUMAN:Front.MOB);
         isolated.supply();
         assertEquals(rear,Relay.select(isolated,army,1000,flag.x(),flag.z()+160,rear,p->true));
+    }
+
+    @Test void successiveDeferralsSurviveReloadAndExpireIndividually() {
+        var c=Campaign.start("long",1,1,1);
+        c.solo(HERO);
+        var player=at(BattleMap.load("long").spawn(true),true);
+        assertTrue(c.skipPreparation());
+        for(int i=0;i<2;i++)c.tick(player,List.of());
+        var first=c.solo().order();
+        long start=c.ticks();
+        var seen=new HashSet<String>();
+        // One accessible front per lane, then three magnets. No alternation of the same two marks.
+        for(int i=0;i<6;i++) {
+            var goal=c.solo().order();
+            assertNotNull(goal);
+            assertTrue(seen.add(goal.x()+"/"+goal.z()),goal.toString());
+            c.solo().skip(c.ticks());
+            c=Campaign.load(c.save());
+            for(int t=0;t<10;t++)c.tick(player,List.of());
+        }
+        assertNull(c.solo().order());
+        assertTrue(c.solo().waiting(c.ticks()).contains("117 с"));
+        for(int t=60;t<2399;t++)c.tick(player,List.of());
+        assertEquals(start+2399,c.ticks());
+        assertNull(c.solo().order());
+        c.tick(player,List.of());
+        var back=c.solo().order();
+        assertNotNull(back);
+        assertEquals(first.x(),back.x());
+        assertEquals(first.z(),back.z());
+        assertEquals(0,c.solo().completed());
+    }
+
+    @Test void legacyDeferralIsHonouredAndCorruptTimersAreRejected() {
+        var c=Campaign.start("normal",1,1,3);
+        c.solo(HERO);
+        var raw=JsonParser.parseString(c.save()).getAsJsonObject();
+        var objectives=raw.getAsJsonObject("solo").getAsJsonObject("objectives");
+        objectives.remove("deferred");
+        objectives.addProperty("skipped","MUSTER-0");
+        objectives.addProperty("ignoreUntil",1200);
+        var loaded=Campaign.load(raw.toString());
+        loaded.tick(at(BattleMap.load("normal").spawn(true),true),List.of());
+        assertTrue(loaded.solo().order().caption().contains("кузнице"));
+        var migrated=JsonParser.parseString(loaded.save()).getAsJsonObject();
+        var delayed=migrated.getAsJsonObject("solo").getAsJsonObject("objectives").getAsJsonObject("deferred");
+        assertEquals(1200,delayed.get("MUSTER-0").getAsLong());
+        delayed.addProperty("MUSTER-0",3000);
+        assertThrows(IllegalArgumentException.class,()->Campaign.load(migrated.toString()));
     }
 
     @Test void corruptSavedOrderCannotAssignMyEscortToTheEnemy() {

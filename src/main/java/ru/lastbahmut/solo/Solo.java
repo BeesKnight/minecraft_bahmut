@@ -47,6 +47,7 @@ public final class Solo {
         return new Order(target.x(),target.z(),objectives.caption(),status);
     }
     public String skip(long now) { return objectives.skip(now); }
+    public String waiting(long now) { return objectives.waiting(now); }
 
     /** Recalling an existing squad is an explicit new order. Never silently replace a user's route. */
     public String call(Campaign c) {
