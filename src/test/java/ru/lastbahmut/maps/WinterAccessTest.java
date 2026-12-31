@@ -1,0 +1,283 @@
+package ru.lastbahmut.maps;
+
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import ru.lastbahmut.maps.BattleMap.Point;
+import ru.lastbahmut.maps.BattleMap.Site;
+import ru.lastbahmut.maps.MapPlan.Tile;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static ru.lastbahmut.maps.MapPlan.Tile.*;
+
+/** Replay the shipped map program, including overwrites spanning chunk boundaries. No game classes. */
+final class WinterAccessTest {
+    private static final int LOW = 61, HIGH = 67;
+    private static final int GROUND = (64-LOW)*16;
+
+    /** Sixteenths of a block. Only accept surfaces a walker can reach without jumping.
+     * Keep the ice off the graph so it cannot hide a severed ford or a missing deck. */
+    private static final class Field {
+        final BattleMap map = BattleMap.load("long");
+        final int width = map.width(), size = width * map.length();
+        final Tile[][] blocks = new Tile[HIGH-LOW+1][size];
+        final byte[] floor = new byte[size], ceiling = new byte[size];
+        final int[] queue = new int[size];
+        final int[] directions = {-1,1,-width,width};
+
+        Field() {
+            for (int y=LOW; y<=HIGH; y++) Arrays.fill(blocks[y-LOW], y<64 ? DIRT : AIR);
+            apply(new MapPlan(map).fills());
+        }
+
+        void apply(List<MapPlan.Fill> program) {
+            for (var f : program)
+                for (int y=Math.max(LOW,f.y()); y<=HIGH && y<f.y()+f.dy(); y++)
+                    for (int z=f.z(); z<f.z()+f.dz(); z++) {
+                        int start=z*width+f.x();
+                        Arrays.fill(blocks[y-LOW],start,start+f.dx(),f.tile());
+                    }
+        }
+
+        private boolean open(Tile t) {
+            return t==AIR || t==WHITE_BANNER || t==BLUE_BANNER || t==RED_BANNER;
+        }
+
+        void scan() {
+            Arrays.fill(floor,(byte)-1);
+            // Boundaries are deliberately excluded. No path may escape to the next row or the void.
+            for (int z=1; z<map.length()-1; z++) for (int x=1; x<width-1; x++) {
+                int i=z*width+x;
+                int y=63-LOW;
+                while (y>=0 && open(blocks[y][i])) y--;
+                if (y<0) continue;
+                Tile soil=blocks[y][i];
+                if (soil==WATER || soil==PACKED_ICE || soil==BARRIER) continue;
+                int height=16*(y+1)-(soil==MUD ? 2 : 0);
+                y++;
+                var surface=blocks[y][i];
+                if (surface!=AIR && surface.name().endsWith("_CARPET")) { height++; y++; }
+                if (surface!=AIR && surface.name().endsWith("_SLAB")) { height+=8; y++; }
+                while (y<blocks.length && open(blocks[y][i])) y++;
+                floor[i]=(byte)height;
+                ceiling[i]=(byte)(y*16);
+            }
+        }
+
+        int index(Point p) { return p.x()+p.z()*width; }
+
+        boolean step(int a,int b,double body) {
+            if (floor[b]<0 || Math.min(ceiling[a],ceiling[b])-Math.max(floor[a],floor[b]) < body*16)
+                return false;
+            int rise=Math.abs(floor[a]-floor[b]);
+            if (rise<=9) return true; // 0.6-block automatic step, rounded down.
+            if (rise>16) return false;
+            int direction=floor[a]>floor[b]?a-b:b-a;
+            int high=floor[a]>floor[b]?a:b;
+            // Down into a quarry, or up out of it. The high side of the stair must face uphill.
+            var stair=blocks[floor[high]/16-1][high];
+            return stair==(direction==1 ? STONE_STAIRS_EAST : direction==-1 ? STONE_STAIRS_WEST :
+                    direction==width ? STONE_STAIRS_SOUTH : STONE_STAIRS_NORTH);
+        }
+
+        boolean[] walk(Point start, double body) {
+            boolean[] seen=new boolean[size];
+            queue[0]=index(start);
+            assertTrue(floor[queue[0]]>=0 && step(queue[0],queue[0],body),"Blocked spawn "+start);
+            seen[queue[0]]=true;
+            int tail=1;
+            for (int k=0;k<tail;k++) {
+                int a=queue[k];
+                for (int d : directions) {
+                    int b=a+d;
+                    if (!seen[b] && step(a,b,body)) {
+                        seen[b]=true;
+                        queue[tail++]=b;
+                    }
+                }
+            }
+            return seen;
+        }
+
+        void visit(boolean[] seen, String label, Point p) {
+            int i=index(p);
+            assertTrue(seen[i],()->label+" unreachable at "+p+" ("+blocks[63-LOW][i]+", "
+                    +blocks[64-LOW][i]+", "+blocks[65-LOW][i]+")");
+        }
+
+        boolean beside(boolean[] seen, int i) {
+            for (int d : directions) if (seen[i+d]) return true;
+            return false;
+        }
+
+        void road(Point a,Point b,int radius) {
+            int dx=Integer.signum(b.x()-a.x()), dz=Integer.signum(b.z()-a.z());
+            for (int n=0;n<=a.distance(b);n++) for (int lane=-radius;lane<=radius;lane++) {
+                int x=a.x()+dx*n+dz*lane,z=a.z()+dz*n+dx*lane;
+                int i=x+z*width;
+                if (floor[i]<GROUND-2 || floor[i]>GROUND || ceiling[i]<GROUND+48)
+                    fail("Missing ground or wagon clearance at "+x+", "+z+" on "+a+" to "+b);
+            }
+        }
+
+        void route(String id) {
+            var path=map.route(id);
+            for (int i=1;i<path.size();i++) road(path.get(i-1),path.get(i),2);
+        }
+
+        void checkBuildings(boolean[] seen,boolean intact) {
+            for (Site s : map.sites()) {
+                Point p=s.at();
+                switch(s.kind()) {
+                    case "bridge" -> {
+                        int r=map.bridgeRadius();
+                        for (int x=-r;x<=r;x++) for (int z=-r;z<=r;z++) {
+                            int i=index(p.offset(x,0,z));
+                            assertEquals(intact ? SPRUCE_PLANKS : AIR,blocks[63-LOW][i],
+                                    "Bridge deck at "+(p.x()+x)+"/"+(p.z()+z));
+                            if (Math.abs(x)<r) assertEquals(intact,seen[i],s.id());
+                        }
+                    }
+                    case "human","mob" -> {
+                        assertEquals(LODESTONE,blocks[64-LOW][index(p)],s::id);
+                        assertTrue(beside(seen,index(p)),s::id);
+                    }
+                    case "fort" -> {
+                        for (int sign : new int[]{-1,1}) {
+                            for (int z=31;z<=37;z++) visit(seen,s.id(),local(s,0,z*sign));
+                            for (int x : new int[]{-40,-9,9,40}) visit(seen,s.id(),local(s,x,34*sign));
+                        }
+                        visit(seen,s.id(),local(s,7,0));
+                        assertEquals(CARTOGRAPHY_TABLE,blocks[64-LOW][index(local(s,8,0))],s::id);
+                    }
+                    case "tower","bunker","house","store","smith","mill","hospital","tent" -> {
+                        int d=switch(s.kind()) {
+                            case "tower" -> 3;
+                            case "tent" -> 4;
+                            case "hospital" -> 7;
+                            default -> 5;
+                        };
+                        for (int z=d-1;z<=d+2;z++) {
+                            visit(seen,s.id(),local(s,0,z));
+                            if (s.kind().equals("bunker") || s.kind().equals("tower"))
+                                visit(seen,s.id(),local(s,0,-z));
+                        }
+                        if (d>=5) for (int x : new int[]{-1,1}) {
+                            visit(seen,s.id(),local(s,x,d));
+                            if (s.kind().equals("bunker")) visit(seen,s.id(),local(s,x,-d));
+                        }
+                        if (s.id().equals("enemyBunker")) {
+                            visit(seen,"Enemy battery",p.offset(10,0,0));
+                            visit(seen,"Enemy gunner",p.offset(10,0,2));
+                            visit(seen,"Enemy gunner",p.offset(11,0,2));
+                        }
+                        if (!s.kind().equals("mill")) visit(seen,s.id(),p);
+                        if (s.kind().equals("hospital")) beds(s,seen);
+                    }
+                    case "farm" -> {
+                        for (int x=-11;x<=11;x++) visit(seen,s.id(),local(s,x,0));
+                    }
+                    case "quarry" -> {
+                        visit(seen,s.id(),p);
+                        assertEquals(GROUND-32,floor[index(p)],s::id);
+                    }
+                    case "battery" -> visit(seen,s.id(),local(s,0,-4));
+                    case "ruin" -> visit(seen,s.id(),local(s,0,2));
+                    case "flag" -> {
+                        assertEquals(WHITE_BANNER,blocks[64-LOW][index(p)],s::id);
+                        visit(seen,s.id(),p);
+                    }
+                    case "spawn","junction","pad" -> visit(seen,s.id(),p);
+                    default -> fail("No access check for site "+s);
+                }
+            }
+        }
+
+        void beds(Site s,boolean[] seen) {
+            for(int x : new int[]{-5,5}) for(int z : new int[]{-4,0,4}) {
+                int i=index(local(s,x,z)), j=index(local(s,x+Integer.signum(x),z));
+                String dir=switch(j-i) {
+                    case -1 -> "WEST";
+                    case 1 -> "EAST";
+                    default -> j>i?"SOUTH":"NORTH";
+                };
+                assertEquals("BED_FOOT_"+dir,blocks[64-LOW][i].name(),s::id);
+                assertEquals("BED_HEAD_"+dir,blocks[64-LOW][j].name(),s::id);
+                assertTrue(beside(seen,i),s+" bed "+x+"/"+z);
+            }
+        }
+
+        void stations(boolean[] seen) {
+            var working=new HashSet<String>();
+            for(var stop : Workstations.all(map)) {
+                int i=stop.x()+stop.z()*width;
+                assertEquals(stop.tile(),blocks[stop.y()-LOW][i],stop::toString);
+                assertEquals(stop,Workstations.at(map,stop.x(),stop.y(),stop.z()),stop::toString);
+                assertTrue(beside(seen,i),"No free cell beside "+stop);
+                working.add(stop.id());
+            }
+            for(var s : map.sites()) switch(s.kind()) {
+                case "flag","spawn","junction","bridge","human","mob","pad" -> { }
+                default -> {
+                    if (!s.id().equals("fort")) assertTrue(working.contains(s.id()),"No usable workstation in "+s);
+                }
+            }
+        }
+    }
+
+    private static Point local(Site site,int x,int z) {
+        return switch (site.rotation()) {
+            case 0 -> site.at().offset(x,0,z);
+            case 1 -> site.at().offset(-z,0,x);
+            case 2 -> site.at().offset(-x,0,-z);
+            default -> site.at().offset(z,0,-x);
+        };
+    }
+
+    @Test void lateOverwritesCanReduceHeadroomOrSealAnEntrance() {
+        var grid=new Field();
+        var p=grid.map.spawn(true);
+        var hall=grid.map.point("hospital");
+        grid.apply(List.of(new MapPlan.Fill(WHITE_CARPET,p.x(),64,p.z(),1,1,1),
+                new MapPlan.Fill(SPRUCE_PLANKS,p.x(),66,p.z(),1,1,1),
+                new MapPlan.Fill(STONE_BRICKS,hall.x()-1,64,hall.z()-7,3,3,1)));
+        grid.scan();
+        int i=grid.index(p);
+        assertTrue(grid.step(i,i+1,1.8));
+        assertFalse(grid.step(i,i+1,1.99));
+        assertFalse(grid.walk(p,1.8)[grid.index(hall)],"The walk cannot cross the sealed doorway");
+    }
+
+    @Test void bothArmiesReachEveryObjectiveEvenAfterLosingTheBridge() {
+        var grid=new Field();
+        var map=grid.map;
+        assertEquals(500,map.width());
+        assertEquals(2000,map.length());
+        assertEquals(30,map.flags().size());
+        for (boolean intact : new boolean[]{true,false}) {
+            if (!intact) grid.apply(MapPlan.bridge(map,false));
+            grid.scan();
+            if (intact) grid.route("main");
+            grid.route("detour");
+            // The skeleton is taller than players, villagers, zombies and pillagers.
+            for (boolean human : new boolean[]{true,false}) {
+                var seen=grid.walk(map.spawn(human),human ? 1.80 : 1.99);
+                grid.checkBuildings(seen,intact);
+                grid.stations(seen);
+            }
+        }
+        grid.apply(MapPlan.bridge(map,true));
+        grid.scan();
+        grid.route("main");
+        for (int z=100;z<map.length();z+=200)
+            grid.road(new Point(68,64,z),new Point(432,64,z),1);
+        for (int x : new int[]{70,430}) {
+            int z=map.point("bridge").z();
+            grid.road(new Point(x,64,100),new Point(x,64,z-18),1);
+            grid.road(new Point(x,64,z+18),new Point(x,64,map.length()-100),1);
+        }
+    }
+}
