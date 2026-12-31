@@ -81,6 +81,8 @@ public final class MapPlan {
     public MapPlan(BattleMap map) {
         this.map = map;
         this.random = new Random(map.seed());
+        WinterTerrain winter = winter() ? new WinterTerrain(this,map) : null;
+        if (winter != null) winter.ground();
         outline();
         river();
         roads();
@@ -95,9 +97,12 @@ public final class MapPlan {
             });
             new Structures(this,site).build();
         }
-        scenery();
+        if (winter != null) winter.populate();
+        else scenery();
         validate();
     }
+
+    boolean winter() { return map.id().equals("long"); }
 
     private MapPlan(BattleMap map, boolean intact) {
         this.map = map;
@@ -181,18 +186,21 @@ public final class MapPlan {
         }
     }
 
-    private void reserve(int x,int z,int r) { reserved.add(new Rect(x-r,z-r,x+r,z+r)); }
+    void reserve(int x,int z,int r) { reserved.add(new Rect(x-r,z-r,x+r,z+r)); }
+
+    void reserveRoute(int x1,int z1,int x2,int z2) { reserved.add(new Rect(x1,z1,x2,z2)); }
 
     private void outline() {
         int maxX=map.width()-1,maxZ=map.length()-1;
+        int ceiling=winter()?84:70; // Also contain players standing on the flanking ridges.
         for (int x : new int[]{0,maxX}) {
             box(COBBLED_DEEPSLATE,x,64,0,x,64,maxZ);
-            box(BARRIER,x,65,0,x,70,maxZ);
+            box(BARRIER,x,65,0,x,ceiling,maxZ);
             for (int z=0;z<maxZ;z+=8) box(DARK_OAK_LOG,x,64,z,x,66,z);
         }
         for (int z : new int[]{0,maxZ}) {
             box(COBBLED_DEEPSLATE,1,64,z,maxX-1,64,z);
-            box(BARRIER,1,65,z,maxX-1,70,z);
+            box(BARRIER,1,65,z,maxX-1,ceiling,z);
             for (int x=8;x<maxX;x+=8) box(DARK_OAK_LOG,x,64,z,x,66,z);
         }
     }
@@ -323,7 +331,7 @@ public final class MapPlan {
         }
     }
 
-    private boolean free(int x,int z,int r) {
+    boolean free(int x,int z,int r) {
         if (x<=r || z<=r || x+r>=map.width()-1 || z+r>=map.length()-1) return false;
         for (Rect rect : reserved) if (rect.near(x,z,r)) return false;
         return true;

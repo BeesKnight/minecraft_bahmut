@@ -58,6 +58,174 @@ final class Structures {
             case "quarry" -> pit();
             default -> throw BattleMap.error(site.id(),site.at(),"unknown structure " + site.kind());
         }
+        if (plan.winter()) winterDetails();
+    }
+
+    // Shared local coordinates keep every work surface and entrance in the same position
+    // in the mirrored citadel. Snow on a bunker is part of the damage / repair template.
+    private void winterDetails() {
+        switch(site.kind()) {
+            case "fort" -> commandPost(site.id().equals("fort") ? BLUE_WOOL : RED_WOOL);
+            case "hospital","house","store","smith" -> winterHall();
+            case "bunker" -> {
+                for(int s : new int[]{-1,1}) {
+                    box(SNOW_BLOCK,2*s,4,3,5*s,4,4);
+                    box(WHITE_CARPET,2*s,5,4,4*s,5,4);
+                    p(SNOW_BLOCK,5*s,4,-2);
+                }
+                p(AIR,5,1,-4);
+                box(AIR,4,0,-3,5,1,-3);
+                p(LIT_CANDLES,4,1,-4);
+                p(YELLOW_CONCRETE,5,-1,-4);
+            }
+            case "mill" -> {
+                for(int s : new int[]{-1,1}) {
+                    box(WHITE_CARPET,5*s,9,-4,5*s,9,4);
+                    box(SNOW_BLOCK,-3,17,4*s,3,17,4*s);
+                    box(WHITE_CARPET,-2,18,4*s,2,18,4*s);
+                }
+                p(LANTERN,-4,1,2);
+                box(BOOKSHELF,-4,0,0,-4,1,0);
+                p(YELLOW_CONCRETE,-4,-1,1);
+            }
+            case "tower" -> {
+                p(AIR,2,1,1);
+                p(BOOKSHELF,2,0,2);
+                p(LANTERN,2,1,2);
+                for (int s : new int[]{-1,1}) box(WHITE_CARPET,2*s,10,-1,2*s,10,1);
+            }
+            case "quarry" -> headframe();
+            case "farm" -> {
+                for(int z : new int[]{-7,-3,3,7}) box(SNOW_BLOCK,-8,-1,z,8,-1,z);
+                box(SNOW_BLOCK,-9,6,-6,-5,6,-6);
+                p(LANTERN,9,1,6);
+                p(SPRUCE_LOG,9,0,6);
+            }
+            case "battery" -> {
+                box(SPRUCE_LOG,-5,0,-5,-5,3,-5);
+                box(STRIPPED_BEAM_X,-5,3,-5,-3,3,-5);
+                p(HANGING_LIGHT,-4,2,-5);
+                p(YELLOW_CONCRETE,-4,-1,-5);
+                box(WHITE_CARPET,-5,4,-5,-3,4,-5);
+            }
+            case "tent" -> box(WHITE_CARPET,-1,5,-3,-1,5,3);
+            case "ruin" -> {
+                box(SNOW_BLOCK,2,-1,-5,5,-1,-4);
+                box(SNOW_BLOCK,-4,-1,1,-2,-1,3);
+                box(BRICKS,6,0,-5,6,5,-5);
+                p(LANTERN,6,6,-5);
+            }
+        }
+    }
+
+    private void commandPost(Tile colour) {
+        // Open to the parade road. The large wall chart shows a river, a bridge
+        // and opposing positions, with the actual map table directly underneath.
+        box(SPRUCE_PLANKS,6,-1,-4,12,-1,4);
+        box(colour,6,-1,-1,8,-1,1);
+        box(DARK_OAK_PLANKS,11,0,-4,11,5,4);
+        box(WHITE_TERRACOTTA,10,1,-2,10,3,2);
+        box(WEATHERED_COPPER,10,2,-2,10,2,2);
+        p(OAK_PLANKS,10,2,0);
+        p(BLUE_WOOL,10,1,-1);
+        p(RED_WOOL,10,3,1);
+        box(STRIPPED_BEAM_Z,10,4,-3,10,4,3);
+        box(SPRUCE_BEAM_Z,10,0,-3,10,0,3);
+        for (int s : new int[]{-1,1}) {
+            box(BOOKSHELF,10,0,s*3,10,3,s*4);
+            for (int x : new int[]{6,11}) {
+                box(STRIPPED_SPRUCE_LOG,x,0,s*4,x,4,s*4);
+                p(CHISELED_TUFF,x,0,s*4);
+            }
+            box(STRIPPED_BEAM_X,6,4,s*4,11,4,s*4);
+            box(colour,6,2,s*4,6,4,s*4);
+            p(WHITE_WOOL,6,3,s*4);
+            box(SPRUCE_TOP,8,0,s,9,0,s);
+            p(LIT_CANDLES,8,1,s);
+            p(LECTERN,9,0,2*s);
+            p(HANGING_LIGHT,7,4,3*s);
+            for(int j=0;j<=2;j++) {
+                box(j==0?DARK_OAK_PLANKS:SPRUCE_PLANKS,5,5+j,(5-2*j)*s,12,5+j,(4-2*j)*s);
+                box(WHITE_CARPET,5,6+j,(5-2*j)*s,12,6+j,(4-2*j)*s);
+            }
+        }
+        box(SPRUCE_BEAM_X,5,7,0,12,7,0);
+        box(SNOW_BLOCK,5,8,0,12,8,0);
+        box(STRIPPED_BEAM_Z,6,5,-4,6,5,4);
+        p(CARTOGRAPHY_TABLE,8,0,0);
+        p(OAK_PLANKS,9,0,0);
+        p(IRON_BLOCK,6,5,0);
+        p(LANTERN,6,6,0);
+        box(SPRUCE_BEAM_Z,7,5,-4,7,5,4);
+    }
+
+    private void winterHall() {
+        boolean hospital=site.kind().equals("hospital");
+        int a=hospital?8:6,d=hospital?7:5;
+        // Snow rests on the full-block courses, leaving the stair eaves visible.
+        for (int s : new int[]{-1,1}) for(int z=d;z>=1;z-=2) {
+            int y=7+(d-z)/2;
+            int end=(site.kind().equals("smith") || site.id().equals("bakery")) && z==3 && s<0 ? 2:a;
+            box(WHITE_CARPET,-a,y,s*z,end,y,s*z);
+        }
+        switch(site.kind()) {
+            case "store" -> {
+                box(BOOKSHELF,3,0,4,4,1,4);
+                p(LIT_CANDLES,3,2,4);
+                p(YELLOW_CONCRETE,2,-1,4);
+                if (site.id().endsWith("awmill")) {
+                    for(int z=-4;z<=3;z+=3) {
+                        box(SPRUCE_BEAM_Z,9,0,z,11,1,z+2);
+                        box(STRIPPED_BEAM_Z,10,2,z,10,2,z+2);
+                        box(WHITE_CARPET,10,3,z,10,3,z+2);
+                    }
+                    for (int z : new int[]{-4,5}) box(SPRUCE_FENCE,12,0,z,12,2,z);
+                    box(SPRUCE_BEAM_Z,12,3,-4,12,3,5);
+                    p(HANGING_LIGHT,12,2,0);
+                }
+            }
+            case "smith" -> {
+                box(BRICKS,3,11,-4,4,14,-3);
+                box(CHISELED_STONE_BRICKS,3,15,-4,4,15,-3);
+                box(BRICK_SLAB,3,16,-4,4,16,-3);
+                box(SHROOMLIGHT,3,2,-3,4,2,-3);
+                box(COPPER_GRATE,3,2,-2,4,2,-2);
+                box(POLISHED_DEEPSLATE,3,3,-2,4,3,-2);
+            }
+            case "hospital" -> {
+                p(BOOKSHELF,6,0,-6);
+                p(LIT_CANDLES,6,1,-6);
+                box(RED_WOOL,7,2,-7,7,3,-7);
+                box(RED_WOOL,6,2,-7,7,2,-7);
+            }
+            case "house" -> {
+                p(AIR,-3,1,0);
+                p(LIT_CANDLES,-4,1,0);
+                p(BOOKSHELF,-4,0,-1);
+                p(LECTERN,-3,0,-1);
+            }
+        }
+    }
+
+    private void headframe() {
+        for(int s : new int[]{-1,1}) {
+            box(STRIPPED_SPRUCE_LOG,4*s,5,3,4*s,12,3);
+            box(STRIPPED_SPRUCE_LOG,4*s,5,6,4*s,12,6);
+            box(SPRUCE_BEAM_Z,s*4,10,2,s*4,10,7);
+            box(CHISELED_TUFF,4*s,6,3,4*s,6,3);
+            p(HANGING_LIGHT,s*4,9,2);
+        }
+        box(SPRUCE_PLANKS,-5,12,2,5,12,7);
+        box(WHITE_CARPET,-5,13,2,5,13,7);
+        box(STRIPPED_BEAM_X,-5,10,3,5,10,3);
+        box(CHAIN,-2,5,3,-2,9,3);
+        box(POLISHED_DEEPSLATE,-3,9,3,-1,11,3);
+        p(WEATHERED_COPPER,-2,10,2);
+        box(IRON_GRILLE_X,-4,8,6,4,8,6);
+        box(STRIPPED_BEAM_X,-4,7,6,4,7,6);
+        box(SPRUCE_PLANKS,-3,-1,3,-1,-1,5);
+        p(STONE_STAIRS_SOUTH,-6,-1,5);
+        p(YELLOW_CONCRETE,-2,-1,3);
     }
 
     private void flag() {
@@ -201,7 +369,8 @@ final class Structures {
         box(SPRUCE_BEAM_X,-4,3,-1,4,3,-1);
         p(CHAIN,3,2,-1);
         p(HANGING_LIGHT,3,1,-1);
-        p(GRINDSTONE,-2,0,2);
+        if(plan.winter()) p(GRINDSTONE,-4,0,-1);
+        else p(GRINDSTONE,-2,0,2);
         p(COMPOSTER,-3,0,3);
         p(BARREL_Z,-4,0,3);
         p(WEATHERED_COPPER,0,21,0);
@@ -571,6 +740,10 @@ final class Structures {
                 p(stone,x+i,h+1,z+s*3);
                 p(stone,x+s*3,h+1,z+i);
             }
+        }
+        if (plan.winter() && h>=10) {
+            // Hollow the earlier curtain walls inside the tower before laying its floors.
+            box(AIR,x-2,0,z-2,x+2,h-1,z+2);
         }
         box(POLISHED_ANDESITE,x-2,-1,z-2,x+2,-1,z+2);
         box(SPRUCE_PLANKS,x-2,h-4,z-2,x+2,h-4,z+2);

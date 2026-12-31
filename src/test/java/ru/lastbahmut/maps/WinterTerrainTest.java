@@ -1,0 +1,85 @@
+package ru.lastbahmut.maps;
+
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static ru.lastbahmut.maps.MapPlan.Tile.*;
+
+final class WinterTerrainTest {
+    @Test void allThreeMapTablesFaceAnOpenAisleAndAChart() {
+        var map=BattleMap.load("long");
+        var plan=new MapPlan(map);
+        for(String fort:List.of("fort","arsenal","citadel")) {
+            int side=fort.equals("fort") ? 1:-1;
+            var centre=map.point(fort);
+            int x=centre.x(),z=centre.z();
+            assertEquals(CARTOGRAPHY_TABLE,plan.tileAt(x+8*side,64,z));
+            assertEquals(AIR,plan.tileAt(x+8*side,65,z));
+            assertEquals(OAK_PLANKS,plan.tileAt(x+10*side,66,z));
+            for(int sign : new int[]{-1,1}) {
+                assertEquals(LIT_CANDLES,plan.tileAt(x+8*side,65,z+sign));
+                assertEquals(WEATHERED_COPPER,plan.tileAt(x+10*side,66,z+sign));
+                assertEquals(BOOKSHELF,plan.tileAt(x+10*side,65,z+3*sign));
+            }
+            for(int i=0;i<8;i++) for(int y=64;y<=66;y++)
+                assertEquals(AIR,plan.tileAt(x+i*side,y,z),fort);
+        }
+    }
+
+    @Test void continuousSnowWithLargeOpenAreasAndLandmarksInEverySector() {
+        var map=BattleMap.load("long");
+        var plan=new MapPlan(map);
+        var ground=new MapPlan.Tile[map.width()*map.length()];
+        var occupied=new boolean[ground.length];
+        int tallTrees=0,snowCaps=0,signs=0,wires=0,signals=0;
+        var heights=new int[map.sectors()];
+        for(var f:plan.fills()) {
+            if(f.tile()==SPRUCE_LOG && f.dy()>6) tallTrees++;
+            if(f.tile()==WHITE_CARPET && f.y()>=68) snowCaps+=f.volume();
+            if(f.tile()==CHAIN_Z && f.y()==70 && f.x()==242) wires+=f.volume();
+            if(f.tile()==WEATHERED_COPPER && f.y()==66) signs++;
+            if(f.tile()==SPRUCE_LOG && f.y()==64 && f.dy()==15) signals++;
+            if(f.tile()==SNOW_BLOCK) heights[f.z()/200]=Math.max(heights[f.z()/200],f.y()+f.dy()-1);
+            for (int z=f.z();z<f.z()+f.dz();z++) {
+                int i=z*map.width()+f.x();
+                if (f.y()<=63 && f.y()+f.dy()>63) Arrays.fill(ground,i,i+f.dx(),f.tile());
+                // Conservatively exclude columns even if they were cleared again.
+                if (f.y()+f.dy()>64 && f.tile()!=AIR) Arrays.fill(occupied,i,i+f.dx(),true);
+            }
+        }
+        assertTrue(tallTrees>600);
+        assertTrue(snowCaps>9000);
+        assertTrue(wires>=100,"The telegraph line should link several pairs of intact poles");
+        assertTrue(signs>=10,"Every major junction should have a visible direction board nearby");
+        assertTrue(signals>=8,"Distant observers should have bearings on both flanks");
+        for(int x:new int[]{0,map.width()-1}) assertEquals(BARRIER,plan.tileAt(x,82,1490));
+        for (int n=0;n<map.sectors();n++) {
+            int count=0;
+            for(int i=n*map.width()*200;i<(n+1)*map.width()*200;i++) {
+                assertNotNull(ground[i]);
+                if (!occupied[i] && ground[i]==SNOW_BLOCK) count++;
+            }
+            assertTrue(count>65000,"No space for field works in sector "+n);
+            assertTrue(heights[n]>=72,"No relief in sector "+n);
+        }
+        assertTrue(plan.total()<2_000_000,"Avoid redundant volume writes");
+        assertTrue(plan.fills().size()<140_000,"Keep rows grouped instead of storing individual blocks");
+    }
+
+    @Test void otherProfilesRetainTheirOwnGroundAndGarrison() {
+        for (String id:List.of("mill","blitz","normal")) {
+            var map=BattleMap.load(id);
+            var plan=new MapPlan(map);
+            assertFalse(plan.winter());
+            assertFalse(plan.fills().stream().anyMatch(f->f.tile()==SNOW_BLOCK && f.y()==63
+                    && Math.abs(f.z()-map.point("bridge").z())>map.riverRadius()+4));
+            if(map.sectors()>0) {
+                var spawn=map.spawn(true);
+                assertEquals(AIR,plan.tileAt(spawn.x()+8,64,spawn.z()));
+            }
+        }
+    }
+}
