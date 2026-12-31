@@ -1,6 +1,9 @@
 package ru.lastbahmut.maps;
 
 import java.util.Arrays;
+import java.util.BitSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ForkJoinPool;
 
 import ru.lastbahmut.maps.MapPlan.Tile;
 
@@ -10,26 +13,38 @@ import static ru.lastbahmut.maps.MapPlan.Tile.*;
 public final class Atlas {
     private final int width, height;
     private final int[] pixels;
-    private final java.util.BitSet ground=new java.util.BitSet();
-    public boolean clear(int x,int z) {
-        return x>=0 && z>=0 && x<width && z<height && ground.get(x+z*width);
+    /** Retain the construction mask without keeping a second 20 MB texture on the heap. */
+    public static final class Ground {
+        public static final Ground EMPTY=new Ground(0,0);
+        private final int width,height;
+        private final BitSet buildable;
+        private Ground(int width,int height) {
+            this.width=width;
+            this.height=height;
+            buildable=new BitSet(width*height);
+        }
+        public boolean clear(int x,int z) {
+            return x>=0 && z>=0 && x<width && z<height && buildable.get(x+z*width);
+        }
     }
+    private final Ground ground;
+    public Ground ground() { return ground; }
+    public boolean clear(int x,int z) { return ground.clear(x,z); }
 
     private Atlas(int width, int height) {
         this.width = width;
         this.height = height;
+        this.ground = new Ground(width,height);
         this.pixels = new int[width * height];
     }
 
     public static Atlas render(String profile) {
-        BattleMap map = BattleMap.load(profile);
+        return render(BattleMap.load(profile));
+    }
+
+    public static Atlas render(BattleMap map) {
         Atlas page = new Atlas(map.width(), map.length());
-        Survey survey=new Survey(map);
-        for(int i=0;i<page.pixels.length;i++) {
-            Tile t=survey.tile[i];
-            if(survey.top[i]==63 && (t==DIRT || t==PODZOL || t==COARSE_DIRT || t==SNOW_BLOCK))
-                page.ground.set(i);
-        }
+        Survey survey=new Survey(map,page.ground);
         survey.paint(page.pixels);
         return page;
     }
@@ -44,52 +59,80 @@ public final class Atlas {
         private final int w, h, river, seed;
         private final Tile[] tile;
         private final byte[] top;
-        private final short[] road, wood, field, ash;
+        // All distances saturate at 100, so one signed byte per cell suffices.
+        private final byte[] road, wood, field, ash;
         private final float[] wash;
         private final byte[] shadow;
+        private final boolean winter;
+        private final int stride,lines;
+        private final float[] lattice;
 
-        Survey(BattleMap map) {
+        Survey(BattleMap map,Ground ground) {
             this.map = map;
+            winter=map.id().equals("long");
             w = map.width();
             h = map.length();
             river = map.point("bridge").z();
             seed = Long.hashCode(map.seed());
+            // Adjacent snow pixels interpolate the same handful of lattice values.
+            // Reuse the hash samples exactly, without changing the noise frequency.
+            stride=w/7+8;
+            lines=h/7+8;
+            lattice=new float[stride*lines];
+            for(int j=0;j<lines;j++) for(int i=0;i<stride;i++) lattice[j*stride+i]=hash(i-1,j-1);
             int n = w * h;
             tile = new Tile[n];
             top = new byte[n];
             Arrays.fill(tile, DIRT);
             Arrays.fill(top, (byte) 63);
-            road = new short[n];
-            wood = new short[n];
-            field = new short[n];
-            ash = new short[n];
-            wash = new float[n];
+            road = new byte[n];
+            wood = new byte[n];
+            ash = new byte[n];
             shadow = new byte[n];
-            Arrays.fill(road, (short) 100);
-            Arrays.fill(wood, (short) 100);
-            Arrays.fill(field, (short) 100);
-            Arrays.fill(ash, (short) 100);
-            project(new MapPlan(map));
+            Arrays.fill(road, (byte) 100);
+            Arrays.fill(wood, (byte) 100);
+            Arrays.fill(ash, (byte) 100);
+            project(MapPlan.forMap(map));
+            boolean pasture=!winter;
             for (int i = 0; i < n; i++) {
+                Tile t=tile[i];
+                if(top[i]==63 && (t==DIRT || t==PODZOL || t==COARSE_DIRT || t==SNOW_BLOCK)) {
+                    ground.buildable.set(i);
+                    if(t==DIRT) pasture=true;
+                }
                 if (leaf(tile[i])) wood[i] = 0;
                 if (tile[i] == BASALT && i > 0 && i < n - 1
                         && tile[i - 1] == COARSE_DIRT && tile[i + 1] == COARSE_DIRT) ash[i] = 0;
                 if (top[i] > 63) cast(i);
-                int x = i % w, z = i / w;
-                float u = x + noise(x, z, 32) * 13, v = z + noise(x + 190, z, 37) * 13;
-                wash[i] = noise(u, v, 87) * .67f + noise(u + 32, v, 41) * .33f;
             }
             distance(road);
             distance(wood);
             distance(ash);
+            // Only meadows use neighbouring wash samples and proximity to ploughland.
+            // In winter the snow colour can be calculated directly while painting.
+            if(!pasture) {
+                field=null;
+                wash=null;
+                return;
+            }
+            field=new byte[n];
+            wash=new float[n];
+            Arrays.fill(field,(byte)100);
             for (int i = 0; i < n; i++) {
+                wash[i]=wash(i%w,i/w);
                 if (tile[i] == PODZOL || (road[i] > 0 && ash[i] > 8 && tile[i] == COARSE_DIRT)) field[i] = 0;
             }
             distance(field);
         }
 
+        private float wash(int x,int z) {
+            float u=x+noise(x,z,32)*13,v=z+noise(x+190,z,37)*13;
+            return noise(u,v,87)*.67f+noise(u+32,v,41)*.33f;
+        }
+
         // Replay each chunk in plan order so demolished blocks reveal the material below.
-        // One chunk of vertical slices suffices even for a two-kilometre front.
+        // Most chunks only add blocks. For them, update the top surface directly.
+        // Use the full slice stack only where AIR can reveal an earlier layer.
         private void project(MapPlan plan) {
             int minY = 62, maxY = 63;
             var fills = plan.fills();
@@ -98,30 +141,43 @@ public final class Atlas {
                 maxY = Math.max(maxY, f.y() + f.dy() - 1);
             }
             Tile[] chunk = new Tile[(maxY - minY + 1) * 256];
-            int origin = -1;
-            for (var f : fills) {
-                if (f.tile() == BARRIER) continue;
-                int next = (f.z() & ~15) * w + (f.x() & ~15);
-                if (next != origin) {
-                    if (origin != -1) scan(chunk, origin, minY);
-                    origin = next;
+            for(int z0=0;z0<h;z0+=16) for(int x0=0;x0<w;x0+=16) {
+                var part=plan.chunk(x0>>4,z0>>4);
+                boolean cut=false;
+                for(var f:part) if(f.tile()==AIR) {cut=true;break;}
+                if(cut) {
                     Arrays.fill(chunk, AIR);
                     Arrays.fill(chunk, 0, (64 - minY) * 256, DIRT);
                 }
-                for (int z = f.z(); z < f.z() + f.dz(); z++) {
+                for(var f:part) {
+                    if(f.tile()==BARRIER) continue;
+                    projectRow(f,minY,cut?chunk:null);
+                }
+                if(cut) scan(chunk,z0*w+x0,minY);
+            }
+        }
+
+        private void projectRow(MapPlan.Fill f,int minY,Tile[] chunk) {
+            int peak=f.y()+f.dy()-1;
+            for (int z = f.z(); z < f.z() + f.dz(); z++) {
+                int start=z*w+f.x();
+                if(chunk==null) {
+                    for(int i=start;i<start+f.dx();i++) if(peak>=top[i]) {
+                        tile[i]=f.tile();
+                        top[i]=(byte)peak;
+                    }
+                } else {
                     int local = (z & 15) * 16 + (f.x() & 15);
-                    for (int y = f.y(); y < f.y() + f.dy(); y++) {
+                    for (int y = f.y(); y <=peak; y++) {
                         int index = (y - minY) * 256 + local;
                         Arrays.fill(chunk, index, index + f.dx(), f.tile());
                     }
-                    // Single andesite stones are wheel wear. Larger slabs are paved yards.
-                    if (f.y() == 63 && (f.tile() == PACKED_MUD || f.tile() == ANDESITE && f.volume() > 1)) {
-                        int start = z * w + f.x();
-                        Arrays.fill(road, start, start + f.dx(), (short) (f.tile() == PACKED_MUD ? 0 : 100));
-                    }
+                }
+                // Single andesite stones are wheel wear. Larger slabs are paved yards.
+                if (f.y() == 63 && (f.tile() == PACKED_MUD || f.tile() == ANDESITE && f.volume() > 1)) {
+                    Arrays.fill(road, start, start + f.dx(), (byte) (f.tile() == PACKED_MUD ? 0 : 100));
                 }
             }
-            if (origin != -1) scan(chunk, origin, minY);
         }
 
         private void scan(Tile[] chunk, int origin, int minY) {
@@ -137,7 +193,7 @@ public final class Atlas {
         }
 
         // Two chamfer passes in thirds of a block give smooth verges and woodland boundaries.
-        private void distance(short[] d) {
+        private void distance(byte[] d) {
             for (int pass = 0; pass < 2; pass++) {
                 int step = pass == 0 ? 1 : -1;
                 for (int z = 1; z < h - 1; z++) for (int x = 1; x < w - 1; x++) {
@@ -145,7 +201,7 @@ public final class Atlas {
                     int j = i - step * w;
                     int axial = Math.min(d[i - step], d[j]) + 3;
                     int diagonal = Math.min(d[j - 1], d[j + 1]) + 4;
-                    d[i] = (short) Math.min(d[i], Math.min(axial, diagonal));
+                    d[i] = (byte) Math.min(d[i], Math.min(axial, diagonal));
                 }
             }
         }
@@ -164,14 +220,25 @@ public final class Atlas {
         }
 
         void paint(int[] pixels) {
-            for (int z = 0; z < h; z++) for (int x = 0; x < w; x++) {
+            if(pixels.length<1_000_000 || ForkJoinPool.getCommonPoolParallelism()<3) {
+                paint(pixels,0,h);
+                return;
+            }
+            // Two disjoint ranges. Keep other processors available to the game.
+            var south=CompletableFuture.runAsync(()->paint(pixels,h/2,h));
+            paint(pixels,0,h/2);
+            south.join();
+        }
+
+        private void paint(int[] pixels,int from,int to) {
+            for (int z = from; z < to; z++) for (int x = 0; x < w; x++) {
                 int i = z * w + x;
                 Tile t = tile[i];
                 int grain = (hash(x, z) >>> 28) - 8;
                 int c;
                 if (t == WATER || t == PACKED_ICE) {
                     c = water(x, z, t == PACKED_ICE);
-                } else if (t == SNOW_BLOCK && top[i] == 63 && map.id().equals("long")) {
+                } else if (t == SNOW_BLOCK && top[i] == 63 && winter) {
                     c = snowfield(x,z,i);
                 } else if (t == SNOW_BLOCK && top[i] == 63) {
                     int pasture=meadow(x,z,i);
@@ -203,7 +270,7 @@ public final class Atlas {
 
         private int snowfield(int x,int z,int i) {
             float streak = noise(x*.42f,z*1.6f,12)*.17f + noise(x,z,7)*.09f;
-            int c = mix(0x9caec0,0xf5f2e3,.60f + wash[i]*.56f + streak);
+            int c = mix(0x9caec0,0xf5f2e3,.60f + wash(x,z)*.56f + streak);
             if (wood[i]<60) {
                 c = mix(c,0x597c78,.75f-wood[i]/74f+streak);
                 c = mix(c,0x2d514f,.78f-wood[i]/20f+streak);
@@ -349,6 +416,12 @@ public final class Atlas {
             float dx = u - a, dz = v - b;
             dx *= dx * (3 - 2 * dx);
             dz *= dz * (3 - 2 * dz);
+            if(a>=-1 && b>=-1 && a+2<stride && b+2<lines) {
+                int p=(b+1)*stride+a+1;
+                float n=lattice[p]*(1-dx)+lattice[p+1]*dx;
+                float s=lattice[p+stride]*(1-dx)+lattice[p+stride+1]*dx;
+                return (n*(1-dz)+s*dz)/2147483648f;
+            }
             float n = hash(a, b) * (1 - dx) + hash(a + 1, b) * dx;
             float s = hash(a, b + 1) * (1 - dx) + hash(a + 1, b + 1) * dx;
             return (n * (1 - dz) + s * dz) / 2147483648f;

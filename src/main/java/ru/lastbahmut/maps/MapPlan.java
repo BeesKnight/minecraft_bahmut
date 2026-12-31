@@ -1,5 +1,6 @@
 package ru.lastbahmut.maps;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.LinkedHashMap;
@@ -7,6 +8,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import ru.lastbahmut.maps.BattleMap.Point;
 import ru.lastbahmut.maps.BattleMap.Site;
@@ -78,6 +80,36 @@ public final class MapPlan {
     private final BitSet reserved = new BitSet();
     private final Random random;
     private int total;
+    private List<Fill> program;
+
+    // At most one weak slot for each bundled profile. An integrated server and its
+    // client may load separate BattleMap instances, including concurrent first use.
+    private static final Map<String,Slot> CACHE=new ConcurrentHashMap<>();
+    private static final class Slot {
+        private WeakReference<MapPlan> ref=new WeakReference<>(null);
+        synchronized MapPlan get(BattleMap map) {
+            MapPlan plan=ref.get();
+            if(plan==null || !plan.matches(map)) {
+                plan=new MapPlan(map);
+                plan.chunks.replaceAll((key,values)->List.copyOf(values));
+                plan.program=plan.fills();
+                ref=new WeakReference<>(plan);
+            }
+            return plan;
+        }
+    }
+
+    public static MapPlan forMap(BattleMap map) {
+        return CACHE.computeIfAbsent(map.id(),key->new Slot()).get(map);
+    }
+
+    private boolean matches(BattleMap other) {
+        return map==other || (map.id().equals(other.id()) && map.version()==other.version()
+                && map.seed()==other.seed() && map.width()==other.width() && map.length()==other.length()
+                && map.rules().equals(other.rules()) && map.terrain().equals(other.terrain())
+                && map.sites().equals(other.sites()) && map.route("main").equals(other.route("main"))
+                && map.route("detour").equals(other.route("detour")));
+    }
 
     public MapPlan(BattleMap map) {
         this.map = map;
@@ -169,12 +201,21 @@ public final class MapPlan {
         return new MapPlan(map, intact).fills();
     }
 
-    public List<Fill> fills() { return chunks.values().stream().flatMap(List::stream).toList(); }
+    public List<Fill> fills() {
+        return program!=null?program:chunks.values().stream().flatMap(List::stream).toList();
+    }
+    /** Chunk coordinates, not block coordinates. Returned lists preserve the write order. */
+    public List<Fill> chunk(int cx,int cz) {
+        if(cx<0 || cz<0 || cx>((map.width()-1)>>4) || cz>((map.length()-1)>>4)) return List.of();
+        var contents=chunks.get(cz*1024+cx);
+        return contents==null?List.of():List.copyOf(contents);
+    }
     public int total() { return total; }
 
     void set(Tile tile, int x,int y,int z) { box(tile,x,y,z,x,y,z); }
 
     void box(Tile tile, int x1,int y1,int z1,int x2,int y2,int z2) {
+        if(program!=null) throw new IllegalStateException("Shared map plan is immutable");
         if (x1<0 || z1<0 || x2>=map.width() || z2>=map.length() || x1>x2 || y1>y2 || z1>z2)
             throw new IllegalArgumentException("Invalid volume for " + tile + " at " + new Point(x1,y1,z1));
         for (int z=z1; z<=z2; z=(z|15)+1) {
@@ -204,6 +245,7 @@ public final class MapPlan {
 
     // A row bitmap keeps thousands of grove and track exclusions cheap to query.
     void reserveRoute(int x1,int z1,int x2,int z2) {
+        if(program!=null) throw new IllegalStateException("Shared map plan is immutable");
         int w=map.width();
         int left=Math.max(x1,0),right=Math.min(x2+1,w);
         for(int z=Math.max(z1,0);z<=Math.min(z2,map.length()-1);z++)

@@ -6,6 +6,8 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -61,6 +63,41 @@ final class BattleMapTest {
         assertThrows(IllegalArgumentException.class,()->missingOrDuplicate("[44,0,408]","[-4,0,408]"));
         assertThrows(IllegalArgumentException.class,()->new MapPlan(missingOrDuplicate("[160,0,68]","[160,0,48]")));
         assertThrows(IllegalArgumentException.class,()->BattleMap.load("../maps"));
+    }
+
+    @Test void aSharedPlanIsImmutableAndChecksTheActualSiteLayout() throws Exception {
+        var map=BattleMap.load("mill");
+        try(var pool=Executors.newFixedThreadPool(4)) {
+            Callable<MapPlan> read=()->MapPlan.forMap(BattleMap.load("mill"));
+            var requests=pool.invokeAll(List.of(read,read,read,read));
+            var original=MapPlan.forMap(map);
+            for(var request:requests) assertSame(original,request.get());
+            assertThrows(UnsupportedOperationException.class,()->original.fills().clear());
+            assertThrows(UnsupportedOperationException.class,()->original.chunk(0,0).clear());
+            assertThrows(IllegalStateException.class,()->original.set(AIR,10,64,10));
+            assertThrows(IllegalStateException.class,()->original.reserve(10,10,3));
+            var moved=missingOrDuplicate("[55,0,202]","[55,0,200]");
+            assertEquals(map.seed(),moved.seed());
+            var alternate=MapPlan.forMap(moved);
+            assertNotSame(original,alternate);
+            assertNotEquals(original.fills(),alternate.fills());
+            assertEquals(original.fills(),MapPlan.forMap(map).fills());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mill","blitz","normal","long"})
+    void cachedChunkSlicesPreserveEveryWriteWithoutWrappingOutsideTheMap(String name) {
+        var map=BattleMap.load(name);
+        var plan=MapPlan.forMap(map);
+        var original=new MapPlan(map).fills().iterator();
+        for(int z=0;z<map.length();z+=16) for(int x=0;x<map.width();x+=16)
+            for(var fill:plan.chunk(x>>4,z>>4)) assertEquals(original.next(),fill);
+        assertFalse(original.hasNext());
+        assertTrue(plan.chunk(-1,1).isEmpty());
+        assertTrue(plan.chunk(1024,0).isEmpty());
+        assertTrue(plan.chunk(0,Math.ceilDiv(map.length(),16)).isEmpty());
+        assertTrue(plan.chunk(Integer.MAX_VALUE,Integer.MAX_VALUE).isEmpty());
     }
 
     @ParameterizedTest

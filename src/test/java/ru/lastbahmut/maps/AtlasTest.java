@@ -18,6 +18,25 @@ final class AtlasTest {
         assertEquals(map.length(), page.height());
         assertEquals(map.width() * map.length(), page.pixels().length);
         assertTrue(Arrays.stream(page.pixels()).allMatch(c -> c >>> 24 == 255));
+        var mask=page.ground();
+        assertFalse(Atlas.Ground.EMPTY.clear(0,0));
+        assertFalse(mask.clear(-1,0));
+        assertFalse(mask.clear(0,map.length()));
+        assertFalse(mask.clear(map.width(),0));
+        assertFalse(mask.clear(0,-1));
+        assertFalse(mask.clear(map.point("bridge").x(),map.point("bridge").z()));
+        // Independently identify the topmost block on both sides of chunk seams.
+        var plan=MapPlan.forMap(map);
+        for(int z=15;z<map.length();z+=113) for(int x=16;x<map.width();x+=63) {
+            int y=93;
+            while(y>=63 && plan.tileAt(x,y,z)==MapPlan.Tile.AIR) y--;
+            boolean ground=y==63 && switch(plan.tileAt(x,63,z)) {
+                case DIRT,COARSE_DIRT,PODZOL,SNOW_BLOCK -> true;
+                default -> false;
+            };
+            assertEquals(ground,mask.clear(x,z));
+            assertEquals(ground,page.clear(x,z));
+        }
 
         BattleMap.Point crossing = map.point("bridge");
         int z = crossing.z(), x = crossing.x();

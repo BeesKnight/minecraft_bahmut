@@ -15,19 +15,27 @@ import static ru.lastbahmut.client.Ink.*;
 final class Chart {
     private static final Map<String,Chart> CACHE=new HashMap<>();
     static Chart get(String id) { return CACHE.computeIfAbsent(id,Chart::new); }
+    static void preload(String profile) {
+        if(profile==null || profile.isBlank()) return;
+        switch(profile) {
+            case "mill","blitz","normal","long" -> get(profile);
+        }
+    }
     static void release() {
-        for(var c:CACHE.values()) if(c.texture!=null)
-            Minecraft.getInstance().getTextureManager().release(c.texture);
+        for(var c:CACHE.values()) {
+            c.disposed=true;
+            if(c.texture!=null) Minecraft.getInstance().getTextureManager().release(c.texture);
+        }
         CACHE.clear();
     }
     final BattleMap map;
     final List<Mark> sites=new ArrayList<>();
-    private CompletableFuture<Atlas> image;
+    private record Sheet(NativeImage image,Atlas.Ground mask) {}
+    private volatile boolean disposed;
     private ResourceLocation texture;
-    Atlas atlas;
+    Atlas.Ground atlas=Atlas.Ground.EMPTY;
     private Chart(String profile) {
         map=BattleMap.load(profile);
-        image=CompletableFuture.supplyAsync(()->Atlas.render(profile));
         add("bridge","Мост","bridge"); add("hospital","Госпиталь","hospital");
         add("mill","Мельница","mill"); add("fort","Крепость","base"); add("citadel","Цитадель","base");
         if(profile.equals("mill")){
@@ -52,27 +60,59 @@ final class Chart {
                 add(id,ru.lastbahmut.maps.Workstations.title(id),"work");
         }
         add("passWest","Перевал","point"); add("siege","Осадный цех","work");
+        var client=Minecraft.getInstance();
+        CompletableFuture.supplyAsync(this::prepare)
+                .thenAcceptAsync(this::upload,client)
+                .exceptionally(error->{
+                    com.mojang.logging.LogUtils.getLogger().error("Atlas preparation failed for {}",profile,error);
+                    return null;
+                });
     }
     private void add(String key,String label,String kind) {
         var p=map.points().get(key);
         if(p!=null) sites.add(new Mark(p.x(),p.z(),label,kind.equals("hospital")?SEA:PAPER,kind));
     }
-    boolean ready() {
-        if(texture!=null) return true;
-        if(!image.isDone()) return false;
-        Atlas data=atlas=image.join();
+    /** The worker owns both buffers until it hands the native pixels to the client thread. */
+    private Sheet prepare() {
+        if(disposed) return null;
+        Atlas data=Atlas.render(map);
+        if(disposed) return null;
         NativeImage pixels=new NativeImage(data.width(),data.height(),false);
-        int[] rgb=data.pixels();
-        for(int i=0;i<rgb.length;i++) {
-            int c=rgb[i];
-            pixels.setPixelRGBA(i%data.width(),i/data.width(),(c&0xff00ff00)|((c&255)<<16)|((c>>>16)&255));
+        try {
+            int[] rgb=data.pixels();
+            int i=0;
+            for(int z=0;z<data.height();z++) for(int x=0;x<data.width();x++) {
+                int c=rgb[i++];
+                pixels.setPixelRGBA(x,z,(c&0xff00ff00)|((c&255)<<16)|((c>>>16)&255));
+            }
+            return new Sheet(pixels,data.ground());
+        } catch(Throwable error) {
+            pixels.close();
+            throw error;
         }
-        var surface=new DynamicTexture(pixels);
-        texture=ResourceLocation.fromNamespaceAndPath("lastbahmut","atlas/"+map.id());
-        Minecraft.getInstance().getTextureManager().register(texture,surface);
-        image=null;
-        return true;
     }
+
+    private void upload(Sheet sheet) {
+        if(sheet==null) return;
+        if(disposed) {
+            sheet.image.close();
+            return;
+        }
+        DynamicTexture surface=null;
+        try {
+            var location=ResourceLocation.fromNamespaceAndPath("lastbahmut","atlas/"+map.id());
+            surface=new DynamicTexture(sheet.image);
+            Minecraft.getInstance().getTextureManager().register(location,surface);
+            atlas=sheet.mask;
+            texture=location;
+        } catch(Throwable error) {
+            if(surface==null) sheet.image.close();
+            else surface.close();
+            throw error;
+        }
+    }
+
+    boolean ready() { return texture!=null && !disposed; }
     void draw(GuiGraphics g,int x,int y,int w,int h) {
         if(!ready()) return;
         g.flush();
