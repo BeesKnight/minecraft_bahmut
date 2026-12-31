@@ -1,6 +1,9 @@
 package ru.lastbahmut.economy;
 
 import java.util.EnumMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -8,7 +11,8 @@ import ru.lastbahmut.campaign.Profile;
 
 /** The rear ledger. All assignments (including production shifts) draw from one pool. */
 public final class Depot {
-    public enum Item { FOOD, GRAIN, FLOUR, TIMBER, STONE, COAL, ORE, IRON, MATERIAL, KIT, ARROWS, REINFORCED }
+    public enum Item { FOOD, GRAIN, FLOUR, TIMBER, STONE, COAL, ORE, IRON, MATERIAL, KIT, ARROWS, REINFORCED,
+        CLOTH, BANDAGE, ARMOUR, REPAIR, SHELLS, CHARGE }
     public enum Recipe {
         FARM(6, "farm", Item.GRAIN, 100),
         MILL(3, "mill", Item.FLOUR, 80, Item.GRAIN, 80),
@@ -21,12 +25,19 @@ public final class Depot {
         WORKSHOP(4, "workshop", Item.MATERIAL, 40, Item.TIMBER, 40, Item.STONE, 20),
         SMITH(4, "workshop", Item.KIT, 8, Item.IRON, 16, Item.TIMBER, 8),
         ARROWS(4, "workshop", Item.ARROWS, 128, Item.TIMBER, 16, Item.IRON, 4),
-        REINFORCED(4, "workshop", Item.REINFORCED, 10, Item.MATERIAL, 20, Item.IRON, 10);
+        REINFORCED(4, "workshop", Item.REINFORCED, 10, Item.MATERIAL, 20, Item.IRON, 10),
+        CLOTH(3, "farm", Item.CLOTH, 32, Item.GRAIN, 16),
+        BANDAGE(2, "workshop", Item.BANDAGE, 32, Item.CLOTH, 16),
+        ARMOUR(4, "workshop", Item.ARMOUR, 4, Item.IRON, 20, Item.CLOTH, 8),
+        REPAIR(3, "workshop", Item.REPAIR, 8, Item.TIMBER, 16, Item.IRON, 8),
+        CHARGE(3, "workshop", Item.CHARGE, 12, Item.COAL, 12, Item.IRON, 4),
+        SHELLS(4, "workshop", Item.SHELLS, 12, Item.CHARGE, 12, Item.IRON, 12);
 
         public final int team, quantity;
         public final String site;
         public final Item product;
         private final Map<Item,Integer> inputs = new EnumMap<>(Item.class);
+        public Map<Item,Integer> inputs() { return Map.copyOf(inputs); }
 
         Recipe(int team, String site, Item product, int quantity, Object... costs) {
             this.team = team;
@@ -45,9 +56,10 @@ public final class Depot {
         }
     }
 
-    private static final int CYCLE = 600, CAPACITY = 10000;
+    private static final int CYCLE = 600;
+    static final int CAPACITY = 128000;
     private static final class Job {
-        int team, work, remaining, waiting;
+        int team, work, remaining, waiting, recipient, limit, completed, priority=3;
         boolean reserved;
         Job(Recipe type) { remaining = type.deposit(); }
     }
@@ -55,7 +67,10 @@ public final class Depot {
     private int reserve, rationSeconds, drivers, lostDrivers, builders;
     private long consumed, delivered;
     private final Map<Item,Integer> items = new EnumMap<>(Item.class);
+    // Demobilisation and refunds cannot fail. Keep overflow at the unloading bay until a slot opens.
+    private Map<Item,Integer> returns = new EnumMap<>(Item.class);
     private final Map<Recipe,Job> jobs = new EnumMap<>(Recipe.class);
+    transient Logistics network;
 
     public Depot(Profile profile, int players, int difficulty) {
         reserve = profile.men(players);
@@ -70,6 +85,9 @@ public final class Depot {
         items.put(Item.STONE, profile.material(80, players, difficulty));
         items.put(Item.COAL, profile.material(32, players, difficulty));
         items.put(Item.IRON, profile.material(32, players, difficulty));
+        items.put(Item.BANDAGE,profile.material(16,players,difficulty));
+        items.put(Item.REPAIR,Math.max(1,profile.material(6,players,difficulty)));
+        items.put(Item.SHELLS,profile.material(12,players,difficulty));
     }
 
     public int reserve() { return reserve; }
@@ -88,8 +106,8 @@ public final class Depot {
     /** Validate both balances before touching either. A failed work order never consumes a partial cost. */
     public boolean fund(int basic, int reinforced) {
         if (basic < 0 || reinforced < 0 || basic > get(Item.MATERIAL) || reinforced > get(Item.REINFORCED)) return false;
-        items.put(Item.MATERIAL,get(Item.MATERIAL)-basic);
-        items.put(Item.REINFORCED,get(Item.REINFORCED)-reinforced);
+        items.merge(Item.MATERIAL,-basic,Integer::sum);
+        items.merge(Item.REINFORCED,-reinforced,Integer::sum);
         return true;
     }
     public void refund(int basic, int reinforced) {
@@ -101,6 +119,17 @@ public final class Depot {
     public void upgrade() {
         items.putIfAbsent(Item.REINFORCED,0);
         jobs.putIfAbsent(Recipe.REINFORCED,new Job(Recipe.REINFORCED));
+        upgradeShifts();
+    }
+    private void upgradeShifts() {
+        if (returns==null) returns=new EnumMap<>(Item.class);
+        for (var type : Recipe.values()) {
+            if (type.ordinal() > Recipe.REINFORCED.ordinal()) {
+                items.putIfAbsent(type.product,0);
+                jobs.computeIfAbsent(type,Job::new);
+            }
+            if (jobs.get(type).priority==0) jobs.get(type).priority=3;
+        }
     }
     public int drivers() { return drivers; }
     public int lostDrivers() { return lostDrivers; }
@@ -114,7 +143,8 @@ public final class Depot {
         drivers--;
         if (alive) reserve++; else lostDrivers++;
     }
-    public int get(Item item) { return items.get(item); }
+    Map<Item,Integer> stock() { return items; }
+    public int get(Item item) { return network==null ? items.get(item) : network.rear(item); }
     public long consumed() { return consumed; }
     public long delivered() { return delivered; }
     public int workers() {
@@ -124,7 +154,7 @@ public final class Depot {
     }
     public boolean spend(Item type, int amount) {
         if (amount < 1 || get(type) < amount) return false;
-        items.put(type, get(type) - amount);
+        items.merge(type,-amount,Integer::sum);
         return true;
     }
     public void returnArrows(int quantity) {
@@ -132,8 +162,12 @@ public final class Depot {
         give(Item.ARROWS, quantity);
     }
     private void give(Item type, int amount) {
-        items.put(type, Math.min(CAPACITY, get(type) + amount));
+        if (amount==0) return;
+        if (network==null) items.merge(type,amount,Math::addExact);
+        else if (!network.deposit(0,Map.of(type,amount))) returns.merge(type,amount,Math::addExact);
     }
+    public void returnKit() { give(Item.KIT,1); }
+    int returning(Item item) { return returns.getOrDefault(item,0); }
 
     public boolean enlist(int count, boolean equip) {
         if (count < 1 || count > reserve || (equip && !spend(Item.KIT, count))) return false;
@@ -161,7 +195,64 @@ public final class Depot {
         if (number - job.team > reserve) return "Не хватает людей в резерве";
         reserve -= number - job.team;
         job.team = number;
+        if (number>0 && job.limit>0 && job.completed>=job.limit) job.completed=0;
         return recipe + " • рабочих " + number + "/" + type.team + ", резерв " + reserve;
+    }
+
+    public record Shift(Recipe recipe,int workers,int recipient,int limit,int completed,int priority,
+                        int progress,int waiting,String status) {}
+
+    public List<Shift> shiftsView(Predicate<String> available) {
+        var result=new ArrayList<Shift>();
+        for (var type : Recipe.values()) {
+            Job job=jobs.get(type);
+            result.add(new Shift(type,job.team,job.recipient,job.limit,job.completed,job.priority,
+                job.work*100/(type.team*CYCLE),job.waiting,status(type,job,available)));
+        }
+        return result;
+    }
+
+    int recipient(Recipe type) { return jobs.get(type).recipient; }
+
+    int earmarked(int destination,Item item) {
+        for (var entry:jobs.entrySet()) if (entry.getKey().product==item) {
+            var job=entry.getValue();
+            return job.recipient==destination && job.reserved ? entry.getKey().quantity : 0;
+        }
+        return 0;
+    }
+
+    boolean order(Recipe type,int workers,int recipient,int limit,int priority) {
+        Job job=jobs.get(type);
+        if (workers<0 || workers>type.team || workers-job.team>reserve || limit<0 || limit>999
+                || priority<1 || priority>5 || (job.waiting!=0 || job.reserved) && recipient!=job.recipient) return false;
+        assign(type.name(),workers);
+        job.recipient=recipient;
+        job.limit=limit;
+        job.priority=priority;
+        job.completed=0;
+        return true;
+    }
+
+    List<Recipe> production() {
+        return jobs.keySet().stream().sorted(Comparator.comparingInt((Recipe t)->jobs.get(t).priority)
+            .thenComparingInt(Enum::ordinal)).toList();
+    }
+
+    private boolean room(Recipe type,Job job) {
+        return network==null ? get(type.product)+type.quantity<=10000
+            : network.room(job.recipient,type.product,type.quantity,job.reserved);
+    }
+    private String status(Recipe type,Job job,Predicate<String> available) {
+        if (job.waiting>0) return "ожидает вывоза";
+        if (job.limit>0 && job.completed>=job.limit) return "заказ выполнен";
+        if (job.remaining<type.quantity) return "истощено";
+        if (job.team==0) return "нет рабочих";
+        if (!available.test(type.site)) return "нет снабжения";
+        if (!room(type,job)) return "склад закрыт или заполнен";
+        if (!job.reserved) for (var material : type.inputs.entrySet())
+            if (get(material.getKey())<material.getValue()) return "нужны "+Logistics.name(material.getKey());
+        return job.work*100/(type.team*CYCLE)+"%";
     }
 
     /** Called once per simulated second. The caller decides which front sectors have a supply line. */
@@ -170,6 +261,13 @@ public final class Depot {
     }
 
     public void second(int soldiers, Predicate<String> available, boolean needsHaul) {
+        if (network!=null && network.open(0) && !returns.isEmpty()) {
+            for (var entry:returns.entrySet()) {
+                int n=Math.min(entry.getValue(),Logistics.units(entry.getKey()));
+                if (network.deposit(0,Map.of(entry.getKey(),n))) entry.setValue(entry.getValue()-n);
+            }
+            returns.values().removeIf(n->n==0);
+        }
         rationSeconds += soldiers + workers() + drivers + builders;
         int due = Math.min(get(Item.FOOD), rationSeconds / 900);
         if (due > 0) {
@@ -177,10 +275,10 @@ public final class Depot {
             consumed += due;
         }
         rationSeconds %= 900;
-        for (Recipe type : Recipe.values()) {
+        for (Recipe type : production()) {
             Job job = jobs.get(type);
             if (job.team == 0 || job.remaining < type.quantity || !available.test(type.site)) continue;
-            if (job.waiting > 0 || get(type.product) + type.quantity > CAPACITY) continue;
+            if (job.waiting > 0 || job.limit>0 && job.completed>=job.limit || !room(type,job)) continue;
             if (!job.reserved) {
                 if (type.inputs.entrySet().stream().anyMatch(e -> get(e.getKey()) < e.getValue())) continue;
                 type.inputs.forEach(this::spend);
@@ -188,9 +286,14 @@ public final class Depot {
             }
             job.work += job.team;
             if (job.work >= CYCLE * type.team) {
-                if (needsHaul && !type.site.equals("workshop") && !type.site.equals("bakery"))
+                if (job.recipient!=0 || needsHaul && !type.site.equals("workshop") && !type.site.equals("bakery"))
                     job.waiting = type.quantity;
                 else give(type.product, type.quantity);
+                job.completed++;
+                if (job.completed==job.limit) {
+                    reserve+=job.team;
+                    job.team=0;
+                }
                 job.remaining -= type.quantity;
                 job.work -= CYCLE * type.team;
                 job.reserved = false;
@@ -204,6 +307,7 @@ public final class Depot {
         jobs.get(type).waiting = 0;
     }
     public boolean unload(Recipe type) {
+        if (network!=null) return network.deliver(0,Map.of(type.product,type.quantity));
         if (get(type.product) + type.quantity > CAPACITY) return false;
         give(type.product, type.quantity);
         return true;
@@ -218,7 +322,8 @@ public final class Depot {
     static Map<Item,Integer> supplies(int players) {
         return Map.of(Item.FOOD,Profile.scale(100,players), Item.ARROWS,Profile.scale(256,players),
             Item.TIMBER,Profile.scale(128,players), Item.IRON,Profile.scale(32,players),
-            Item.MATERIAL,Profile.scale(20,players));
+            Item.MATERIAL,Profile.scale(20,players), Item.BANDAGE,Profile.scale(16,players),
+            Item.SHELLS,Profile.scale(6,players));
     }
 
     boolean recover(Wreckage cargo) {
@@ -230,6 +335,9 @@ public final class Depot {
 
     public void deliver(int players) {
         supplies(players).forEach(this::give);
+        recruits(players);
+    }
+    void recruits(int players) {
         reserve += Profile.scale(5, players);
         delivered++;
     }
@@ -249,14 +357,7 @@ public final class Depot {
         for (Recipe type : Recipe.values()) {
             Job job = jobs.get(type);
             if (job.team == 0) continue;
-            String state;
-            if (!available.test(type.site)) state = "нет снабжения";
-            else if (job.waiting > 0) state = "ожидает вывоза";
-            else if (job.remaining < type.quantity) state = "истощено";
-            else if (get(type.product) + type.quantity > CAPACITY) state = "склад заполнен";
-            else if (!job.reserved && type.inputs.entrySet().stream().anyMatch(e -> get(e.getKey()) < e.getValue()))
-                state = "нет сырья";
-            else state = (job.work * 100 / (type.team * CYCLE)) + "%";
+            String state=status(type,job,available);
             text.append(" • ").append(type.name().toLowerCase(Locale.ROOT)).append(' ')
                 .append(job.team).append('/').append(type.team).append(" (").append(state).append(')');
         }
@@ -264,13 +365,17 @@ public final class Depot {
     }
 
     public void validate() {
+        upgradeShifts();
         if (reserve < 0 || builders < 0 || drivers < 0 || lostDrivers < 0 || rationSeconds < 0 || rationSeconds >= 900 || consumed < 0 || delivered < 0)
             throw new IllegalArgumentException("Повреждён резерв");
-        for (Item i : Item.values()) if (get(i) < 0 || get(i) > CAPACITY)
+        for (Item i : Item.values()) if (items.get(i) < 0 || items.get(i) > CAPACITY ||
+                returning(i)<0 || returning(i)>CAPACITY)
             throw new IllegalArgumentException("Недопустимый остаток " + i);
         for (Recipe t : Recipe.values()) {
             Job job = jobs.get(t);
             if (job.team < 0 || job.team > t.team || job.work < 0 || job.work >= CYCLE * t.team
+                || job.priority<1 || job.priority>5 || job.limit<0 || job.limit>999 || job.completed<0
+                || job.limit>0 && job.completed>job.limit || job.recipient<0
                 || job.remaining < 0 || job.remaining > t.deposit() || (job.waiting != 0 && job.waiting != t.quantity))
                 throw new IllegalArgumentException("Некорректное производство " + t);
         }

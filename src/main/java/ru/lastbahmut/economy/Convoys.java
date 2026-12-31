@@ -8,6 +8,8 @@ import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.campaign.Campaign.Player;
+import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.front.Front;
@@ -27,6 +29,8 @@ public final class Convoys {
         Route route;
         Recipe type;
         int site, loading;
+        int destination;
+        Map<Item,Integer> manifest;
         Trophies.Crate crate;
         long origin;
         Wreckage cargo;
@@ -48,6 +52,11 @@ public final class Convoys {
             leg = 0;
             path = new ArrayList<>();
             double road = map.point("bridge").x(), river = map.point("bridge").z();
+            if (route==Route.SUPPLY && destination!=0 && (z-river)*(dest.z()-river)>0
+                    && Math.hypot(x-dest.x(),z-dest.z())<=96) {
+                path.add(new Corner(dest.x(),dest.z()));
+                return;
+            }
             if ((z - river) * (dest.z() - river) < 0 && !open) {
                 var north = map.point("westA");
                 var south = map.point("westB");
@@ -86,7 +95,7 @@ public final class Convoys {
             if (!loaded) return 0;
             return switch (route) {
                 case REINFORCEMENTS -> quantity;
-                case COLLECTION -> Math.ceilDiv(quantity, 50);
+                case COLLECTION -> Math.ceilDiv(quantity, Logistics.units(type.product));
                 case FORGE, ORDNANCE -> Math.ceilDiv(quantity,8);
                 case CAMP -> Math.ceilDiv(quantity,30);
                 case NECROPOLIS -> Math.ceilDiv(quantity, 16);
@@ -100,15 +109,7 @@ public final class Convoys {
             if (!loaded) return returning ? "К складу" : "За грузом";
             return switch (route) {
                 case REINFORCEMENTS -> "Тыловое пополнение";
-                case COLLECTION -> switch (type) {
-                    case FARM -> "Зерно";
-                    case MILL -> "Мука";
-                    case LUMBER -> "Древесина";
-                    case QUARRY -> "Камень";
-                    case COAL -> "Уголь";
-                    case IRON -> "Руда";
-                    default -> throw new IllegalStateException("Нет рейса для " + type);
-                };
+                case COLLECTION -> "Партия · "+Logistics.name(type.product);
                 case FORGE -> "Оружие";
                 case NECROPOLIS -> "Энергия";
                 case CAMP -> "Провиант";
@@ -125,6 +126,63 @@ public final class Convoys {
     private final Map<Long, Trip> trips = new LinkedHashMap<>();
     private Map<Long,Wreckage> debris = new LinkedHashMap<>();
     private transient int players;
+    private Logistics network;
+    private transient Navigation navigation;
+    private transient List<Player> online;
+    public void witnesses(List<Player> soldiers,Navigation nav) { online=soldiers; navigation=nav; }
+    public Logistics logistics(BattleMap map,Depot depot) {
+        if (network==null) network=new Logistics(map);
+        network.attach(map,depot,front,this);
+        return network;
+    }
+    int players() { return players; }
+    boolean open() { return open; }
+    long allocate() { return next++; }
+    boolean freeId(long id) { return id<next && !trips.containsKey(id) && !debris.containsKey(id); }
+    boolean crater(double x,double z) { return crater!=null && crater.test(x,z); }
+    void received() { arrivals++; }
+    void wreck(double x,double z,Map<Item,Integer> goods) {
+        var w=new Wreckage(allocate(),true,-1);
+        w.x=x; w.z=z; w.goods.putAll(goods);
+        debris.put(w.id,w);
+    }
+    void lostFreight(long id,double x,double z,Item item,int quantity) {
+        lost++;
+        if (quantity<=0) return;
+        var w=new Wreckage(id,true,-1);
+        w.goods.put(item,quantity);
+        if (w.spill(x,z)) debris.put(id,w);
+    }
+    int incoming(int target,Item item) {
+        int n=0;
+        for (var t:trips.values()) if (t.destination==target && t.human) {
+            if (t.route==Route.COLLECTION && t.type.product==item) n+=t.type.quantity;
+            if (t.route==Route.REINFORCEMENTS && t.manifest!=null) n+=t.manifest.getOrDefault(item,0);
+            if (t.returning && t.loaded) {
+                if (t.route==Route.RECOVERY) n+=t.cargo.goods.getOrDefault(item,0);
+                if (t.route==Route.SALVAGE && t.crate.item==item) n+=t.quantity;
+                if (t.route==Route.SUPPLY && item==Item.ARROWS) n+=t.quantity;
+            }
+        }
+        return n;
+    }
+    void redirect(int from,int to) {
+        for (var t:trips.values()) if (t.human && t.destination==from) {
+            t.destination=to;
+            if (t.returning || t.route==Route.REINFORCEMENTS)
+                t.travel(network.map(),network.point(to),open);
+        }
+    }
+    private void home(Trip t,BattleMap map) {
+        if (!t.human || network==null) { t.travel(map,map.spawn(t.human),open); return; }
+        t.destination=network.destination(t.destination);
+        t.travel(map,network.point(t.destination),open);
+    }
+    private boolean credit(Trip t,Map<Item,Integer> goods,Predicate<String> available) {
+        if (t.destination==0 && !available.test("store")) return false;
+        if (network!=null) return network.deliver(t.destination,goods);
+        throw new IllegalStateException("Не подключён реестр складов");
+    }
     public void restore(int players) {
         this.players = players;
         if (debris == null) debris = new LinkedHashMap<>();
@@ -211,7 +269,7 @@ public final class Convoys {
         switch(trip.route) {
             case COLLECTION -> w.goods.put(trip.type.product,trip.quantity);
             case SUPPLY -> w.goods.put(Item.ARROWS,trip.quantity);
-            case REINFORCEMENTS -> w.goods.putAll(Depot.supplies(players));
+            case REINFORCEMENTS -> w.goods.putAll(trip.manifest==null?Depot.supplies(players):trip.manifest);
             case SALVAGE -> w.goods.put(trip.crate.item,trip.quantity);
             case CAMP -> w.goods.put(Item.FOOD,trip.quantity);
             case FORGE -> w.goods.put(Item.KIT,trip.quantity);
@@ -236,7 +294,7 @@ public final class Convoys {
         return trip != null && trip.route == Route.SALVAGE && trip.site == site && !trip.returning;
     }
 
-    public int active() { return trips.size(); }
+    public int active() { return trips.size()+(network==null?0:network.freight().size()); }
     public long lost(boolean human) { return human ? lost : enemyLost; }
     public long arrivals() { return arrivals; }
     public int strength(int potential) { return Math.min(potential, energy); }
@@ -316,6 +374,7 @@ public final class Convoys {
     public List<View> view() {
         var views = new ArrayList<View>(trips.size());
         for (Trip t : trips.values()) views.add(new View(t.id,t.human,t.x,t.z,t.boxes(),t.label()));
+        if (network!=null) network.freight().views(views);
         return List.copyOf(views);
     }
 
@@ -323,10 +382,9 @@ public final class Convoys {
     public void reinforcement(BattleMap map, int players) {
         var spawn = map.spawn(true);
         var t = new Trip(next++, Route.REINFORCEMENTS, new BattleMap.Point(spawn.x(),64,3), true);
-        t.quantity = Math.ceilDiv(Profile.scale(100,players),30) + Math.ceilDiv(Profile.scale(256,players),128)
-            + Math.ceilDiv(Profile.scale(128,players),50) + Math.ceilDiv(Profile.scale(32,players),32)
-            + Math.ceilDiv(Profile.scale(20,players),50);
-        t.travel(map,spawn,open);
+        t.manifest=network==null?Depot.supplies(players):network.dispatch();
+        t.quantity=Logistics.slots(t.manifest);
+        home(t,map);
         trips.put(t.id,t);
     }
 
@@ -353,12 +411,13 @@ public final class Convoys {
     }
 
     public void dispatch(BattleMap map, Depot depot, Army army, Predicate<String> available) {
-        for (Recipe type : Recipe.values()) {
+        for (Recipe type : depot.production()) {
             if (!depot.waiting(type) || !available.test(type.site)) continue;
             if (trips.values().stream().anyMatch(t -> t.type == type && !t.returning)) continue;
             if (!depot.driver()) break;
             var t = new Trip(next++,Route.COLLECTION,map.spawn(true),true);
             t.type = type;
+            t.destination=depot.recipient(type);
             t.loaded = false;
             String site = type.site.equals("coal") && !map.points().containsKey("coal") ? "mine" : type.site;
             t.travel(map,map.point(site),open);
@@ -372,17 +431,23 @@ public final class Convoys {
                 if (f.archer() && f.arrows < 6) need += 24-f.arrows;
             }
             if (need == 0 || trips.values().stream().anyMatch(t -> t.squad == s.id)) continue;
+            Fighter lead = army.lead(s);
+            int origin=0;
             if (s.human) {
-                if (depot.get(Depot.Item.ARROWS) < need || !depot.driver()) continue;
-                depot.spend(Depot.Item.ARROWS, need);
+                var l=logistics(map,depot);
+                origin=l.source(lead.x,lead.z,Item.ARROWS,need,Double.MAX_VALUE,true);
+                if (origin<0 || !depot.driver()) continue;
+                if (!l.withdraw(origin,Map.of(Item.ARROWS,need))) { depot.releaseDriver(true); continue; }
             } else {
                 if (weapons < 1) continue;
                 weapons--;
             }
-            Fighter lead = army.lead(s);
-            var t = new Trip(next++, Route.SUPPLY,map.spawn(s.human),s.human);
+            var start=s.human?network.point(origin):map.spawn(false);
+            var t = new Trip(next++, Route.SUPPLY,start,s.human);
+            t.destination=origin;
             t.squad = s.id;
             t.quantity = need;
+            t.loading = 20;
             t.travel(map,new BattleMap.Point((int)lead.x,64,(int)lead.z),open);
             trips.put(t.id,t);
         }
@@ -391,6 +456,7 @@ public final class Convoys {
     public void bridge(BattleMap map, Depot depot, boolean intact, Consumer<String> message) {
         if (intact == open) return;
         open = intact;
+        if (network!=null) network.freight().bridge(network,intact,message);
         if (intact) return;
         var bridge = map.point("bridge");
         for (Trip t : List.copyOf(trips.values())) {
@@ -407,6 +473,7 @@ public final class Convoys {
     }
 
     public void destroy(long id, Depot depot, Consumer<String> message) {
+        if (network!=null && network.freight().destroy(id,network,message)) return;
         Trip t = trips.remove(id);
         if (t == null) return;
         spill(t);
@@ -418,7 +485,9 @@ public final class Convoys {
 
     public void tick(long time, BattleMap map, Depot depot, Army army, int players, Predicate<String> available,
                      Consumer<String> message) {
+        if (network!=null) network.freight().tick(time,network,army,online==null?List.of():online,navigation,message);
         if (trips.isEmpty()) return;
+        if (network==null) logistics(map,depot);
         for (Trip t : List.copyOf(trips.values())) {
             // Live escorts and attackers fight in the level, remote ones use the same positions.
             if (time % Profile.SECOND == 0) {
@@ -429,6 +498,7 @@ public final class Convoys {
                 if (t.pressure >= 3) { destroy(t.id, depot,message); continue; }
             }
             if (t.route==Route.RECOVERY && !t.returning && blocked(map,debris.get(t.origin))) continue;
+            if (t.route==Route.SUPPLY && t.loading>0) { t.loading--; continue; }
             if (t.leg < t.path.size() && time%3 != 0 && crater != null && crater.test(t.x,t.z)) continue;
             if (!t.move()) continue;
             if (!t.human && !receiving && t.route != Route.SUPPLY && (t.route != Route.SALVAGE || t.returning))
@@ -444,10 +514,10 @@ public final class Convoys {
                         t.cargo.booking=0;
                         t.loaded=true;
                         t.returning=true;
-                        t.travel(map,map.spawn(true),open);
+                        home(t,map);
                         continue;
                     }
-                    if (!available.test("store") || !depot.recover(t.cargo)) continue;
+                    if (!credit(t,t.cargo.goods,available)) continue;
                     message.accept("Доставлен груз из обломков №"+t.origin+" • "+t.cargo.label());
                 }
                 case SALVAGE -> {
@@ -457,12 +527,12 @@ public final class Convoys {
                         t.loaded = t.crate != null;
                         t.quantity = t.loaded ? t.crate.quantity : 0;
                         t.returning = true;
-                        t.travel(map,map.spawn(t.human),open);
+                        home(t,map);
                         if (t.human && !t.loaded) message.accept("Доступ к трофеям потерян, обоз возвращается");
                         continue;
                     }
                     if (t.loaded && t.human) {
-                        if (!available.test("store") || !depot.store(t.crate)) continue;
+                        if (!credit(t,Map.of(t.crate.item,t.quantity),available)) continue;
                         message.accept("Получены трофеи · " + t.crate.label + " × " + t.quantity);
                     } else if (t.loaded) {
                         if (t.crate == Trophies.Crate.FOOD) provisions = Math.min(256,provisions+30);
@@ -470,9 +540,9 @@ public final class Convoys {
                     }
                 }
                 case REINFORCEMENTS -> {
-                    if (!available.test("store")) continue;
-                    depot.deliver(players);
-                    message.accept("Тыловая поставка прибыла в крепость");
+                    if (!credit(t,t.manifest==null?Depot.supplies(players):t.manifest,available)) continue;
+                    depot.recruits(players);
+                    message.accept("Тыловая поставка прибыла на склад №"+t.destination);
                 }
                 case COLLECTION -> {
                     if (!t.returning) {
@@ -483,15 +553,14 @@ public final class Convoys {
                         }
                         // A captured factory cannot load the former owner's wagon.
                         t.returning = true;
-                        t.travel(map,map.spawn(true),open);
+                        home(t,map);
                         continue;
-                    } else if (t.loaded && (!available.test("store") || !depot.unload(t.type))) continue;
+                    } else if (t.loaded && !credit(t,Map.of(t.type.product,t.quantity),available)) continue;
                 }
                 case SUPPLY -> {
                     var s = army.squad(t.squad);
                     if (t.returning) {
-                        if (t.human && !available.test("store")) continue;
-                        if (t.human) depot.returnArrows(t.quantity);
+                        if (t.human && !credit(t,Map.of(Item.ARROWS,t.quantity),available)) continue;
                     } else if (s != null) {
                         Fighter lead = army.lead(s);
                         if (lead.distance2(t.x,t.z) > 144) {
@@ -508,7 +577,7 @@ public final class Convoys {
                     }
                     if (!t.returning && t.quantity > 0) {
                         t.returning = true;
-                        t.travel(map,map.spawn(t.human),open);
+                        home(t,map);
                         continue;
                     }
                 }
@@ -525,6 +594,10 @@ public final class Convoys {
 
     public void validate(BattleMap map, Depot depot, boolean intact) {
         int count = 0;
+        if (network!=null) {
+            logistics(map,depot).validate();
+            count=network.freight().crew();
+        }
         var shipped = new java.util.HashSet<Integer>();
         var origins = new java.util.HashSet<Long>();
         for (var w : debris.values()) {
@@ -540,6 +613,16 @@ public final class Convoys {
             || provisions < 0 || provisions > 256 || ordnance < 0 || ordnance > 256)
             throw new IllegalArgumentException("Неверное снабжение");
         for (Trip t : trips.values()) {
+            if (t.route==Route.REINFORCEMENTS && t.manifest==null) {
+                // Earlier saves counted only the original five cargo lines.
+                t.manifest=new java.util.EnumMap<>(Depot.supplies(players));
+                t.manifest.remove(Item.BANDAGE);
+                t.manifest.remove(Item.SHELLS);
+            }
+            if (t.destination<0 || t.destination!=0 && (network==null || !network.ids().contains(t.destination))
+                    || t.manifest!=null && (t.route!=Route.REINFORCEMENTS || t.manifest.isEmpty()
+                    || Logistics.slots(t.manifest)!=t.quantity || t.manifest.values().stream().anyMatch(n->n<=0)))
+                throw new IllegalArgumentException("Повреждён адрес или состав обоза");
             if (t.route==Route.RECOVERY) {
                 var w=debris.get(t.origin);
                 if (!t.human || t.origin<=0 || t.origin>=t.id || t.returning!=t.loaded || t.loaded!=(t.cargo!=null)

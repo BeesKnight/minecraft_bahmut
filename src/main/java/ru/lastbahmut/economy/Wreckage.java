@@ -34,13 +34,7 @@ final class Wreckage {
     int boxes() {
         int n=0;
         for (var entry : goods.entrySet()) {
-            int capacity=switch(entry.getKey()) {
-                case ARROWS -> 128;
-                case FOOD -> 30;
-                case KIT -> 8;
-                case IRON -> 32;
-                default -> 50;
-            };
+            int capacity=Logistics.units(entry.getKey());
             n+=Math.ceilDiv(entry.getValue(),capacity);
         }
         return n;
@@ -49,20 +43,7 @@ final class Wreckage {
     String label() {
         var text=new StringJoiner(", ");
         goods.forEach((item,amount) -> {
-            String name=switch(item) {
-                case FOOD -> "пайки";
-                case TIMBER -> "древесина";
-                case STONE -> "камень";
-                case KIT -> "оружие";
-                case GRAIN -> "зерно";
-                case FLOUR -> "мука";
-                case ARROWS -> "стрелы";
-                case IRON -> "железо";
-                case ORE -> "руда";
-                case COAL -> "уголь";
-                case MATERIAL -> "стройматериалы";
-                case REINFORCED -> "усиленные материалы";
-            };
+            String name=Logistics.name(item);
             text.add(name+" × "+amount);
         });
         return text.toString();
@@ -71,7 +52,7 @@ final class Wreckage {
     void validate(BattleMap map,long next,Set<Long> origins,Set<Integer> shipped,Trophies trophies) {
         if (id < 1 || id >= next || !origins.add(id) || booking < 0 || booking >= next || site < -1
                 || site >= map.flags().size() || !(x>=0 && x<map.width() && z>=0 && z<map.length())
-                || goods.isEmpty() || goods.size()>5 || goods.values().stream().anyMatch(v -> v < 1 || v > 256)
+                || goods.isEmpty() || goods.size()>7 || goods.values().stream().anyMatch(v -> v < 1 || v > 2560)
                 || boxes()>20) throw new IllegalArgumentException("Повреждён манифест обломков №"+id);
         if (site>=0) {
             var crate=Trophies.Crate.values()[site%3];
