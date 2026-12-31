@@ -53,8 +53,9 @@ class FacilityBookTest {
         var army=new Army();
         convoys.dispatch(map,d,army,"farmEast"::equals);
         var stop=map.point("farmEast");
-        double closest=1000;
-        for(int i=1;i<=2000 && d.waiting(Recipe.FARM);i++) {
+        double closest=Double.POSITIVE_INFINITY;
+        int pickup=ConvoysTest.lightTrip(map.spawn(true).distance(stop));
+        for(int i=1;i<=pickup && d.waiting(Recipe.FARM);i++) {
             convoys.tick(i,map,d,army,6,"farmEast"::equals,t->{});
             for(var trip:convoys.view())if(trip.human())closest=Math.min(closest,Math.hypot(trip.x()-stop.x(),trip.z()-stop.z()));
         }
