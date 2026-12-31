@@ -25,6 +25,7 @@ import ru.lastbahmut.medical.Rescue.Phase;
 final class CampaignRescue {
     private final Map<String,Entity> actors = new HashMap<>();
     private final WagonModels carts = new WagonModels();
+    private final WagonModels column = new WagonModels();
     private final Set<String> seen = new HashSet<>();
 
     static List<String> report(Campaign campaign) {
@@ -33,14 +34,18 @@ final class CampaignRescue {
         result.add("Ранены " + rescue.wounded() + " • спасены " + rescue.saved() + " • погибли " + rescue.lost());
         for (var t : rescue.wagons()) result.add("Обоз " + t.id() + " • " + stage(t.leg())
                 + " • " + t.aboard() + "/3, ждут " + t.reserved());
+        if(campaign.withdrawal().active())result.addAll(campaign.withdrawal().report(campaign.ticks()));
         for (var p : rescue.patients()) {
-            String where = p.cart() != 0 ? " • обоз " + p.cart() : " • " + (int)p.x() + " " + (int)p.z();
+            String where = p.cart() != 0 && !Rescue.withdrawalCart(p.cart()) ? " • обоз " + p.cart() : " • " + (int)p.x() + " " + (int)p.z();
             result.add(label(p,campaign.ticks()) + where);
         }
         return result;
     }
 
     static void marks(Campaign campaign, List<Board.Mark> marks) {
+        for(var w:campaign.withdrawal().wagons())
+            marks.add(new Board.Mark((int)w.x(),(int)w.z(),(w.relief()?"Помощь":"Отход")+" №"+w.id()%100+
+                    " • "+w.phase(),w.broken()?0xffff776e:0xffffc66a,"wagon"));
         for (var t : campaign.rescue().wagons())
             marks.add(new Board.Mark((int)t.x(),(int)t.z(),"✚ " + t.id() + " • " + stage(t.leg()),0xff66e5af,"wagon"));
         for (var p : campaign.rescue().patients()) {
@@ -60,7 +65,8 @@ final class CampaignRescue {
             case QUEUED -> "очередь";
             case IN_BED -> "койка " + (p.bed()+1);
         };
-        return "№" + p.id() + " • " + what + " " + Board.time(p.deadline()-tick+19);
+        return "№" + p.id() + " • " + what + " " + Board.time(p.deadline()-tick+19)
+                + (Rescue.withdrawalCart(p.cart())?" • отход №"+(p.cart()-100):"");
     }
 
     private static String stage(Leg stage) {
@@ -76,6 +82,7 @@ final class CampaignRescue {
 
     void clear() {
         carts.clear();
+        column.clear();
         actors.values().forEach(Entity::discard);
         actors.clear();
         seen.clear();
@@ -86,6 +93,7 @@ final class CampaignRescue {
         var rescue = campaign.rescue();
         var wagons = rescue.wagons();
         carts.ambulances(level,wagons,players);
+        column.withdrawal(level,campaign.withdrawal().wagons(),players);
         seen.clear();
         for (var t : wagons) {
             if (t.leg() == Leg.OUT || t.leg() == Leg.RETURN || !near(players,t.teamX(),t.teamZ())) continue;
@@ -106,6 +114,9 @@ final class CampaignRescue {
                 default -> .08;
             };
             if (p.phase() != Phase.IN_BED) actor(level,"pad"+p.id(),x,y,z,null,false);
+            if (Rescue.withdrawalCart(p.cart()) && p.phase()==Phase.CARRIED)
+                for(int sign:new int[]{-1,1})
+                    actor(level,"column-"+p.id()+"/"+sign,x+sign*1.25,64,z,"§a✚ Носилки",true);
             String color = p.phase() == Phase.BLEEDING ? "§c" : "§a";
             actor(level,"patient"+p.id(),x+.86,y+.31,z,color+"✚ "+label(p,campaign.ticks()),false);
         }

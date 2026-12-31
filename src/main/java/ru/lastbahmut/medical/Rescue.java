@@ -23,6 +23,7 @@ public final class Rescue {
     private static final int CAPACITY = 3, FLEET = 2, BEDS = 6;
 
     private static final class Wound {
+        VeteranReserve.Record veteran;
         long id, squad, deadline, helper, ready;
         int bed = -1, cart, arrows;
         double x,z;
@@ -48,6 +49,7 @@ public final class Rescue {
     public int saved() { return saved; }
     public int lost() { return lost; }
     public int wounded() { return roster.size(); }
+    public boolean wounded(long id) { return roster.containsKey(id); }
     public boolean busy(String player) {
         return roster.values().stream().anyMatch(w -> player.equals(w.player));
     }
@@ -96,6 +98,39 @@ public final class Rescue {
         return roster.values().stream().map(w -> new Patient(w.id,w.squad,w.phase,w.deadline,w.x,w.z,w.bed,w.cart))
                 .sorted(Comparator.comparingLong(Patient::deadline).thenComparingLong(Patient::id)).toList();
     }
+    // The field column and the two ambulances share one roster. A reservation is exclusive
+    // and never changes the deadline. The column ticks just before hospital admissions.
+    public static boolean withdrawalCart(int cart) { return cart>=101 && cart<=103; }
+    public boolean reserveSeat(long id,int cart) {
+        var w=roster.get(id);
+        if(!withdrawalCart(cart) || w==null || w.phase!=Phase.STABLE || w.cart!=0) return false;
+        w.cart=cart;
+        return true;
+    }
+    public boolean assigned(long id,int cart) {
+        var w=roster.get(id);
+        return withdrawalCart(cart) && w!=null && w.cart==cart;
+    }
+    public void carry(long id,int cart,double x,double z) {
+        if(!assigned(id,cart))throw new IllegalStateException("Нет брони на носилки");
+        var w=roster.get(id);
+        w.phase=Phase.CARRIED;
+        w.x=x;
+        w.z=z;
+    }
+    public void board(long id,int cart,double x,double z) {
+        if(!assigned(id,cart)) throw new IllegalStateException("Нет брони на носилки");
+        var w=roster.get(id);
+        w.phase=Phase.RIDING;
+        w.x=x;
+        w.z=z;
+    }
+    public void disembark(long id,int cart,boolean atHospital) {
+        if(!assigned(id,cart)) return;
+        var w=roster.get(id);
+        w.cart=0;
+        w.phase=atHospital ? Phase.QUEUED : Phase.STABLE;
+    }
     public List<Wagon> wagons() {
         return trips.stream().map(t -> new Wagon(t.id,t.leg,t.x,t.z,t.yaw,t.aboard.size(),
                 t.teamX,t.teamZ,t.pickups.size(),t.leg == Leg.UNLOAD && t.work > 0 && !t.aboard.isEmpty()
@@ -106,6 +141,7 @@ public final class Rescue {
         if (!f.human || roster.containsKey(f.id)) return;
         var w = new Wound();
         w.id = f.id;
+        w.veteran = VeteranReserve.Record.of(f);
         w.squad = f.squad;
         w.x = f.x;
         w.z = f.z;
@@ -175,6 +211,8 @@ public final class Rescue {
             if (now < w.deadline) beds |= 1 << w.bed;
             else {
                 army.recover(w.id);
+                // Older saves did not carry a soldier's role. Keep their aggregate recovery.
+                if(w.veteran!=null)army.veterans().add(w.veteran);
                 depot.release(1,w.arrows);
                 saved++;
                 message.accept("✚ №" + w.id + " выписан, вернулся в резерв");
@@ -372,9 +410,14 @@ public final class Rescue {
             if (t.leg == Leg.RETURN || t.leg == Leg.UNLOAD) require(t.pickups.isEmpty());
         }
         for (var w : roster.values()) {
-            require(w == roster.get(w.id) && army.wasIssued(w.id) && w.squad > 0 && w.squad < w.id
+            require(w == roster.get(w.id) && army.wasIssued(w.id) && w.squad > 0 && w.squad != w.id
+                    && !army.veterans().contains(w.id)
+                    && (w.veteran==null ? w.squad<w.id : w.veteran.id()==w.id)
                     && w.arrows >= 0 && w.arrows <= 24 && inside(map,w.x,w.z) && w.phase != null
-                    && (w.cart != 0) == assigned.contains(w.id) && w.deadline > now);
+                    && (w.cart != 0) == (assigned.contains(w.id) || withdrawalCart(w.cart))
+                    && (!withdrawalCart(w.cart) || w.phase==Phase.STABLE || w.phase==Phase.CARRIED || w.phase==Phase.RIDING)
+                    && w.deadline > now);
+            if(w.veteran!=null)w.veteran.validate();
             int limit = switch (w.phase) {
                 case BLEEDING -> MedicalStation.DOWN_TICKS;
                 case IN_BED -> MedicalStation.TREATMENT_TICKS;

@@ -1,0 +1,724 @@
+package ru.lastbahmut.evacuation;
+
+import com.google.gson.Gson;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import ru.lastbahmut.economy.Depot;
+import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.economy.Logistics.Store;
+import ru.lastbahmut.front.Front;
+import ru.lastbahmut.logistics.Transport;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.military.Army;
+
+/** One joint withdrawal order per team. Only the server tick transfers cargo or releases staff. */
+public final class Withdrawal {
+    private static final Gson JSON=new Gson();
+    private static final int PATIENT=120, CRATE=40, REPAIR=600, RADIUS=32;
+    private static final int SHIELD=12;
+    private enum Stage {
+        APPROACH("к погрузке"), LOAD("погрузка"), WARD("к госпиталю"), HANDOVER("носилки"),
+        RETURN("на склад"), UNLOAD("выгрузка"), WAIT("нет приёмки"), DONE("прибыла");
+        final String text;
+        Stage(String text){this.text=text;}
+    }
+    private enum Help { NONE, KIT, TUG, TOWING }
+    private record Box(Item item,int amount) {
+        Map<Item,Integer> goods() {return Map.of(item,amount);}
+    }
+    private record Seat(long id,long deadline,double x,double z,int fetch,int carry) {
+        int ticks(){return fetch+carry+PATIENT;}
+    }
+    private record Site(int x,int z) {}
+    private record World(long now,BattleMap map,Front front,Army army,Depot depot,
+                         Logistics stocks,Rescue rescue,Consumer<String> event) {
+        Front.Point flag(int x,int z){return front.flag(z/200*3+(x<160?0:x<340?1:2));}
+        boolean own(int x,int z){return flag(x,z).owner()==Front.HUMAN;}
+        boolean usable(Store s){
+            return s!=null && s.open() && own(s.x(),s.z()) && flag(s.x(),s.z()).ready(now);
+        }
+    }
+
+    private static final class Cart {
+        int id,work,crew,loaded,delivered,evacuated,expired,repairs;
+        boolean disabled,departed,destroy;
+        int lost;
+        long secondHit;
+        EvacRoute route,relief;
+        Stage stage=Stage.APPROACH;
+        Help help=Help.NONE;
+        long protection;
+        final List<Box> pending=new ArrayList<>(), onboard=new ArrayList<>();
+        final List<Seat> waiting=new ArrayList<>(), riders=new ArrayList<>();
+        int medical(){return id+100;}
+        int used(){return onboard.size()+riders.size()*2;}
+        int reserved(){return pending.size()+waiting.size()*2;}
+        boolean loading(){return stage==Stage.APPROACH || stage==Stage.LOAD;}
+        boolean active(){return stage!=Stage.DONE;}
+        String status(){
+            if(!disabled)return help==Help.TOWING?"на буксире":stage.text;
+            if(help==Help.KIT)return repairs>0?"ремонт "+((REPAIR-repairs+19)/20)+" с":"к месту поломки";
+            return help==Help.TUG?"ждёт буксир":"повреждена";
+        }
+    }
+
+    private final Map<Integer,Site> closed=new LinkedHashMap<>();
+    private final List<Cart> carts=new ArrayList<>();
+    private final List<Long> guards=new ArrayList<>(),escorts=new ArrayList<>();
+    private int source,target,loadX,loadZ,rallyX,rallyZ,limit,remaining,excluded,planned,unassigned;
+    private int assembled,injured,missing;
+    private long recountUntil;
+    private final List<Long> delayed=new ArrayList<>();
+    private boolean base,ford,bridge,coverReleased,stopped;
+    private Transport transport=Transport.WAGON;
+    private Item preferred;
+    private long started;
+    private long deadline;
+    private String outcome="";
+    private transient long checkedAt;
+
+    public int staff(){
+        int result=0;
+        for(var c:carts)if(c.active())result+=c.crew+(c.help==Help.NONE?0:1);
+        return result;
+    }
+    public boolean active(){for(var c:carts)if(c.active())return true;return false;}
+    public boolean closed(int x,int z) {
+        for(var s:closed.values())if(Math.hypot(s.x-x,s.z-z)<=RADIUS)return true;
+        return false;
+    }
+    public boolean closed(BattleMap map,String site){
+        if(closed.isEmpty())return false;
+        if(site.equals("coal") && !map.points().containsKey(site))site="mine";
+        var p=map.points().get(site);
+        return p!=null && closed(p.x(),p.z());
+    }
+    private static String arg(String[] a,int i,String fallback){return i<a.length?a[i]:fallback;}
+    private static int number(String[] a,int i,int min,int max,int fallback){
+        if(i>=a.length)return fallback;
+        int n=Integer.parseInt(a[i]);
+        if(n<min || n>max)throw new NumberFormatException();
+        return n;
+    }
+    private static boolean route(String key){
+        return switch(key){case "bridge" -> false;case "ford"->true;default->throw new NumberFormatException();};
+    }
+    private static boolean heavy(String key){
+        return switch(key){case "wagon" -> false;case "heavy"->true;default->throw new NumberFormatException();};
+    }
+    public String execute(String player,String[] a,long now,BattleMap map,Front front,Army army,Depot depot,
+                          Logistics stocks,Rescue rescue,Consumer<String> event) {
+        World w=new World(now,map,front,army,depot,stocks,rescue,event);
+        if(player==null || player.isBlank())return "Нет командира";
+        try {
+            String cmd=arg(a,1,"status");
+            if(cmd.equals("status"))return String.join(" • ",report(now));
+            if(cmd.equals("reopen")){
+                int id=number(a,2,0,Integer.MAX_VALUE,source);
+                if(!closed.containsKey(id))return "База не закрыта";
+                if(active() && source==id)return "Дождитесь завершения рейса";
+                var s=stocks.store(id);
+                if(s==null || !w.own(s.x(),s.z()) || !w.flag(s.x(),s.z()).ready(now) || !stocks.reopen(id))
+                    return "Нужны целый склад, контроль флага и открытая дорога";
+                closed.remove(id);
+                return "Работа базы №"+id+" возобновлена";
+            }
+            if(cmd.equals("base") || cmd.equals("move"))
+                return start(player,a,cmd.equals("base"),w);
+            if(!active())return "Нет рейса. /lb withdraw move <склад> <куда> [сек] [повозки]";
+            return switch(cmd){
+                case "rush","cancel" -> {
+                    stop(w,cmd.equals("rush")?"Срочный выход":"Дальнейшая погрузка отменена");
+                    yield outcome;
+                }
+                case "send" -> {
+                    Cart c=cart(a);
+                    if(!c.loading() || c.disabled)yield "Эта повозка не может выйти";
+                    depart(c,w);
+                    releaseCoverIfReady(w);
+                    yield "Повозка №"+c.id+" выслана";
+                }
+                case "route" -> reroute(a,w);
+                case "repair","tow" -> help(cart(a),cmd.equals("tow"),w);
+                case "priority" -> {
+                    Item first=item(arg(a,2,""));
+                    var queued=queued();
+                    if(queued.isEmpty())yield "Все доступные ящики уже погружены";
+                    if(first!=null && !queued.contains(first))yield "Этого груза нет в очереди";
+                    preferred=first;
+                    for(var c:carts)if(c.loading()){
+                        var old=c.pending.isEmpty()?null:c.pending.getFirst();
+                        c.pending.sort(Comparator.comparingInt((Box b)->b.item==first?-1:priority(b.item))
+                                .thenComparing(b->b.item));
+                        if(c.waiting.isEmpty() && old!=null && old!=c.pending.getFirst())c.work=0;
+                    }
+                    yield first==null?"Возвращён порядок по срочности":"В очереди после раненых — "+Logistics.name(first);
+                }
+                default -> "Команды — status, rush, cancel, send, route, priority, repair, tow, reopen";
+            };
+        }catch(NumberFormatException ex){return "Проверьте номера, срок в секундах, груз и путь bridge или ford";}
+    }
+    private Cart cart(String[] a){
+        int num=number(a,2,1,carts.size(),1);
+        return carts.get(num-1);
+    }
+    private static Item item(String name){
+        if(name.equals("auto"))return null;
+        for(var i:Item.values())if(i.name().equalsIgnoreCase(name))return i;
+        throw new NumberFormatException();
+    }
+
+    private String start(String owner,String[] a,boolean full,World w) {
+        if(active())return "Уже есть действующий приказ";
+        if(a.length<4 || a.length==11 || a.length>13)
+            return "/lb withdraw move|base <откуда> <куда> [сек] [повозки] [bridge|ford] [мест] [товар] [прикрытие] [X Z] [wagon|heavy]";
+        int from=number(a,2,0,Integer.MAX_VALUE,-1), to=number(a,3,0,Integer.MAX_VALUE,-1);
+        Store src=w.stocks.store(from), dst=w.stocks.store(to);
+        if(from==to || src==null || dst==null)return "Укажите два разных склада";
+        if(!w.own(src.x(),src.z()) || (!src.open() && !closed.containsKey(from)))return "Исходный склад недоступен";
+        if(!w.usable(dst))return "Склад назначения закрыт или отрезан";
+        boolean big=heavy(arg(a,12,"wagon"));
+        int seconds=number(a,4,10,1800,180), count=number(a,5,full?0:1,3,1);
+        boolean west=route(arg(a,6,"bridge"));
+        Transport type=big?Transport.HEAVY_WAGON:Transport.WAGON;
+        int slots=number(a,7,1,type.slots(),type.slots());
+        Item first=item(arg(a,8,"auto"));
+        int cover=number(a,9,0,Integer.MAX_VALUE,0);
+        int rx=number(a,10,0,w.map.width()-1,dst.x()),rz=number(a,11,0,w.map.length()-1,dst.z());
+        if(!w.own(rx,rz))return "Сбор назначается в своей ячейке";
+        if(cover>0){
+            var s=w.army.squad(cover);
+            if(s==null || !s.human || !s.controller().equals(owner))return "Нужен собственный отряд прикрытия";
+        }
+        var available=w.stocks.available(from);
+        List<Cart> plan=new ArrayList<>();
+        int dockX=dockX(src,w.map),dockZ=dockZ(src,w.map);
+        for(int i=1;i<=count;i++){
+            Cart c=new Cart();
+            c.id=i;
+            c.crew=big?3:2;
+            c.route=new EvacRoute(dockX(dst,w.map),dockZ(dst,w.map));
+            c.route.plot(w.map,west || !w.front.bridgeOpen(),dockX,dockZ);
+            plan.add(c);
+        }
+        int missed=0;
+        for(var p:w.rescue.patients()){
+            if(p.phase()!=Rescue.Phase.STABLE || p.cart()!=0 || Math.hypot(p.x()-src.x(),p.z()-src.z())>RADIUS)continue;
+            if(plan.isEmpty()){missed++;continue;}
+            Cart c=plan.stream().min(Comparator.comparingInt(t->t.waiting.size())).orElseThrow();
+            if(c.reserved()+2<=slots && type.fits(0,c.waiting.size()+1)){
+                // Casualties by the ramp need no preliminary pickup. Distant litters are
+                // retrieved by a real pair at 4 blocks/s out and 2.5 blocks/s on return.
+                double d=Math.hypot(p.x()-dockX,p.z()-dockZ);
+                c.waiting.add(new Seat(p.id(),p.deadline(),p.x(),p.z(),d<=3?0:(int)Math.ceil(5*d),
+                        d<=3?0:(int)Math.ceil(8*d)));
+            } else missed++;
+        }
+        List<Item> order=new ArrayList<>(List.of(Item.values()));
+        order.sort(Comparator.comparingInt(i->i==first?-1:priority(i)));
+        Map<Item,Integer> booking=new EnumMap<>(Item.class);
+        int left=0,boxes=0;
+        for(var i:order){
+            int quantity=available.getOrDefault(i,0),unit=Logistics.units(i);
+            while(quantity>0){
+                if(plan.isEmpty()){left+=Math.ceilDiv(quantity,unit);break;}
+                Cart c=plan.stream().min(Comparator.comparingInt(Cart::reserved)).orElseThrow();
+                if(c.reserved()>=slots){left+=Math.ceilDiv(quantity,unit);break;}
+                int n=Math.min(quantity,unit);
+                c.pending.add(new Box(i,n));
+                booking.merge(i,n,Integer::sum);
+                quantity-=n;
+                boxes++;
+            }
+        }
+        plan.removeIf(c->c.reserved()==0);
+        if(plan.isEmpty() && !full)return "Нет доступных ящиков или стабилизированных раненых у базы";
+        int crew=0;
+        for(var c:plan){
+            if(!c.waiting.isEmpty())c.crew++;
+            crew+=c.crew;
+        }
+        if(w.depot.reserve()<crew)return "Для рейса нужно "+crew+" из резерва. Уменьшите число повозок";
+        if(!booking.isEmpty() && !w.stocks.reserve(from,booking))return "Груз уже занят";
+        if(full && !closed.containsKey(from) && !w.stocks.close(from,to)){
+            if(!booking.isEmpty())w.stocks.release(from,booking);
+            return "Не удалось перенаправить рейсы";
+        }
+        if(crew>0 && !w.depot.enlist(crew,false))throw new IllegalStateException("Изменился резерв");
+        for(var c:plan)for(var seat:c.waiting)
+            if(!w.rescue.reserveSeat(seat.id,c.medical()))throw new IllegalStateException("Изменилась бронь носилок");
+        if(full)closed.put(from,new Site(src.x(),src.z()));
+        carts.clear(); carts.addAll(plan);
+        deadline=w.now+seconds*20L;
+        started=w.now;
+        preferred=first;
+        stopped=coverReleased=false;
+        bridge=w.front.bridgeOpen();
+        source=from;target=to;loadX=dockX;loadZ=dockZ;
+        base=full;ford=west;transport=type;limit=slots;
+        rallyX=rx;rallyZ=rz;excluded=left;planned=boxes;unassigned=missed;remaining=0;
+        outcome="";
+        guards.clear();escorts.clear();delayed.clear();
+        assembled=injured=missing=0;
+        recountUntil=deadline+18000;
+        for(var s:w.army.squads()){
+            if(!s.human || (s.id!=cover && !(full && s.owner.equals(Army.GUARD))))continue;
+            var leader=w.army.lead(s);
+            if(leader==null || s.id!=cover && Math.hypot(s.x-src.x(),s.z-src.z())>RADIUS)continue;
+            guards.add(s.id);
+            escorts.addAll(s.members);
+            s.issue("cover",loadX,loadZ,leader);
+        }
+        String info=(base?"Общий отход":"Вывоз")+" №"+from+" → №"+to+" • "+boxes+" ящ. • сбор "+rx+" "+rz;
+        w.event.accept(info);
+        if(carts.isEmpty()){releaseCoverIfReady(w);outcome="База закрыта · пеший отход";}
+        String forecast="";
+        for(var c:carts){
+            int load=loadTicks(c)+(int)Math.ceil(c.route.remaining()/speed(c));
+            if(load>seconds*20){
+                forecast=" • погрузка дольше срока, выйдем с частью груза";
+                break;
+            }
+        }
+        return info+" • не помещается "+left+" ящ., "+missed+" ран."+forecast;
+    }
+
+    private static int priority(Item i) {
+        return switch(i){
+            case BANDAGE -> 0;
+            case REPAIR,KIT,ARMOUR -> 1;
+            case SHELLS,ARROWS,CHARGE -> 2;
+            case FOOD -> 3;
+            default -> 4;
+        };
+    }
+    private static int dockX(Store s,BattleMap map){return s.x();}
+    private static int dockZ(Store s,BattleMap map){
+        var rear=map.point("store");
+        int z=s.x()==rear.x() && s.z()==rear.z()?s.z()-11:s.z();
+        int river=map.point("bridge").z(), clearance=map.riverRadius()+3;
+        return Math.abs(z-river)<clearance ? river+(z<river?-clearance:clearance) : z;
+    }
+
+    private boolean detour(){return ford || !bridge;}
+    private double speed(Cart c){return (transport==Transport.WAGON?.3:.2)*(c.help==Help.TOWING?.5:1);}
+    private void plot(Cart c,World w){
+        var ward=w.map.point("hospital");
+        var dst=w.stocks.store(target);
+        switch(c.stage){
+            case APPROACH -> c.route.plot(w.map,detour(),loadX,loadZ);
+            case WARD -> c.route.plot(w.map,detour(),ward.x(),ward.z()-11);
+            case RETURN -> c.route.plot(w.map,detour(),dockX(dst,w.map),dockZ(dst,w.map));
+            default -> {}
+        }
+        if(c.relief!=null)c.relief.plot(w.map,detour(),c.route.x,c.route.z);
+    }
+    private String reroute(String[] a,World w) {
+        boolean west=route(arg(a,2,""));
+        int next=number(a,3,0,Integer.MAX_VALUE,target);
+        if(next==source || !w.usable(w.stocks.store(next)))return "Укажите другой открытый склад в тылу";
+        boolean changed=target!=next;
+        target=next;
+        ford=west;
+        for(var c:carts)if(c.active()){
+            if(changed && (c.stage==Stage.WAIT || c.stage==Stage.UNLOAD)){
+                c.stage=Stage.RETURN;
+                c.work=0;
+            }
+            plot(c,w);
+        }
+        return "Маршрут обновлён • "+(detour()?"брод":"мост")+" → №"+target;
+    }
+    private void releaseCoverIfReady(World w){
+        if(coverReleased || carts.stream().anyMatch(c->c.loading() && !c.disabled) && w.now<deadline)return;
+        coverReleased=true;
+        for(long id:guards){
+            var s=w.army.squad(id);
+            if(s==null || !s.human || !s.action.equals("cover") || s.x!=loadX || s.z!=loadZ)continue;
+            s.issue("retreat",rallyX,rallyZ,w.army.lead(s));
+        }
+        if(!guards.isEmpty())w.event.accept("Прикрытие снимается • сбор "+rallyX+" "+rallyZ);
+        recount(w);
+    }
+    private void recount(World w){
+        if(escorts.isEmpty())return;
+        delayed.clear();
+        assembled=injured=missing=0;
+        for(long id:escorts){
+            var f=w.army.fighter(id);
+            if(f!=null){
+                if(f.distance2(rallyX,rallyZ)<=SHIELD*SHIELD)assembled++;
+                else delayed.add(id);
+            } else if(w.rescue.wounded(id))injured++;
+            else if(!w.army.veterans().contains(id))missing++;
+        }
+    }
+    private void stop(World w,String reason){
+        if(stopped)return;
+        stopped=true;
+        for(var c:carts)if(c.loading())depart(c,w);
+        releaseCoverIfReady(w);
+        outcome=reason+" • погруженное остаётся в колонне";
+        w.event.accept(outcome);
+    }
+    private void depart(Cart c,World w){
+        if(!c.loading())return;
+        for(var b:c.pending)w.stocks.release(source,b.goods());
+        remaining+=c.pending.size();
+        c.pending.clear();
+        for(var seat:c.waiting)w.rescue.disembark(seat.id,c.medical(),false);
+        unassigned+=c.waiting.size();
+        c.waiting.clear();
+        c.work=0;
+        c.departed=true;
+        c.stage=c.riders.isEmpty()?Stage.RETURN:Stage.WARD;
+        plot(c,w);
+        w.event.accept("Обоз №"+c.id+(c.disabled?" ждёт помощи":" вышел")+" • "+c.onboard.size()+" ящ. и "+c.riders.size()+" ран.");
+    }
+    /** An immobilised wagon retains its real cargo. An empty team must reach it before towing. */
+    public void impact(double x,double z,double radius,long now,Consumer<String> event){
+        for(var c:carts)if(c.active() && now>=c.protection
+                && Math.hypot(x-c.route.x,z-c.route.z)<radius){
+            if(c.disabled || c.help==Help.TOWING){
+                if(now>=c.secondHit)c.destroy=true;
+                continue;
+            }
+            c.disabled=true;
+            c.secondHit=now+20;
+            event.accept("Повозка №"+c.id+" обездвижена • /lb withdraw repair "+c.id+" или tow "+c.id);
+        }
+    }
+    private void wreck(Cart c,World w){
+        if(c.loading())depart(c,w);
+        Map<Item,Integer> goods=new EnumMap<>(Item.class);
+        for(var b:c.onboard)goods.merge(b.item,b.amount,Integer::sum);
+        goods.replaceAll((item,n)->(n+1)/2);
+        if(!goods.isEmpty())w.stocks.wreck(c.route.x,c.route.z,goods);
+        for(var seat:c.riders)w.rescue.disembark(seat.id,c.medical(),false);
+        unassigned+=c.riders.size();
+        c.riders.clear();
+        c.lost=c.onboard.size();
+        c.onboard.clear();
+        w.depot.releaseStaff(c.crew+(c.help==Help.NONE?0:1));
+        c.relief=null;
+        c.disabled=c.destroy=false;
+        c.help=Help.NONE;
+        c.stage=Stage.DONE;
+        w.event.accept("Повозка №"+c.id+" разбита • обломки у "+(int)c.route.x+" "+(int)c.route.z);
+        if(!active())outcome="Рейс завершён с потерями";
+    }
+    private String help(Cart c,boolean tow,World w){
+        if(!c.disabled || c.help!=Help.NONE)return "Этой повозке не нужна помощь или помощь уже в пути";
+        Store s=w.stocks.store(target);
+        if(!w.usable(s))return "Укажите доступный склад назначения";
+        if(w.depot.reserve()<1)return "Нужен один свободный специалист";
+        if(!tow && !w.stocks.withdraw(target,Map.of(Item.REPAIR,1)))return "На складе №"+target+" нужен ремонтный комплект";
+        w.depot.enlist(1,false);
+        c.help=tow?Help.TUG:Help.KIT;
+        c.relief=new EvacRoute(dockX(s,w.map),dockZ(s,w.map));
+        c.relief.plot(w.map,detour(),c.route.x,c.route.z);
+        return (tow?"Пустой буксир":"Мастер с комплектом")+" выехал к повозке №"+c.id;
+    }
+    private void recover(Cart c,World w){
+        if(c.relief==null)return;
+        boolean travelling=!c.relief.path.isEmpty();
+        if(!c.relief.drive(.3) || travelling && c.help==Help.KIT)return;
+        if(c.help==Help.KIT && ++c.repairs<REPAIR)return;
+        c.disabled=false;
+        c.repairs=0;
+        c.relief=null;
+        c.protection=w.now+200;
+        if(c.help==Help.TUG){
+            c.help=Help.TOWING;
+            if(c.loading())depart(c,w);
+            w.event.accept("Повозка №"+c.id+" на буксире • скорость вдвое ниже");
+        }else{
+            c.help=Help.NONE;
+            w.depot.releaseStaff(1);
+            w.event.accept("Повозка №"+c.id+" отремонтирована");
+        }
+    }
+
+    private static int loadTicks(Cart c){
+        int ticks=c.pending.size()*CRATE;
+        for(var s:c.waiting)ticks+=s.ticks();
+        return ticks-c.work;
+    }
+    private void load(Cart c,World w){
+        // Never delay an already seated patient for a crate or for a second litter
+        // when there is no slack before the first hospital handover.
+        if(!c.riders.isEmpty() && c.work==0){
+            var ward=w.map.point("hospital");
+            EvacRoute toWard=new EvacRoute(c.route.x,c.route.z);
+            toWard.plot(w.map,detour(),ward.x(),ward.z()-11);
+            int next=c.waiting.isEmpty()?CRATE:c.waiting.getFirst().ticks();
+            long handover=w.now+(long)Math.ceil(toWard.remaining()/speed(c));
+            for(var rider:c.riders){
+                handover+=PATIENT;
+                if(handover+next>rider.deadline){
+                    w.event.accept("№"+rider.id+" не может ждать • повозка выезжает досрочно");
+                    depart(c,w);
+                    return;
+                }
+            }
+        }
+        if(!c.waiting.isEmpty()){
+            var seat=c.waiting.getFirst();
+            c.work++;
+            if(c.work>seat.fetch && seat.carry>0){
+                double f=Math.min(1.0,(double)(c.work-seat.fetch)/seat.carry);
+                w.rescue.carry(seat.id,c.medical(),seat.x+f*(c.route.x-seat.x),seat.z+f*(c.route.z-seat.z));
+            }
+            if(c.work<seat.ticks())return;
+            c.waiting.removeFirst();
+            c.riders.add(seat);
+            w.rescue.board(seat.id,c.medical(),c.route.x,c.route.z);
+        } else if(!c.pending.isEmpty()){
+            if(++c.work<CRATE)return;
+            Box b=c.pending.removeFirst();
+            w.stocks.release(source,b.goods());
+            if(!w.stocks.withdraw(source,b.goods())){
+                remaining++;
+                stop(w,"Склад недоступен");
+                return;
+            }
+            c.loaded++;
+            c.onboard.add(b);
+        }
+        c.work=0;
+        if(c.reserved()==0)depart(c,w);
+    }
+    private void unload(Cart c,World w) {
+        if(c.onboard.isEmpty()){
+            finish(c,w);
+            return;
+        }
+        if(c.stage==Stage.WAIT && w.now%20!=0)return;
+        if(!w.usable(w.stocks.store(target))){
+            c.stage=Stage.WAIT;
+            return;
+        }
+        if(c.stage==Stage.WAIT && c.work<CRATE)c.stage=Stage.UNLOAD;
+        if(c.work<CRATE && ++c.work<CRATE)return;
+        if(!w.stocks.deposit(target,c.onboard.getFirst().goods())){
+            if(c.stage!=Stage.WAIT)w.event.accept("Склад заполнен • смените адрес через /lb withdraw route bridge <склад>");
+            c.stage=Stage.WAIT;
+            return;
+        }
+        c.work=0;
+        c.delivered++;
+        c.onboard.removeFirst();
+        c.stage=Stage.UNLOAD;
+        if(c.onboard.isEmpty())finish(c,w);
+    }
+    private void finish(Cart c,World w) {
+        w.depot.releaseStaff(c.crew+(c.help==Help.NONE?0:1));
+        c.help=Help.NONE;
+        c.stage=Stage.DONE;
+        w.event.accept("Повозка №"+c.id+" прибыла • на складе "+c.delivered+" ящ., у госпиталя "+c.evacuated+" ран.");
+        if(!active())outcome="Рейс завершён";
+    }
+
+    private void updatePatients(Cart c,World w) {
+        for(var patient:c.waiting)if(!w.rescue.assigned(patient.id,c.medical())){
+            if(c.waiting.getFirst()==patient)c.work=0;
+            c.expired++;
+        }
+        c.waiting.removeIf(p->!w.rescue.assigned(p.id,c.medical()));
+        for(var patient:c.riders)if(!w.rescue.assigned(patient.id,c.medical())){
+            if(c.stage==Stage.HANDOVER && c.riders.getFirst()==patient)c.work=0;
+            c.expired++;
+        }
+        c.riders.removeIf(p->!w.rescue.assigned(p.id,c.medical()));
+        if((c.stage==Stage.WARD || c.stage==Stage.HANDOVER) && c.riders.isEmpty()){
+            c.stage=Stage.RETURN;
+            c.work=0;
+            plot(c,w);
+        }
+    }
+    private void advance(Cart c,World w) {
+        updatePatients(c,w);
+        if(c.destroy){wreck(c,w);return;}
+        if(c.disabled){recover(c,w);return;}
+        switch(c.stage){
+            case APPROACH -> {if(c.route.drive(speed(c)))c.stage=Stage.LOAD;}
+            case LOAD -> load(c,w);
+            case WARD -> {if(c.route.drive(speed(c)))c.stage=Stage.HANDOVER;}
+            case HANDOVER -> {
+                if(++c.work==PATIENT){
+                    c.work=0;
+                    var seat=c.riders.removeFirst();
+                    w.rescue.disembark(seat.id,c.medical(),true);
+                    c.evacuated++;
+                    if(c.riders.isEmpty()){
+                        c.stage=Stage.RETURN;
+                        plot(c,w);
+                    }
+                }
+            }
+            case RETURN -> {
+                if(c.route.drive(speed(c))){
+                    c.stage=Stage.UNLOAD;
+                    if(c.onboard.isEmpty())finish(c,w);
+                }
+            }
+            case UNLOAD,WAIT -> unload(c,w);
+            case DONE -> {}
+        }
+        for(var seat:c.riders)w.rescue.board(seat.id,c.medical(),c.route.x,c.route.z);
+    }
+    public void tick(long now,BattleMap map,Front front,Army army,Depot depot,Logistics stocks,Rescue rescue,
+                     Consumer<String> event) {
+        boolean count=coverReleased && !escorts.isEmpty() && now<=recountUntil && now%20==0;
+        if(!active() && !count)return;
+        World w=new World(now,map,front,army,depot,stocks,rescue,event);
+        if(count)recount(w);
+        if(!active())return;
+        if(bridge!=front.bridgeOpen()){
+            bridge=front.bridgeOpen();
+            for(var c:carts)if(c.active())plot(c,w);
+            if(!bridge && !ford)event.accept("Обоз меняет маршрут • запасная переправа на западе");
+        }
+        if(!stopped && carts.stream().anyMatch(Cart::loading)){
+            var src=stocks.store(source);
+            if(!w.own(src.x(),src.z()))stop(w,"Потерян исходный склад");
+            else if(now>deadline)stop(w,"Срок выхода истёк");
+        }
+        for(var c:carts)if(c.active())advance(c,w);
+        if(now==deadline && carts.stream().anyMatch(Cart::loading))stop(w,"Срок выхода истёк");
+        releaseCoverIfReady(w);
+    }
+
+    public record Bay(int id,int x,int z,int slots,int used,boolean open,boolean evacuated) {}
+    public record Wagon(int id,double x,double z,float yaw,String phase,int passengers,int boxes,int reserved,
+                        long seconds,boolean broken,boolean relief,boolean loading,boolean ford,String manifest) {}
+    public record Panel(List<Bay> sites,List<Wagon> wagons,List<String> report,boolean active,int from,int to,
+                        int x,int z,long left,boolean ford,boolean heavy,long started,int seconds,int count,
+                        int limit,Item preferred,List<Item> queued,List<Long> guards) {}
+    private List<Item> queued(){
+        var result=java.util.EnumSet.noneOf(Item.class);
+        for(var c:carts)for(var b:c.pending)result.add(b.item);
+        return List.copyOf(result);
+    }
+    private String manifest(Cart c){
+        Map<Item,Integer> goods=new EnumMap<>(Item.class);
+        for(var b:c.onboard)goods.merge(b.item,b.amount,Integer::sum);
+        StringBuilder text=new StringBuilder();
+        goods.forEach((i,n)->text.append(Logistics.name(i)).append(" ×").append(n).append("  "));
+        if(!c.pending.isEmpty())text.append("далее ").append(Logistics.name(c.pending.getFirst().item));
+        if(!c.waiting.isEmpty())text.append(" • ждут носилки ").append(c.waiting.size());
+        return text.toString();
+    }
+    public List<Wagon> wagons(){
+        List<Wagon> result=new ArrayList<>();
+        for(var c:carts)if(c.active()){
+            long ticks=(long)Math.ceil(c.route.remaining()/speed(c));
+            if(c.loading())ticks+=loadTicks(c);
+            if(c.stage==Stage.WARD || c.stage==Stage.HANDOVER)ticks+=c.riders.size()*PATIENT-c.work;
+            if(c.stage==Stage.RETURN || c.stage==Stage.UNLOAD)ticks+=c.onboard.size()*CRATE-c.work;
+            if(c.relief!=null)ticks+=(long)Math.ceil(c.relief.remaining()/.3)+(c.help==Help.KIT?REPAIR-c.repairs:0);
+            result.add(new Wagon(c.id,c.route.x,c.route.z,c.route.yaw,c.status(),c.riders.size(),c.onboard.size(),
+                    c.reserved(),c.disabled && c.relief==null || c.stage==Stage.WAIT?-1:(ticks+19)/20,c.disabled,
+                    false,c.loading(),c.route.detour,manifest(c)));
+            if(c.relief!=null)result.add(new Wagon(100+c.id,c.relief.x,c.relief.z,c.relief.yaw,
+                    c.help==Help.KIT?"мастер":"буксир",0,0,0,(long)Math.ceil(c.relief.remaining()/6),
+                    false,true,false,c.relief.detour,""));
+        }
+        return result;
+    }
+    public List<String> report(long now){
+        List<String> lines=new ArrayList<>();
+        if(deadline==0)return List.of("Приказов на вывоз ещё нет");
+        int loaded=0,delivered=0,admitted=0,expired=0,wrecked=0;
+        for(var c:carts){loaded+=c.loaded;delivered+=c.delivered;admitted+=c.evacuated;expired+=c.expired;wrecked+=c.lost;}
+        lines.add((base?"Отход":"Вывоз")+" №"+source+" → №"+target+" · "+(active()?
+                "до выхода "+Math.max(0,(deadline-now+19)/20)+" с":outcome));
+        lines.add("Ящики · погрузка "+loaded+"/"+planned+" · сдано "+delivered+" · осталось "+(remaining+excluded)+" · разбито "+wrecked);
+        lines.add("Раненые · в госпитале "+admitted+" · не взяли "+unassigned+" · погибли до приёмки "+expired);
+        if(!guards.isEmpty())lines.add(coverReleased?
+                "Сбор "+assembled+"/"+escorts.size()+" · ранены "+injured+" · нет связи "+missing+" · отстали "+delayed:
+                "Прикрытие "+guards+" · сбор "+rallyX+" "+rallyZ);
+        if(active() && !outcome.isBlank())lines.add(outcome);
+        return lines;
+    }
+    public String display(Logistics logistics,long now){
+        var sites=logistics.stores().stream().map(s->new Bay(s.id(),s.x(),s.z(),s.slots(),
+                s.open()?Logistics.slots(s.goods()):-1,s.open(),closed.containsKey(s.id()))).toList();
+        return JSON.toJson(new Panel(sites,wagons(),report(now),active(),source,target,rallyX,rallyZ,
+                Math.max(0,(deadline-now+19)/20),ford,transport==Transport.HEAVY_WAGON,started,
+                (int)((deadline-started)/20),carts.size(),limit,preferred,queued(),List.copyOf(guards)));
+    }
+
+    private static void require(boolean valid){
+        if(!valid)throw new IllegalArgumentException("Повреждён приказ об отходе");
+    }
+    private static void check(Box box){
+        require(box.item!=null && box.amount>0 && box.amount<=Logistics.units(box.item));
+    }
+    public void validate(long now,BattleMap map,Front front,Army army,Logistics stocks) {
+        checkedAt=now;
+        for(var entry:closed.entrySet()){
+            var store=stocks.store(entry.getKey());
+            require(store!=null && !store.open() && store.x()==entry.getValue().x && store.z()==entry.getValue().z);
+        }
+        require(carts.size()<=3 && started>=0 && started<=now && deadline>=started && deadline<=started+36000
+                && outcome!=null && outcome.length()<=256);
+        if(deadline==0){require(carts.isEmpty() && guards.isEmpty() && closed.isEmpty());return;}
+        Store s=stocks.store(source);
+        require(s!=null && stocks.store(target)!=null && target!=source && loadX==dockX(s,map) && loadZ==dockZ(s,map)
+                && EvacRoute.inside(map,rallyX,rallyZ) && (transport==Transport.WAGON || transport==Transport.HEAVY_WAGON)
+                && limit>=1 && limit<=transport.slots() && (!active() || !base || closed.containsKey(source)));
+        require(planned>=0 && planned<=120 && remaining>=0 && remaining<=planned && excluded>=0 && unassigned>=0);
+        Map<Item,Integer> held=new EnumMap<>(Item.class);
+        Set<Long> patientIds=new HashSet<>();
+        int count=remaining;
+        for(int i=0;i<carts.size();i++){
+            Cart c=carts.get(i);
+            int min=transport==Transport.WAGON?2:3;
+            require(c.id==i+1 && c.stage!=null && c.help!=null && c.route.valid(map) && c.crew>=min && c.crew<=min+1
+                    && c.repairs>=0 && c.repairs<REPAIR && c.work>=0 && c.work<1200 && c.loaded>=0
+                    && c.loaded==c.onboard.size()+c.delivered+c.lost && c.lost>=0 && c.delivered>=0 && c.evacuated>=0 && c.expired>=0
+                    && c.used()+c.reserved()<=limit && transport.fits(c.pending.size()+c.onboard.size(),c.waiting.size()+c.riders.size())
+                    && c.departed!=c.loading() && (c.loading() || c.reserved()==0)
+                    && (c.active() || c.used()==0 && c.help==Help.NONE && !c.disabled)
+                    && (c.help==Help.KIT || c.help==Help.TUG)==(c.relief!=null)
+                    && (c.relief==null || c.disabled && c.relief.valid(map)));
+            count+=c.pending.size()+c.loaded;
+            for(var b:c.pending){check(b);held.merge(b.item,b.amount,Integer::sum);}
+            for(var b:c.onboard)check(b);
+            for(var group:List.of(c.waiting,c.riders))for(var p:group){
+                double d=Math.hypot(loadX-p.x,loadZ-p.z);
+                require(p.id>0 && patientIds.add(p.id) && p.deadline>=now && p.deadline<=now+9600
+                        && EvacRoute.inside(map,p.x,p.z) && d<80
+                        && p.fetch==(d<=3?0:(int)Math.ceil(d*5)) && p.carry==(d<=3?0:(int)Math.ceil(d*8)));
+            }
+            if(c.stage==Stage.LOAD)require(c.work<(c.waiting.isEmpty()?CRATE:c.waiting.getFirst().ticks()));
+            if(c.stage==Stage.HANDOVER)require(c.work<PATIENT);
+        }
+        var available=stocks.available(source);
+        held.forEach((item,n)->require(s.goods().getOrDefault(item,0)-available.getOrDefault(item,0)>=n));
+        require(count==planned && new HashSet<>(guards).size()==guards.size() && new HashSet<>(escorts).size()==escorts.size());
+        for(long id:guards)require(id>0 && (army.squad(id)==null || army.squad(id).human));
+    }
+    public void validatePatients(Rescue rescue){
+        Map<Long,Rescue.Patient> booked=new LinkedHashMap<>();
+        for(var p:rescue.patients())if(Rescue.withdrawalCart(p.cart()))booked.put(p.id(),p);
+        for(var c:carts)for(var group:List.of(c.waiting,c.riders))for(var seat:group){
+            Rescue.Patient p=booked.remove(seat.id);
+            boolean carried=group==c.waiting && c.waiting.getFirst()==seat && seat.carry>0 && c.work>seat.fetch;
+            var phase=group==c.riders?Rescue.Phase.RIDING:carried?Rescue.Phase.CARRIED:Rescue.Phase.STABLE;
+            require((p==null && seat.deadline==checkedAt) || (p!=null && p.deadline()==seat.deadline
+                    && p.cart()==c.medical() && p.phase()==phase));
+        }
+        require(booked.isEmpty());
+    }
+}

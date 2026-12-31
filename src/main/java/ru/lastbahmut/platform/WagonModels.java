@@ -28,6 +28,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import ru.lastbahmut.evacuation.MillSession;
 import ru.lastbahmut.evacuation.MillSession.Wagon;
+import ru.lastbahmut.evacuation.Withdrawal;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.Rescue;
 
@@ -88,6 +89,34 @@ final class WagonModels {
         }
         carts.entrySet().removeIf(entry -> {
             if (seen.contains(entry.getKey())) return false;
+            entry.getValue().clear();
+            return true;
+        });
+    }
+
+    void withdrawal(ServerLevel level,List<Withdrawal.Wagon> wagons,List<ServerPlayer> players) {
+        Set<String> seen = new HashSet<>();
+        for(var w:wagons){
+            double a=Math.toRadians(w.yaw());
+            double lane=switch(w.id()%100){case 2->-2.15; case 3->2.15; default->0;};
+            double x=w.x()+.5+lane*Math.cos(a);
+            double z=w.z()+.5+lane*Math.sin(a);
+            if(w.relief()){
+                x-=Math.sin(a)*4.7;
+                z+=Math.cos(a)*4.7;
+            }
+            double nearest=Double.MAX_VALUE;
+            for(var p:players)nearest=Math.min(nearest,p.distanceToSqr(x,Y,z));
+            if(nearest>96*96 || level.getChunkSource().getChunkNow((int)x>>4,(int)z>>4)==null)continue;
+            String id="withdraw-"+w.id();
+            if(!seen.add(id))continue;
+            var cart=carts.computeIfAbsent(id,key->new Cart(w.id()%2!=0));
+            String name=(w.broken()?"§c":"§6")+(w.relief()?w.phase():"Отход №"+w.id()+"  §f"+w.phase()+
+                    " · "+w.boxes()+" ящ. · "+w.passengers()+" ран.");
+            cart.update(level,new Pose(x,z,w.yaw()),nearest,Math.min(3,w.passengers()),w.boxes(),false,name);
+        }
+        carts.entrySet().removeIf(entry->{
+            if(seen.contains(entry.getKey()))return false;
             entry.getValue().clear();
             return true;
         });
