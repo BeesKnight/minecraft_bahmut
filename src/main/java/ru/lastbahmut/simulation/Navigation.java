@@ -68,6 +68,7 @@ public final class Navigation {
         return p==null?null:new Step(p.x,floor(p.x,p.z),p.z,true);
     }
     public void works(Map<Blueprint,Integer> plans) { grid.works(plans); }
+    public void construction(Map<Blueprint,List<Blueprint.Cell>> placed) { grid.construction(placed); }
     public void works(List<Blueprint> plans) {
         var complete=new LinkedHashMap<Blueprint,Integer>();
         for (var plan : plans) complete.put(plan,plan.kind().maxHealth);
@@ -132,6 +133,18 @@ public final class Navigation {
         return travel(id,x,z,tx,tz,speed,WALKER,false);
     }
 
+    public boolean cartFits(double x,double z) {
+        return canProject("ravager",x,z) && floor(x,z)==64;
+    }
+    public Step cartBay(double x,double z) {
+        grid.checkAhead(x,z,x,z,5);
+        var p=nearest(x,z,RAVAGER);
+        return p==null || !cartFits(p.x,p.z)?null:new Step(p.x,64,p.z,true);
+    }
+    public Step cartStep(long id,double x,double z,double tx,double tz,double speed) {
+        return travel(id,x,z,tx,tz,speed,RAVAGER,false);
+    }
+
     Step step(long id,double x,double z,double tx,double tz,double speed,String role) {
         return travel(id,x,z,tx,tz,speed,shape(role),false);
     }
@@ -160,13 +173,33 @@ public final class Navigation {
     }
 
     private Step waitAt(double x,double z) { return new Step(x,floor(x,z),z,false); }
+    /** A live mob can brush a thin shutter or be pushed over a trench lip. Back out
+     * towards the centre of its own tile, or through the nearest face only. Never
+     * search through a wall for a free destination on the other side. */
+    private Step backOut(double x,double z,double speed,Body b) {
+        if(b!=WALKER)return waitAt(x,z);
+        double u=Math.floor(x)+.5,v=Math.floor(z)+.5;
+        if(!grid.fits(u,v,b.radius,b.height)) {
+            double dx=x-u,dz=z-v;
+            if(Math.max(Math.abs(dx),Math.abs(dz))<.15)return waitAt(x,z);
+            if(Math.abs(dx)>Math.abs(dz))u+=Math.signum(dx);
+            else v+=Math.signum(dz);
+            grid.checkAhead(x,z,u,v,b.radius);
+            if(!grid.fits(u,v,b.radius,b.height))return waitAt(x,z);
+        }
+        double fraction=Math.min(1,speed/Math.hypot(u-x,v-z));
+        return new Step(x+(u-x)*fraction,floor(u,v),z+(v-z)*fraction,false);
+    }
     private Step travel(long id,double x,double z,double tx,double tz,double speed,Body b,boolean local) {
         if (!(speed>0) || !Double.isFinite(speed) || !Double.isFinite(tx) || !Double.isFinite(tz)
                 || !(x>0 && z>0 && x<grid.width && z<grid.length)) return waitAt(x,z);
         tx=Math.clamp(tx,1,grid.width-1);
         tz=Math.clamp(tz,1,grid.length-1);
         grid.checkAhead(x,z,x,z,b.radius);
-        if (!grid.fits(x,z,b.radius,b.height)) return waitAt(x,z);
+        if (!grid.fits(x,z,b.radius,b.height)) {
+            paths.remove(id);
+            return backOut(x,z,speed,b);
+        }
         Path path=paths.get(id);
         // A leader running several sectors away can move every tick. Retain the current corner
         // for sub-block target drift until the mover is close enough to require the exact destination.

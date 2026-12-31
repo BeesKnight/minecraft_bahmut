@@ -87,7 +87,12 @@ public final class WorldTests {
         for(int i=0;i<7200;i++) {
             m.s.works.tick(level,m);
             m.campaign.tick(online,java.util.List.of());
-            if(i==300)test.assertTrue(m.s.works.queue(1).getFirst().contains("несёт"),"No physical construction delivery");
+            if(i==120) {
+                var line=m.s.works.queue(1).getFirst();
+                test.assertTrue(line.contains("Груз "),"No loaded construction wagon: "+line);
+                m.restore(m.bytes());
+                test.assertTrue(m.campaign.materials()==materials-16-4,"Shipment charged twice");
+            }
             if(i==1090)m.restore(m.bytes());
             if(m.s.works.queue(1).isEmpty())break;
         }
@@ -215,6 +220,47 @@ public final class WorldTests {
             && Match.JSON.fromJson(json,Board.class).campaignId().equals(m.s.campaignId),"Incomplete command board");
         Stations.clear();
         System.out.println("LB-SERVICES PASS station + class exchange + ammunition + terrain replay + board");
+    }
+
+    private static void winterOpening(GameTestHelper test,FakePlayer player) {
+        var m=new Match();
+        var id=Match.id(player);
+        m.s.leader=id;
+        m.s.profile="long";
+        m.map=BattleMap.load("long");
+        m.s.mapVersion=m.map.version();
+        m.s.team.put(id,new Match.Member("Commander"));
+        m.start();
+        var stops=ru.lastbahmut.maps.Workstations.all(m.map);
+        var hall=stops.stream().filter(s->s.id().equals("village")).findFirst().orElseThrow();
+        var barracks=stops.stream().filter(s->s.id().equals("barracks")).findFirst().orElseThrow();
+        var pre=Facilities.ledger(m,player,hall,"test");
+        test.assertTrue(!pre.online() && pre.objective().x()==508 && pre.objective().z()==750,
+                "Village should point to the actual neutral flag");
+        var ranks=Facilities.ledger(m,player,barracks,"test").entries();
+        test.assertTrue(ranks.stream().anyMatch(r->r.id().equals("dismiss"+m.campaign.solo().escort())),
+                "Missing escort return action");
+        test.assertTrue(Views.forPlayer(player,m).field().canOpenFront(),"Solo opening missing from board");
+        Orders.execute(test.getLevel(),player,m,"advance 1");
+        Orders.execute(test.getLevel(),player,m,"advance 0");
+        var goal=m.campaign.solo().order();
+        test.assertTrue(goal!=null && goal.x()==508 && goal.z()==750,"Lost selected lane");
+        var present=java.util.List.of(new Campaign.Player(id,508,750,true));
+        for(int i=0;i<1960;i++)m.campaign.tick(present,java.util.List.of());
+        var post=Facilities.ledger(m,player,hall,"test");
+        test.assertTrue(post.online() && post.objective()!=null && post.objective().x()==637 && post.objective().z()==648,
+                "After capture village should lead to the sawmill: "+post);
+        var shift=Views.forPlayer(player,m).field().firstShift();
+        test.assertTrue(shift!=null && shift.blocked().isEmpty() && shift.lane()==1,"Missing sawmill order");
+        int people=m.campaign.reserve();
+        Orders.execute(test.getLevel(),player,m,"firstshift 1");
+        Orders.execute(test.getLevel(),player,m,"firstshift 1");
+        test.assertTrue(m.campaign.reserve()==people-4,"Shift charged twice");
+        for(int i=0;i<200;i++)m.campaign.tick(present,java.util.List.of());
+        test.assertTrue(m.campaign.logistics().shifts(m.campaign::ready).stream().anyMatch(row->
+                row.recipe()==ru.lastbahmut.economy.Depot.Recipe.LUMBER && row.workers()==4 && row.progress()>0),
+                "Sawmill did not start production");
+        System.out.println("LB-SOLO PASS barracks + early offensive + village + sawmill production");
     }
 
     private static void trophyBattery(GameTestHelper test,Match m,FakePlayer engineer) {
@@ -358,6 +404,7 @@ public final class WorldTests {
             buildAndFire(test,m,medic,ally);
             campaignServices(test,m,medic,ally);
             trophyBattery(test,m,medic);
+            winterOpening(test,medic);
         }
         for (var player:players) {
             Orders.execute(world,player,m,"leave");

@@ -30,7 +30,7 @@ public final class CommandPlan {
     public record Post(long fighter,String role,int x,int z) {}
     public record View(Formation formation,boolean narrow,int radius,List<Stage> queue,
                        String waiting,boolean released,List<Post> posts,int bandages,boolean engineer,
-                       String owner,String controller,boolean delegated,boolean temporary) {}
+                       String owner,String controller,boolean delegated,boolean temporary,boolean demobilizing) {}
 
     public Formation formation=Formation.LINE;
     public int radius=4;
@@ -70,7 +70,7 @@ public final class CommandPlan {
         List<Squad> selected=new ArrayList<>();
         boolean all=selection.equals("0");
         if (all) {
-            for (Squad s : army.squads()) if (playable(s,player)) selected.add(s);
+            for (Squad s : army.squads()) if (playable(s,player) && !s.demobilizing) selected.add(s);
         } else {
             for(String token : selection.split(",",-1)) {
                 Squad s;
@@ -136,6 +136,7 @@ public final class CommandPlan {
             if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
         }
         for (Squad s:selected) {
+            if (append && s.demobilizing) return "Сначала отмените роспуск отряда №"+s.id;
             if (append && s.plan!=null && s.plan.queue.size()>=LIMIT) return "У отряда №"+s.id+" уже "+LIMIT+" этапов";
             if (!append && action.equals("assault") && !assaultAllowed.test(s)) return "Отряд №"+s.id+" ещё собирается после отхода";
         }
@@ -180,7 +181,7 @@ public final class CommandPlan {
             }
             result.put(s.id,new View(p.formation,p.narrow,p.radius,controlled?List.copyOf(p.queue):List.of(),
                     controlled?p.waiting(time):"",controlled && p.released,List.copyOf(posts),bandages,engineer,
-                    name.apply(s.owner),name.apply(s.controller()),s.delegate!=null,s.standIn!=null));
+                    name.apply(s.owner),name.apply(s.controller()),s.delegate!=null,s.standIn!=null,s.demobilizing));
         }
         return result;
     }

@@ -71,6 +71,69 @@ class SoloTest {
         assertEquals("follow",c.assignments(HERO).getFirst().action());
     }
 
+    @Test void preparationEndsWithTheForgeWithoutTouringRearFlags() {
+        var map=BattleMap.load("long");
+        var c=Campaign.start("long",1,1,2);
+        c.solo(HERO);
+        var raw=JsonParser.parseString(c.save()).getAsJsonObject();
+        var journal=raw.getAsJsonObject("solo").getAsJsonObject("objectives");
+        journal.add("paid",JsonParser.parseString("[\"MUSTER-0\",\"FORGE-0\"]"));
+        var loaded=Campaign.load(raw.toString());
+        assertNull(loaded.solo().order());
+        int arrows=loaded.arrows();
+        var player=at(map.flags().getFirst(),true);
+        for(int i=0;i<120;i++)loaded.tick(player,List.of());
+        assertNull(loaded.solo().order());
+        assertEquals(2,loaded.solo().completed());
+        assertEquals(arrows,loaded.arrows());
+        assertTrue(loaded.skipPreparation());
+        for(int i=0;i<10;i++)loaded.tick(player,List.of());
+        assertEquals(map.flags().get(3).z(),loaded.solo().order().z());
+    }
+
+    @Test void earlyOffensiveUsesChosenLaneAndDoesNotFastForwardOrAllowASecondStart() {
+        var map=BattleMap.load("long");
+        var atBase=at(map.spawn(true),true);
+        for(int lane=0;lane<3;lane++) {
+            var c=Campaign.start("long",1,1,1);
+            assertFalse(c.openFront(HERO,lane));
+            c.solo(HERO);
+            c.tick(atBase,List.of());
+            assertTrue(c.canOpenFront(HERO));
+            assertFalse(c.openFront("another",lane));
+            assertFalse(c.openFront(HERO,-1));
+            assertFalse(c.openFront(HERO,3));
+            assertTrue(c.openFront(HERO,lane));
+            assertFalse(c.openFront(HERO,0));
+            assertEquals(1,c.ticks());
+            c=Campaign.load(c.save());
+            var target=map.flags().get(3+lane);
+            for(int t=0;t<40;t++)c.tick(atBase,List.of());
+            assertEquals(41,c.ticks());
+            assertEquals(0,c.preparationLeft());
+            assertEquals(target.x(),c.solo().order().x());
+            assertEquals(target.z(),c.solo().order().z());
+            for(int t=0;t<1320;t++)c.tick(at(target,true),List.of());
+            assertEquals("human",c.objectives().get(3+lane).owner());
+            assertTrue(c.firstShift(HERO).waitSeconds()>0);
+            assertFalse(c.startShift(HERO,lane));
+            for(int t=0;t<600;t++)c.tick(at(target,true),List.of());
+            c=Campaign.load(c.save());
+            assertEquals(0,c.preparationLeft());
+            var offer=c.firstShift(HERO);
+            assertEquals("",offer.blocked());
+            assertFalse(c.startShift(HERO,(lane+1)%3));
+            assertFalse(c.startShift("another",lane));
+            int people=c.reserve();
+            assertTrue(c.startShift(HERO,lane));
+            assertFalse(c.startShift(HERO,lane));
+            assertEquals(people-offer.recipe().team,c.reserve());
+            assertEquals(offer.site(),c.logistics().location(offer.recipe()));
+            assertNull(Campaign.load(c.save()).firstShift(HERO));
+        }
+        assertFalse(Campaign.start("long",1,2,2).openFront(HERO,0));
+    }
+
     @Test void objectivesReactToRealCapturesWithoutARewardOnLoad() {
         var map=BattleMap.load("long");
         var c=Campaign.start("long",1,1,2);

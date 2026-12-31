@@ -228,6 +228,10 @@ final class Orders {
             return "Боец должен находиться в партии";
         }
         if (action.equals("kit")) return Classes.exchange(player,m,me,arg(a,1));
+        if(action.equals("advance") && a.length==2 && lead && s.team.size()==1)
+            return c.openFront(key,number(a,1,0,2))?"Подготовка завершена. Цель отмечена на карте.":"Начать бой сейчас нельзя.";
+        if(action.equals("firstshift") && a.length==2 && lead && s.team.size()==1)
+            return c.startShift(key,number(a,1,0,2))?"Первая партия заказана в тыл.":"Проверьте доступ, резерв и текущую смену.";
         if (action.equals("skip") && lead && !net.neoforged.fml.loading.FMLEnvironment.production
                 && (player.hasPermissions(2) || !level.getServer().isDedicatedServer())) {
             c.skipPreparation();

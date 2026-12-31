@@ -18,8 +18,8 @@ final class Objectives {
     private static final long DEFER=2L*ru.lastbahmut.campaign.Profile.MINUTE;
     private enum Duty {
         MUSTER("Соберите охранение у казармы"), FORGE("Запустите смену в кузнице"),
-        WATCH("Дойдите до сторожевого знамени"), ESCORT("Ведите обоз"), RESCUE("Перевяжите раненого · H"),
-        DEFEND("Отбейте знамя"), PUSH("Возьмите знамя"), CROSS("Перейдите реку"),
+        ESCORT("Ведите обоз"), RESCUE("Перевяжите раненого · H"),
+        DEFEND("Отбейте знамя"), PUSH("Удержите круг у знамени"), CROSS("Перейдите реку"),
         ASSAULT("Отключите магнетит");
         final String text;
         Duty(String text) { this.text=text; }
@@ -44,6 +44,15 @@ final class Objectives {
     String caption() {
         if(target==null)return "";
         var text=target.task.text;
+        if(target.task==Duty.PUSH) {
+            if(target.z==750)text=switch((int)target.id) {
+                case 3 -> "Захватите западную ферму";
+                case 4 -> "Захватите деревню · лесопилка";
+                case 5 -> "Захватите восточную ферму";
+                default -> text;
+            };
+            else text+=" · сектор "+(1+target.id/3);
+        }
         return text+switch(target.task) {
             case ESCORT -> "  "+(int)distance+"/32 м";
             case PUSH,ASSAULT -> step>0?"  "+step+"%":"";
@@ -83,6 +92,9 @@ final class Objectives {
     private static Target flag(Duty task,int index,Front.Point point) {
         return new Target(task,index,point.x,point.z);
     }
+    void openFront(int index,Front.Point point,long tick,Consumer<String> log) {
+        begin(flag(Duty.PUSH,index,point),tick,log);
+    }
     private static Target site(Duty task,BattleMap.Point at) {
         return new Target(task,0,at.x(),at.z());
     }
@@ -90,7 +102,7 @@ final class Objectives {
         if(order==null || target!=null && target.key().equals(order.key()))return;
         target=order;started=now;lastPresent=-1;
         nearby=false;step=0;distance=0;
-        log.accept("Задача · "+order.task.text+"   "+order.x+" / "+order.z);
+        log.accept("Задача · "+caption()+"   "+order.x+" / "+order.z);
     }
 
     private Target alert(Campaign c,Front front,Player p,long now) {
@@ -123,10 +135,6 @@ final class Objectives {
             if(team!=null && team.action.equals("follow") && available(muster,now))return muster;
             var forge=site(Duty.FORGE,map.point("workshop"));
             if(available(forge,now))return forge;
-            for(int i:new int[]{1,0,2}) {
-                var watch=flag(Duty.WATCH,i,front.flag(i));
-                if(available(watch,now))return watch;
-            }
             return null;
         }
         Target best=null;
@@ -188,7 +196,6 @@ final class Objectives {
                 if(d<=14 && c.logistics().shifts(c::ready).stream().anyMatch(shift->
                         shift.workers()>0 && c.logistics().location(shift.recipe()).equals("workshop")))finish(c,log);
             }
-            case WATCH -> { if(d<=12)finish(c,log); }
             case CROSS -> {
                 var bridge=map.point("bridge");
                 int x=front.bridgeOpen()?bridge.x():map.point("westA").x();
@@ -238,7 +245,7 @@ final class Objectives {
         long now=c.ticks();
         if(!deferred.isEmpty())deferred.values().removeIf(until->until<=now);
         if(target!=null && c.preparationLeft()==0 && switch(target.task) {
-            case MUSTER,FORGE,WATCH->true;
+            case MUSTER,FORGE->true;
             default->false;
         })target=null;
         if(target!=null)check(c,army,map,front,p,team,now,log);
@@ -261,7 +268,7 @@ final class Objectives {
         if(target==null)return;
         if(target.task==null || target.id<0 || target.x<0 || target.z<0 || target.x>=map.width() || target.z>=map.length()
                 || switch(target.task) {
-                    case DEFEND,PUSH,WATCH -> target.id>=map.flags().size();
+                    case DEFEND,PUSH -> target.id>=map.flags().size();
                     case ASSAULT -> target.id>=6;
                     case RESCUE,ESCORT -> target.id==0;
                     default -> target.id!=0;

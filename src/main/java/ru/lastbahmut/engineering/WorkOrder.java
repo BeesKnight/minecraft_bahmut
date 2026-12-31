@@ -20,6 +20,8 @@ public final class WorkOrder {
     public boolean paid;
     /** Null for old saves, direct build/repair commands, free digs and completed deliveries. */
     public MaterialDelivery delivery;
+    /** Prepaid material already unloaded at the worksite, in units of the original bill. */
+    public int unloaded;
     public transient String status;
 
     public WorkOrder(int id, int site, int duration, int priority, int cost, String owner) {
@@ -49,6 +51,12 @@ public final class WorkOrder {
     }
 
     public int percent() { return total==0?0:100-(remaining*100+total-1)/total; }
+    /** A partial shipment pays for the same fraction of the work, rounded down. */
+    public int materialLimit() {
+        if(delivery==null)return 0;
+        if(unloaded==0)return total;
+        return total-(int)((long)total*unloaded/(cost+steel));
+    }
     public boolean canManage(String player,boolean lead) { return lead || player.equals(owner); }
 
     /** Called once after Logistics has withdrawn the entire approved bill. */
@@ -84,7 +92,8 @@ public final class WorkOrder {
      * to the next eligible job, including a different type of task.
      */
     public boolean advance(List<String> ready, Set<String> engineers, Set<String> assigned, IntPredicate spend) {
-        if (delivery!=null) { status=delivery.status(); return false; }
+        int limit=materialLimit();
+        if (delivery!=null && remaining<=limit) { status=delivery.status(); return false; }
         if(ready.isEmpty()) { status="Нужен боец рядом"; return false; }
         int count=0,trained=0;
         for(String id:ready) if(!assigned.contains(id)) {
@@ -96,7 +105,7 @@ public final class WorkOrder {
         paid=true;
         assigned.addAll(ready);
         int rate=Blueprint.labor(count,trained);
-        remaining=Math.max(0,remaining-rate);
+        remaining=Math.max(limit,remaining-rate);
         status="В работе · "+((remaining+rate*20-1)/(rate*20))+" с";
         return remaining==0;
     }

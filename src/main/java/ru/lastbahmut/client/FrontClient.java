@@ -114,23 +114,25 @@ public final class FrontClient {
         return null;
     }
 
+    private static final java.util.EnumMap<Material,Long> trenchHints=new java.util.EnumMap<>(Material.class);
     private static String tip(Minecraft mc){
         if(board!=null && board.member() && board.phase().equals("ACTIVE") && mc.player!=null && mc.screen==null
                 && mc.hitResult instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
             var b=hit.getBlockPos();
-            if(board.desk().here() && b.getX()==258 && b.getY()==64 && b.getZ()==50)return "ПКМ  ·  Открыть штабную карту";
+            if(board.desk().here() && b.getX()==board.width()/2+8 && b.getY()==64 &&
+                    b.getZ()==(board.profile().equals("long")?100:50))return "ПКМ  ·  Открыть штабную карту";
             var hint=ru.lastbahmut.maps.Workstations.hint(board.profile(),b.getX(),b.getY(),b.getZ());
             if(!hint.isEmpty())return hint;
         }
         var gun=aimedGun(mc);
         if(gun!=null)return "ПКМ  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
         if(mc.player==null || mc.level==null || mc.player.getY()>=64)return null;
-        var feet=mc.player.blockPosition();
-        if(FieldBlocks.part(mc.level.getBlockState(feet.below()))==Material.FIRE_STEP)
-            return mc.player.isShiftKeyDown()?"Встаньте для выстрела над упором":"Огневая ступень   •   Спуститесь на настил для укрытия";
-        if(FieldBlocks.part(mc.level.getBlockState(feet.below()))==Material.WALK)
-            return "В укрытии   •   Запрыгните на жёлтую ступень для стрельбы";
-        return null;
+        var part=FieldBlocks.part(mc.level.getBlockState(mc.player.blockPosition().below()));
+        if(part!=Material.FIRE_STEP && part!=Material.WALK)return null;
+        long now=net.minecraft.Util.getMillis();
+        if(now>=trenchHints.computeIfAbsent(part,k->now+4000))return null;
+        return part==Material.WALK?"Для выстрела запрыгните на жёлтую ступень":
+                mc.player.isShiftKeyDown()?"Встаньте для выстрела":"Для укрытия спуститесь на настил";
     }
 
     static void overlay(RenderGuiEvent.Post event) {

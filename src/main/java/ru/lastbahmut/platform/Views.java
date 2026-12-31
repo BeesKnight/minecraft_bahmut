@@ -175,7 +175,8 @@ final class Views {
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
             if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = me.down>0 ? "Ранение · "+Board.time(me.down) : "Пополнение · "+Board.time(me.respawn);
         }
-        SoloFront.marks(p,m,marks);
+        var firstShift=member && lead && s.team.size()==1 && m.campaign!=null?m.campaign.firstShift(id):null;
+        SoloFront.marks(p,m,marks,firstShift);
         var desk=CommandDesk.view(p,m,marks);
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
@@ -183,7 +184,9 @@ final class Views {
                 new Board.Briefing(broken,closed,limit,wagons,forecast,post,rescue,cards,arrows,
                         s.team.values().stream().map(t->t.name).toList(),name(m,s.leader),name(m,s.deputy),
                         member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY,
-                        member && m.campaign!=null?m.campaign.commands(id,lead,k->name(m,k)):Map.of()),
+                        member && m.campaign!=null?m.campaign.commands(id,lead,k->name(m,k)):Map.of(),
+                        member && m.campaign!=null?m.campaign.recruitment(id):null,
+                        member && lead && s.team.size()==1 && m.campaign!=null && m.campaign.canOpenFront(id),firstShift),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",

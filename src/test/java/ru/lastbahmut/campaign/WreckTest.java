@@ -28,6 +28,8 @@ class WreckTest {
         c.destroyConvoy(trip);
         c.destroyConvoy(trip);
         c.demobilize("a",team);
+        for(int i=0;i<600 && !c.squads("a").isEmpty();i++)run(c,1);
+        assertTrue(c.squads("a").isEmpty());
         assertEquals(1,c.wrecks().size());
         assertEquals(trip,c.wrecks().getFirst().id());
         return Campaign.load(c.save());

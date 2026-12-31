@@ -53,6 +53,19 @@ final class WagonModels {
         carts.clear();
     }
 
+    void construction(ServerLevel level,ru.lastbahmut.engineering.ConstructionWagon wagon) {
+        double nearest=Double.POSITIVE_INFINITY;
+        if(wagon.running())for(var player:level.players())
+            nearest=Math.min(nearest,player.distanceToSqr(wagon.x(),Y,wagon.z()));
+        if(nearest>96*96 || level.getChunkSource().getChunkNow((int)wagon.x()>>4,(int)wagon.z()>>4)==null){
+            clear();return;
+        }
+        var cart=carts.computeIfAbsent("works",k->new Cart(false));
+        int boxes=Math.ceilDiv(wagon.load(),4);
+        cart.update(level,new Pose(wagon.x(),wagon.z(),wagon.yaw()),nearest,0,boxes,false,
+                "§6Бригада "+wagon.passengers()+"  §f"+wagon.status(),true);
+    }
+
     void update(ServerLevel level,MillSession.View view,List<ServerPlayer> players) {
         Set<String> seen=new HashSet<>();
         for (Wagon wagon:view.wagons()) {
@@ -188,7 +201,7 @@ final class WagonModels {
         return new Pose(spot.x,spot.z,angle);
     }
 
-    private record Load(int patients,int boxes,boolean gun,boolean close) {}
+    private record Load(int patients,int boxes,boolean gun,boolean close,boolean construction) {}
     private static final class Cart {
         private final boolean first;
         private final Map<Part,Display.BlockDisplay> parts=new LinkedHashMap<>();
@@ -212,6 +225,9 @@ final class WagonModels {
         }
 
         void update(ServerLevel level,Pose at,double nearest,int patients,int boxes,boolean gun,String name) {
+            update(level,at,nearest,patients,boxes,gun,name,false);
+        }
+        void update(ServerLevel level,Pose at,double nearest,int patients,int boxes,boolean gun,String name,boolean construction) {
             if (previous!=null) {
                 float turn=Mth.wrapDegrees(at.yaw-previous.yaw);
                 // When the span falls, turn the team around instead of flipping it in a single frame.
@@ -220,7 +236,7 @@ final class WagonModels {
             }
             boolean moved=!at.equals(previous);
             int detailDistance=load!=null && load.close?52:44;
-            Load current=new Load(patients,boxes,gun,nearest<=detailDistance*detailDistance);
+            Load current=new Load(patients,boxes,gun,nearest<=detailDistance*detailDistance,construction);
             if (!current.equals(load)) {
                 var wanted=geometry(first,current);
                 var keys=new HashSet<>(wanted);
@@ -231,6 +247,8 @@ final class WagonModels {
                 });
                 for (Part part:wanted) parts.putIfAbsent(part,null);
                 load=current;
+            }
+            if(!name.equals(label)) {
                 label=name;
                 if (horse!=null) horse.setCustomName(Component.literal(label));
             }
@@ -353,10 +371,13 @@ final class WagonModels {
         box(model,Blocks.DARK_OAK_PLANKS,0,1.24,3.62,1.28,.13,.10);
         box(model,Blocks.STRIPPED_OAK_WOOD,0,1.27,1.45,1.60,.14,.45);
         box(model,first?Blocks.CYAN_WOOL:Blocks.ORANGE_WOOL,0,1.41,1.44,1.55,.14,.41);
-        // Medical tailboard, visible from the starting side of the depot.
-        box(model,Blocks.WHITE_CONCRETE,0,1.10,-1.764,.69,.60,.05);
-        box(model,Blocks.RED_CONCRETE,0,1.10,-1.802,.17,.48,.04);
-        box(model,Blocks.RED_CONCRETE,0,1.10,-1.804,.49,.16,.04);
+        if(load.construction) {
+            box(model,Blocks.SPRUCE_PLANKS,0,1.10,-1.764,1.64,.58,.11);
+        } else {
+            box(model,Blocks.WHITE_CONCRETE,0,1.10,-1.764,.69,.60,.05);
+            box(model,Blocks.RED_CONCRETE,0,1.10,-1.802,.17,.48,.04);
+            box(model,Blocks.RED_CONCRETE,0,1.10,-1.804,.49,.16,.04);
+        }
 
         for (int i=0;i<load.patients;i++) {
             double y=.96+i*.26;

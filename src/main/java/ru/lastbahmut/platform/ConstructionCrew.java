@@ -17,6 +17,7 @@ import net.minecraft.world.item.Items;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.engineering.Blueprint.Cell;
 import ru.lastbahmut.engineering.WorkOrder;
+import ru.lastbahmut.engineering.ConstructionWagon;
 import ru.lastbahmut.simulation.Navigation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -44,6 +45,10 @@ final class ConstructionCrew {
         Builder(double x,double z) {this.x=x;this.z=z;}
     }
     private final List<Builder> crew=new ArrayList<>();
+    final ConstructionWagon wagon=new ConstructionWagon();
+    private final transient WagonModels transport=new WagonModels();
+    private transient List<FieldWorks.Site> shelters=List.of();
+    private transient List<ru.lastbahmut.campaign.Campaign.Unit> enemies=List.of();
     private final transient Map<Integer,Villager> actors=new HashMap<>();
     private final transient Set<Integer> assigned=new HashSet<>();
     private final transient Map<Integer,WorkOrder> carrying=new HashMap<>();
@@ -56,6 +61,7 @@ final class ConstructionCrew {
     }
     boolean working(String id,long tick){return holding.getOrDefault(id,-100L)>=tick-8;}
     void clear(){
+        transport.clear();
         actors.values().forEach(Entity::discard);
         actors.clear();
         holding.clear();
@@ -71,16 +77,37 @@ final class ConstructionCrew {
         }
         var home=m.map.spawn(true);
         while(crew.size()<count)crew.add(new Builder(home.x()+crew.size()-3,home.z()+1));
+        wagon.resize(count);
+        if(count==0)wagon.stop();
         return "Строители в бригаде · "+crew.size();
     }
-    void begin(List<WorkOrder> jobs){
+    void begin(ServerLevel level,Match m,List<WorkOrder> jobs,List<FieldWorks.Site> sites){
         assigned.clear();
         carrying.clear();
+        if(crew.isEmpty())return;
+        enemies=m.campaign.units().stream().filter(u->!u.human()).toList();
+        shelters=sites;
         for(var job:jobs) if(job.delivery!=null && job.delivery.carrier()>=0)
             carrying.put(job.delivery.carrier(),job);
+        wagon.tick(m.campaign.navigation(),jobs,j->sites.get(j.site).plan,
+                j->m.campaign.logistics().supplied(j.delivery.depot()),j->{
+            var plan=sites.get(j.site).plan;
+            return !m.campaign.withdrawal().closed(plan.x(),plan.z())
+                    && m.campaign.friendlyAt(plan.x(),plan.z()) && !danger(m,plan.x(),plan.z());
+        },true);
+        for(int i=0;i<crew.size();i++) {
+            var b=crew.get(i);
+            if(!wagon.aboard(i) && (carrying.containsKey(i) || !wagon.board(i,b.x,b.z)))continue;
+            assigned.add(i);
+            b.job=0;
+            b.x=wagon.x();b.z=wagon.z();b.y=64;
+            b.yaw=wagon.yaw();
+            b.phase(level,"ride");
+        }
     }
 
     void release(int job) {
+        wagon.cancel(job);
         for(int i=0;i<crew.size();i++) if(crew.get(i).job==job) {
             crew.get(i).job=0;
             crew.get(i).phase=null;
@@ -91,8 +118,29 @@ final class ConstructionCrew {
     }
     boolean danger(Match m,int x,int z) {
         if(crew.isEmpty())return false;
-        for(var unit:m.campaign.units())if(!unit.human() && Math.hypot(unit.x()-x,unit.z()-z)<18)return true;
+        for(var unit:enemies)if(Math.hypot(unit.x()-x,unit.z()-z)<18)return true;
         return false;
+    }
+
+    /** Wait under nearby protection between drops. Only use finished, intact and passable cover. */
+    private double[] shelter(Navigation nav,Builder b,int index) {
+        double best=48;
+        double[] target=null;
+        for(var site:shelters) {
+            if(!site.complete || site.health<=0)continue;
+            var plan=site.plan;
+            if(!plan.kind().cut() && plan.kind()!=Blueprint.Kind.BUNKER && plan.kind()!=Blueprint.Kind.FORT)continue;
+            if(Math.hypot(plan.x()-b.x,plan.z()-b.z)>best+8)continue;
+            for(int x=plan.minX();x<=plan.maxX();x++)for(int z=plan.minZ();z<=plan.maxZ();z++) {
+                double u=x+.5,v=z+.5;
+                double d=Math.hypot(u-b.x,v-b.z);
+                if(d>=best || !nav.free(u,v) || plan.kind().cut() && nav.floor(u,v)>=64)continue;
+                boolean taken=false;
+                for(int k=0;k<index;k++)if(Math.hypot(crew.get(k).x-u,crew.get(k).z-v)<.8){taken=true;break;}
+                if(!taken){best=d;target=new double[]{u,v};}
+            }
+        }
+        return target;
     }
     /** Work from solid ground behind a trench, or from the nearest reachable side of a building. */
     private double[] stand(Navigation nav,Blueprint plan,Cell active,Builder b,int approach) {
@@ -226,6 +274,7 @@ final class ConstructionCrew {
             if(!assigned.contains(entry.getKey()) && load!=null)load.release();
         }
         if(m.time()%2!=0 || crew.isEmpty())return;
+        transport.construction(level,wagon);
         var home=m.map.spawn(true);
         var nav=m.campaign.navigation();
         for(int i=0;i<crew.size();i++){
@@ -233,11 +282,19 @@ final class ConstructionCrew {
             if(!assigned.contains(i)){
                 b.job=0;
                 boolean flee=danger(m,(int)b.x,(int)b.z);
-                boolean moving=flee && move(b,i,nav,home.x()+.5,home.z()+.5,.4);
-                b.phase(level,moving?"run":"idle");
+                boolean wait=wagon.running();
+                double[] cover=(wait || flee)?shelter(nav,b,i):null;
+                if(cover!=null) {
+                    if(Math.hypot(b.x-cover[0],b.z-cover[1])>.24)move(b,i,nav,cover[0],cover[1],.35);
+                    b.phase(level,"shelter");
+                } else {
+                    boolean moving=flee && move(b,i,nav,home.x()+.5,home.z()+.5,.4);
+                    b.phase(level,moving?"run":wait?"wait":"idle");
+                }
             }
             var actor=actors.get(i);
-            if(!nav.free(b.x,b.z)){
+            boolean riding=wagon.aboard(i);
+            if(!riding && !nav.free(b.x,b.z)){
                 var free=nav.nearestFree(b.x,b.z);
                 if(actor!=null)actors.remove(i).discard();
                 if(free!=null){b.x=free.x();b.y=free.y();b.z=free.z();}
@@ -262,7 +319,10 @@ final class ConstructionCrew {
                 if(!level.addFreshEntity(actor))continue;
                 actors.put(i,actor);
             }
-            actor.teleportTo(b.x,b.y,b.z);
+            double angle=Math.toRadians(b.yaw),side=(i%2==0?-.44:.44),along=(i/2)*.82-1.23;
+            if(riding)actor.teleportTo(b.x+side*Math.cos(angle)-along*Math.sin(angle),65,
+                    b.z+side*Math.sin(angle)+along*Math.cos(angle));
+            else actor.teleportTo(b.x,b.y,b.z);
             actor.setYRot(b.yaw);actor.setYBodyRot(b.yaw);actor.setYHeadRot(b.yaw);
             String data="lastbahmut:builder:"+i+":"+b.phase+":"+b.started;
             if(actor.getCustomName()==null || !data.equals(actor.getCustomName().getStyle().getInsertion())
@@ -275,6 +335,8 @@ final class ConstructionCrew {
     }
 
     private static String label(Builder b){
+        if("shelter".equals(b.phase))return "Строитель · в укрытии";
+        if("wait".equals(b.phase))return "Строитель · ждёт повозку";
         if(b.job==0)return "Строитель";
         String what=switch(b.phase) {
             case "fetch" -> "Бригадир · за материалом";

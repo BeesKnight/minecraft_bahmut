@@ -177,6 +177,14 @@ final class FacilityScreen extends Screen {
             text(g,"Место",223,236,FAINT);
             end(g,view.location(),501,236,PRINT);
         }
+        if(view.objective()!=null && (selected.id().equals("sector") || selected.id().equals("wood"))) {
+            key(222,254,279,28,selected.id().equals("sector")?"Показать знамя на карте":"Показать лесопилку на карте",true,()->{
+                var map=new OperationsScreen();
+                map.focusSite=view.objective();
+                minecraft.setScreen(map);
+            });
+            return;
+        }
         boolean wait=System.currentTimeMillis()<pending;
         key(222,254,279,28,wait?"Передача…":lock.isEmpty()?cta:lock,true,
                 wait || !lock.isEmpty()?null:this::order);

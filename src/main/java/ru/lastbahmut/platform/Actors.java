@@ -34,6 +34,8 @@ final class Actors {
     final Skirmish fight=new Skirmish();
     private final Map<Long, Mob> soldiers = new HashMap<>();
     private final Map<Long,Projection> bands=new HashMap<>();
+    private record Corner(double x,double y,double z,double speed,long until) {}
+    private final Map<Long,Corner> corners=new HashMap<>();
     private final Map<Long,List<Mob>> nearby=new HashMap<>();
     private static long bucket(int x,int z) { return ((long)x<<32) | (z&0xffff_ffffL); }
     String projectionReport() {
@@ -123,6 +125,7 @@ final class Actors {
         carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
+        corners.clear();
         bands.clear();
         nearby.clear();
         fight.clear();
@@ -131,6 +134,7 @@ final class Actors {
         props.clear();
     }
     void freeze() {
+        corners.clear();
         soldiers.values().forEach(m -> { m.getNavigation().stop(); m.setNoAi(true); });
     }
     private static boolean near(List<ServerPlayer> players, double x, double z, int range) {
@@ -151,9 +155,21 @@ final class Actors {
         if (phase==0) refresh(level,m,players);
         for (var unit : turns.get(phase)) {
             var mob=soldiers.get(unit.id());
-            if (mob!=null && mob.isAlive() && bands.get(unit.id()).think(unit.id(),now))
+            if (mob!=null && mob.isAlive() && bands.get(unit.id()).think(unit.id(),now)) {
+                corners.remove(unit.id());
                 act(level,mob,unit,players,now,m.campaign);
+            }
         }
+        // Vanilla pathfinding treats a nearby block centre as already reached.
+        // Walk the last fraction of a turn using normal entity physics and collision.
+        if(!corners.isEmpty())corners.entrySet().removeIf(entry->{
+            var mob=soldiers.get(entry.getKey());
+            var next=entry.getValue();
+            if(mob==null || !mob.isAlive() || now>=next.until()
+                    || Math.hypot(mob.getX()-next.x(),mob.getZ()-next.z())<.09)return true;
+            mob.getMoveControl().setWantedPosition(next.x(),next.y(),next.z(),next.speed());
+            return false;
+        });
     }
 
     private void refresh(ServerLevel level, Match m, List<ServerPlayer> players) {
@@ -422,15 +438,21 @@ final class Actors {
     private void advance(Mob mob,Campaign.Unit u,Campaign c,double speed) {
         if(c.solo()!=null)speed*=Math.min(1.42,c.solo().pace(u.squad(),mob.getX(),mob.getZ()));
         double dx=u.targetX()-mob.getX(),dz=u.targetZ()-mob.getZ();
-        if(dx*dx+dz*dz<.64) {
+        if(dx*dx+dz*dz<.64 && c.navigation().canProject(u.role(),mob.getX(),mob.getZ())) {
             mob.getNavigation().stop();
             return;
         }
         var next=bands.get(u.id()).band()==Projection.Band.LOCAL && !c.atPost(u.id())
                 ? c.navigation().shared(u.squad(),u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ())
                 : c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
-        if(next.y()==0 || Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ())<.35) {
+        double remaining=Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ());
+        if(next.y()==0 || remaining<.09) {
             mob.getNavigation().stop();
+            return;
+        }
+        if(!next.arrived() && remaining<=1.5) {
+            mob.getNavigation().stop();
+            corners.put(u.id(),new Corner(next.x(),next.y(),next.z(),Math.min(.85,speed),c.ticks()+THINK_PERIOD));
             return;
         }
         if(mob.getNavigation().isDone() || (c.ticks()/THINK_PERIOD+u.id())%2==0 || c.sheltering(u.id()))

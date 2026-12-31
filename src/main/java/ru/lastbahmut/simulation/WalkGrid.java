@@ -25,6 +25,8 @@ final class WalkGrid {
     private boolean open = true;
     private int tick,version,worksVersion;
     private Map<Blueprint,Integer> works = Map.of();
+    private Map<Blueprint,java.util.List<Blueprint.Cell>> building=Map.of();
+    private final Map<Integer,Integer> partial=new HashMap<>();
     private Map<String,Integer> bunkers = Map.of();
     private Navigation.Probe probe;
     private final Map<Integer,Sample> samples = new HashMap<>();
@@ -81,6 +83,31 @@ final class WalkGrid {
         rebuild();
     }
 
+    // Keep active jobs sparse: a single shovel stroke must not copy the whole winter map.
+    void construction(Map<Blueprint,java.util.List<Blueprint.Cell>> placed) {
+        if(building.equals(placed))return;
+        building=Map.copyOf(placed);
+        refreshConstruction();
+        invalidate();
+    }
+
+    private void refreshConstruction() {
+        partial.clear();
+        for(var steps:building.values()) for(var b:steps) {
+            if(!inside(b.x(),b.z()) || b.y()<61 || b.y()>66)continue;
+            int at=b.z()*width+b.x(), bit=1<<(b.y()-61);
+            int mask=partial.getOrDefault(at,(int)cells[at]);
+            if(b.tile().passable()) {
+                if(b.y()<64)mask&=~(bit|bit<<6);
+                if(b.tile()==Blueprint.Material.LADDER)mask|=LADDER;
+            } else {
+                mask|=bit;
+                if(b.y()<64 && b.tile().footing())mask|=bit<<6;
+            }
+            partial.put(at,mask);
+        }
+    }
+
     void bunkers(Map<String,Integer> hp) {
         if (bunkers.equals(hp)) return;
         bunkers=Map.copyOf(hp);
@@ -118,9 +145,11 @@ final class WalkGrid {
                 }
             }
         }
+        refreshConstruction();
         invalidate();
     }
 
+    private int fixed(int n) { return partial.isEmpty()?cells[n]:partial.getOrDefault(n,(int)cells[n]); }
     private void invalidate() {
         version++;
         changes.clear();
@@ -162,7 +191,7 @@ final class WalkGrid {
         if (recent!=null && recent.until>=tick) return;
         int observed=probe.column(x,z);
         samples.put(n,new Sample(observed,tick+5));
-        int fixed=cells[n];
+        int fixed=fixed(n);
         // Never open a planned wall ahead of construction. Extra live collision, craters and rubble
         // may close a route. Unknown columns retain their generated terrain without loading a chunk.
         int effective=observed<0 ? fixed : (fixed&LADDER) | ((observed|fixed)&56) | (observed&7) | (observed&fixed&448);
@@ -198,7 +227,7 @@ final class WalkGrid {
         if (x<=0 || z<=0 || x>=width-1 || z>=length-1) return BLOCKED;
         if (!open && Math.abs(x-bridge)<=deck && Math.abs(z-river)<=deck) return 0;
         int n=z*width+x;
-        return changes.isEmpty()?cells[n]:changes.getOrDefault(n,(int)cells[n]);
+        return changes.isEmpty()?fixed(n):changes.getOrDefault(n,fixed(n));
     }
 
     int floor(int x,int z) {

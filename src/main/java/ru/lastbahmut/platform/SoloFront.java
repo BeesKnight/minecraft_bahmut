@@ -37,7 +37,7 @@ final class SoloFront {
         return m.campaign.soloAid(wound.x,wound.z,id->m.actors.canTreat(id,casualty));
     }
 
-    static void marks(ServerPlayer player,Match m,List<Board.Mark> marks) {
+    static void marks(ServerPlayer player,Match m,List<Board.Mark> marks,ru.lastbahmut.campaign.Campaign.FirstShift shift) {
         var mode=mode(player,m);
         if(mode==null)return;
         var member=m.s.team.get(Match.id(player));
@@ -49,9 +49,16 @@ final class SoloFront {
                     0xffdae7c8,"soloStatus"));
             return;
         }
+        if(shift!=null && m.time()-shift.captured()<1200 && Math.hypot(player.getX()-shift.x(),player.getZ()-shift.z())<=20) {
+            String hint=shift.waitSeconds()>0?"Закрепление · "+shift.waitSeconds()+" с":"B → Штаб · первая смена";
+            marks.add(new Board.Mark(shift.x(),shift.z(),shift.name()+"   "+hint,0xffdae7c8,"soloStatus"));
+            return;
+        }
         var goal=mode.order();
         if(goal==null) {
             String wait=mode.waiting(m.time());
+            if(wait.isEmpty() && m.campaign.preparationLeft()>0)wait=m.s.profile.equals("long")
+                    ?"B → Штаб · выбрать рубеж и начать бой":"До начала боя можно укрепить рубеж";
             if(!wait.isEmpty())marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),wait,0xffdae7c8,"soloStatus"));
             return;
         }

@@ -24,6 +24,7 @@ final class OperationsScreen extends Screen {
     final CommandPanel panel=new CommandPanel(this);
     int w,h,mx,my,tab,scroll,scrollMax;
     Board.Gun focusGun;
+    Board.Mark focusSite;
     private float scale;
     private int split,top,bottom,focus=-1;
     private boolean layers;
@@ -231,6 +232,11 @@ final class OperationsScreen extends Screen {
             frameTop();
             map.bounds(board.profile().isBlank()?panel.profile:board.profile(),10,top,split-14,bottom-top);
             if(focusGun!=null && map.lens!=null){map.draft.focusGun(focusGun);focusGun=null;}
+            if(focusSite!=null && map.lens!=null) {
+                map.tx=focusSite.x();map.tz=focusSite.z();
+                map.lens.near(map.tx,map.tz,300);
+                focusSite=null;
+            }
             map.selected=panel.squad>0 && panel.squad<=board.squads().size()?board.squads().get(panel.squad-1):0;
             map.draft.active=board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
                     && tab==1 && panel.page==0;

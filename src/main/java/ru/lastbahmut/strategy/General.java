@@ -50,6 +50,7 @@ public final class General {
     // Gson also uses this constructor when reading campaigns from before field reporting.
     private General() {}
     public General(long start) { nextOperation = start; }
+    public void startAt(long tick) { if(number==0)nextOperation=tick; }
 
     public int operation() { return number; }
     public long nextOperation() { return nextOperation; }

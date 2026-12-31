@@ -49,7 +49,7 @@ final class Facilities {
         if(!accessible(p,m,at))return true;
         var s=FacilityLink.start(p,m.s.campaignId,at);
         Link.send(p,Views.forPlayer(p,m),false);
-        FacilityLink.send(p,new Facilities(m,p,at).view(s.token()),true);
+        FacilityLink.send(p,ledger(m,p,at,s.token()),true);
         return true;
     }
 
@@ -77,7 +77,11 @@ final class Facilities {
             FacilityLink.send(p,null,false);
             return;
         }
-        FacilityLink.send(p,new Facilities(m,p,s.station()).view(s.token()),false);
+        FacilityLink.send(p,ledger(m,p,s.station(),s.token()),false);
+    }
+
+    static Facility ledger(Match m,ServerPlayer p,Stop station,String token) {
+        return new Facilities(m,p,station).view(token);
     }
 
     static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
@@ -116,6 +120,7 @@ final class Facilities {
     private final List<Entry> rows=new ArrayList<>();
     private final Map<String,String> commands=new HashMap<>();
     private String icon="flag";
+    private Board.Mark objective;
 
     private Facilities(Match match,ServerPlayer player,Stop stop) {
         m=match;p=player;c=m.campaign;l=c.logistics();this.stop=stop;
@@ -125,12 +130,30 @@ final class Facilities {
         int index=Grid.slot(at.x(),at.z(),m.map);
         var flag=c.objectives().get(index);
         online=c.ready(stop.id()) && c.friendlyAt(at.x(),at.z()) && !c.withdrawal().closed(at.x(),at.z());
-        status=online?"В строю":!flag.owner().equals("human")?"Нужен захват сектора":
+        boolean capture=!flag.owner().equals("human");
+        status=online?"В строю":capture && c.preparationLeft()>0?"Идёт подготовка":capture?"Нужен захват сектора":
                 !flag.supplied()?"Нет снабжения":c.withdrawal().closed(at.x(),at.z())?"Идёт эвакуация":"Идёт закрепление";
         if(!online) {
-            add("sector","Сектор "+(index/3+1),"","Нет доступа",status,null,
-                    "Знамя   "+flag.x()+" / "+flag.z(),"Возьмите знамя и удерживайте путь к тылу.",
-                    "После захвата на осмотр нужно 30 секунд.");
+            String title="Сектор "+(index/3+1);
+            if(capture) {
+                objective=new Board.Mark(flag.x(),flag.z(),title,0xffffc96b,"flag");
+                long distance=Math.round(Math.hypot(flag.x()-p.getX(),flag.z()-p.getZ()));
+                String benefit="Откроется здание «"+stop.label()+"».";
+                if(stop.id().equals("village") && m.s.profile.equals("long")) {
+                    var wood=m.map.point("sawmill");
+                    benefit="Откроются управа и лесопилка · "+wood.x()+" / "+wood.z()+".";
+                }
+                add("sector",title,"","Нет доступа",status,null,
+                        "Знамя   X "+flag.x()+"   Z "+flag.z()+"   ·   "+distance+" бл.",
+                        c.preparationLeft()>0?"Захват откроется через "+Board.time(c.preparationLeft()*20L):
+                                "Знамя уже на месте. Захват "+flag.progress()*100/flag.required()+"%",
+                        "Стойте у знамени в радиусе 12 блоков.",
+                        "5 с на установку и 60 с без врагов в круге.",
+                        "После захвата нужен путь к тылу и 30 с.",benefit);
+            } else add("sector",title,"","Нет доступа",status,null,
+                    "Знамя   "+flag.x()+" / "+flag.z(),
+                    !flag.supplied()?"Соедините свои сектора с тылом.":c.withdrawal().closed(at.x(),at.z())?
+                            "Дождитесь окончания эвакуации.":"Удерживайте сектор 30 с после захвата.");
             return;
         }
         rows.addAll(FacilityBook.book(c,m.map,stop.id(),manager));
@@ -139,7 +162,19 @@ final class Facilities {
             case "house" -> {
                 if(stop.id().equals("barracks"))barracks();
                 else if(stop.id().equals("enemyBarracks"))muster();
-                else observation();
+                else {
+                    if(stop.id().equals("village") && m.s.profile.equals("long")) {
+                        var wood=m.map.point("sawmill");
+                        objective=new Board.Mark(wood.x(),wood.z(),"Лесопилка",0xffffc96b,"point");
+                        add("wood","Лесопилка","Древесина","Показать лесопилку","",null,
+                            "Управа принимает донесения и вызывает помощь.",
+                            "Лесопилка   X "+wood.x()+"   Z "+wood.z(),
+                            "Назначьте 4 рабочих на заготовку древесины.",
+                            "B → Снабжение → Склады и рейсы",
+                            "Откройте раздел «Производство».");
+                    }
+                    observation();
+                }
             }
             case "hospital" -> hospital();
             case "store" -> warehouse();
@@ -175,12 +210,28 @@ final class Facilities {
 
     private void muster() {
         icon="squad";
-        for(int size:new int[]{4,8,12,16})add("group"+size,"Набор отряда",size+" чел.","Сформировать","",
-                "recruit "+size,"Формирование у тыловой казармы","Резерв   "+c.reserve()+" / "+size,
+        var ranks=c.recruitment(Match.id(p));
+        for(int size:new int[]{4,8,12,16})add("group"+size,"Набор отряда",size+" чел.","Сформировать",ranks.reason(size),
+                "recruit "+size,ranks.summary()+(ranks.escort()>0?"   ·   Охранение №"+ranks.escort():""),
+                ranks.limit()==3?"Офицер может вести до 5 отрядов.":"Офицер · до 5 отрядов","Резерв   "+c.reserve()+" / "+size,
                 "Комплекты   "+c.kits()+" / "+size,"Стрелы   "+c.arrows()+" / "+(size/4*24));
     }
     private void barracks() {
         muster();
+        String player=Match.id(p);
+        var escort=c.recruitment(player).escort();
+        c.commands(player).forEach((id,order)->{
+            if(order.delegated() || order.temporary())return;
+            boolean returning=order.demobilizing();
+            var info=c.squadInfo(player,id);
+            add((returning?"recall":"dismiss")+id,"Отряд №"+id,id==escort?"Охранение":"",
+                    returning?"Отменить роспуск · За мной":"Вернуть и распустить №"+id,"",
+                    returning?"order "+id+" follow 0 0":"disband "+id,
+                    info.getFirst(),info.get(1),info.get(4),
+                    "Отряд сам вернётся в казарму.",
+                    "По прибытии выжившие пополнят резерв.",
+                    "Комплекты и стрелы вернутся на склад.");
+        });
         for(int i=0;i<Board.KITS.size();i++) {
             var kit=Board.KITS.get(i);
             boolean equipped=kit.equals(role);
@@ -258,6 +309,6 @@ final class Facilities {
     private Facility view(String token) {
         return new Facility(m.s.campaignId,m.s.revision,token,stop.label(),icon,stop.x()+" / "+stop.z(),status,
             online,c.reserve(),rows.stream().noneMatch(r->r.batch()!=null)?List.of():l.stores().stream()
-                    .filter(Logistics.Store::open).map(Logistics.Store::id).toList(),List.copyOf(rows));
+                    .filter(Logistics.Store::open).map(Logistics.Store::id).toList(),List.copyOf(rows),objective);
     }
 }

@@ -156,8 +156,13 @@ class CampaignTest {
         run(c,march,220);
         assertTrue(c.units().stream().filter(u -> u.squad()==first).allMatch(u -> u.z() < 110));
         assertTrue(c.units().stream().filter(u -> u.squad()==follower).allMatch(u -> u.z() > 110));
-        assertEquals("Верните весь отряд к казарме",c.demobilize("alex",follower));
-        c.demobilize("alex",first);
+        assertTrue(c.demobilize("alex",follower).contains("распустится"));
+        assertTrue(c.commands("alex").get(follower).demobilizing());
+        c.order("alex",follower,"follow",0,0);
+        assertTrue(c.demobilize("alex",first).contains("распустится"));
+        assertEquals(initial-16,c.reserve());
+        run(c,march,600);
+        assertFalse(c.squads("alex").contains(first));
         assertEquals(initial-12,c.reserve());
         assertTrue(c.respawn());
         assertEquals(initial-13,Campaign.load(c.save()).reserve());

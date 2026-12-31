@@ -73,7 +73,7 @@ public final class Campaign {
     private transient BiPredicate<Integer,Integer> breach;
     private transient BiPredicate<Long,Long> sight;
     private boolean manualPause, emptyPause;
-    private long time, nextBriefing;
+    private long time, nextBriefing, battleAt;
     private int potential, spentLives;
     private java.util.Map<String,Integer> captures=new java.util.HashMap<>();
     private ru.lastbahmut.solo.Solo solo;
@@ -111,7 +111,8 @@ public final class Campaign {
         logistics();
         army = new Army();
         connectMedics();
-        general = new General(profile.preparation);
+        battleAt=profile.preparation;
+        general = new General(battleAt);
         general.geography(map);
         int guard = Math.max(3, Profile.scale(profile.men * 8 / 100, players));
         guard = Math.min(guard, depot.reserve());
@@ -178,7 +179,52 @@ public final class Campaign {
     }
     public boolean finished() { return front.winner() != NEUTRAL; }
     public long ticks() { return time; }
-    public int preparationLeft() { return (int)Math.max(0, (profile.preparation - time + SECOND - 1) / SECOND); }
+    public int preparationLeft() { return (int)Math.max(0, (battleAt - time + SECOND - 1) / SECOND); }
+
+    public boolean canOpenFront(String player) {
+        return accepting() && profile==Profile.LONG && solo!=null && solo.owns(player)
+                && battleAt==profile.preparation && time+1<battleAt;
+    }
+
+    /** End solo preparation on the next tick without advancing logistics, weather or injury clocks. */
+    public boolean openFront(String player,int lane) {
+        if(!canOpenFront(player) || lane<0 || lane>=3)return false;
+        int index=3+lane;
+        var flag=front.flag(index);
+        if(flag.owner()==HUMAN || front.flag(lane).owner()!=HUMAN)return false;
+        battleAt=time+1;
+        general.startAt(battleAt);
+        solo.openFront(index,flag,time,this::message);
+        return true;
+    }
+
+    public record FirstShift(int lane,String name,String site,Depot.Recipe recipe,long captured,int waitSeconds,
+                             int x,int z,String blocked) {}
+
+    /** Offer the most recent idle plant on the opening line, without replacing an active order. */
+    public FirstShift firstShift(String player) {
+        if(!accepting() || profile!=Profile.LONG || solo==null || !solo.owns(player) || time<battleAt)return null;
+        FirstShift choice=null;
+        for(int lane=0;lane<3;lane++) {
+            var flag=front.flag(3+lane);
+            if(flag.owner()!=HUMAN || flag.capturedAt()==0 || choice!=null && flag.capturedAt()<=choice.captured)continue;
+            var recipe=lane==1?Depot.Recipe.LUMBER:Depot.Recipe.FARM;
+            if(!depot.unused(recipe))continue;
+            String site=lane==2?"farmEast":recipe.site;
+            int seconds=(int)Math.max(0,Math.ceilDiv(flag.capturedAt()+600-time,SECOND));
+            String blocked=seconds>0?"Закрепление · "+seconds+" с":!flag.supplied()?"Нужна дорога к тылу":
+                    !ready(site)?"Работа приостановлена":reserve()<recipe.team?"Резерв "+reserve()+" / "+recipe.team:"";
+            String name=switch(lane){ case 0->"Западная ферма";case 1->"Лесопилка";default->"Восточная ферма"; };
+            choice=new FirstShift(lane,name,site,recipe,flag.capturedAt(),seconds,flag.x,flag.z,blocked);
+        }
+        return choice;
+    }
+
+    public boolean startShift(String player,int lane) {
+        var offer=firstShift(player);
+        return offer!=null && offer.lane==lane && offer.blocked.isEmpty()
+                && logistics().productionAt(offer.site,offer.recipe,offer.recipe.team,0,1,3);
+    }
     public String winner() { return finished() ? side(front.winner()) : "none"; }
     public int reserve() { return depot.reserve(); }
     public int enemyReserve() { return potential; }
@@ -235,6 +281,7 @@ public final class Campaign {
         if (!accepting() || !validPlayer(actor) || !actor.equals(chief)) return "Только командующий меняет подчинение";
         Squad s=army.squad(id);
         if(s==null || !s.human || s.guard()) return "Выберите полевой отряд";
+        if(s.demobilizing)return "Сначала отмените роспуск отряда";
         String target=recipient==null?s.owner:recipient;
         if(!validPlayer(target))return "Неизвестный командир";
         if(target.equals(s.principal()) && s.standIn==null)return "Отряд уже под этим командованием";
@@ -244,11 +291,15 @@ public final class Campaign {
         message("Отряд №"+id+(s.delegate==null?" возвращён владельцу":" передан в подчинение"));
         return "Приказы отряда №"+id+" сохранены";
     }
-    private boolean hasCommandSlot(String player,Squad except) {
-        int free=officers.contains(player)?5:3;
+    private int commandLimit(String player) { return officers.contains(player)?5:3; }
+    private int commanded(String player,Squad except) {
+        int used=0;
         for(var s:army.squads()) if(s!=except && s.human && !s.guard()
-                && (s.principal().equals(player)||s.controller().equals(player))) free--;
-        return free>0;
+                && (s.principal().equals(player)||s.controller().equals(player))) used++;
+        return used;
+    }
+    private boolean hasCommandSlot(String player,Squad except) {
+        return commanded(player,except)<commandLimit(player);
     }
     private void substitute(List<Player> online) {
         if (time%20!=1 || !validPlayer(chief)) return;
@@ -259,7 +310,7 @@ public final class Campaign {
             s.standIn=null;
             if(present.contains(s.principal()))message("Отряд №"+s.id+" снова под своим командиром");
         }
-        for (var s:army.squads()) if(s.human && !s.guard() && s.standIn==null && !present.contains(s.principal())) {
+        for (var s:army.squads()) if(s.human && !s.guard() && !s.demobilizing && s.standIn==null && !present.contains(s.principal())) {
             if (present.contains(deputy) && hasCommandSlot(deputy,s)) s.standIn=deputy;
             else if(present.contains(chief) && hasCommandSlot(chief,s)) s.standIn=chief;
             if(s.standIn!=null) message("Штаб временно принял отряд №"+s.id);
@@ -490,7 +541,7 @@ public final class Campaign {
     /** Test command only. Permission checks are performed by the command adapter. */
     public boolean skipPreparation() {
         if (!accepting() || preparationLeft() == 0) return false;
-        time = profile.preparation - 1;
+        time = battleAt - 1;
         march.weather(time);
         command.tick(army,map,front,time);
         return true;
@@ -550,7 +601,7 @@ public final class Campaign {
             if (f.health < 20) wounded++;
             hp += f.health;
         }
-        String task = switch (s.action) {
+        String task = s.demobilizing ? returnStatus(s) : switch (s.action) {
             case "assault" -> "Штурм";
             case "follow" -> "Сопровождение";
             case "cover" -> "Прикрытие";
@@ -569,14 +620,30 @@ public final class Campaign {
             general.status(s,time)+(march.tactics.task(s).label.isEmpty()?"":" • "+march.tactics.task(s).label));
     }
 
+    public record Recruitment(int controlled,int owned,int limit,long escort,boolean open,int people,int kits,int arrows) {
+        public String summary() { return "Отряды "+Math.max(controlled,owned)+"/"+limit; }
+        public String reason(int size) {
+            if(size<3 || size>16)return "В отряде от 3 до 16 бойцов";
+            if(Math.max(controlled,owned)>=limit)return "Достигнут предел отрядов";
+            if(!open)return "Казарма в осаде";
+            if(people<size)return "Не хватает людей в резерве";
+            if(kits<size)return "Не хватает комплектов оружия";
+            if(arrows<size/4*24)return "Не хватает стрел";
+            return "";
+        }
+    }
+    public Recruitment recruitment(String player) {
+        int owned=0;
+        for(var s:army.squads())if(s.owner.equals(player))owned++;
+        return new Recruitment(commanded(player,null),owned,commandLimit(player),
+                solo!=null && solo.owns(player) && army.squad(solo.escort())!=null?solo.escort():0,
+                ready("barracks"),reserve(),kits(),arrows());
+    }
     public String recruit(String player, int size) {
         if (!accepting() || !validPlayer(player)) return "Набор сейчас недоступен";
-        if (size < 3 || size > 16) return "В отряде от 3 до 16 бойцов";
-        if (!hasCommandSlot(player,null) || army.squads().stream().filter(s->player.equals(s.owner)).count()
-                >= (officers.contains(player) ? 5 : 3)) return "Достигнут предел отрядов";
-        if (!ready("barracks")) return "Казарма в осаде";
+        String blocked=recruitment(player).reason(size);
+        if(!blocked.isEmpty())return blocked;
         int ammunition = (size / 4) * 24;
-        if (depot.get(Item.ARROWS) < ammunition) return "Не хватает стрел";
         if (!depot.enlist(size, true)) return "Нужны свободные бойцы и комплекты оружия";
         if (ammunition > 0) depot.spend(Item.ARROWS, ammunition);
         var at = map.spawn(true);
@@ -594,6 +661,7 @@ public final class Campaign {
         int count = 0;
         for (Squad s : army.squads()) {
             if (!s.human || !s.controller().equals(player) || (squad != 0 && squad != s.id)) continue;
+            if (squad==0 && s.demobilizing) continue;
             if (doctrine) {
                 general.doctrine(s,action);
                 count++;
@@ -614,10 +682,34 @@ public final class Campaign {
         Squad s = army.squad(squad);
         if (!accepting() || !validPlayer(player) || s == null || !s.owner.equals(player)
                 || !s.controller().equals(player)) return "Распустить отряд может его владелец после отзыва";
-        var home = map.spawn(true);
+        if(s.demobilizing)return returnStatus(s);
         if (!ready("barracks")) return "Казарма в осаде";
-        for (long id : s.members) if (army.fighter(id).distance2(home.x(), home.z()) > 144)
-            return "Верните весь отряд к казарме";
+        var barracks=map.point("barracks");
+        if(presentAt(s,barracks)==s.members.size())return releaseSquad(s);
+        s.issue("retreat",barracks.x(),barracks.z()+9,army.lead(s));
+        s.demobilizing=true;
+        return "Отряд №"+s.id+" идёт к казарме и распустится по прибытии";
+    }
+
+    private int presentAt(Squad s,BattleMap.Point home) {
+        int arrived=0;
+        for(long id:s.members)if(army.fighter(id).distance2(home.x(),home.z())<=144)arrived++;
+        return arrived;
+    }
+    private String returnStatus(Squad s) {
+        return ready("barracks")?"К казарме · прибыли "+presentAt(s,map.point("barracks"))+"/"+s.members.size()
+                :"Роспуск ждёт снятия осады";
+    }
+    private void finishReturns() {
+        List<Squad> arrived=null;
+        for(var s:army.squads())if(s.demobilizing && ready("barracks")
+                && presentAt(s,map.point("barracks"))==s.members.size()) {
+            if(arrived==null)arrived=new ArrayList<>();
+            arrived.add(s);
+        }
+        if(arrived!=null)for(var s:arrived)message("Отряд №"+s.id+" распущен. "+releaseSquad(s));
+    }
+    private String releaseSquad(Squad s) {
         int arrows = 0;
         for (long id : s.members) if (army.fighter(id).archer()) arrows += army.fighter(id).arrows;
         int count = army.dismiss(s);
@@ -714,7 +806,7 @@ public final class Campaign {
             if (leader == null) {
                 if(solo!=null && solo.keepWatch(s,online))continue;
                 s.rally(army.lead(s));
-            } else if (time >= profile.preparation || leader.z < 2*Grid.depth(map.length())) {
+            } else if (time >= battleAt || leader.z < 2*Grid.depth(map.length())) {
                 s.x = leader.x;
                 s.z = leader.z;
             }
@@ -796,18 +888,19 @@ public final class Campaign {
         if(solo!=null)solo.tick(this,army,map,front,online,this::message);
         substitute(online);
         CommandPlan.update(army,time,preparationLeft()>0,2*Grid.depth(map.length()),s -> general.canAssault(s,army,time),this::message);
-        if (time>=profile.preparation) march.tactics.update(army,time);
+        if (time>=battleAt) march.tactics.update(army,time);
         march.move(army, front.bridgeOpen(), rations() == 0,solo);
+        if(time%10==0)finishReturns();
         if (time % SECOND == 0) {
             CommandPlan.aid(army,time,march);
             supplies();
         }
         traffic.receiving(ready("enemyStore",MOB));
-        if (time < profile.preparation) {
+        if (time < battleAt) {
             traffic.tick(time,map,depot,army,players,this::ready,this::message);
             return;
         }
-        if (time == profile.preparation) message("Наступление началось");
+        if (time == battleAt) message("Наступление началось");
         if (time % SECOND == 0) {
             March.combat(army,time,rations() == 0,this::message,march);
             march.support.update(army,time,this::message);
@@ -882,6 +975,8 @@ public final class Campaign {
 
     private void validate() {
         if (schema != SCHEMA || time < 0 || time > Long.MAX_VALUE-100000 || nextBriefing < 0
+                || battleAt<1 || battleAt>profile.preparation
+                || battleAt!=profile.preparation && (players!=1 || profile!=Profile.LONG || battleAt>time+1)
                 || nextBriefing > time+MINUTE || potential < 0 || spentLives < 0)
             throw new IllegalArgumentException("Версия или счётчики");
         Profile.validate(players, difficulty);

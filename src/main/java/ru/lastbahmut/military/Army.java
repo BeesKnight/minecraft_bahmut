@@ -92,6 +92,8 @@ public final class Army {
         public double x, z, originX, originZ;
         public int initial;
         public boolean patrolBack;
+        /** A return accepted from the owner. Any replacement movement order cancels it. */
+        public boolean demobilizing;
         public Retreat morale = new Retreat();
         public boolean pinned() { return action.equals("hold") || action.equals("cover"); }
         public boolean assault() { return action.equals("assault"); }
@@ -117,6 +119,7 @@ public final class Army {
         public void rally(Fighter at) { advance("hold",x,z,at); }
 
         void advance(String order,double tx,double tz,Fighter at) {
+            demobilizing=false;
             approach=null;
             obstruction=null;
             if(plan!=null)plan.defaultRadius(order);
@@ -251,6 +254,7 @@ public final class Army {
                     || s.owner.isBlank() || s.owner.length() > 128 || s.human == s.owner.equals(ENEMY)
                     || s.delegate!=null && (!validDelegate(s.delegate) || s.delegate.equals(s.owner) || s.guard() || !s.human)
                     || s.standIn!=null && (!validDelegate(s.standIn) || s.standIn.equals(s.principal()) || s.guard() || !s.human)
+                    || s.demobilizing && (!s.human || s.guard() || s.delegate!=null || s.standIn!=null || !s.retreating())
                     || !ORDERS.contains(s.action) || (s.leader != 0 && !s.members.contains(s.leader))
                     || (s.leader == 0 && s.replaceAt <= 0) || s.morale == null || s.resumeAt < 0
                     || !(s.x >= 0 && s.x < width && s.z >= 0 && s.z < length)

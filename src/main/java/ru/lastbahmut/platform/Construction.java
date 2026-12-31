@@ -52,6 +52,7 @@ final class Construction {
     }
 
     boolean started(){return applied>0;}
+    List<Cell> placed(Blueprint plan) { return sequence(plan).steps().subList(0,applied); }
 
     boolean valid(Blueprint b) {
         if(applied<0 || applied>sequence(b).steps().size() || undo.size()>2*applied)return false;

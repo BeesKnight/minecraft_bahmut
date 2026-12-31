@@ -203,6 +203,11 @@ public final class Depot {
     public record Shift(Recipe recipe,int workers,int recipient,int limit,int completed,int priority,
                         int progress,int waiting,String status) {}
 
+    public boolean unused(Recipe recipe) {
+        var job=jobs.get(recipe);
+        return job.team==0 && job.completed==0 && job.waiting==0 && !job.reserved && job.work==0;
+    }
+
     public List<Shift> shiftsView(Predicate<String> available) {
         var result=new ArrayList<Shift>();
         for (var type : Recipe.values()) {

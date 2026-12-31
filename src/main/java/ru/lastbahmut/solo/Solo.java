@@ -47,7 +47,10 @@ public final class Solo {
         return new Order(target.x(),target.z(),objectives.caption(),status);
     }
     public String skip(long now) { return objectives.skip(now); }
-    public String waiting(long now) { return objectives.waiting(now); }
+    public void openFront(int index,Front.Point flag,long tick,Consumer<String> log) {
+        objectives.openFront(index,flag,tick,log);
+    }
+    public String waiting(long now) { return now<until?update:objectives.waiting(now); }
 
     /** Recalling an existing squad is an explicit new order. Never silently replace a user's route. */
     public String call(Campaign c) {
@@ -110,7 +113,6 @@ public final class Solo {
             until=now+120;
         }
         if(now<until)status=update;
-        else if(now%400>=320 && s!=null)status="Сменить задачу   /lb solo next";
     }
 
     /** One uninterrupted six-second dressing. The platform checks the actual medic's line of sight. */

@@ -106,6 +106,11 @@ public final class March {
                 if (controlled) drill.assign(s.plan,f,tx,tz);
                 tactics.position(s,f,offsetX,offsetZ);
                 support.direct(f,s);
+                // A long column must not leave the last ranks outside the barracks.
+                if(s.demobilizing) {
+                    f.targetX=tx+(slot-1)%4-1.5;
+                    f.targetZ=tz+(slot-1)/4-1.5;
+                }
                 f.targetX = Math.clamp(f.targetX, 1, width - 1);
                 f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
                 if (f.local) continue; // the platform alone moves an active entity

@@ -20,7 +20,10 @@ final class CampaignMenu {
                 p.tile(i%3,3,Board.ROLES.get(i),board.kit().equals(kit)?CommandPanel.ACTIVE:CommandPanel.DEFAULT,
                         ()->p.send("kit "+kit));
             }
-        } else p.wrap("Смена класса в казарме · 226 / 61",SOFT);
+        } else {
+            var at=p.screen.map.chart.map.point("barracks");
+            p.wrap("Смена класса в казарме · "+at.x()+" / "+at.z(),SOFT);
+        }
         p.wrap(switch(board.kit()) {
             case "sniper" -> "Держите лук натянутым 1,75 с · урон стрелы +35%.";
             case "archer" -> "Арбалет с быстрой перезарядкой II.";

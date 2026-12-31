@@ -35,7 +35,9 @@ public record Board(String phase, String profile, String variant, int difficulty
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
                            Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
                            List<Arrow> arrows,List<String> roster,String leader,String deputy,Workshop workshop,
-                           java.util.Map<Long,ru.lastbahmut.military.CommandPlan.View> commands) {}
+                           java.util.Map<Long,ru.lastbahmut.military.CommandPlan.View> commands,
+                           ru.lastbahmut.campaign.Campaign.Recruitment recruitment,boolean canOpenFront,
+                           ru.lastbahmut.campaign.Campaign.FirstShift firstShift) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

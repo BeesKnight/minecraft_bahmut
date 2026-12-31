@@ -15,6 +15,32 @@ class NavigationTest {
     private final BattleMap map=BattleMap.load("blitz");
     private final Navigation nav=new Navigation(map);
 
+    @Test void winterEscortCanLeaveThinShutterAndTurnAtTheRoadsidePost() {
+        var winter=new Navigation(BattleMap.load("long"));
+        for(var start:new double[][]{{447.82,547.81},{447.70,556.45},{445.30,494.31},{492.699999988,394.68325}}) {
+            double x=start[0],z=start[1];
+            for(int tick=0;tick<1500;tick++) {
+                winter.advance();
+                var step=winter.step(15,x,z,501,425,.17);
+                assertTrue(Math.hypot(step.x()-x,step.z()-z)<=.17001);
+                x=step.x();z=step.z();
+                if(step.arrived())break;
+            }
+            assertEquals(0,Math.hypot(x-501,z-425),.01,"Stopped at "+x+" / "+z);
+        }
+    }
+
+    @Test void onlyPlacedBlocksChangeTheRouteDuringConstruction() {
+        var wall=new Blueprint(WALL,250,176,0,1);
+        var steps=ru.lastbahmut.engineering.BuildSequence.forPlan(wall).steps();
+        nav.construction(Map.of(wall,List.of()));
+        assertTrue(nav.clear(250.5,168,250.5,183));
+        nav.construction(Map.of(wall,steps));
+        assertFalse(nav.clear(250.5,168,250.5,183));
+        nav.construction(Map.of());
+        assertTrue(nav.clear(250.5,168,250.5,183));
+    }
+
     private List<Navigation.Step> walk(long id,double x,double z,double tx,double tz) {
         var result=new ArrayList<Navigation.Step>();
         for (int tick=0;tick<6000;tick++) {
