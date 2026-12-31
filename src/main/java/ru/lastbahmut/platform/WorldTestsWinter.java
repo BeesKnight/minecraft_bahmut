@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
@@ -15,6 +16,7 @@ import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.util.FakePlayer;
@@ -108,7 +110,13 @@ public final class WorldTestsWinter {
     }
 
     private void pick(BlockPos target, MapPlan.Tile tile) {
-        test.assertTrue(level.getBlockState(target).equals(MapBuilder.state(tile)),site+" missing "+tile);
+        var state=level.getBlockState(target);
+        test.assertTrue(state.is(MapBuilder.state(tile).getBlock()),site+" missing "+tile);
+        if(tile==BLAST_FURNACE) {
+            test.assertTrue(state.getValue(BlockStateProperties.LIT)
+                            && state.getValue(BlockStateProperties.HORIZONTAL_FACING)==Direction.SOUTH,
+                    "Workshop furnace must face the aisle and be lit");
+        }
         var hit=level.clip(new ClipContext(player.getEyePosition(),Vec3.atCenterOf(target),
                 ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,player));
         test.assertTrue(hit.getType()==HitResult.Type.BLOCK && hit.getBlockPos().equals(target),
@@ -209,7 +217,7 @@ public final class WorldTestsWinter {
         for (var f:program) {
             int x=f.x()-c.x(), z=f.z()-c.z(), y=f.y()-c.y();
             if (x>radius || x+f.dx()<=-radius || z>radius || z+f.dz()<=-radius || y>top || y+f.dy()<=-3) continue;
-            var state=MapBuilder.state(f.tile());
+            var state=MapBuilder.material(map,f);
             BlockPos lo=ORIGIN.offset(Math.max(-radius,x),Math.max(-3,y),Math.max(-radius,z));
             BlockPos hi=ORIGIN.offset(Math.min(radius,x+f.dx()-1),Math.min(top,y+f.dy()-1),Math.min(radius,z+f.dz()-1));
             for (var p:BlockPos.betweenClosed(lo,hi)) level.setBlock(p,state,FLAGS);
