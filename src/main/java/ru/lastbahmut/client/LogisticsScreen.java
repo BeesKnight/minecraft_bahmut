@@ -165,10 +165,22 @@ final class LogisticsScreen extends Screen {
         var picked=view.orders().stream().filter(o->o.id()==order).findFirst().orElse(null);
         int id=picked==null?-1:picked.id();
         boolean paused=picked!=null && picked.paused();
-        heading("Новый маршрут");
+        heading("Маршрут");
+        var policies=ru.lastbahmut.economy.Freight.Policy.values();
+        button(344,72,158,"Нормы · "+view.policy().title,false,view.manager()?()->
+                send("request policy "+policies[(view.policy().ordinal()+1)%policies.length]):null);
+        if(hit(mx,my,344,72,158,20))tip=view.policy().items.isEmpty()?"Обычные пороги заявок. Нажмите для выбора норм.":
+                "Пополнять до цели · "+String.join(", ",view.policy().items.stream().map(Logistics::name).toList());
         if (mode==2) button(509,72,157,"Раз в "+interval+" с",false,()->interval=switch(interval) {
             case 15->30; case 30->60; case 60->120; case 120->300; case 300->600; default->15;
         });
+        else if(picked!=null) {
+            int current=picked.path().ordinal();
+            var next=Logistics.Path.values()[(current+1)%PATHS.length];
+            button(509,72,157,"№"+id+" · "+PATHS[current],false,view.manager()?()->
+                    send("request "+next.name().toLowerCase(java.util.Locale.ROOT)+" "+id):null);
+            if(hit(mx,my,509,72,157,20))tip="Путь следующего рейса заявки №"+id+" · нажмите для смены";
+        }
         number(270,102,185,"Режим",MODES[mode],d->{
             mode=Math.floorMod(mode+d,4);
             if (mode!=0 && source<0) source=target==0?1:0;
@@ -194,7 +206,9 @@ final class LogisticsScreen extends Screen {
         button(468,262,92,"Шаг "+step,false,()->step=switch(step){case 1->4;case 4->16;case 16->64;default->1;});
         button(565,262,101,"Создать",true,view.manager()?this::request:null);
         box(g,270,292,396,1,LINE);
-        text(g,picked==null?"Выберите заявку слева":"Заявка №"+id,270,306,picked==null?SOFT:GOLD);
+        if(picked==null)text(g,"Выберите заявку слева",270,306,SOFT);
+        else button(270,301,136,"Срочно · №"+id,false,view.manager() && picked.priority()!=1?
+                ()->send("request urgent "+id):null);
         button(412,301,125,paused?"Возобновить":"Остановить",false,picked!=null && view.manager()?
                 ()->send("request "+(paused?"resume ":"pause ")+id):null);
         button(544,301,122,"Отменить",false,picked!=null && view.manager()?()->send("request cancel "+id):null);

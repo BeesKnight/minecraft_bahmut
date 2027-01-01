@@ -68,6 +68,7 @@ final class ConstructionCrew {
     }
     String resize(int count,Match m) {
         if(count<0 || count>6)return "В бригаде от 0 до 6 рабочих.";
+        if(count==0 && wagon.load()>0)return "Дождитесь разгрузки или отмените секции в рейсе.";
         int diff=count-crew.size();
         if(diff>0 && !m.campaign.hireWorkers(diff))return "Недостаточно свободного резерва.";
         if(diff<0) {
@@ -95,6 +96,9 @@ final class ConstructionCrew {
             return !m.campaign.withdrawal().closed(plan.x(),plan.z())
                     && m.campaign.friendlyAt(plan.x(),plan.z()) && !danger(m,plan.x(),plan.z());
         },true);
+        if(wagon.load()>0)for(var j:jobs)if(wagon.carries(j.id)
+                && !ru.lastbahmut.engineering.ConstructionStock.issue(m.campaign.logistics(),j,j.unloaded+wagon.amount(j.id)))
+            throw new IllegalStateException("Не удалось погрузить забронированную партию");
         for(int i=0;i<crew.size();i++) {
             var b=crew.get(i);
             if(!wagon.aboard(i) && (carrying.containsKey(i) || !wagon.board(i,b.x,b.z)))continue;
@@ -210,6 +214,8 @@ final class ConstructionCrew {
         double[] target=stand(nav,plan,cell,b,load.approach());
         if(target==null) {job.status="Нет подхода к стройке";return;}
         var step=load.step(nav,i,b.x,b.z,target[0],target[1],true);
+        if(step.loaded() && !ru.lastbahmut.engineering.ConstructionStock.issue(stores,job,job.cost+job.steel))
+            throw new IllegalStateException("Не удалось выдать материалы носильщику");
         b.face(step.x()-b.x,step.z()-b.z);
         b.x=step.x(); b.y=step.y(); b.z=step.z();
         if(step.moving() || load.handling() || b.job!=job.id) b.stalled=0;
@@ -219,6 +225,7 @@ final class ConstructionCrew {
         b.phase(level,step.loaded()?(step.moving()?"carry":"hold"):(step.moving()?"fetch":"idle"));
         job.status=step.status();
         if(step.delivered()) {
+            job.unloaded=job.issued;
             job.delivery=null;
             carrying.remove(i);
             b.phase(level,"idle");

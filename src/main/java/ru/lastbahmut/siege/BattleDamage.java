@@ -8,7 +8,7 @@ import ru.lastbahmut.maps.BattleMap;
 
 /** Damage is scoped to a finite set of original arena cells, never to arbitrary saved block data. */
 public final class BattleDamage {
-    public static final int REPAIR_TICKS = 200, SMOKE_TICKS = 300;
+    public static final int REPAIR_TICKS = 200, DUTY_TICKS = 3*REPAIR_TICKS, SMOKE_TICKS = 300;
     private static final int MAX_SITES = 256;
     public enum Surface { ROAD, RUT, COBBLESTONE, STONE_BRICKS, DEEPSLATE, COBBLED_DEEPSLATE, BARS }
     public record Cell(int x,int y,int z,Surface original) {}
@@ -22,7 +22,7 @@ public final class BattleDamage {
             return dx*dx+dz*dz;
         }
     }
-    public record Repair(long damage, String worker, long due) {}
+    public record Repair(long damage, String worker, long due,boolean duty) {}
 
     private final List<Cloud> clouds = new ArrayList<>();
     private final List<Damage> breaches = new ArrayList<>();
@@ -32,6 +32,7 @@ public final class BattleDamage {
     public List<Cloud> clouds() { return List.copyOf(clouds); }
     public List<Damage> damage() { return List.copyOf(breaches); }
     public List<Repair> repairs() { return List.copyOf(repairs); }
+    public int repairHands() { return (int)repairs.stream().filter(Repair::duty).count(); }
     public void obscure(double x,double y,double z,long now) {
         clouds.add(new Cloud(x,y,z,now+SMOKE_TICKS));
     }
@@ -97,13 +98,17 @@ public final class BattleDamage {
         return null;
     }
 
-    public void assign(long id,String worker,long now) {
-        if (damage(id)==null || worker==null || worker.isBlank()) throw new IllegalArgumentException("Участок не найден.");
+    public Repair assign(long id,String worker,long now,boolean duty) {
+        var site=damage(id);
+        if (site==null || worker==null || worker.isBlank()) throw new IllegalArgumentException("Участок не найден.");
+        if (duty && site.gate) throw new IllegalArgumentException("Пролом ворот восстанавливает инженер.");
         for (Repair r : repairs) {
             if (worker.equals(r.worker)) throw new IllegalArgumentException("Вы уже заняты ремонтом.");
-            if (id==r.damage) throw new IllegalArgumentException("На этом участке уже работает инженер.");
+            if (id==r.damage) throw new IllegalArgumentException("На этом участке уже идёт ремонт.");
         }
-        repairs.add(new Repair(id,worker,now+REPAIR_TICKS));
+        var task=new Repair(id,worker,now+(duty?DUTY_TICKS:REPAIR_TICKS),duty);
+        repairs.add(task);
+        return task;
     }
     public void interrupt(Repair repair) { repairs.remove(repair); }
     public boolean finish(Repair repair,long now) {
@@ -135,7 +140,7 @@ public final class BattleDamage {
         var workers = new HashSet<String>();
         for (var r : repairs)
             require(ids.remove(r.damage) && r.worker!=null && !r.worker.isBlank() && workers.add(r.worker)
-                    && r.due>=0 && r.due<=now+REPAIR_TICKS);
+                    && (!r.duty || !damage(r.damage).gate) && r.due>=0 && r.due<=now+(r.duty?DUTY_TICKS:REPAIR_TICKS));
         for (var c : clouds) require(c.x>=0 && c.x<map.width() && c.z>=0 && c.z<map.length()
                 && c.y>=63 && c.y<=104 && c.until>=now && c.until<=now+SMOKE_TICKS);
     }

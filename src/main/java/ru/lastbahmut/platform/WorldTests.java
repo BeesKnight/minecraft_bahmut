@@ -321,6 +321,37 @@ public final class WorldTests {
         System.out.println("LB-TRUCE PASS shared plan + countdown + travel + re-entry + chamber");
     }
 
+    private static void hamlet(GameTestHelper test) {
+        var world=test.getLevel();
+        var chief=passenger(test,"HamletChief");
+        var loader=passenger(test,"HamletLoader");
+        var m=winterParty(chief,loader);
+        chief.setPos(500.5,64,100.5);
+        loader.setPos(450.5,64,419.5);
+        int reserve=m.campaign.reserve();
+        world.getChunk(447>>4,419>>4);
+        world.getChunk(450>>4,419>>4);
+        m.s.hamlet.project(world,java.util.List.of(loader));
+        Orders.execute(world,chief,m,"hamlet 0 FIRST");
+        test.assertTrue(m.s.hamlet.view(m,chief).aboard()==0,"Loaded from headquarters");
+        Orders.execute(world,loader,m,"hamlet 0 GRAIN");
+        Orders.execute(world,loader,m,"hamlet 0 GRAIN");
+        var board=Views.forPlayer(chief,m);
+        test.assertTrue(board.field().hamlet().aboard()==8 && board.field().hamlet().version()==1,
+                "Crew choice lost or replayed");
+        Orders.execute(world,loader,m,"hamlet 1 help");
+        m.s.hamlet.project(world,java.util.List.of(loader));
+        m.restore(m.bytes());
+        test.assertTrue(m.s.hamlet.view(m,loader).aboard()==8 && m.campaign.reserve()==reserve-1,
+                "Hamlet reloaded with duplicated cargo or a missing driver");
+        m.s.hamlet.project(world,java.util.List.of(loader));
+        Orders.execute(world,loader,m,"hamlet 2 cancel");
+        test.assertTrue(m.s.hamlet.view(m,chief).waiting()==15 && m.campaign.reserve()==reserve,
+                "Sergeant retained the driver or cargo");
+        m.s.hamlet.clear();
+        System.out.println("LB-HAMLET PASS orders + projection + reload + cancellation");
+    }
+
     private static void winterTrip(GameTestHelper test) {
         var world=test.getLevel();
         var player=passenger(test,"Passenger");
@@ -342,6 +373,7 @@ public final class WorldTests {
                             world.setBlock(new BlockPos(x,y,z),state,2);
             }
         truce(test);
+        hamlet(test);
         player.setPos(500.5,64,100.5);
         Orders.execute(world,player,m,"advance 1");
         var escort=m.campaign.passengerEscort(id);
@@ -361,7 +393,26 @@ public final class WorldTests {
             m.s.transport.update(world,m,party);
             test.assertTrue(world.noCollision(player),"Passenger hit an obstacle at "+player.position());
             if(++ticks==20)m.s.transport.project(world,m,party);
-            if(ticks==330)m.restore(m.bytes());
+            if(ticks==330) {
+                Orders.execute(world,player,m,"pause on");
+                m.s.transport.suspend(player);
+                long before=m.time();
+                int reserve=m.campaign.reserve();
+                var saved=m.bytes();
+                String mismatched=new String(saved,java.nio.charset.StandardCharsets.UTF_8)
+                        .replace(ru.lastbahmut.core.BuildIdentity.ID,"another-build");
+                boolean rejected=false;
+                try {m.restore(mismatched.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
+                catch(IllegalStateException ex) {rejected=ex.getMessage().contains("сборк");}
+                test.assertTrue(rejected,"Accepted a different build");
+                m.restore(saved);
+                for(int n=0;n<432000;n++)m.campaign.tick(java.util.List.of(),java.util.List.of());
+                test.assertTrue(m.s.paused && m.campaign.reserve()==reserve && m.time()==before
+                        && Views.forPlayer(player,m).field().briefing().stream().anyMatch(x->x.contains("Commander →")),
+                        "Pause consumed resources or the ride went missing");
+                Orders.execute(world,player,m,"pause off");
+                System.out.println("LB-BREAK PASS mismatched build rejected, 432000 empty ticks paused, ride restored");
+            }
             if(ticks==331)test.assertTrue(TransportService.mounted(player)
                     && TransportService.view(m,player).guards()==6,"Lost seat on campaign reload");
         }
@@ -431,6 +482,15 @@ public final class WorldTests {
         var present=java.util.List.of(new Campaign.Player(id,508,750,true));
         for(int i=0;i<1960;i++) {
             m.campaign.tick(present,java.util.List.of());
+            if(i==699) {
+                var progress=m.campaign.captureNear(508,750);
+                Orders.execute(test.getLevel(),player,m,"pause on");
+                m.restore(m.bytes());
+                test.assertTrue(m.s.paused && m.campaign.paused(),"Restored unpaused");
+                Orders.execute(test.getLevel(),player,m,"pause off");
+                test.assertTrue(progress!=null && progress.progress()>0 &&
+                        progress.equals(m.campaign.captureNear(508,750)),"Lost partial village capture");
+            }
             // This scenario verifies production after a successful defence, not passive capture.
             if(i%20==0)for(var u:m.campaign.units())
                 if(!u.human() && Math.hypot(u.x()-508,u.z()-750)<24)m.campaign.killed(u.id());
@@ -516,7 +576,17 @@ public final class WorldTests {
         Orders.execute(world,medic,m,"publish");
         test.assertTrue(Views.forPlayer(medic,m).marks().stream().filter(symbol).count()==1
                 && m.campaign.reports().size()==1,"Published mark missing, duplicated or absent from HQ forecast");
-        System.out.println("LB-MAIL PASS private + flight + inbox + publish + forecast");
+        var next=m.s.intel.record(id,"test-second","Батарея",240,335,m.time());
+        var quick=Recon.mail(world,scout,m);
+        test.assertTrue(quick.latest()==next.id() && quick.destination()>0,"Quick report is missing");
+        String action="reportmark "+quick.latest()+" "+quick.destination();
+        int birds=m.s.intel.available(id,m.time());
+        Orders.execute(world,scout,m,action);
+        Orders.execute(world,scout,m,action);
+        test.assertTrue(m.s.intel.available(id,m.time())==birds-1,"Repeat spent a second pigeon");
+        test.assertTrue(m.s.intel.visible(Match.id(medic),m.time()).stream().noneMatch(r->r.id()==next.id()),
+                "Quick report disclosed unpublished coordinates");
+        System.out.println("LB-MAIL PASS private + flight + inbox + publish + forecast + quick report");
     }
 
     private static void care(GameTestHelper test, Match m) {
@@ -588,7 +658,18 @@ public final class WorldTests {
             test.assertTrue(patient.down==0,"Confirmation failed");
         } else {
             test.assertTrue(patient.injury.care.bed()!=null,"Campaign hospital admission failed");
-            for(int i=0;i<1200;i++) Medics.tick(world,m,players);
+            for(int i=0;i<490;i++)Medics.tick(world,m,players);
+            int remaining=patient.down;
+            var bed=patient.injury.care.bed();
+            Orders.execute(world,ally,m,"pause on");
+            test.assertTrue(!m.s.paused,"Unauthorized break");
+            Orders.execute(world,medic,m,"pause on");
+            m.restore(m.bytes());
+            patient=m.s.team.get(Match.id(ally));
+            test.assertTrue(bed!=null && bed.equals(patient.injury.care.bed()) && patient.down==remaining,
+                    "Lost paid hospital bed during break");
+            Orders.execute(world,medic,m,"pause off");
+            for(int i=490;i<1200;i++) Medics.tick(world,m,players);
             test.assertTrue(ally.getHealth()==20 && !patient.fieldRevived && patient.down==0,"Hospital discharge failed");
         }
         if(m.campaign!=null) {

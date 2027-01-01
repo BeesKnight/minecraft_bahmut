@@ -15,6 +15,29 @@ class PlannerTest {
         return Planner.quote(s,MAP,sites,stock,20,b->null);
     }
 
+    @Test void fieldStakesMustBeStraightRespectHospitalsAndDoNotDuplicateSharedGround() {
+        assertEquals(2,field(105,153,105,153,2).blocks());
+        assertThrows(IllegalArgumentException.class,()->field(105,153,107,155,2));
+        assertThrows(IllegalArgumentException.class,()->field(105,153,169,153,2));
+        var first=field(105,153,111,153,0);
+        var second=field(118,153,111,153,0);
+        var occupied=first.plans().stream().map(p->new Plot(p,10,0,20,false)).toList();
+        var joined=preview(second,0,occupied);
+        assertEquals(7*40,joined.ticks());
+        var hospital=MAP.point("hospital");
+        var exit=field(hospital.x(),hospital.z()+10,hospital.x(),hospital.z()+10,2);
+        assertEquals(0,preview(exit,0,List.of()).accepted());
+    }
+    @Test void quoteIncludesLabourDistanceAndEligibleTrips() {
+        var q=preview(LINE,20,List.of());
+        var near=q.estimate(3,105,153);
+        var far=q.estimate(3,250,51);
+        assertEquals(3,near.workers());
+        assertEquals(0,near.trips());
+        assertEquals(1,far.trips());
+        assertTrue(far.seconds()>near.seconds());
+    }
+
     @Test void splitInEveryDirectionDoesNotLeaveGaps() {
         var line=LINE;
         for(int turn=0;turn<4;turn++) {

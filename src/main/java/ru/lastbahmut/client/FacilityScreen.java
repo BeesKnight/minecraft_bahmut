@@ -176,8 +176,13 @@ final class FacilityScreen extends Screen {
             else if(!edited && b.workers()>0 && selected.action().equals("Назначить смену"))lock="Смена назначена";
         } else {
             box(g,223,227,278,1,RULE);
-            text(g,"Место",223,236,FAINT);
-            end(g,view.location(),501,236,PRINT);
+            if(selected.id().startsWith("supply_MATERIAL_"))
+                key(222,231,279,18,"Подробно · цепочка стройматериалов",false,()->
+                        minecraft.setScreen(new LogisticsScreen(previous,LogisticsScreen.MATERIALS)));
+            else {
+                text(g,"Место",223,236,FAINT);
+                end(g,view.location(),501,236,PRINT);
+            }
         }
         if(view.objective()!=null && (selected.id().equals("sector") || selected.id().equals("wood"))) {
             key(222,254,279,28,selected.id().equals("sector")?"Показать знамя на карте":"Показать лесопилку на карте",true,()->{

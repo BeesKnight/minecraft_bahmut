@@ -38,6 +38,7 @@ public final class ConstructionWagon {
     public void resize(int size){riders&=(1<<size)-1;}
     public int passengers(){return Integer.bitCount(riders);}
     public boolean carries(int id){return cargo.containsKey(id);}
+    public int amount(int id){return cargo.getOrDefault(id,0);}
     public void stop(){park();}
     public int load(){return cargo.values().stream().mapToInt(Integer::intValue).sum();}
     public boolean board(int i,double bx,double bz) {
@@ -59,7 +60,7 @@ public final class ConstructionWagon {
             case IDLE -> "Повозка свободна";
             case PICKUP -> "К складу · "+distance(bayX,bayZ)+" м";
             case LOADING -> "Погрузка · склад №"+depot;
-            case OUTBOUND -> "Груз "+load()+"/"+CAPACITY+" · "+distance(dropX,dropZ)+" м";
+            case OUTBOUND -> "Груз "+load()+"/"+CAPACITY+" · ≈ "+(int)Math.ceil(distance(dropX,dropZ)/9.8)+" с";
             case UNLOADING -> "Разгрузка · "+load()+" ед.";
         };
     }
@@ -156,6 +157,10 @@ public final class ConstructionWagon {
                 else if(stalled==60)destination(nav,site.apply(first));
             }
             case UNLOADING -> {
+                if(jobs.stream().anyMatch(j->cargo.containsKey(j.id) && !safe.test(j))) {
+                    paused=true;
+                    return;
+                }
                 if(--timer>0)return;
                 for(var j:jobs) {
                     var amount=cargo.get(j.id);

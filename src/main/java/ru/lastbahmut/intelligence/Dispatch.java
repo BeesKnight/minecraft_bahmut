@@ -31,6 +31,28 @@ public final class Dispatch {
     private final Map<Integer,List<Spot>> fieldMaps = new HashMap<>();
     private final PostOffice office = new PostOffice();
     private long next = 1;
+    public record Call(long mark,int x,int z,long seen,long until,String label) {}
+    private final Map<String,Call> support=new LinkedHashMap<>();
+
+    /** A request cites an already published observation. It is never a firing order. */
+    public boolean request(String player,long mark,long now) {
+        for(var s:published(office.address(player),now))if(s.id==mark && s.expires>now) {
+            if(support.values().stream().anyMatch(c->c.mark==mark && c.until>now))return false;
+            support.put(player,new Call(mark,s.x,s.z,s.seen,Math.min(s.expires,now+1200),s.label));
+            return true;
+        }
+        return false;
+    }
+
+    public List<Call> requests(String player,long now) {
+        var visible=published(office.address(player),now);
+        return support.values().stream().filter(c->c.until>now &&
+                visible.stream().anyMatch(s->s.id==c.mark && s.expires>now)).toList();
+    }
+
+    public void tasked(int x,int z) {
+        support.values().removeIf(c->c.x==x && c.z==z);
+    }
     public final transient Observation focus = new Observation();
 
     public record Publication(List<Spot> added, int relays) {}
@@ -93,6 +115,29 @@ public final class Dispatch {
         long away = flights.stream().filter(f -> f.author.equals(author) && (f.home == 0 || f.home > now)).count();
         long legacy = mail.stream().filter(s -> s.author.equals(author) && s.arrival > now).count();
         return Math.max(0,4 - (int)(away + legacy) - office.away(author));
+    }
+
+    public Spot latest(String author,long now) {
+        for(var s:journal.reversed())
+            if(s.author.equals(author) && s.arrival<0 && s.expires>now)return s;
+        return null;
+    }
+
+    /** One clerk handles one fresh delivered observation at a time. No prepayment in flight. */
+    public List<Spot> transcribe(long now,java.util.function.BooleanSupplier pay) {
+        int base=PostOffice.BASE;
+        if(!office.get(base).active())return List.of();
+        for(var s:inbox(base,now)) {
+            if(s.expires<=now || now-s.arrival<400)continue;
+            if(board(base).stream().anyMatch(old->same(old,s) && old.seen>=s.seen)) {
+                letters(base).remove(s);
+                continue;
+            }
+            if(!pay.getAsBoolean())return List.of();
+            letters(base).remove(s);
+            return apply(base,List.of(s));
+        }
+        return List.of();
     }
 
     public List<Spot> personal(String author, long now) {
@@ -163,7 +208,7 @@ public final class Dispatch {
         for (Flight f : flights) for (Spot pending : f.copies) if (s.id == pending.id)
             return now < f.arrival ? "В пути " + ((f.arrival - now + 19) / 20) + " с" : "Ждёт штаб";
         return board(office.address(s.author)).stream().anyMatch(p -> same(s,p) && p.seen >= s.seen)
-                ? "На карте" : "Доставлено";
+                ? "Опубликована" : "В штабе";
     }
 
     public List<Spot> inbox(long now) { return inbox(PostOffice.BASE,now); }
@@ -272,6 +317,7 @@ public final class Dispatch {
     }
 
     public void prune(long now) {
+        support.values().removeIf(c->c.until<=now);
         mail.removeIf(s -> s.faded(now));
         shared.removeIf(s -> s.faded(now));
         journal.removeIf(s -> s.faded(now));

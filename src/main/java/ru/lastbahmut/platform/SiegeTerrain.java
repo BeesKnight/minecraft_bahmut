@@ -127,12 +127,19 @@ final class SiegeTerrain {
 
     static String assign(ServerPlayer p,Match m,BattleDamage damage) {
         String id=Match.id(p);
-        if (!m.s.team.get(id).role().equals("engineer")) return "Для расчистки нужен инженер.";
+        boolean duty=!m.s.team.get(id).role().equals("engineer");
         Damage nearest=damage.damage().stream().filter(d -> nearby(p,d))
                 .min(Comparator.comparingDouble(d -> d.distance2(p.getX(),p.getZ()))).orElse(null);
         if (nearest==null) return "Подойдите к пролому или воронке на 8 блоков.";
         if (m.campaign.materials()<1) return "Не хватает материала для ремонта.";
-        damage.assign(nearest.id(),id,m.time());
+        var task=damage.assign(nearest.id(),id,m.time(),duty);
+        if(duty) {
+            if(!m.campaign.hireWorkers(1)) {
+                damage.interrupt(task);
+                return "Для расчистки нужен один человек из резерва.";
+            }
+            return "Дежурная бригада · оставайтесь рядом 30 с. Понадобится один материал.";
+        }
         return nearest.title()+" • оставайтесь рядом 10 с. Понадобится один материал.";
     }
 
@@ -145,9 +152,10 @@ final class SiegeTerrain {
             var d=damage.damage(task.damage());
             var worker=level.getServer().getPlayerList().getPlayer(UUID.fromString(task.worker()));
             var member=m.s.team.get(task.worker());
-            if (worker==null || worker.serverLevel()!=level || member==null || !member.role().equals("engineer")
+            if (worker==null || worker.serverLevel()!=level || member==null || !task.duty() && !member.role().equals("engineer")
                     || member.down>0 || member.respawn>0 || !nearby(worker,d)) {
                 damage.interrupt(task);
+                if(task.duty())m.campaign.releaseWorkers(1);
                 if (worker!=null) worker.displayClientMessage(Component.literal("Расчистка прервана."),true);
                 continue;
             }
@@ -163,10 +171,12 @@ final class SiegeTerrain {
             }
             if (!m.campaign.spendMaterial(1)) {
                 damage.interrupt(task);
+                if(task.duty())m.campaign.releaseWorkers(1);
                 worker.displayClientMessage(Component.literal("Нет материалов для ремонта."),true);
                 continue;
             }
             if (!damage.finish(task,m.time())) throw new IllegalStateException("Двойное завершение расчистки.");
+            if(task.duty())m.campaign.releaseWorkers(1);
             for (var c : d.cells())
                 Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),original(c.original()).defaultBlockState(),WRITE);
             m.note((d.gate()?"Ворота восстановлены ":"Дорога расчищена ")+d.x()+" "+d.z());

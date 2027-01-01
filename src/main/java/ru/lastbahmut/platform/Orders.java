@@ -71,6 +71,7 @@ final class Orders {
             if (old == null && m.campaign != null && !m.campaign.admitReinforcement())
                 return s.paused ? "Дождитесь снятия паузы." : "Нет свободного резерва.";
             me = old == null ? new Match.Member(player.getGameProfile().getName()) : old;
+            if(me.number==0)me.number=++s.nextMember;
             s.team.put(key,me);
             if(m.campaign!=null && m.campaign.solo()!=null &&
                     (s.team.size()>1 || !m.campaign.solo().owns(key)))m.campaign.solo(null);
@@ -100,9 +101,19 @@ final class Orders {
             return "Нет сил для продолжения · /lb recover или /lb close";
         }
         if (action.equals("pause") && lead && m.active()) {
-            s.paused = !s.paused;
-            if (m.campaign != null) m.campaign.pause(s.paused);
-            return s.paused ? "Кампания на паузе." : "Кампания продолжается.";
+            boolean pause=switch(line) {
+                case "pause" -> !s.paused;
+                case "pause on" -> true;
+                case "pause off" -> false;
+                default -> throw new IllegalArgumentException("pause on/off");
+            };
+            if(s.paused==pause)return pause?"Перерыв уже начался.":"Матч уже идёт.";
+            s.paused=pause;
+            if(m.campaign!=null) {
+                m.campaign.pause(pause);
+                s.checkAttendance=!pause;
+            }
+            return pause ? "Перерыв · партия сохранена. Можно выйти из игры." : "Кампания продолжается.";
         }
         if ((action.equals("lead") || action.equals("deputy")) && lead) {
             for (var entry : s.team.entrySet()) if (entry.getValue().name.equalsIgnoreCase(arg(a,1))) {
@@ -189,6 +200,26 @@ final class Orders {
             return "Передано в эфир.";
         }
         if (!m.active() || s.paused) return "Операция не идёт.";
+        if(action.equals("signal") && a.length==2) {
+            if(me.respawn>0 || !player.isAlive() || m.time()<me.nextSignal)return "Дождитесь следующей передачи.";
+            String text=switch(a[1]) {
+                case "help" -> "Нужна помощь";
+                case "go" -> "Иду";
+                case "hold" -> "Держу";
+                case "back" -> "Отхожу";
+                default -> "";
+            };
+            if(text.isEmpty() || me.down>0 && !a[1].equals("help"))return "Сигнал недоступен.";
+            me.signal=text;
+            me.signalX=me.down>0?(int)me.injury.x:player.getBlockX();
+            me.signalZ=me.down>0?(int)me.injury.z:player.getBlockZ();
+            me.nextSignal=m.time()+60;
+            me.signalUntil=m.time()+400;
+            var call=Component.literal(me.name+" · "+text+" · "+me.signalX+" / "+me.signalZ);
+            for(var ally:level.players())if(ally!=player && s.team.containsKey(Match.id(ally)))
+                ally.sendSystemMessage(call);
+            return "Передано · "+text;
+        }
         if (action.equals("giveup")) return Medics.giveUp(level,player,m,me,a);
         if (action.equals("carry")) return Medics.carry(level,player,m,me,a);
         if (action.equals("aid")) return Medics.help(level,player,m,me,a);
@@ -196,7 +227,8 @@ final class Orders {
                 && s.team.values().stream().noneMatch(v->v.down==0 && v.respawn==0);
         if ((me.down>0 || me.respawn>0) && !(lastReserve && (action.equals("order") || action.equals("disband"))))
             return "Вы временно выбыли из боя.";
-        if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish"))
+        if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish")
+                || action.equals("reportmark") || action.equals("clerk") || action.equals("support"))
             return Recon.execute(level,player,m,a);
         if (m.mill != null) {
             if (!lead && !key.equals(s.deputy)) return "Приказ доступен командующему и заместителю.";
@@ -272,6 +304,7 @@ final class Orders {
             case "work" -> Quartermaster.canManage(m,player) ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
             case "stock" -> c.stock();
             case "rescue" -> c.rescue(a.length==1?0:number(a,1,1,Integer.MAX_VALUE));
+            case "hamlet" -> s.hamlet.command(level,player,m,a);
             case "plan","build","fire","repair","works" -> s.works.execute(level,player,m,a);
             case "claim" -> !me.basicKit && me.kit.equals("engineer") ? s.works.claim(level,player,m) : "Нужен инженер";
             case "documents" -> c.documents(player.getX(),player.getZ());

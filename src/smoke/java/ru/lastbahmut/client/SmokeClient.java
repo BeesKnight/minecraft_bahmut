@@ -306,12 +306,13 @@ public final class SmokeClient {
                 step(84);return;
             }
             case 84 -> {
-                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=8)
+                if(!(mc.screen instanceof RideScreen s) || board.field().transport().aboard())
                     throw new IllegalStateException("No passenger panel on V");
                 shot(mc,"depart");
-                var trip=board.field().transport().options().stream().filter(o->o.action().equals("ride front") && o.enabled())
+                var trip=board.field().transport().options().stream().filter(o->o.action().startsWith("ride front ") && o.enabled())
                         .findFirst().orElseThrow();
-                s.send(trip.action());
+                s.choose(0);
+                s.confirm();
                 step(85);return;
             }
             case 85 -> {
@@ -322,6 +323,21 @@ public final class SmokeClient {
                 }
                 if(mc.player.getZ()<180)return;
                 shot(mc,"passenger");
+                Link.command(board.revision(),"pause on");
+                step(92);return;
+            }
+            case 92 -> {
+                if(!board.paused() || board.field().briefing().isEmpty())
+                    throw new IllegalStateException("No mid-trip briefing");
+                Link.command(board.revision(),"menu");
+                step(93);return;
+            }
+            case 93 -> {
+                if(!(mc.screen instanceof OperationsScreen) || !board.field().transport().aboard()
+                        || board.field().transport().guards()!=6)throw new IllegalStateException("Lost ride while paused");
+                shot(mc,"break");
+                mc.setScreen(null);
+                Link.command(board.revision(),"pause off");
                 step(86);return;
             }
             case 86 -> {
@@ -427,18 +443,21 @@ public final class SmokeClient {
                 shot(mc,"intel");
                 if(!(mc.screen instanceof OperationsScreen s))return;
                 s.select(0);
-                s.map.lens.near(250,285,500);
-                int u=s.map.sx(258),v=s.map.sy(300);
+                s.map.lens.near(250,125,225);
+                int u=s.map.sx(258),v=s.map.sy(170);
                 s.map.press(u,v,0);
                 s.map.release(u,v);
-                if(Math.abs(s.map.tx-258)>1 || Math.abs(s.map.tz-300)>1)
+                if(Math.abs(s.map.tx-258)>1 || Math.abs(s.map.tz-170)>1)
                     throw new IllegalStateException("Could not select the order target on the map");
                 Link.command(board.revision(),"order "+board.squads().getFirst()+" hold "+s.target());
             }
             case 26 -> {
                 if(!(mc.screen instanceof OperationsScreen s))return;
                 if(board.field().squads().isEmpty())throw new IllegalStateException("Missing squad card");
-                if(board.field().arrows().stream().noneMatch(a->a.toX()==s.map.tx && a.toZ()==s.map.tz))return;
+                if(board.field().arrows().stream().noneMatch(a->a.toX()==s.map.tx && a.toZ()==s.map.tz)) {
+                    if(ticks>wait+80)throw new IllegalStateException("Rear guard order did not appear on the map");
+                    return;
+                }
                 shot(mc,"command");
                 mc.setScreen(null);
                 OrderWheel.remember(board.squads().getFirst());

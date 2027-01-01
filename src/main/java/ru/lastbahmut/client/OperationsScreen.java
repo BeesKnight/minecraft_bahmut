@@ -15,7 +15,6 @@ import static ru.lastbahmut.client.FrontClient.board;
 final class OperationsScreen extends Screen {
     private static final List<String> FIGHT=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал");
     private static final List<String> WINTER=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал","Штаб","Дорога");
-    private static final String[] EMBLEMS={"squad","work","crate","intel","care","radio","paper","desk","wagon"};
     private static final List<String> MILL=List.of("Эвакуация","Груз","Маршрут","Медицина","Связь","Журнал");
     private static final List<String> END=List.of("Итоги","Журнал");
     private record Area(int x,int y,int w,int h,Runnable action) {}
@@ -42,9 +41,13 @@ final class OperationsScreen extends Screen {
     private int landingTab(){
         if(tabs()!=WINTER)return 0;
         if(board.field().transport().aboard())return 8;
-        return board.desk().here() || board.field().operation()!=null?7:0;
+        return board.desk().here() || board.field().operation()!=null || board.field().hamlet()!=null?7:0;
     }
     @Override public boolean isPauseScreen() {return false;}
+    @Override public void removed() {
+        map.remember(board);
+        super.removed();
+    }
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta){}
     @Override protected void init(){
         double gui=minecraft.getWindow().getGuiScale();
@@ -61,6 +64,8 @@ final class OperationsScreen extends Screen {
             select(landingTab());panel.squad=0;map.tx=map.tz=-1;panel.limit=board.field().limit();
             if(previous==null || !previous.member() && board.member())map.lens=null;
             map.chart=null;
+        } else if(previous.paused()!=board.paused()) {
+            select(landingTab());
         } else if(!previous.field().transport().aboard() && board.field().transport().aboard()) {
             // Return the camera to the road once the server confirms boarding.
             onClose();
@@ -72,7 +77,11 @@ final class OperationsScreen extends Screen {
         toast=message;
         until=System.currentTimeMillis()+3600;
     }
-    void select(int page){tab=page;scroll=0;focus=-1;layers=false;panel.editing=false;areas.clear();}
+    void select(int page){
+        if(page==DeskSection.ROSTER || page==0)panel.rosterPage(page==DeskSection.ROSTER);
+        tab=page==DeskSection.ROSTER?0:page;
+        scroll=0;focus=-1;layers=false;panel.editing=false;areas.clear();
+    }
     List<String> tabs(){
         if(board.member() && board.phase().equals("FINISHED"))return END;
         if(!board.member() || !board.phase().equals("ACTIVE"))return List.of();
@@ -99,6 +108,35 @@ final class OperationsScreen extends Screen {
         int color=selected?GOLD:over?PAPER:SOFT;
         if(icon!=null)icon(g,icon,x+10,top-13,color);
         if(!label.isEmpty())mid(g,label,x+(width+(icon==null?0:12))/2,top-17,color);
+    }
+    private int tabButton(int x,String name,String symbol,boolean active,int choice) {
+        int width=len(name)+(symbol==null?15:30);
+        boolean hover=area(x,31,width,20,"",()->select(choice));
+        if(active || hover)box(g,x,31,width,20,active?PARCHMENT:HOVER);
+        if(symbol!=null)icon(g,symbol,x+11,41,active?PRINT:GOLD);
+        text(g,name,x+(symbol==null?7:22),37,active?PRINT:hover||symbol!=null?PAPER:SOFT);
+        if(active)box(g,x,50,width,2,BRASS);
+        return x+width;
+    }
+    private int navigation(List<String> tabs) {
+        boolean winter=tabs==WINTER;
+        int current=tab==0 && panel.rosterPage()?DeskSection.ROSTER:tab;
+        var group=DeskSection.of(current);
+        int pos=10;
+        for(var section:DeskSection.values())
+            pos=tabButton(pos,section.name,section.icon,section==group,section.pages(winter).getFirst());
+        box(g,pos+5,35,1,13,BRASS);
+        pos+=11;
+        if(group!=null)for(int page:group.pages(winter)) {
+            String name=switch(page) {
+                case 0 -> "Приказы";
+                case 7 -> "Операция";
+                case DeskSection.ROSTER -> "Состав";
+                default -> tabs.get(page);
+            };
+            pos=tabButton(pos,name,null,page==current,page);
+        }
+        return tabButton(pos+4,"Журнал","paper",tab==DeskSection.JOURNAL,DeskSection.JOURNAL);
     }
     private void frameTop() {
         box(g,0,0,w,h,INK);
@@ -142,23 +180,11 @@ final class OperationsScreen extends Screen {
         if(tabs.isEmpty()) {
             text(g,"ШТАБ",12,37,GOLD);
             text(g,board.phase().equals("EMPTY")?" /  Новая операция":" /  "+board.headline(),46,37,SOFT);
+        } else if(tabs==FIGHT || tabs==WINTER) {
+            lastTab=navigation(tabs);
         } else {
-            int pos=10;
-            int letters=tabs.stream().mapToInt(Ink::len).sum();
-            boolean iconRow=(tabs==FIGHT || tabs==WINTER) && w>=letters+32*tabs.size()+20;
-            int pad=iconRow?32:Math.clamp((w-20-letters)/tabs.size(),4,18);
-            for(int i=0;i<tabs.size();i++){
-                final int choice=i;
-                String name=tabs.get(i);
-                int width=len(name)+pad;
-                boolean hover=area(pos,31,width,20,"",()->select(choice));
-                if(hover||i==tab)box(g,pos,31,width,20,i==tab?PARCHMENT:HOVER);
-                if(iconRow)icon(g,EMBLEMS[i],pos+11,41,i==tab?PRINT:i==7?GOLD:SOFT);
-                text(g,name,pos+(iconRow?22:pad/2),37,i==tab?PRINT:i==7?GOLD:hover?PAPER:SOFT);
-                if(i==tab)box(g,pos,50,width,2,BRASS);
-                pos+=width;
-                lastTab=pos;
-            }
+            lastTab=10;
+            for(int i=0;i<tabs.size();i++)lastTab=tabButton(lastTab,tabs.get(i),null,i==tab,i);
         }
         if(board.member()){
             String role=Board.ROLES.get(Math.max(0,Board.KITS.indexOf(board.kit())));
@@ -222,7 +248,7 @@ final class OperationsScreen extends Screen {
             boolean out=area(w-111,h-19,104,19,"Вернуться с исходными вещами",()->send("leave"));
             end(g,"Покинуть отряд",w-12,h-13,out?RED:SOFT);
             if(board.leader() && board.phase().equals("ACTIVE")) {
-                boolean pause=area(w-190,h-19,73,19,"Пауза всей операции",()->send("pause"));
+                boolean pause=area(w-190,h-19,73,19,"Пауза всей операции",()->send(board.paused()?"pause off":"pause on"));
                 end(g,board.paused()?"Продолжить":"Пауза",w-122,h-13,pause?PAPER:GOLD);
             }
         }

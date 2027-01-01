@@ -37,6 +37,8 @@ final class OrderWheel {
     private record Run(int x, int y, int width, int part) {}
     private static final List<Run> SHAPE=shape();
     private static final QuickOrders.Memory memory=new QuickOrders.Memory();
+    static boolean toggleOnly;
+    private static boolean resumePointer;
     private static OrderWheel active;
     private final ClientLevel level;
     private final boolean leader;
@@ -47,6 +49,7 @@ final class OrderWheel {
         leader=board.leader();
         input=new QuickOrders(memory,board.campaignId(),board.revision(),board.squads(),
                 board.field().commands(),target,Util.getMillis());
+        if(toggleOnly)input.lock();
     }
     private static boolean available(Minecraft mc) {
         return mc.screen==null && mc.getOverlay()==null && mc.isWindowActive() && !mc.options.hideGui
@@ -69,6 +72,7 @@ final class OrderWheel {
                 target=new QuickOrders.Target(p.getX(),p.getZ());
         }
         active=new OrderWheel(mc,target);
+        resumePointer=false;
         mc.mouseHandler.releaseMouse();
     }
     static boolean showing() { return active!=null; }
@@ -79,6 +83,7 @@ final class OrderWheel {
     static long selected() {return memory.current(board.campaignId(),board.squads());}
 
     static void check(Minecraft mc) {
+        if(resumePointer)grab(mc);
         if(board!=null)selected();
         if(active!=null && (!available(mc) || mc.level!=active.level || board.leader()!=active.leader ||
                 !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands()))) {
@@ -88,10 +93,12 @@ final class OrderWheel {
 
     static void reset() {
         active=null;
+        resumePointer=false;
         memory.current("",List.of());
     }
 
     static void screen(ScreenEvent.Opening event) {
+        resumePointer=false;
         if(active==null)return;
         var mc=Minecraft.getInstance();
         active=null;
@@ -102,14 +109,17 @@ final class OrderWheel {
         }
     }
     private static void grab(Minecraft mc) {
-        if(mc.screen!=null || mc.player==null || !mc.player.isAlive() || mc.level==null || !mc.isWindowActive()
-                || mc.getOverlay()!=null || mc.mouseHandler.isMouseGrabbed() || active!=null)return;
+        resumePointer=false;
+        if(mc.screen!=null || mc.player==null || !mc.player.isAlive() || mc.level==null
+                || mc.mouseHandler.isMouseGrabbed() || active!=null)return;
+        if(!mc.isWindowActive() || mc.getOverlay()!=null) {resumePointer=true;return;}
         // Flush the pointer's last movement while ungrabbed so it cannot turn the camera.
         mc.mouseHandler.handleAccumulatedMovement();
         mc.mouseHandler.grabMouse();
     }
     static void cancel(Minecraft mc) {
         if(active==null)return;
+        FrontClient.discardActions();
         active.input.cancel();
         active=null;
         grab(mc);
@@ -151,7 +161,7 @@ final class OrderWheel {
 
     private record Pointer(double x,double y) {}
     private static float scale(int width,int height) {
-        return Math.min(1.35f,Math.min(width/310f,height/300f));
+        return Math.min(1.2f*FrontClient.textScale/100,Math.min(width/310f,height/300f));
     }
     private static Pointer pointer(Minecraft mc) {
         var w=mc.getWindow();
@@ -245,11 +255,8 @@ final class OrderWheel {
                 icon(g,order.icon,x,y-7,i==hover?DEEP:blocked?EDGE:GOLD);
                 mid(g,order.label,x,y+3,i==hover?DEEP:blocked?SOFT:PAPER);
             }
-            String name=switch((int)Math.min(1,input.chosen())) {
-                case -1 -> "Выбор 1–5";
-                case 0 -> "Мобильные "+input.size();
-                default -> "Отряд №"+input.chosen();
-            };
+            String name=input.chosen()==QuickOrders.NONE?"Выбор 1–5":
+                    input.chosen()==QuickOrders.MOBILE?"Мобильные "+input.size():"Отряд №"+input.chosen();
             icon(g,"squad",0,-14,SEA);
             mid(g,fit(name,74),0,-1,PAPER);
             mid(g,"Отмена",0,12,SEA);

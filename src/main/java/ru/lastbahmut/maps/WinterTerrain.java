@@ -109,9 +109,20 @@ final class WinterTerrain {
 
     private void milestones() {
         int last=-100;
-        int start=map.spawn(true).z()+54;
-        for(int z=start;z<map.spawn(false).z();z+=24) for(int s : new int[]{-1,1}) {
-            int x=centre+s*7;
+        int start=WinterBeacons.FIRST;
+        for(int z=start;z<map.spawn(false).z();z+=WinterBeacons.STEP) for(int s : new int[]{-1,1}) {
+            if(z>=depth/2 && z<=map.length()-depth/2 && Math.abs(z-map.point("bridge").z())>=20) {
+                int flank=(s<0?west:east)+s*WinterBeacons.POST;
+                if(plan.free(flank,z,2)) {
+                    plan.reserve(flank,z,2);
+                    plan.box(STRIPPED_SPRUCE_LOG,flank,64,z,flank,69,z);
+                    plan.set(POLISHED_TUFF,flank,64,z);
+                    plan.set(WHITE_CONCRETE,flank,65,z);
+                    plan.set(RED_TERRACOTTA,flank,66,z);
+                    lanterns(flank,z,s);
+                }
+            }
+            int x=centre+s*WinterBeacons.POST;
             if(!plan.free(x,z,2)) continue;
             plan.reserve(x,z,2);
             boolean tall=s<0 || (z-start)%72==0;
@@ -130,16 +141,24 @@ final class WinterTerrain {
             plan.set(WHITE_CONCRETE,x,65,z);
             plan.set(RED_TERRACOTTA,x,66,z);
             if(tall) {
-                plan.box(STRIPPED_BEAM_X,x-2,h,z,x+2,h,z);
-                plan.set(HANGING_LIGHT,x-s*2,h-1,z);
+                lanterns(x,z,s);
                 plan.set(IRON_BARS,x+s,h+1,z);
                 plan.set(WEATHERED_COPPER,x+s,h+2,z);
                 if(s<0) {
-                    if(z-last==24 && !hit) wire(x+s,last,z);
+                    if(z-last==WinterBeacons.STEP && !hit) wire(x+s,last,z);
                     last=z;
                 }
             } else plan.set(DARK_OAK_SLAB,x,h+1,z);
         }
+    }
+
+    private void lanterns(int x,int z,int sign) {
+        int h=WinterBeacons.HEIGHT,arm=WinterBeacons.ARM;
+        plan.box(STRIPPED_BEAM_X,x-arm,h+1,z,x+arm,h+1,z);
+        plan.set(HANGING_LIGHT,x-sign*arm,h,z);
+        // The lower lantern always points back to the human fort, even on the opposite bank.
+        plan.set(STRIPPED_BEAM_Z,x,h,z-1);
+        plan.set(HANGING_LIGHT,x,h-1,z-1);
     }
 
     private void wire(int x,int a,int b) {

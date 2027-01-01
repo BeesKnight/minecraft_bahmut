@@ -54,6 +54,13 @@ final class WagonModels {
         carts.clear();
     }
 
+    void hamlet(ServerLevel level,ru.lastbahmut.evacuation.Hamlet event,double nearest) {
+        var cart=carts.computeIfAbsent("hamlet",key->new Cart(true));
+        cart.update(level,new Pose(event.x(),event.z(),event.yaw()),nearest,event.passengers(),event.boxes(),
+                false,"§6Последний обоз  §f"+event.view(false).status());
+        if(cart.horse!=null)cart.horse.addTag("lb.hamlet");
+    }
+
     void construction(ServerLevel level,ru.lastbahmut.engineering.ConstructionWagon wagon) {
         double nearest=Double.POSITIVE_INFINITY;
         if(wagon.running())for(var player:level.players())
@@ -350,6 +357,10 @@ final class WagonModels {
 
     static Display.BlockDisplay stretcher(ServerLevel level) {
         return new Part(Blocks.WHITE_WOOL,0,.065,0,2.06,.13,.86,0,0,false).spawn(level);
+    }
+
+    static Display.BlockDisplay crate(ServerLevel level,Block block) {
+        return new Part(block,0,.5,0,1,1,1,0,0,false).spawn(level);
     }
 
     /**

@@ -112,7 +112,7 @@ final class Views {
                 if (o.disabled()) continue;
                 if (o.magnet()) { if (o.owner().equals("human")) human++; else enemy++; }
                 if (!s.stalled && !s.stopped && !c.finished() && o.progress()>0) advice = "Захват "+o.x()+" "+o.z()+" · "+o.progress()*100/o.required()+"%";
-                int color = switch (o.owner()) {case "human" -> 0xff63c5ef; case "mob" -> 0xffed7159; default -> 0xffdad4b3;};
+                int color = switch (o.owner()) {case "human" -> Mark.ALLY; case "mob" -> 0xffed7159; default -> 0xffdad4b3;};
                 String lane=switch(Grid.lane(o.x(),m.map.width())) { case 0 -> "Запад"; case 1 -> "Центр"; default -> "Восток"; };
                 String name=(o.magnet()?"Магнетит "+(o.id().endsWith("0")?"I":o.id().endsWith("1")?"II":"III"):lane+" "+(Grid.sector(o.z(),m.map.length())+1))+" · "+
                         (o.owner().equals("human")?"наш":o.owner().equals("mob")?"вражеский":"свободен");
@@ -123,6 +123,8 @@ final class Views {
             rows.add("Магнетиты   наши "+human+"   враг "+enemy);
             rows.add("Штаб   писем "+Recon.received(p,m)+"    Канал "+me.channel);
             rows.add(s.works.summary());
+            rows.add("Заместитель · "+(s.deputy.isEmpty()?"не назначен":name(m,s.deputy)));
+            rows.addAll(c.council());
             String trophy=c.wreckAt(p.getX(),p.getZ());
             if(trophy.isBlank())trophy=c.trophies(p.getX(),p.getZ());
             for(var wreck:c.wrecks().stream().filter(w->Math.hypot(w.x()-p.getX(),w.z()-p.getZ())<=32
@@ -133,17 +135,21 @@ final class Views {
             jobs.addAll(s.works.queue(16));
             ledger.addAll(Arrays.asList(c.stock().split(" • ")));
             if (c.finished() || s.stopped) {
+                rows.clear();
+                var all=new LinkedHashMap<>(s.departed);
+                all.putAll(s.team);
+                rows.addAll(s.chronicle.summary(key->all.containsKey(key)?all.get(key).name:"Боец"));
                 rows.addAll(Arrays.asList(c.status().split(" • ")));
                 rows.add("Спасено бойцов "+c.rescue().saved()+" · потеряно раненых "+c.rescue().lost());
                 rows.add("Смена флагов · свои "+c.gains(true)+" · противник "+c.gains(false));
                 rows.add(c.commandReport());
                 rows.add(c.enemyLogistics());
-                var all=new LinkedHashMap<>(s.departed);
-                all.putAll(s.team);
                 for(var entry:all.entrySet()) {
                     var v=entry.getValue();
-                    rows.add(v.name+" · устранений "+v.kills+" · помощь "+v.aid+" · захваты "+c.captures(entry.getKey()));
-                    rows.add("Приказов "+v.orders+" · выбытий "+v.falls);
+                    rows.add(v.name+(s.team.containsKey(entry.getKey())?"":" · вышел"));
+                    rows.addAll(v.service.report());
+                    rows.add("Захваты "+c.captures(entry.getKey())+" · приказы "+v.orders
+                            +" · устранения "+v.kills+" · выбытия "+v.falls);
                 }
             }
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
@@ -153,7 +159,8 @@ final class Views {
                 marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff68cdec,"squad"));
             for (var cart : c.convoys().stream().filter(t->t.human()).limit(24).toList())
                 marks.add(new Mark((int)cart.x(),(int)cart.z(),"Обоз · "+cart.boxes()+" ящ.",0xffffc45d,"wagon"));
-            for (int i=s.history.size()-1;i>=Math.max(0,s.history.size()-4);i--) rows.add(s.history.get(i));
+            if(!c.finished() && !s.stopped)
+                for (int i=s.history.size()-1;i>=Math.max(0,s.history.size()-4);i--) rows.add(s.history.get(i));
         }
         if (member && m.map != null) {
             Recon.marks(p,m,marks);
@@ -173,6 +180,8 @@ final class Views {
                 if (ally!=p && unit!=null && unit.down==0 && unit.respawn==0)
                     marks.add(new Mark(ally.getBlockX(),ally.getBlockZ(),unit.name,0xff65e3cf,"friend"));
             }
+            for(var who:s.team.values())if(who.signalUntil>m.time() && who!=me)
+                marks.add(new Mark(who.signalX,who.signalZ,who.name+" · "+who.signal,0xffffc96b,"pin"));
             Medics.marks(m,marks);
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
             if (m.active() && !s.stalled && (me.down>0 || me.respawn>0)) headline = Medics.status(m,me);
@@ -185,7 +194,7 @@ final class Views {
         var operation=plan==null?null:new Board.Operation(plan.target(),plan.summary(),plan.duties(),
                 plan.owners().stream().map(owner->owner.isEmpty()?"":name(m,owner)).toList(),
                 plan.duty(),plan.ready(),plan.readyCount(),plan.total(),plan.countdown(),
-                enabled && (solo || id.equals(s.leader) || id.equals(s.deputy)));
+                enabled && (solo || id.equals(s.leader) || id.equals(s.deputy)),m.campaign.defence());
         if(enabled && !solo && operation!=null) {
             var target=operation.target();
             String task=plan.duty()==0?"Свободно":plan.duties().get(plan.duty()-1);
@@ -201,6 +210,10 @@ final class Views {
             if(transport.aboard())marks.add(new Mark(transport.destinationX(),transport.destinationZ(),
                     "Прибытие · "+transport.title(),0xffffc96b,"wagon"));
         }
+        var h=s.hamlet.view(m,p);
+        if(h!=null && h.phase()!=ru.lastbahmut.evacuation.Hamlet.Phase.DONE
+                && h.phase()!=ru.lastbahmut.evacuation.Hamlet.Phase.LOST)
+            marks.add(new Mark(h.x(),h.z(),"Последний обоз · "+h.status(),0xffffc66a,"wagon"));
         SoloFront.marks(p,m,marks,firstShift);
         var desk=CommandDesk.view(p,m,marks);
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
@@ -215,7 +228,10 @@ final class Views {
                         enabled?m.campaign.directions(id):List.of(),
                         enabled?m.campaign.captureNear(p.getX(),p.getZ()):null,transport,
                         enabled && s.profile.equals("long")?SoloFront.industry(m.campaign):"",
-                        Medics.prompt(p.serverLevel(),p,m),operation),
+                        Medics.prompt(p.serverLevel(),p,m),operation,h,
+                        member && m.campaign!=null && m.campaign.respite(),
+                        member && s.paused && !s.stalled && m.campaign!=null?briefing(m,id,post,h):List.of(),
+                        member?me.number:0,member && (me.down>0 || me.respawn>0)),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",
@@ -226,5 +242,39 @@ final class Views {
     private static String name(Match m,String id) {
         var member=m.s.team.get(id);
         return member==null?"—":member.name;
+    }
+
+    private static List<String> briefing(Match m,String id,Board.Post post,ru.lastbahmut.evacuation.Hamlet.View h) {
+        var lines=new ArrayList<String>();
+        lines.add("Сборка "+ru.lastbahmut.core.BuildIdentity.SHORT+" · "+Board.time(m.time()));
+        var plan=m.campaign.operation(id);
+        if(plan!=null)lines.add("Задача · "+plan.summary());
+        var line=m.campaign.objectives().stream().filter(o->!o.magnet() && o.supplied() && o.owner().equals("human"))
+                .max(java.util.Comparator.comparingInt(o->o.z())).orElse(null);
+        if(line!=null)lines.add("Снабжение до сектора "+(Grid.sector(line.z(),m.map.length())+1)+" · "+
+                (m.campaign.bridgeOpen()?"мост открыт":"мост закрыт"));
+        var orders=m.campaign.assignments(id);
+        lines.add("Мои приказы · "+orders.size());
+        for(var a:orders) {
+            String name=switch(a.action()) {
+                case "follow" -> "За мной";
+                case "hold" -> "Держать";
+                case "assault" -> "Штурм";
+                case "retreat" -> "Отойти";
+                case "cover" -> "Прикрытие";
+                case "patrol" -> "Патруль";
+                default -> "Ожидание";
+            };
+            lines.add("№"+a.id()+" · "+name+" · "+a.targetX()+" / "+a.targetZ());
+        }
+        int before=lines.size();
+        m.s.transport.briefing(m,lines);
+        if(h!=null && (h.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.OUT || h.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.BACK))
+            lines.add("Хутор · "+h.status());
+        lines.add(before,"Рейсы · "+(lines.size()-before));
+        var last=post.contacts().stream().max(java.util.Comparator.comparingLong(c->c.seen())).orElse(null);
+        lines.add(last==null?"Свежих публикаций нет":"Последнее письмо · "+last.label()+" · "+
+                last.x()+" / "+last.z()+" · "+Board.time(last.seen()));
+        return lines;
     }
 }

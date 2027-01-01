@@ -50,7 +50,7 @@ public final class Withdrawal {
     }
 
     private static final class Cart {
-        int id,work,crew,loaded,delivered,evacuated,expired,repairs;
+        int id,work,crew,loaded,delivered,evacuated,fieldAdmissions,expired,repairs;
         boolean disabled,departed,destroy,toField;
         int lost;
         long secondHit;
@@ -74,6 +74,7 @@ public final class Withdrawal {
 
     private final Map<Integer,Site> closed=new LinkedHashMap<>();
     private final List<Cart> carts=new ArrayList<>();
+    private final Map<Integer,Integer> unloaded=new LinkedHashMap<>();
     private final List<Long> guards=new ArrayList<>(),escorts=new ArrayList<>();
     private int source,target,loadX,loadZ,rallyX,rallyZ,limit,remaining,excluded,planned,unassigned;
     private int assembled,injured,missing;
@@ -93,6 +94,24 @@ public final class Withdrawal {
         return result;
     }
     public boolean active(){for(var c:carts)if(c.active())return true;return false;}
+    public boolean movingCasualties() {
+        for(var c:carts)if(c.active() && !c.riders.isEmpty())return true;
+        return false;
+    }
+    public String recovery() {
+        if(deadline==0)return "";
+        var result=new StringBuilder();
+        unloaded.forEach((store,count)->result.append("Склад №").append(store).append(" · ").append(count).append(" ящ.  "));
+        int hospital=0,field=0;
+        for(var c:carts) {
+            hospital+=c.evacuated-c.fieldAdmissions;
+            field+=c.fieldAdmissions;
+        }
+        if(hospital>0)result.append("Передано в госпиталь ").append(hospital).append("  ");
+        if(field>0)result.append("Передано в лазарет ").append(field).append("  ");
+        if(assembled>0)result.append("На сборе ").append(assembled);
+        return result.isEmpty()?"":"Вывоз №"+source+" · "+result.toString().strip();
+    }
     public boolean closed(int x,int z) {
         for(var s:closed.values())if(Math.hypot(s.x-x,s.z-z)<=RADIUS)return true;
         return false;
@@ -260,6 +279,7 @@ public final class Withdrawal {
             if(!w.rescue.reserveSeat(seat.id,c.medical()))throw new IllegalStateException("Изменилась бронь носилок");
         if(full)closed.put(from,new Site(src.x(),src.z()));
         carts.clear(); carts.addAll(plan);
+        unloaded.clear();
         deadline=w.now+seconds*20L;
         started=w.now;
         preferred=first;
@@ -530,6 +550,7 @@ public final class Withdrawal {
         }
         c.work=0;
         c.delivered++;
+        unloaded.merge(target,1,Integer::sum);
         c.onboard.removeFirst();
         c.stage=Stage.UNLOAD;
         if(c.onboard.isEmpty())finish(c,w);
@@ -538,7 +559,7 @@ public final class Withdrawal {
         w.depot.releaseStaff(c.crew+(c.help==Help.NONE?0:1));
         c.help=Help.NONE;
         c.stage=Stage.DONE;
-        w.event.accept("Повозка №"+c.id+" прибыла • на складе "+c.delivered+" ящ., у госпиталя "+c.evacuated+" ран.");
+        w.event.accept("Повозка №"+c.id+" прибыла • сдано "+c.delivered+" ящ., передано медикам "+c.evacuated+" ран.");
         if(!active())outcome="Рейс завершён";
     }
 
@@ -579,6 +600,7 @@ public final class Withdrawal {
                     var seat=c.riders.removeFirst();
                     w.rescue.disembark(seat.id,c.medical(),true,c.toField);
                     c.evacuated++;
+                    if(c.toField)c.fieldAdmissions++;
                     if(c.riders.isEmpty()){
                         c.stage=Stage.RETURN;
                         plot(c,w);
@@ -665,7 +687,8 @@ public final class Withdrawal {
         lines.add((base?"Отход":"Вывоз")+" №"+source+" → №"+target+" · "+(active()?
                 "до выхода "+Math.max(0,(deadline-now+19)/20)+" с":outcome));
         lines.add("Ящики · погрузка "+loaded+"/"+planned+" · сдано "+delivered+" · осталось "+(remaining+excluded)+" · разбито "+wrecked);
-        lines.add("Раненые · в госпитале "+admitted+" · не взяли "+unassigned+" · погибли до приёмки "+expired);
+        if(!unloaded.isEmpty() || admitted>0)lines.add(recovery());
+        lines.add("Раненые · сдано "+admitted+" · не взяли "+unassigned+" · погибли до приёмки "+expired);
         if(!guards.isEmpty())lines.add(coverReleased?
                 "Сбор "+assembled+"/"+escorts.size()+" · ранены "+injured+" · нет связи "+missing+" · отстали "+delayed:
                 "Прикрытие "+guards+" · сбор "+rallyX+" "+rallyZ);
@@ -701,6 +724,12 @@ public final class Withdrawal {
         }
         require(carts.size()<=3 && started>=0 && started<=now && deadline>=started && deadline<=started+36000
                 && outcome!=null && outcome.length()<=256);
+        int delivered=0;
+        for(var e:unloaded.entrySet()) {
+            require(stocks.store(e.getKey())!=null && e.getValue()>0 && e.getValue()<=120);
+            delivered+=e.getValue();
+        }
+        require(delivered==carts.stream().mapToInt(c->c.delivered).sum());
         if(deadline==0){require(carts.isEmpty() && guards.isEmpty() && closed.isEmpty());return;}
         Store s=stocks.store(source);
         require(s!=null && stocks.store(target)!=null && target!=source && loadX==dockX(s,map) && loadZ==dockZ(s,map)
@@ -715,7 +744,8 @@ public final class Withdrawal {
             int min=transport==Transport.WAGON?2:3;
             require(c.id==i+1 && c.stage!=null && c.help!=null && c.route.valid(map) && c.crew>=min && c.crew<=min+1
                     && c.repairs>=0 && c.repairs<REPAIR && c.work>=0 && c.work<1200 && c.loaded>=0
-                    && c.loaded==c.onboard.size()+c.delivered+c.lost && c.lost>=0 && c.delivered>=0 && c.evacuated>=0 && c.expired>=0
+                    && c.loaded==c.onboard.size()+c.delivered+c.lost && c.lost>=0 && c.delivered>=0
+                    && c.fieldAdmissions>=0 && c.fieldAdmissions<=c.evacuated && c.expired>=0
                     && c.used()+c.reserved()<=limit && transport.fits(c.pending.size()+c.onboard.size(),c.waiting.size()+c.riders.size())
                     && c.departed!=c.loading() && (c.loading() || c.reserved()==0)
                     && (c.active() || c.used()==0 && c.help==Help.NONE && !c.disabled)

@@ -107,4 +107,13 @@ class QuickOrdersTest {
         b.delegate="other";
         assertFalse(q.valid("winter",7,ids,views()));
     }
+
+    @Test void toggleAccessibilityNeverIssuesAnOrderOnKeyRelease() {
+        var q=open();
+        q.lock();
+        q.choose(1);
+        assertEquals("",q.release(9999,"assault"));
+        assertFalse(q.closed());
+        assertEquals("command "+a.id+" hold 445 163",q.click("hold"));
+    }
 }

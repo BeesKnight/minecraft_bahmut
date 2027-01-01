@@ -9,6 +9,29 @@ import static org.junit.jupiter.api.Assertions.*;
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
 final class WinterTerrainTest {
+    @Test void winterSignalsUseRealFriendlyLanternsAndTheLowerLampPointsHome() {
+        var map=BattleMap.load("long");
+        var plan=new MapPlan(map);
+        for(int lane=0;lane<3;lane++) {
+            int road=Grid.laneX(lane,map.width()), count=0;
+            for(int z=WinterBeacons.FIRST;z<map.spawn(false).z();z+=WinterBeacons.STEP) {
+                var lamp=WinterBeacons.nearest(road+.5,z+.5,slot->true,
+                        (x,row)->plan.tileAt(x,WinterBeacons.HEIGHT,row)==HANGING_LIGHT);
+                if(lamp==null)continue;
+                count++;
+                assertEquals(z,lamp.z());
+                assertEquals(5,Math.abs(road-lamp.x()));
+                int post=road+Integer.signum(lamp.x()-road)*WinterBeacons.POST;
+                assertEquals(HANGING_LIGHT,plan.tileAt(post,lamp.y()-1,z-1));
+                assertEquals(RED_TERRACOTTA,plan.tileAt(post,66,z));
+                assertNull(WinterBeacons.nearest(road,z,slot->false,(x,row)->true));
+                assertNull(WinterBeacons.nearest(road,z,slot->true,(x,row)->false));
+                assertNull(WinterBeacons.nearest(road+25,z,slot->true,(x,row)->true));
+            }
+            assertTrue(count>=80,"Lane "+lane+" only has "+count+" lit rows");
+        }
+    }
+
     @Test void allThreeMapTablesFaceAnOpenAisleAndAChart() {
         var map=BattleMap.load("long");
         var plan=new MapPlan(map);

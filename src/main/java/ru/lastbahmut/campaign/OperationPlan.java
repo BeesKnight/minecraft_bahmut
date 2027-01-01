@@ -99,10 +99,10 @@ final class OperationPlan {
         else if(handover!=null)state="Продолжите задачу сержанта";
         else if(f.disputed())state="Бой за знамя · вытесните врага из круга";
         else if(f.owner()!=Front.HUMAN)
-            state=front.connects(index)?"Займите круг и удержите знамя":"Восстановите дорогу к рубежу";
+            state=front.connects(index)?WinterGoals.approach(index):"Восстановите дорогу к рубежу";
         else if(!f.supplied())state="Рубеж отрезан · верните снабжение";
         else if(!f.ready(now))state="Закрепитесь у знамени";
-        else state="Рубеж снабжается · выберите следующий";
+        else state=WinterGoals.secured(index,front.bridgeOpen());
         if(!front.bridgeOpen())state="Мост разрушен · путь через брод. "+state;
         return report.isEmpty()?state:state+" · "+report;
     }

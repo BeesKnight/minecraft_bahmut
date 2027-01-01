@@ -2,6 +2,7 @@ package ru.lastbahmut.engineering;
 
 import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
+import ru.lastbahmut.campaign.Campaign;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,6 +13,33 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class WorkOrderTest {
+    @Test void bridgeDutyReservesOneWorkerAcrossReloadAndReleasesOnlyOnce() {
+        var c=Campaign.start("long",1,2,42);
+        var job=new WorkOrder(1,-1,600,3,8,"scout");
+        assertFalse(job.callBridgeCrew(c));
+        c.bridge(false);
+        int reserve=c.reserve(),materials=c.materials();
+        assertFalse(new WorkOrder(2,0,600,3,8,"scout").callBridgeCrew(c));
+        assertTrue(job.callBridgeCrew(c));
+        assertFalse(job.callBridgeCrew(c));
+        assertEquals(reserve-1,c.reserve());
+        var codec=new Gson();
+        for(int tick=0;tick<1200;tick++) {
+            if(tick==600) {
+                job=codec.fromJson(codec.toJson(job),WorkOrder.class);
+                c=Campaign.load(c.save());
+                assertTrue(job.duty());
+                assertEquals(1,c.workersHired());
+            }
+            assertEquals(tick==1199,job.advance(List.of("crew-bridge"),Set.of(),new HashSet<>(),c::spendMaterial));
+        }
+        job.releaseBridgeCrew(c);
+        job.releaseBridgeCrew(c);
+        assertEquals(reserve,c.reserve());
+        assertEquals(materials-8,c.materials());
+        assertEquals(0,c.workersHired());
+    }
+
     @Test void sortingAndChargesAreStableAcrossSaveAndReload() {
         var a=new WorkOrder(1,0,10,2,4,"a");
         var b=new WorkOrder(2,1,10,1,2,"a");

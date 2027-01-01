@@ -64,7 +64,7 @@ final class Quartermaster {
         return Match.JSON.toJson(new SupplyView(canManage(m,p),m.lead(p),officer(m),
             m.s.team.values().stream().map(t->t.name).toList(),stores,l.orders(),l.trips(),l.shifts(c::ready),
             l.players(),l.shipment(),l.nextSupplies(),l.bonus(),c.reserve(),l.vehicleAt(p.getX(),p.getZ()),
-            ProductionPlan.CHAIN.stream().map(recipe->ProductionPlan.inspect(c,recipe)).toList()));
+            ProductionPlan.CHAIN.stream().map(recipe->ProductionPlan.inspect(c,recipe)).toList(),l.policy()));
     }
 
     static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
@@ -122,6 +122,12 @@ final class Quartermaster {
                 String response="Штаб · "+Logistics.title(l.shipment())+" · въезд в "+Board.time(eta);
                 m.note(response);
                 return response;
+            }
+            if (a[0].equals("request") && a.length==3 && a[1].equals("policy")) {
+                l.policy(ru.lastbahmut.economy.Freight.Policy.valueOf(upper(a[2])));
+                String notice="Нормы снабжения · "+l.policy().title;
+                m.note(notice);
+                return notice;
             }
             if (a[0].equals("request") && a.length==3)
                 return l.manage(num(a[2]),a[1])?"Заявка обновлена.":"Номер заявки или действие не найдено.";

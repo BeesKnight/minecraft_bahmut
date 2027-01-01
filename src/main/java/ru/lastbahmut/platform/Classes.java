@@ -108,6 +108,14 @@ final class Classes {
         return me!=null && me.kit.equals(kit) && !me.basicKit && !p.isSpectator() && m.campaign!=null
             && m.active() && !m.s.paused && m.campaign.preparationLeft()==0 ? me : null;
     }
+    static void draw(ServerPlayer player,Match match) {
+        if(player.isUsingItem() && player.getUseItem().is(Items.BOW) && player.getTicksUsingItem()==35
+                && active(player,match,"sniper")!=null) {
+            player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP,SoundSource.PLAYERS,.32f,1.8f);
+            player.displayClientMessage(Component.literal("§6◎ Полное натяжение"),true);
+        }
+    }
+
     static void loose(ArrowLooseEvent e) {
         if(!(e.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(MatchServer.FRONT)
             || e.isCanceled() || !e.hasAmmo() || !e.getBow().is(Items.BOW) || e.getCharge()<35)return;

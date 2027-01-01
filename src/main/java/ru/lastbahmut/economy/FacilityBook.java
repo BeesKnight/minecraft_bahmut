@@ -39,6 +39,17 @@ public final class FacilityBook {
         return "Выпущено партий "+d.made()+" · получатель №"+d.destination();
     }
 
+    public static Facility.Entry shortage(ProductionPlan.Shortage shortage,boolean manages) {
+        var r=shortage.next();
+        return new Facility.Entry(shortage.id(),"Нехватка · "+title(shortage.goal()),"",
+                "Назначить "+r.team+" чел. · одна партия в тыл",
+                manages?shortage.lock():"Нужны полномочия интенданта",List.of(
+                title(shortage.goal())+" · тыловой запас исчерпан",
+                "Сначала нужны · "+Logistics.name(r.product)+" × "+shortage.missing(),
+                shortage.source(),shortage.lock().isEmpty()?"Нет рабочих · требуется "+r.team:shortage.lock(),
+                "Заказ · "+Logistics.name(r.product)+" × "+r.quantity+" → тыл №0"),null);
+    }
+
     public static List<Facility.Entry> book(Campaign c,BattleMap map,String site,boolean manages) {
         var l=c.logistics();
         var rows=new ArrayList<Facility.Entry>();
@@ -62,7 +73,8 @@ public final class FacilityBook {
                 String shortage=ProductionPlan.missing(r,l.depot());
                 if(!shortage.isEmpty())state=shortage;
             } else if(state.startsWith("в работе"))state+=" · ещё "+ProductionPlan.time(detail.left());
-            lines.add("Смена · "+state);
+            var shortage=ProductionPlan.shortage(c,r.product);
+            lines.add(shortage==null?"Смена · "+state:shortage.hint());
             String lock=!manages?"Нужны полномочия интенданта":
                     !local && (detail.reserved() || detail.waiting()>0)?"Закончите партию в другом цехе":"";
             var batch=new Facility.Batch(shift.workers(),r.team,shift.recipient(),shift.limit(),shift.priority(),
@@ -70,8 +82,10 @@ public final class FacilityBook {
             rows.add(new Facility.Entry(r.name(),title(r.product),shift.workers()+"/"+r.team,
                     local?"Назначить смену":"Перевести смену сюда",
                     lock,lines,batch));
+            if(shortage!=null && (r==Recipe.WORKSHOP || shortage.next()!=r))rows.add(shortage(shortage,manages));
         }
-        rows.sort(java.util.Comparator.comparing(e->!e.id().equals(Recipe.WORKSHOP.name())));
+        rows.sort(java.util.Comparator.comparingInt(e->e.id().equals(Recipe.WORKSHOP.name())?0:
+                e.id().startsWith("supply_MATERIAL_")?1:2));
         return rows;
     }
     public static String order(Campaign c,BattleMap map,String site,boolean manages,String name,

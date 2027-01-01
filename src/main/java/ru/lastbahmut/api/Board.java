@@ -13,6 +13,8 @@ public record Board(String phase, String profile, String variant, int difficulty
         public static final Desk NONE=new Desk(false,false,false,0,0,0,0,0,0,0,0,0,0,0,0);
     }
     public record Mark(int x, int z, String label, int color, String kind) {
+        public static final int ALLY=0xff63c5ef;
+        public boolean friendlyFlag() {return kind.equals("flag") && color==ALLY;}
         public Mark(int x, int z, String label, int color) {
             this(x,z,label,color,label.startsWith("✚")?"care":"point");
         }
@@ -23,8 +25,10 @@ public record Board(String phase, String profile, String variant, int difficulty
     public record Arrow(long id,int x,int z,int toX,int toZ,String task) {}
     public record Storage(int id,int basic,int steel,int x,int z) {}
     public record Letter(long id,String title,String comment,int action) {}
-    public record Post(String status,boolean atDesk,List<Integer> addresses,List<Letter> entries) {
-        public static final Post EMPTY=new Post("",false,List.of(),List.of());
+    public record Post(String status,boolean atDesk,List<Integer> addresses,List<Letter> entries,
+                       long latest,int destination,String hint,boolean clerk,boolean canManage,
+                       List<ru.lastbahmut.intelligence.Dispatch.Call> contacts,List<ru.lastbahmut.intelligence.Dispatch.Call> requests) {
+        public static final Post EMPTY=new Post("",false,List.of(),List.of(),0,0,"",false,false,List.of(),List.of());
     }
     public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed) {}
     public record Workshop(List<ru.lastbahmut.engineering.Planner.Plot> plots, List<Storage> stores,
@@ -40,10 +44,11 @@ public record Board(String phase, String profile, String variant, int difficulty
                            ru.lastbahmut.campaign.Campaign.FirstShift firstShift,
                            boolean solo,List<ru.lastbahmut.solo.WinterGoals.Route> directions,
                            ru.lastbahmut.campaign.Campaign.Capture capture,TransportView transport,
-                           String industry,ru.lastbahmut.medical.Triage.Prompt care,Operation operation) {}
+                           String industry,ru.lastbahmut.medical.Triage.Prompt care,Operation operation,
+                           ru.lastbahmut.evacuation.Hamlet.View hamlet,boolean respite,List<String> briefing,int number,boolean casualty) {}
     public record Operation(ru.lastbahmut.solo.WinterGoals.Route target,String summary,List<String> duties,
                             List<String> owners,int duty,boolean ready,int readyCount,int total,int countdown,
-                            boolean commander) {}
+                            boolean commander,ru.lastbahmut.solo.WinterGoals.Route defence) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

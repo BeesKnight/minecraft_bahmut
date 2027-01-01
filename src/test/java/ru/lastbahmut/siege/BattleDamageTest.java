@@ -58,8 +58,8 @@ class BattleDamageTest {
         assertFalse(damage.mark(250,160,false,cells));
         assertTrue(damage.crater(250.5,160.5));
         assertFalse(damage.crater(258,160));
-        damage.assign(1,"a",40);
-        assertThrows(IllegalArgumentException.class,() -> damage.assign(1,"b",40));
+        damage.assign(1,"a",40,false);
+        assertThrows(IllegalArgumentException.class,() -> damage.assign(1,"b",40,false));
         var job=damage.repairs().getFirst();
         assertFalse(damage.finish(job,239));
         var gson=new Gson();
@@ -68,6 +68,25 @@ class BattleDamageTest {
         assertTrue(restored.finish(job,240));
         assertFalse(restored.finish(job,240));
         assertFalse(restored.crater(250.5,160.5));
+    }
+
+    @Test void dutyCrewRepairsOnlyRoadsAndStaysBusyForThirtySeconds() {
+        assertTrue(damage.mark(257,84,true,List.of(new Cell(256,64,84,Surface.COBBLESTONE))));
+        assertThrows(IllegalArgumentException.class,()->damage.assign(1,"knight",10,true));
+        assertTrue(damage.mark(250,160,false,List.of(new Cell(250,63,160,Surface.ROAD))));
+        damage.assign(2,"knight",10,true);
+        assertThrows(IllegalArgumentException.class,()->damage.assign(2,"scout",10,true));
+        assertEquals(1,damage.repairHands());
+        var gson=new Gson();
+        var restored=gson.fromJson(gson.toJson(damage),BattleDamage.class);
+        restored.validate(map,20);
+        var job=restored.repairs().getFirst();
+        assertFalse(restored.finish(job,609));
+        assertTrue(restored.finish(job,610));
+        assertEquals(0,restored.repairHands());
+        damage.interrupt(job);
+        assertEquals(0,damage.repairHands());
+        assertTrue(damage.crater(250.5,160.5));
     }
 
     @Test void gatesAndCraterEditsCannotWriteToUnrelatedBlocks() {

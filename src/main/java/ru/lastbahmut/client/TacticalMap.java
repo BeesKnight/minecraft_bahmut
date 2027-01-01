@@ -13,7 +13,8 @@ final class TacticalMap {
     static boolean sites=true, forces=true, intel=true, routes=true, grid=true;
     static final List<Mark> pins=new ArrayList<>();
     static String campaign="";
-    static void clear() { pins.clear(); campaign=""; }
+    private static MapPosition saved;
+    static void clear() { pins.clear(); campaign=""; saved=null; }
     private final List<int[]> labels=new ArrayList<>();
     private final List<Mark> shown=new ArrayList<>();
     private final boolean mini;
@@ -31,6 +32,12 @@ final class TacticalMap {
     private double px,py;
     TacticalMap(boolean mini) { this.mini=mini; }
 
+    void remember(Board board) {
+        if(!mini && lens!=null && chart!=null && board!=null && board.member() && board.phase().equals("ACTIVE")
+                && board.campaignId().equals(campaign) && board.profile().equals(chart.map.id()))
+            saved=MapPosition.capture(campaign,board.profile(),lens,tx,tz);
+    }
+
     void bounds(String id,int x,int y,int w,int h) {
         this.x=x;this.y=y;this.w=w;this.h=h;
         if(chart==null || !chart.map.id().equals(id)) {
@@ -39,6 +46,10 @@ final class TacticalMap {
             dragging=overviewDrag=false;ow=0;
         }
         lens.resize(w,h);
+        if(!mini && fresh && saved!=null && saved.restore(campaign,id,lens,w,h)) {
+            tx=saved.tx();tz=saved.tz();
+            fresh=false;
+        }
     }
     void focus(Board b) {
         var spawn=chart.map.spawn(true);

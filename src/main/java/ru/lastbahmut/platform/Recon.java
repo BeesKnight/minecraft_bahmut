@@ -139,6 +139,19 @@ final class Recon {
         return p.isUsingItem() && p.getUseItem().is(Items.SPYGLASS);
     }
 
+    private static boolean clerk(Match m) {
+        return m.campaign!=null && (m.campaign.solo()!=null || m.s.backupClerk);
+    }
+    private static boolean onDuty(Match m) {
+        return clerk(m) && m.campaign.rations()>0 && office(m).get(PostOffice.BASE).active();
+    }
+    private static int destination(ServerLevel level,Match m,ServerPlayer sender) {
+        var staff=new ArrayList<Point>();
+        for(var p:level.players())if(fit(level,p,m.s.team.get(Match.id(p))))staff.add(here(p));
+        if(onDuty(m))staff.add(office(m).get(PostOffice.BASE).at());
+        return office(m).destination(here(sender),staff);
+    }
+
     static void tick(ServerLevel level, Match m, List<ServerPlayer> players) {
         if (!m.active() || m.s.paused) return;
         long now = m.time();
@@ -168,8 +181,20 @@ final class Recon {
             var lost = office.attack(exposed(m,online),now);
             for (int id : lost) m.note("Штаб №" + id + " потерял голубятню. Нужен ремонт.");
         }
+        // The duty clerk receives mail only. It never counts as a scout or a defender.
+        if(onDuty(m)) {
+            online.put("@clerk",office.get(PostOffice.BASE).at());
+            if(now%20==0) {
+                var added=post.transcribe(now,()->m.campaign.spendRations(1));
+                if(!added.isEmpty()) {
+                    informCommand(m,added);
+                    m.note("Дежурный опубликовал донесение №"+added.getFirst().id()+" · 1 паёк");
+                }
+            }
+        }
         for (var mail : post.advance(now,online,level.isThundering())) {
             if (mail.approved()) informCommand(m,mail.items());
+            else if(mail.address()>0)for(var spot:mail.items())m.s.chronicle.received(spot.author());
             for (var p : players) {
                 String key = Match.id(p);
                 Point point = online.get(key);
@@ -229,6 +254,17 @@ final class Recon {
         PostOffice office = office(m);
         try {
             if (a[0].equals("loft")) return loft(level,player,m,a);
+            if(a[0].equals("clerk")) {
+                if(m.campaign==null || m.campaign.solo()!=null || !m.lead(player)
+                        || a.length!=2 || !Set.of("on","off").contains(a[1]))return "Дежурного назначает командующий.";
+                m.s.backupClerk=a[1].equals("on");
+                return m.s.backupClerk?"Дежурный в штабе №1 · 1 паёк за метку":"Снова публикуйте письма за столом.";
+            }
+            if(a[0].equals("support") && a.length==2) {
+                if(m.campaign==null || m.campaign.preparationLeft()>0)return "Огонь доступен после сигнала.";
+                return post.request(id,Long.parseLong(a[1]),now)?"Заявка на минуту. Расчёт должен подтвердить огонь.":
+                        "Нужна свежая опубликованная метка без активной заявки.";
+            }
             if (a[0].equals("publish")) {
                 var table = office.local(here(player),false);
                 if (table == null) return "Подойдите к действующему штабу на 16 блоков.";
@@ -258,6 +294,15 @@ final class Recon {
                 return "Личная пометка со слов на одну минуту. Точность до квадрата 20 × 20.";
             }
             if (!scout(me)) return "Нужен разведчик или снайпер.";
+            if(a[0].equals("reportmark")) {
+                var latest=post.latest(id,now);
+                if(a.length!=3 || latest==null || latest.id()!=Long.parseLong(a[1]))
+                    return "Метка изменилась или уже отправлена.";
+                int target=destination(level,m,player);
+                if(target==0 || target!=Integer.parseInt(a[2]))return "Адресат изменился. Проверьте голубятню.";
+                post.dispatch(id,Set.of(latest.id()),"",now,here(player));
+                return "Голубь отправлен · "+latest.label()+" → штаб №"+target+" · свободно "+post.available(id,now)+"/4";
+            }
             if (a[0].equals("dispatch")) {
                 String note = a.length > 2 ? String.join(" ",Arrays.copyOfRange(a,2,a.length)) : "";
                 int n = post.dispatch(id,selection(a,1),note,now,here(player));
@@ -405,8 +450,18 @@ final class Recon {
             for(var s:post.published(site.id(),now).reversed())
                 entries.add(letter(s,now,"Карта №"+site.id(),m.map,"",2));
         }
+        var latest=scout(me) && fit(front,player,me)?post.latest(id,now):null;
+        int to=latest==null?0:destination(front,m,player);
+        int birds=post.available(id,now);
+        String hint=latest==null?"":latest.label()+" "+latest.x()+" / "+latest.z()+
+                (to==0?" · штаб закрыт":" → штаб №"+to)+" · голуби "+birds+"/4";
+        if(clerk(m))status+=onDuty(m)?" · дежурный №1, 20 с и 1 паёк":" · дежурный ждёт паёк или ремонт";
         return new Board.Post(status,here,office.lofts().stream().filter(Loft::active).map(Loft::id).toList(),
-                entries.stream().limit(120).toList());
+                entries.stream().limit(120).toList(),latest==null || birds==0?0:latest.id(),to,hint,clerk(m),
+                m.active() && m.campaign!=null && m.campaign.solo()==null && m.lead(player),
+                post.published(bound.id(),now).reversed().stream().filter(s->s.expires()>now)
+                        .map(s->new Dispatch.Call(s.id(),s.x(),s.z(),s.seen(),s.expires(),s.label())).toList(),
+                post.requests(id,now));
     }
 
     private static Board.Letter letter(Dispatch.Spot s,long now,String state,BattleMap map,String author,int action) {

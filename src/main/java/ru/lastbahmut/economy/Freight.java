@@ -19,8 +19,19 @@ import ru.lastbahmut.simulation.Navigation;
 
 /** Route orders outlive individual wagons. A wagon's manifest is the only stock in transit. */
 public final class Freight {
+    public enum Policy {
+        NORMAL("Вручную"), DEFEND("Оборона",Item.ARROWS,Item.MATERIAL,Item.REPAIR),
+        ASSAULT("Штурм",Item.SHELLS,Item.CHARGE,Item.ARMOUR),
+        WITHDRAW("Отход",Item.BANDAGE,Item.FOOD,Item.REPAIR);
+        public final String title;
+        public final List<Item> items;
+        Policy(String title,Item... items) {this.title=title;this.items=List.of(items);}
+    }
+    private Policy policy=Policy.NORMAL;
+    Policy policy(){return policy;}
+    void policy(Policy value) {policy=java.util.Objects.requireNonNull(value);}
     public record OrderView(int id,Mode mode,int source,int target,Item item,int minimum,int goal,
-                            int priority,int need,int incoming,String status,boolean paused) {}
+                            int priority,int need,int incoming,String status,boolean paused,Path path) {}
     public record TripView(long id,int source,int target,Transport type,int boxes,int crew,String label,
                            int x,int z,boolean paused) {}
     private record Threat(int x,int z,long seen) {}
@@ -45,7 +56,7 @@ public final class Freight {
         Path path;
         List<Way> route;
         String driver;
-        boolean paused,returning,reroute,booked;
+        boolean paused,returning,reroute,booked,crossedFord;
         int boxes() { return count==0?0:Math.ceilDiv(count,Logistics.units(item)); }
         String label() {
             String state=paused?"Стоп":booked?"Погрузка":!driver.isEmpty()?"За игроком":stuck>=60?"Нужен обход":
@@ -107,6 +118,8 @@ public final class Freight {
         var o=orders.get(id);
         if (o==null) return false;
         switch(action) {
+            case "urgent" -> {o.priority=1;o.next=0;}
+            case "auto","bridge","ford" -> o.path=Path.valueOf(action.toUpperCase(java.util.Locale.ROOT));
             case "pause" -> o.paused=true;
             case "resume" -> { o.paused=false; o.next=0; }
             case "cancel" -> {
@@ -150,14 +163,22 @@ public final class Freight {
         for (var t:vehicles.values()) if (t.target==target && t.item==item) n+=t.count;
         return n;
     }
+    private boolean boosted(Order o) {
+        return o.mode==Mode.REQUEST && policy.items.contains(o.item);
+    }
+    private int priority(Order o) {
+        // A commander's explicit emergency order always precedes a stock policy.
+        return boosted(o) && o.priority>1?Math.max(2,o.priority-1):o.priority;
+    }
+    private int minimum(Order o) {return boosted(o)?o.goal:o.minimum;}
     private int need(Logistics l,Order o) {
         if (o.mode!=Mode.REQUEST) return o.mode==Mode.REGULAR ? o.goal : o.remaining;
         int confirmed=l.amount(o.target,o.item)+l.incoming(o.target,o.item);
-        return o.active || confirmed<o.minimum ? Math.max(0,o.goal-confirmed) : 0;
+        return o.active || confirmed<minimum(o) ? Math.max(0,o.goal-confirmed) : 0;
     }
     List<OrderView> orders(Logistics l) {
-        return orders.values().stream().map(o->new OrderView(o.id,o.mode,o.source,o.target,o.item,o.minimum,o.goal,
-            o.priority,need(l,o),l.incoming(o.target,o.item),o.paused?"Пауза":o.status,o.paused)).toList();
+        return orders.values().stream().map(o->new OrderView(o.id,o.mode,o.source,o.target,o.item,minimum(o),o.goal,
+            priority(o),need(l,o),l.incoming(o.target,o.item),o.paused?"Пауза":o.status,o.paused,o.path)).toList();
     }
     List<TripView> trips() {
         return vehicles.values().stream().map(t->new TripView(t.id,t.source,t.target,t.type,t.boxes(),t.crew,
@@ -261,7 +282,7 @@ public final class Freight {
             int units=Logistics.units(o.item);
             int supply=l.amount(id,o.item);
             if (o.source<0) for (var other:orders.values()) if (!other.paused && other.mode==Mode.REQUEST
-                    && other.target==id && other.item==o.item) supply=Math.max(0,supply-other.minimum);
+                    && other.target==id && other.item==o.item) supply=Math.max(0,supply-minimum(other));
             if (supply==0) continue;
             hasGoods=true;
             var p=l.point(id);
@@ -275,7 +296,15 @@ public final class Freight {
             if (candidate==null || best!=null && candidate.cost*qty>=best.cost*payload) continue;
             from=id; vehicle=type; qty=payload; best=candidate;
         }
-        if (best==null) { o.status=hasGoods?"Мост закрыт":"Нет доступного запаса"; return; }
+        if (best==null) {
+            o.status=hasGoods?"Мост закрыт":"Нет доступного запаса";
+            if(!hasGoods)for(var other:vehicles.values())if(other.item==o.item && other.count>0 && !other.returning
+                    && other.target!=o.target && (o.source<0 || o.source==other.source)) {
+                o.status="Задержка · груз идёт на склад №"+other.target;
+                break;
+            }
+            return;
+        }
         int guards=o.guards<0?(best.risk?2:0):o.guards;
         int crew=(vehicle==Transport.HEAVY_WAGON?2:1)+guards;
         if (l.depot().reserve()<crew) { o.status="Нужен экипаж · "+crew; return; }
@@ -350,6 +379,9 @@ public final class Freight {
                 double d=Math.min(1,speed/distance);
                 t.x+=dx*d; t.z+=dz*d;
             }
+            double river=l.map().point("bridge").z()+.5;
+            if((t.z-river)*(z-river)<=0 && z!=t.z && Math.abs(t.x-l.map().point("westA").x()-.5)<14)
+                t.crossedFord=true;
             if (t.x==x && t.z==z && distance>0) {
                 if (++t.stuck%60==0) t.reroute=true;
                 return false;
@@ -362,7 +394,7 @@ public final class Freight {
         return true;
     }
 
-    private void arrive(Trip t,Logistics l,Consumer<String> message) {
+    private void arrive(Trip t,Logistics l,long now,Consumer<String> message) {
         if (t.count>0 && !l.deliver(t.target,Map.of(t.item,t.count))) {
             t.stuck=60;
             var o=orders.get(t.order);
@@ -375,6 +407,8 @@ public final class Freight {
         }
         if (!t.returning) {
             Order o=orders.get(t.order);
+            if(o!=null && l.chronicle()!=null)
+                l.chronicle().delivered(now,t.driver,t.boxes(),t.target,t.crossedFord);
             if (o!=null && o.mode==Mode.REQUEST && l.amount(t.target,t.item)>=o.goal) o.active=false;
             if (o!=null && o.mode==Mode.ONCE && o.remaining==0 &&
                     vehicles.values().stream().noneMatch(v->v!=t && v.order==o.id && !v.returning)) manage(l,o.id,"cancel");
@@ -415,14 +449,14 @@ public final class Freight {
                     continue;
                 }
             }
-            if (move(t,l,online,nav)) arrive(t,l,message);
+            if (move(t,l,online,nav)) arrive(t,l,now,message);
         }
         if (now%300==0) threats.removeIf(p->now-p.seen>1200);
         if (orders.isEmpty() || now%20!=0) return;
         var pending=orders.values().stream().filter(o->!o.paused && o.next<=now &&
             (o.mode!=Mode.REQUEST || now%300==0) && (o.mode!=Mode.ONCE || o.remaining>0))
-            .sorted(Comparator.comparingInt((Order o)->o.priority)
-                .thenComparingDouble(o->l.amount(o.target,o.item)/(double)o.minimum)
+            .sorted(Comparator.comparingInt(this::priority)
+                .thenComparingDouble(o->l.amount(o.target,o.item)/(double)minimum(o))
                 .thenComparingInt(o->o.id)).toList();
         for (var o:pending) {
             o.next=now+300;
@@ -432,7 +466,7 @@ public final class Freight {
     int crew() { int count=0; for (var v:vehicles.values()) count+=v.crew; return count; }
     int size() { return vehicles.size(); }
     void validate(Logistics l) {
-        if (sequence<0 || orders.size()>64 || vehicles.size()>32 || threats.size()>48)
+        if (policy==null || sequence<0 || orders.size()>64 || vehicles.size()>32 || threats.size()>48)
             throw new IllegalArgumentException("Чрезмерное число маршрутов");
         for (var o:orders.values()) {
             if (o.id<1 || o.id>sequence || orders.get(o.id)!=o || o.source==o.target || !l.ids().contains(o.target)

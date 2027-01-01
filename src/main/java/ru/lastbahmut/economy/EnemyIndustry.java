@@ -26,6 +26,10 @@ public final class EnemyIndustry {
     }
 
     public boolean running(String site) { return !repairs.containsKey(site); }
+    public static boolean convertible(String site) {
+        return switch(site) {case "foundry","siege","camp","necropolis" -> true;default -> false;};
+    }
+    public int repairSeconds(String site) { return repairs.getOrDefault(site,0); }
     public void second(Predicate<String> supplied) {
         repairs.entrySet().removeIf(entry -> {
             if (!supplied.test(entry.getKey())) return false;

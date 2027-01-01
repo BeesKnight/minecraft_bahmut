@@ -35,6 +35,9 @@ public final class Logistics {
     private boolean bonus;
     private long newsAt=-1;
     private final Freight freight=new Freight();
+    private transient ru.lastbahmut.campaign.Chronicle chronicle;
+    public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
+    ru.lastbahmut.campaign.Chronicle chronicle(){return chronicle;}
     private transient BattleMap map;
     private transient Depot depot;
     private transient Front front;
@@ -343,6 +346,8 @@ public final class Logistics {
     /** One shift and one deposit per recipe. A remote plant uses its own supply line and collection point. */
     public static boolean produces(BattleMap map,String site,Recipe type) {
         if(!map.points().containsKey(site))return false;
+        if(map.id().equals("long") && (site.equals("camp") && type==Recipe.BAKERY
+                || site.equals("necropolis") && type==Recipe.BANDAGE))return true;
         if(site.equals(type.site))return true;
         return switch(type.site) {
             case "workshop" -> switch(site) {
@@ -376,6 +381,8 @@ public final class Logistics {
         return freight.add(mode,source,target,item,minimum,goal,priority,transport,guards,path,back,interval,driver);
     }
     public boolean manage(int id,String action) { return freight.manage(this,id,action); }
+    public Freight.Policy policy() {return freight.policy();}
+    public void policy(Freight.Policy value) {freight.policy(value);}
     public List<Freight.OrderView> orders() { return freight.orders(this); }
     public List<Freight.TripView> trips() { return freight.trips(); }
     public boolean control(long id,String action,int target) {

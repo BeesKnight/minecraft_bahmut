@@ -97,6 +97,8 @@ final class Facilities {
             return FacilityBook.order(desk.c,m.map,desk.stop.id(),desk.manager,choice.id(),
                     Integer.parseInt(a[3]),Integer.parseInt(a[4]),Integer.parseInt(a[5]),Integer.parseInt(a[6]));
         }
+        if(a.length==3 && choice.id().startsWith("supply_"))
+            return ProductionPlan.startSupplier(desk.c,desk.manager,choice.id());
         if(session.remote())return "По телеграфу доступны только производственные смены";
         if(a.length!=3)return "Проверьте параметры";
         if(choice.id().equals("openStore")) {
@@ -160,7 +162,9 @@ final class Facilities {
             return;
         }
         rows.addAll(FacilityBook.book(c,m.map,stop.id(),manager));
-        if(!rows.isEmpty()) { icon=stop.kind().equals("smith")?"work":"mill";return; }
+        if(!rows.isEmpty() && !stop.id().equals("camp") && !stop.id().equals("necropolis")) {
+            icon=stop.kind().equals("smith")?"work":"mill";return;
+        }
         switch(stop.kind()) {
             case "house" -> {
                 if(stop.id().equals("barracks"))barracks();
@@ -267,6 +271,8 @@ final class Facilities {
     }
     private void warehouse() {
         icon="crate";
+        var shortage=ProductionPlan.shortage(c,Item.MATERIAL);
+        if(shortage!=null)rows.add(FacilityBook.shortage(shortage,manager));
         int[] bay=bay();
         var store=l.stores().stream().filter(v->v.x()==bay[0] && v.z()==bay[1]).findFirst().orElse(null);
         if(store==null) {

@@ -1,0 +1,127 @@
+package ru.lastbahmut.platform;
+
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.level.block.Blocks;
+import ru.lastbahmut.evacuation.Hamlet;
+import ru.lastbahmut.evacuation.Hamlet.Cargo;
+
+/** The cart and displays are disposable. No projected entity ever owns inventory or a patient. */
+final class HamletScene {
+    private final Hamlet event=new Hamlet();
+    private final transient WagonModels wagon=new WagonModels();
+    private final transient Map<String,Entity> props=new HashMap<>();
+    private static boolean available(Match m) {
+        return m.active() && m.campaign!=null && "long".equals(m.s.profile);
+    }
+    private static boolean nearby(Match m,ServerPlayer p) {
+        var member=m.s.team.get(Match.id(p));
+        return member!=null && member.respawn==0 && member.down==0 && p.isAlive() && !p.isSpectator()
+                && !m.s.transport.aboard(p)
+                && p.distanceToSqr(450.5,64,419.5)<=144;
+    }
+    Hamlet.View view(Match m,ServerPlayer p) {
+        return available(m) && m.s.team.containsKey(Match.id(p))
+                ?event.view(p.serverLevel().dimension().equals(MatchServer.FRONT) && nearby(m,p)):null;
+    }
+    boolean takeTools() {return event.takeTools();}
+    void validate() {event.validate();}
+
+    String command(ServerLevel level,ServerPlayer player,Match m,String[] args) {
+        var member=m.s.team.get(Match.id(player));
+        if(!available(m) || args.length!=3 || m.s.paused || m.campaign.paused() || member==null
+                || member.down>0 || member.respawn>0 || player.isSpectator() || !player.isAlive()
+                || player.serverLevel()!=level || m.s.transport.aboard(player))return "Обоз сейчас недоступен";
+        return event.command(Integer.parseInt(args[1]),args[2],nearby(m,player),route(level,m));
+    }
+
+    private static HamletRoute route(ServerLevel level,Match m) {
+        return new HamletRoute(m.campaign,(x,z)->{
+            int escorts=0;
+            for(var p:level.players()) {
+                var member=m.s.team.get(Match.id(p));
+                if(member!=null && member.down==0 && member.respawn==0 && p.isAlive() && !p.isSpectator()
+                        && !m.s.transport.aboard(p) && p.distanceToSqr(x,64,z)<400
+                        && m.campaign.navigation().visible(p.getX(),p.getZ(),x,z))escorts++;
+            }
+            return escorts;
+        });
+    }
+
+    void tick(ServerLevel level,Match m) {
+        if(!available(m) || m.s.paused || m.campaign.paused() || m.campaign.finished())return;
+        if(!event.finished())event.tick(m.time(),route(level,m),m::note);
+        if((m.time()&1)==0)project(level,level.players());
+    }
+
+    void project(ServerLevel level,Iterable<ServerPlayer> players) {
+        if(event.finished()){clear();return;}
+        double nearest=Double.MAX_VALUE;
+        boolean atFarm=false;
+        for(var player:players) {
+            nearest=Math.min(nearest,player.distanceToSqr(event.x(),64,event.z()));
+            if(player.distanceToSqr(450,64,419)<=80*80)atFarm=true;
+        }
+        if(nearest<=80*80 && loaded(level,event.x(),event.z()))
+            wagon.hamlet(level,event,nearest);
+        else wagon.clear();
+        int waiting=atFarm?event.waiting():0;
+        for(var item:Cargo.values()) {
+            boolean present=item.in(waiting);
+            int i=item.ordinal();
+            if(i<2) {
+                double z=418.5+i*2;
+                prop(level,item.name()+"-pad",447.5,64.08,z,present,0,"");
+                prop(level,item.name(),448.36,64.39,z,present,1,"§a✚ "+item.label);
+            } else prop(level,item.name(),454.5,64,418.5+(i-2)*2,present,i,"§6"+item.label);
+        }
+    }
+    private static boolean loaded(ServerLevel level,double x,double z) {
+        return level.getChunkSource().getChunkNow((int)x>>4,(int)z>>4)!=null;
+    }
+    private void prop(ServerLevel level,String key,double x,double y,double z,boolean present,int kind,String label) {
+        var old=props.get(key);
+        if(!present || !loaded(level,x,z)) {
+            if(old!=null)props.remove(key).discard();
+            return;
+        }
+        if(old!=null && old.isAlive())return;
+        Entity entity=switch(kind) {
+            case 0 -> WagonModels.stretcher(level);
+            case 1 -> EntityType.VILLAGER.create(level);
+            case 2 -> WagonModels.crate(level,Blocks.BARREL);
+            default -> WagonModels.crate(level,Blocks.HAY_BLOCK);
+        };
+        if(entity==null)return;
+        entity.addTag(Actors.ACTOR);
+        entity.addTag("lb.hamlet");
+        entity.setInvulnerable(true);
+        entity.setNoGravity(true);
+        entity.noPhysics=true;
+        if(entity instanceof Villager mob) {
+            mob.setNoAi(true);
+            mob.setPersistenceRequired();
+            mob.setSilent(true);
+            mob.setCanPickUpLoot(false);
+            mob.setPose(Pose.SLEEPING);
+        }
+        if(!label.isEmpty()) {
+            entity.setCustomName(Component.literal(label));
+            entity.setCustomNameVisible(true);
+        }
+        entity.moveTo(x,y,z,0,0);
+        if(level.addFreshEntity(entity))props.put(key,entity);
+    }
+    void clear() {
+        wagon.clear();
+        props.values().forEach(Entity::discard);
+        props.clear();
+    }
+}

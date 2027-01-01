@@ -25,7 +25,7 @@ public final class Convoys {
 
     private static final class Trip {
         long id;
-        boolean human, loaded, returning, refit, aborted;
+        boolean human, loaded, returning, refit, aborted, evacuating;
         Route route;
         Recipe type;
         int site, loading;
@@ -110,7 +110,7 @@ public final class Convoys {
             if (refit) return aborted?"Возница возвращается":loaded?"Восстановленная повозка №"+cargo.chassis:
                 loading>0?"Смена экипажа · "+Math.ceilDiv(300-loading,20)+" с":"Возница с ремкомплектом";
             if (!loaded) return returning ? "К складу" : "За грузом";
-            return switch (route) {
+            return (evacuating?"Вывоз · ":"")+switch (route) {
                 case REINFORCEMENTS -> "Тыловое пополнение";
                 case COLLECTION -> "Партия · "+Logistics.name(type.product);
                 case FORGE -> "Оружие";
@@ -473,6 +473,24 @@ public final class Convoys {
         }
     }
 
+    /** A winter plant transfers its completed units into one physical wagon, never straight into stock. */
+    public long dispatchEnemy(BattleMap map,String plant,int amount,boolean evacuating) {
+        if(!map.id().equals("long") || amount<1 || amount>48)throw new IllegalArgumentException("Партия цеха");
+        Route route=switch(plant) {
+            case "siege" -> Route.ORDNANCE;
+            case "foundry" -> Route.FORGE;
+            case "camp" -> Route.CAMP;
+            case "necropolis" -> Route.NECROPOLIS;
+            default -> throw new IllegalArgumentException("Нет цеха");
+        };
+        var trip=new Trip(next++,route,map.point(plant),false);
+        trip.quantity=amount;
+        trip.evacuating=evacuating;
+        trip.travel(map,map.spawn(false),open);
+        trips.put(trip.id,trip);
+        return trip.id;
+    }
+
     public void support(BattleMap map,int players,int difficulty,Predicate<String> controlled) {
         for (Route route : List.of(Route.CAMP,Route.ORDNANCE)) {
             String site = route == Route.CAMP ? "camp" : map.points().containsKey("siege") ? "siege" : "foundry";
@@ -681,7 +699,7 @@ public final class Convoys {
                 }
                 case FORGE -> {
                     weapons = Math.min(256, weapons + t.quantity);
-                    bridgeKits = Math.min(32,bridgeKits+4);
+                    if(!t.evacuating)bridgeKits = Math.min(32,bridgeKits+4);
                 }
                 case NECROPOLIS -> energy = Math.min(256, energy + t.quantity);
                 case CAMP -> provisions = Math.min(256,provisions + t.quantity);
@@ -724,6 +742,9 @@ public final class Convoys {
             || provisions < 0 || provisions > 256 || ordnance < 0 || ordnance > 256)
             throw new IllegalArgumentException("Неверное снабжение");
         for (Trip t : trips.values()) {
+            if(t.evacuating && (t.human || !map.id().equals("long") || t.quantity<1 || t.quantity>48
+                    || t.route!=Route.ORDNANCE && t.route!=Route.FORGE && t.route!=Route.CAMP && t.route!=Route.NECROPOLIS))
+                throw new IllegalArgumentException("Повреждён рейс отхода");
             if (t.route==Route.REINFORCEMENTS && t.manifest==null) {
                 // Earlier saves counted only the original five cargo lines.
                 t.manifest=new java.util.EnumMap<>(Depot.supplies(players));

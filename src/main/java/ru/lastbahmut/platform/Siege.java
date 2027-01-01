@@ -43,6 +43,7 @@ final class Siege {
     private transient boolean attached;
 
     void clear() { effects.clear(); }
+    int repairHands() { return terrain.repairHands(); }
     boolean smoke(double x,double z) { return terrain.smoke(x,z); }
     boolean crater(double x,double z) { return terrain.crater(x,z); }
     boolean hostileGun() { return !captured && deployed && enemyHealth>0; }
@@ -195,8 +196,7 @@ final class Siege {
             return summary()+"\n"+String.join("\n",lines)+"\n"+USAGE;
         }
         if (args.length==2 && args[1].equals("clear")) {
-            if (!m.s.team.get(id).role().equals("engineer")) return "Ремонт доступен инженеру.";
-            String result=bunkers.assign(p,m,terrain);
+            String result=m.s.team.get(id).role().equals("engineer")?bunkers.assign(p,m,terrain):null;
             return result==null ? SiegeTerrain.assign(p,m,terrain) : result;
         }
         if (args.length>=2 && args[1].equals("cancel")) {
@@ -233,6 +233,7 @@ final class Siege {
                 : "Подойдите к исправному орудию на 6 блоков.";
         var mount=new Station(gun.plan,gun.ammunition,gun.nextShot,true,true);
         var o=control.schedule(mount,id,x,z,type,count,delay,m.time(),confirmed(level,p,m,x,z));
+        m.s.intel.tasked(x,z);
         String text="Огневая задача №"+o.id()+" • "+type.title+" × "+count+" по "+x+" "+z
                 +" • начало через "+Math.ceilDiv(Math.max(o.due(),gun.nextShot)-m.time(),20)+" с.";
         m.note(text);

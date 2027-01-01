@@ -13,6 +13,47 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class PostOfficeTest {
+    @Test void dutyClerkUsesDeliveredFreshMailAfterTwentySecondsAndChargesExactlyOnce() {
+        var d=network();
+        var spot=d.record("scout","battery","Батарея",41,500,0);
+        assertEquals(spot,d.latest("scout",0));
+        assertNull(d.latest("rear",0));
+        assertEquals(1,d.office().destination(THIRD,java.util.List.of(FIRST)));
+        d.dispatch("scout",Set.of(spot.id()),"",0,FIRST);
+        assertNull(d.latest("scout",1));
+        assertTrue(d.transcribe(1,()->fail("No receipt")).isEmpty());
+        d.advance(1,Map.of("@clerk",FIRST),false);
+        var saved=reload(d);
+        assertTrue(saved.transcribe(400,()->fail("Too early")).isEmpty());
+        saved.office().active(1,false);
+        assertTrue(saved.transcribe(401,()->fail("No loft")).isEmpty());
+        saved.office().active(1,true);
+        assertTrue(saved.transcribe(402,()->false).isEmpty());
+        assertTrue(saved.visible("ally",402).isEmpty());
+        assertEquals(1,saved.transcribe(403,()->true).size());
+        assertTrue(saved.transcribe(404,()->fail("Already paid")).isEmpty());
+        assertEquals(spot.id(),saved.visible("ally",404).getFirst().id());
+        assertEquals("Опубликована",saved.status(saved.personal("scout",404).getFirst(),404));
+    }
+
+    @Test void fireRequestRequiresPublicationAndKeepsItsOriginalTarget() {
+        var d=network();
+        var mark=release(d,FIRST,0);
+        assertFalse(d.request("scout",mark.id(),0));
+        d.advance(1,Map.of("officer",FIRST),false);
+        assertFalse(d.request("scout",mark.id(),1));
+        d.publish(2);
+        assertTrue(d.request("scout",mark.id(),2));
+        assertFalse(d.request("officer",mark.id(),3));
+        assertTrue(d.requests("west",3).isEmpty());
+        d.record("scout","general","Генерал",196,920,4);
+        var saved=reload(d);
+        assertEquals(41,saved.requests("officer",5).getFirst().x());
+        assertTrue(saved.requests("officer",1202).isEmpty());
+        d.tasked(41,500);
+        assertTrue(d.requests("scout",8).isEmpty());
+    }
+
     private static Point at(double x) { return new Point(x,64,100); }
     private static final Point FIRST = at(0), SECOND = at(120), THIRD = at(300);
     private static final Gson JSON = new Gson();

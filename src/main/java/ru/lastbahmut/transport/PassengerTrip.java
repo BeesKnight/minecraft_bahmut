@@ -100,6 +100,7 @@ public final class PassengerTrip {
     public Stop destination(){return path.getLast();}
     public List<Long> guards(){return guards;}
     public boolean leaving(){return leaving;}
+    public boolean detour(){return detour;}
     public void leave(){leaving=true;}
     public int remaining() {
         double n=0,u=x,v=z;

@@ -3,6 +3,7 @@ package ru.lastbahmut.economy;
 import java.util.List;
 import java.util.Map;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.Workstations;
@@ -14,10 +15,18 @@ public final class ProductionPlan {
         public boolean open() { return access.isEmpty(); }
         public String title() { return Workstations.title(site); }
     }
+    /** First unmet input, including a delivery already on its way. */
+    public record Shortage(Item goal,Recipe next,String site,int missing,int made,String lock) {
+        public String id(){return "supply_"+goal+"_"+next+"_"+made;}
+        public String source(){return Workstations.title(site);}
+        public String hint(){return source()+" → "+(lock.isEmpty()?"назначить "+next.team:lock);}
+    }
 
     private ProductionPlan() {}
 
     public static String access(Campaign c,String site) {
+        var inspection=c.plantLock(site);
+        if(!inspection.isEmpty())return inspection;
         if(c.ready(site))return "";
         var l=c.logistics();
         var at=l.map().point(site);
@@ -74,13 +83,59 @@ public final class ProductionPlan {
 
     public static String start(Campaign c,boolean manager,Recipe recipe,int expectedMade) {
         if(!manager || !CHAIN.contains(recipe))return "Нет доступа к смене";
+        return start(c,recipe,expectedMade);
+    }
+
+    public static Shortage shortage(Campaign c,Item goal) {
+        var l=c.logistics();
+        if(l.depot().get(goal)>0)return null;
+        Item item=goal;
+        int missing=1;
+        for(int depth=0;depth<Recipe.values().length;depth++) {
+            Recipe next=null;
+            for(var r:Recipe.values())if(r.product==item){next=r;break;}
+            if(next==null)return null;
+            String site=l.location(next);
+            var d=l.progress(next);
+            String reason=access(c,site);
+            if(l.incoming(0,item)>=missing)reason="В пути на склад №0";
+            else if(d.trip()!=0)reason="Обоз №"+d.trip()+" → склад №"+d.destination();
+            else if(d.waiting()==0 && !d.reserved() && reason.isEmpty()) {
+                var input=next.inputs().entrySet().stream().sorted(Map.Entry.comparingByKey())
+                        .filter(e->e.getValue()>l.depot().get(e.getKey())).findFirst().orElse(null);
+                if(input!=null) {
+                    item=input.getKey();
+                    missing=input.getValue()-l.depot().get(item);
+                    continue;
+                }
+            }
+            if(reason.isEmpty())reason=lock(c,next,site,"");
+            if(reason.equals("Смена уже назначена"))
+                reason="Работают "+d.workers()+" · склад №"+d.destination();
+            return new Shortage(goal,next,site,missing,d.made(),reason);
+        }
+        throw new IllegalStateException("Цикл производства");
+    }
+
+    public static String startSupplier(Campaign c,boolean manager,String id) {
+        if(!manager)return "Нет доступа к смене";
+        String[] parts=id.split("_");
+        if(parts.length!=4)return "Проверьте заявку";
+        var shortage=shortage(c,Item.valueOf(parts[1]));
+        if(shortage==null || !id.equals(shortage.id()))return "Потребность изменилась";
+        if(!shortage.lock().isEmpty())return shortage.lock();
+        return start(c,shortage.next(),shortage.made());
+    }
+
+    private static String start(Campaign c,Recipe recipe,int expectedMade) {
         var l=c.logistics();
         var d=l.progress(recipe);
         if(d.made()!=expectedMade)return "Завершён новый выпуск. Обновите ведомость";
-        var step=inspect(c,recipe);
-        if(!step.lock().isEmpty())return step.lock();
-        if(!l.productionAt(step.site(),recipe,recipe.team,0,1,3))return "Смена недоступна";
-        return step.title()+" · "+recipe.team+" чел. · "+Logistics.name(recipe.product)+" × "+recipe.quantity+
+        String site=l.location(recipe);
+        String reason=lock(c,recipe,site,access(c,site));
+        if(!reason.isEmpty())return reason;
+        if(!l.productionAt(site,recipe,recipe.team,0,1,3))return "Смена недоступна";
+        return Workstations.title(site)+" · "+recipe.team+" чел. · "+Logistics.name(recipe.product)+" × "+recipe.quantity+
                 " → тыл №0 · "+time(l.progress(recipe).left());
     }
 }

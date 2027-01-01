@@ -98,7 +98,7 @@ public final class Rescue {
         boolean atField;
         double x,z;
         Phase phase = Phase.BLEEDING;
-        String player;
+        String player,dressedBy;
         boolean available() { return cart == 0 && (phase == Phase.BLEEDING || phase == Phase.STABLE); }
     }
 
@@ -114,6 +114,8 @@ public final class Rescue {
     private final Map<Long,Wound> roster = new LinkedHashMap<>();
     private final List<Trip> trips = new ArrayList<>();
     private int saved, lost;
+    private transient ru.lastbahmut.campaign.Chronicle chronicle;
+    public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     private transient int playerBeds;
     private transient boolean shortageAnnounced;
 
@@ -149,6 +151,8 @@ public final class Rescue {
             return false;
         }
         if (now < w.ready) return false;
+        w.dressedBy=w.player;
+        if(chronicle!=null)chronicle.dressed(w.player);
         stabilize(w,now);
         return true;
     }
@@ -226,6 +230,15 @@ public final class Rescue {
         w.deadline = time + MedicalStation.DOWN_TICKS;
         roster.put(w.id,w);
         message.accept("✚ №" + w.id + " ранен у " + (int)w.x + " " + (int)w.z + " • /lb rescue " + w.id);
+    }
+
+    /** Import a stabilised casualty at the hospital. The normal bed, payment and recovery rules follow. */
+    public void queueHamlet(long id,long time) {
+        var wound=roster.get(id);
+        if(wound==null || !wound.available() || wound.phase!=Phase.BLEEDING || wound.deadline<=time)
+            throw new IllegalStateException("Нет нового раненого у госпиталя");
+        wound.phase=Phase.QUEUED;
+        wound.deadline=time+MedicalStation.EVACUATION_TICKS;
     }
 
     public String request(long id, long now, BattleMap map, boolean bridge, Depot depot, Consumer<String> message) {
@@ -306,6 +319,7 @@ public final class Rescue {
                 if(w.veteran!=null)army.veterans().add(w.veteran);
                 depot.release(1,w.arrows);
                 saved++;
+                if(chronicle!=null)chronicle.discharged(now,w.dressedBy,w.id,w.squad);
                 message.accept("✚ №" + w.id + " выписан, вернулся в резерв");
                 iter.remove();
             }

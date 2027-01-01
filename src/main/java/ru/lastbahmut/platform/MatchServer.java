@@ -76,6 +76,10 @@ public final class MatchServer {
             if(event.getEntity() instanceof ServerPlayer p && p.serverLevel().dimension().equals(FRONT)
                     && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
                 var target=event.getTarget();
+                if(target.getTags().contains("lb.hamlet")) {
+                    run(p,"menu",null);
+                    return;
+                }
                 var tag=target.getPersistentData();
                 long vehicle=tag.contains("lbRide")?tag.getLong("lbRide"):tag.getLong("lbConvoy");
                 if(vehicle!=0 && !target.getTags().contains(Actors.ENEMY))run(p,"ride board "+vehicle,null);
@@ -86,7 +90,12 @@ public final class MatchServer {
             if(event.getEntity() instanceof ServerPlayer p && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
                 var level=p.serverLevel();
                 var m=Match.of(level);
-                if(!CommandDesk.open(level,p,m,event.getPos()))Facilities.open(level,p,m,event.getPos());
+                if(m.active() && m.campaign!=null && p.isShiftKeyDown() && !p.isUsingItem()
+                        && p.getMainHandItem().is(net.minecraft.world.item.Items.IRON_SHOVEL)
+                        && event.getFace()==net.minecraft.core.Direction.UP) {
+                    var pos=event.getPos();
+                    run(p,"works mark "+pos.getX()+" "+pos.getY()+" "+pos.getZ(),null);
+                } else if(!CommandDesk.open(level,p,m,event.getPos()))Facilities.open(level,p,m,event.getPos());
             }
             event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             event.setCanceled(true);
@@ -188,13 +197,14 @@ public final class MatchServer {
             });
             if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) {
                 updateChannels(level,m);
-                if(line.equals("save") || line.equals("pause") || line.startsWith("create ") || line.equals("start")
+                if(line.equals("save") || line.equals("pause") || line.startsWith("pause ") || line.startsWith("create ") || line.equals("start")
                         || line.startsWith("replay "))m.checkpoint();
                 else m.commit(id);
             }
-            tell(p,reply);
+            // The active client receives the same receipt in the field or the open panel.
+            if(action==null || !m.active())tell(p,reply);
             notice=reply;
-            if (action != null) p.displayClientMessage(Component.literal(reply),true);
+            if(action!=null && !m.active())p.displayClientMessage(Component.literal(reply),true);
         } catch (IllegalArgumentException ex) {
             notice="Не удалось выполнить приказ. Проверьте аргументы команды.";
             tell(p,notice);
@@ -218,16 +228,17 @@ public final class MatchServer {
             tell(p,"У вас есть сохранённая позиция на фронте. Введите /lb join для возврата.");
         if(p.serverLevel()==level) TruceLine.check(level,m,p);
         if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,"B или /lb — открыть штаб. /lb leave — вернуться.");
-        Link.send(p,Views.forPlayer(p,m),false);
+        Link.send(p,Views.forPlayer(p,m),member!=null && m.s.paused);
     }
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
         var m = Match.of(p.serverLevel());
         m.s.works.labor(p,m,false);
-        m.s.transport.disconnect(p.serverLevel(),p,m);
+        if(m.s.paused)m.s.transport.suspend(p);
+        else m.s.transport.disconnect(p.serverLevel(),p,m);
         var member=m.s.team.get(Match.id(p));
         if (member!=null) {
-            if(m.campaign!=null && m.campaign.disconnected(Match.id(p)))m.s.revision++;
+            if(!m.s.paused && m.campaign!=null && m.campaign.disconnected(Match.id(p)))m.s.revision++;
             if(Participants.enrolled(p) && !member.needsRestore)Participants.capture(p,member);
             m.checkpoint();
         }
@@ -250,6 +261,7 @@ public final class MatchServer {
             m.rescue.clear();
             Recon.clear(m);
             m.s.works.clear();
+            m.s.hamlet.clear();
             m.scene.clear();
             m.checkpoint();
         }
@@ -291,8 +303,9 @@ public final class MatchServer {
                 m.rescue.clear();
                 Recon.clear(m);
                 m.s.works.clear();
+                m.s.hamlet.clear();
                 m.scene.freeze();
-                if (players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
+                if (!m.s.paused && players.isEmpty() && m.campaign != null) m.campaign.tick(List.of(),List.of());
             } else advance(level,m,players);
         } else if (m.s.phase == Match.Phase.FINISHED) {
             Medics.hold(level,m);
@@ -335,6 +348,13 @@ public final class MatchServer {
     }
 
     static void advance(ServerLevel level,Match m,List<ServerPlayer> players) {
+        if(m.s.checkAttendance && m.campaign!=null) {
+            m.s.checkAttendance=false;
+            for(var id:m.s.team.keySet())if(players.stream().noneMatch(p->id.equals(Match.id(p)))) {
+                m.s.transport.cancelOnResume(m,id);
+                if(m.campaign.disconnected(id))m.s.revision++;
+            }
+        }
         Medics.tick(level,m,players);
         boolean done;
         if (m.mill != null) {
@@ -353,9 +373,11 @@ public final class MatchServer {
             c.sight(m.actors::canSee,m.actors::canSeePlayer);
             c.magnetAccess((point,x,z,player,unit)->m.actors.inChamber(level,c,point,x,z,player,unit));
             m.s.works.tick(level,m);
+            for(var p:players)Classes.draw(p,m);
             c.commanders(m.s.leader,m.s.deputy);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator() && !m.s.transport.aboard(p))).toList(),m.s.transport.presence(m));
+            m.s.hamlet.tick(level,m);
             m.s.transport.update(level,m,players);
             m.rescue.update(level,c,players);
             for (String text : c.drainEvents()) {
@@ -387,6 +409,7 @@ public final class MatchServer {
             m.rescue.clear();
             Recon.clear(m);
             m.s.works.clear();
+            m.s.hamlet.clear();
             m.scene.clear();
             String report = m.mill != null ? m.mill.report() : m.campaign.status();
             for (var p : players) {

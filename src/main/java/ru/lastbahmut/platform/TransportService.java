@@ -125,7 +125,7 @@ final class TransportService {
         int index=road.front(null,target);
         if(index>=0 || preparing(c)) {
             var stop=road.stop(index);
-            options.add(new Trip("ride front",title(index),stop,road.route(stop),escort,
+            options.add(new Trip("ride front "+index,title(index),stop,road.route(stop),escort,
                     escort.isEmpty()?"Без охранения":"Охрана "+escort.size(),""));
         }
         options.add(new Trip("ride home","В крепость",home,road.route(home),escort,"",""));
@@ -227,7 +227,8 @@ final class TransportService {
             r=PassengerTrip.board(live,List.of(),key);
         } else {
             String action=String.join(" ",args);
-            var d=trips(m,p,ambulance).stream().filter(t->t.action.equals(action)).findFirst().orElse(null);
+            var d=trips(m,p,ambulance).stream().filter(t->t.action.equals(action)
+                    || action.equals("ride front") && t.action.startsWith("ride front ")).findFirst().orElse(null);
             if(d==null)return "Рейс изменился. Проверьте остановку и отряд.";
             var option=d.option(p,"");
             if(!option.enabled())return option.detail();
@@ -278,6 +279,7 @@ final class TransportService {
                     System.out.println("LB-ROAD exit "+result+" position "+r.x()+" "+r.z()+" passenger="+p.isPassenger());
                 release(level,p,m);
                 if(aboard(p))continue;
+                if(result==Result.ARRIVED && r.detour())m.s.chronicle.ford(m.time(),id,"прибытие · "+r.title());
                 String notice=switch(result) {
                     case ARRIVED -> "Прибыли · "+r.title();
                     case BRIDGE -> "Мост разрушен · высадились на берегу";
@@ -371,6 +373,34 @@ final class TransportService {
         for(var guard:r.guards())m.campaign.seated(guard,r.safeX(),r.safeZ(),-1);
         if(clear(level,r.safeX(),r.safeZ()))p.teleportTo(r.safeX(),64,r.safeZ());
         Medics.alight(m,p);
+    }
+
+    /** A planned break discards only the projected seat, including when a player logs out. */
+    void suspend(ServerPlayer p) {
+        var seat=seats.remove(Match.id(p));
+        if(seat==null)return;
+        if(p.getVehicle()==seat)p.stopRiding();
+        seat.discard();
+    }
+
+    void cancelOnResume(Match m,String id) {
+        var r=rides.remove(id);
+        if(r==null)return;
+        for(var unit:r.guards())m.campaign.seated(unit,r.safeX(),r.safeZ(),-1);
+        var member=m.s.team.get(id);
+        if(member!=null && member.field!=null) {
+            var f=member.field;
+            member.field=new Participants.FieldState(f.items(),f.selected(),f.health(),f.food(),r.safeX(),64,r.safeZ(),f.yaw(),f.pitch());
+            member.needsRestore=true;
+        }
+    }
+
+    void briefing(Match m,List<String> lines) {
+        for(var entry:rides.entrySet()) {
+            var r=entry.getValue();
+            lines.add(m.s.team.get(entry.getKey()).name+" → "+r.title()+" · "+r.seconds()+" с");
+        }
+        for(var v:vehicles(m))lines.add(v.title()+" · "+v.status()+" → "+(int)v.endX()+" / "+(int)v.endZ());
     }
 
     void project(ServerLevel level,Match m,List<ServerPlayer> players) {

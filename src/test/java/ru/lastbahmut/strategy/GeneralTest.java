@@ -25,6 +25,24 @@ class GeneralTest {
         return general.plan(army,front,map,Profile.BLITZ,1,6,48,40,time,7);
     }
 
+    @Test void regroupDelaysTheNextWaveWithoutErasingTheExistingPatrol() {
+        assertEquals(4,plan(0));
+        general.regroup(100,Profile.LONG);
+        long due=100+Profile.LONG.minPause;
+        assertEquals(1,general.pauseLeft(due-1));
+        assertEquals(0,plan(due-1));
+        assertEquals(4,army.count(false));
+        assertEquals(8,plan(due));
+    }
+
+    @Test void evacuationDependsOnPeopleGoodsAndAnOpenRoad() {
+        assertEquals(General.DepotOrder.DEFEND,General.depotOrder(true,200,true,true));
+        assertEquals(General.DepotOrder.EVACUATE,General.depotOrder(true,300,true,false));
+        assertEquals(General.DepotOrder.EVACUATE,General.depotOrder(false,300,true,true));
+        assertEquals(General.DepotOrder.ABANDON,General.depotOrder(false,300,true,false));
+        assertEquals(General.DepotOrder.ABANDON,General.depotOrder(true,300,false,true));
+    }
+
     @Test void scoutsLeaveBeforeReservesAndAClosedBridgeChangesOrders() {
         assertEquals(4,plan(0));
         assertEquals(1,general.lane());

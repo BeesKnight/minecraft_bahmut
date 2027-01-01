@@ -1,0 +1,112 @@
+package ru.lastbahmut.campaign;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+
+/** Match-owned outcomes. Observes committed transitions and grants no items, experience or score. */
+public final class Chronicle {
+    public enum Kind { FLAG, SQUAD, FORD, CARE, FREIGHT }
+    public record Moment(long tick,String actor,String text) {}
+    private final EnumMap<Kind,Moment> first=new EnumMap<>(Kind.class);
+    private final Set<Long> depleted=new HashSet<>();
+
+    /** Kept on the participant so leaving and rejoining cannot reset or duplicate service. */
+    public static final class Contribution {
+        private int bandages,revivals,admissions,discharges,loads,boxes,returned,marks;
+
+        public List<String> report() {
+            var result=new ArrayList<String>();
+            if(bandages+revivals>0)result.add("Перевязок "+bandages+" · подъёмов "+revivals);
+            if(discharges>0)result.add("Выписано после ваших перевязок · "+discharges);
+            if(admissions>0)result.add("Доставлено на носилках · "+admissions);
+            if(loads>0)result.add("Рейсов за возницу "+loads+" · ящиков "+boxes);
+            if(returned>0)result.add("Выведено в резерв после потерь · "+returned);
+            if(marks>0)result.add("Метки приняты штабом · "+marks);
+            return result;
+        }
+        public void validate() {
+            if(bandages<0 || revivals<0 || admissions<0 || discharges<0 || discharges>bandages
+                    || loads<0 || boxes<loads || returned<0 || marks<0)
+                throw new IllegalStateException("Неверные итоги участника");
+        }
+    }
+
+    private transient Function<String,Contribution> roster;
+    public void bind(Function<String,Contribution> roster){this.roster=roster;}
+    private Contribution member(String id) {
+        return id==null || id.isBlank() || roster==null?null:roster.apply(id);
+    }
+
+    private void note(Kind kind,long tick,String actor,String detail) {
+        first.putIfAbsent(kind,new Moment(tick,actor,detail));
+    }
+    public Moment first(Kind kind){return first.get(kind);}
+
+    void captured(long tick,int x,int z) {
+        note(Kind.FLAG,tick,null,"Знамя "+x+" / "+z+" перешло к нам");
+    }
+    void casualty(long squad,boolean survivors) {
+        if(survivors)depleted.add(squad);
+        else depleted.remove(squad);
+    }
+    void returned(long tick,String commander,long squad,int survivors,boolean marched) {
+        if(!depleted.remove(squad) || !marched || survivors<1)return;
+        var m=member(commander);
+        if(m!=null)m.returned+=survivors;
+        note(Kind.SQUAD,tick,commander,"Отряд №"+squad+" после потерь вышел к казарме · в резерв "+survivors);
+    }
+    public void delivered(long tick,String driver,int boxes,int warehouse,boolean ford) {
+        if(boxes<=0)return;
+        var m=member(driver);
+        if(m!=null) {
+            m.loads++;
+            m.boxes+=boxes;
+            if(!ford)note(Kind.FREIGHT,tick,driver,"Склад №"+warehouse+" принял "+boxes+" ящ.");
+        }
+        if(ford)ford(tick,driver,"склад №"+warehouse+" принял "+boxes+" ящ.");
+    }
+    public void ford(long tick,String player,String result) {
+        note(Kind.FORD,tick,player,"Объезд через брод · "+result);
+    }
+    public void dressed(String player) {
+        var m=member(player);
+        if(m!=null)m.bandages++;
+    }
+    public void revived(long tick,String player,String patient) {
+        var m=member(player);
+        if(m!=null)m.revivals++;
+        note(Kind.CARE,tick,player,"Полевой подъём · "+patient+" снова в строю");
+    }
+    public void admitted(String lead,String partner) {
+        var a=member(lead);
+        var b=member(partner);
+        if(a!=null)a.admissions++;
+        if(b!=null && b!=a)b.admissions++;
+    }
+    public void discharged(long tick,String player,long patient,long squad) {
+        var m=member(player);
+        if(m!=null)m.discharges++;
+        note(Kind.CARE,tick,player,"После лечения №"+patient+" из отряда №"+squad+" вернулся в резерв");
+    }
+    public void received(String author) {
+        var m=member(author);
+        if(m!=null)m.marks++;
+    }
+    public List<String> summary(Function<String,String> name) {
+        return first.values().stream().sorted(Comparator.comparingLong(Moment::tick)).map(e->{
+            long seconds=e.tick()/20;
+            String actor=e.actor()==null || e.actor().isEmpty()?"":name.apply(e.actor())+" · ";
+            return seconds/60+":"+(seconds%60<10?"0":"")+seconds%60+"  "+actor+e.text();
+        }).toList();
+    }
+    public void validate(long tick) {
+        if(first.values().stream().anyMatch(e->e==null || e.tick()<0 || e.tick()>tick || e.text()==null
+                || e.text().isBlank()) || depleted.stream().anyMatch(id->id==null || id<=0))
+            throw new IllegalStateException("Неверная хроника кампании");
+    }
+}

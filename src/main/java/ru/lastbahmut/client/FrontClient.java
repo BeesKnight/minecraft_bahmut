@@ -27,11 +27,17 @@ public final class FrontClient {
     private static final TacticalMap radar=new TacticalMap(true);
     private static boolean visible=true;
     static void toggle(){visible=!visible;}
-    private static final KeyMapping AID = key("aid",GLFW.GLFW_KEY_H);
+    static final KeyMapping AID = key("aid",GLFW.GLFW_KEY_H);
     private static final KeyMapping SPOT = key("spot",GLFW.GLFW_KEY_J);
-    private static final KeyMapping CARRY = key("carry",GLFW.GLFW_KEY_K);
+    static final KeyMapping CARRY = key("carry",GLFW.GLFW_KEY_K);
     static final KeyMapping ROAD = key("road",GLFW.GLFW_KEY_V);
     static boolean showHints=true;
+    static int textScale=100;
+    private static final FieldAlerts alerts=new FieldAlerts();
+    static String useKey() {
+        var key=Minecraft.getInstance().options.keyUse;
+        return key.matchesMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT)?"ПКМ":key.getTranslatedKeyMessage().getString();
+    }
     private static KeyMapping key(String id,int key) {
         return new KeyMapping("key.lastbahmut."+id,key,"key.categories.lastbahmut");
     }
@@ -60,8 +66,16 @@ public final class FrontClient {
         Link.receive = (update, open) -> {
             var mc = Minecraft.getInstance();
             Board old = board;
-            if(!update.profile().equals(TacticalMap.campaign) || (old!=null && old.member() && !update.member())){
-                TacticalMap.clear();TacticalMap.campaign=update.profile();
+            if(!update.campaignId().equals(TacticalMap.campaign) || (old!=null && old.member() && !update.member())){
+                TacticalMap.clear();TacticalMap.campaign=update.campaignId();
+                alerts.clear();
+            } else if(old!=null && update.member() && update.desk().here() && old.desk().here()
+                    && !update.journal().isEmpty() && !update.journal().equals(old.journal())) {
+                var latest=update.journal().getFirst();
+                if(latest.startsWith("Тыловая поставка прибыла"))
+                    alerts.post(FieldAlerts.Priority.DELIVERY,latest,net.minecraft.Util.getMillis());
+                else if(latest.startsWith("Наступление началось"))
+                    alerts.post(FieldAlerts.Priority.NEWS,latest,net.minecraft.Util.getMillis());
             }
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
@@ -71,20 +85,28 @@ public final class FrontClient {
                 screen.update(old);
                 if(open && board.desk().here())screen.select(7);
             }
+            else if(mc.screen instanceof RideScreen screen)screen.refresh();
             else if ((mc.screen instanceof LogisticsScreen || mc.screen instanceof WithdrawalScreen)
                     && update.member() && update.phase().equals("ACTIVE")) return;
             else if (open && mc.player != null) mc.setScreen(new OperationsScreen());
         };
         Link.notice = s -> {
             if (Minecraft.getInstance().screen instanceof OperationsScreen screen)screen.feedback(s);
+            else if (Minecraft.getInstance().screen instanceof RideScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof FacilityScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof LogisticsScreen screen) screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof WithdrawalScreen screen) screen.feedback(s);
+            else if(Minecraft.getInstance().screen==null)alerts.post(FieldAlerts.Priority.ORDER,s,net.minecraft.Util.getMillis());
         };
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
             FrontWeather.update(Minecraft.getInstance(),board);
             OrderWheel.check(Minecraft.getInstance());
             if (Minecraft.getInstance().player == null) return;
+            if(OrderWheel.showing()) {
+                FieldReport.cancel();
+                discardActions();
+                return;
+            }
             while (OPEN.consumeClick()) Link.command(-1,"menu");
             while (MAP.consumeClick()) toggle();
             if (board == null || !board.member()) return;
@@ -93,12 +115,9 @@ public final class FrontClient {
                 var trips=board.field().transport();
                 if(!trips.available() || !board.profile().equals("long") || !board.phase().equals("ACTIVE"))continue;
                 var exit=trips.options().stream().filter(o->o.enabled() && o.action().startsWith("ride leave")).findFirst();
-                if(trips.aboard() && exit.isPresent()) Link.command(board.revision(),exit.get().action());
-                else {
-                    var screen=new OperationsScreen();
-                    screen.select(8);
-                    mc.setScreen(screen);
-                }
+                if(mc.screen!=null || !mc.isWindowActive())continue;
+                if(trips.aboard())exit.ifPresent(o->Link.command(board.revision(),o.action()));
+                else mc.setScreen(new RideScreen());
             }
             var hand=mc.player.getMainHandItem();
             boolean held=mc.screen==null && mc.options.keyUse.isDown() && !board.jobs().isEmpty()
@@ -106,11 +125,13 @@ public final class FrontClient {
             if(working!=held || held && mc.player.tickCount%5==0) Link.command(-1,held?"labor":"release");
             working=held;
             while (AID.consumeClick()) care(mc,true);
-            while (SPOT.consumeClick()) Link.command(board.revision(),"spot");
+            FieldReport.tick(mc,board,SPOT);
             while (CARRY.consumeClick()) care(mc,false);
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             OrderWheel.reset();
+            FieldReport.cancel();
+            alerts.clear();
             working=false;board=null;FrontWeather.reset();TacticalMap.clear();Chart.release();radar.chart=null;
         });
         NeoForge.EVENT_BUS.addListener(OrderWheel::key);
@@ -137,6 +158,10 @@ public final class FrontClient {
             mc.setScreen(menu);
         });
     }
+    static void discardActions() {
+        for(var key:new KeyMapping[]{OPEN,MAP,ROAD,AID,CARRY,SPOT})
+            while(key.consumeClick()) { /* A wheel interaction must not trigger another action. */ }
+    }
     private static Board.Gun aimedGun(Minecraft mc) {
         if(board==null || mc.player==null || mc.level==null || mc.screen!=null
                 || !board.member() || !board.phase().equals("ACTIVE")
@@ -155,8 +180,8 @@ public final class FrontClient {
         if(!action.isEmpty())Link.command(board.revision(),action);
         else {
             var reason=aid?offer.aidHint():offer.carryHint();
-            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(reason.isEmpty()?
-                    "Нет доступной цели рядом":reason),true);
+            alerts.post(FieldAlerts.Priority.ORDER,reason.isEmpty()?"Нет доступной цели рядом":reason,
+                    net.minecraft.Util.getMillis());
         }
     }
 
@@ -173,12 +198,12 @@ public final class FrontClient {
                 && mc.hitResult instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
             var b=hit.getBlockPos();
             if(board.desk().here() && b.getX()==board.width()/2+8 && b.getY()==64 &&
-                    b.getZ()==(board.profile().equals("long")?100:50))return "ПКМ  ·  Открыть штабную карту";
+                    b.getZ()==(board.profile().equals("long")?100:50))return useKey()+"  ·  Открыть штабную карту";
             var hint=ru.lastbahmut.maps.Workstations.hint(board.profile(),b.getX(),b.getY(),b.getZ());
-            if(!hint.isEmpty())return hint;
+            if(!hint.isEmpty())return hint.replace("ПКМ",useKey());
         }
         var gun=aimedGun(mc);
-        if(gun!=null)return "ПКМ  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
+        if(gun!=null)return useKey()+"  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
         if(mc.player==null || mc.level==null || mc.player.getY()>=64)return null;
         var part=FieldBlocks.part(mc.level.getBlockState(mc.player.blockPosition().below()));
         if(part!=Material.FIRE_STEP && part!=Material.WALK)return null;
@@ -190,7 +215,7 @@ public final class FrontClient {
 
     static void overlay(RenderGuiEvent.Post event) {
         var mc = Minecraft.getInstance();
-        if (mc.screen!=null || mc.options.hideGui || board==null || !board.member()) return;
+        if (mc.screen!=null || mc.player==null || mc.options.hideGui || board==null || !board.member()) return;
         var g = event.getGuiGraphics();
         if(OrderWheel.showing()) {
             OrderWheel.render(g);
@@ -203,14 +228,17 @@ public final class FrontClient {
             box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
             text(g,fit(header,width-14),15,12,GOLD);
             text(g,fit(board.detail(),width-14),15,25,PAPER);
-            String hint=careHint();
+            String danger=mc.player.isOnFire()?"Вы горите!":mc.player.hurtTime>0 && mc.player.getHealth()<6?
+                    "Тяжёлое ранение · в укрытие":null;
+            var capture=board.field().capture();
+            String obstacle=capture!=null && capture.blocked()?capture.action():null;
+            String hint=alerts.hint(danger,careHint(),obstacle,net.minecraft.Util.getMillis());
+            var wagon=board.field().hamlet();
+            if(hint==null && showHints && wagon!=null && wagon.near())
+                hint=OPEN.getTranslatedKeyMessage().getString()+" · Последний обоз · "+wagon.status();
+            if(hint==null && showHints && !board.field().mail().hint().isEmpty())
+                hint=SPOT.getTranslatedKeyMessage().getString()+" · "+board.field().mail().hint();
             if(hint==null && showHints && !mc.player.isUsingItem())hint=tip(mc);
-            if(hint!=null) {
-                hint=fit(hint,g.guiWidth()-36);
-                int hw=len(hint)/2;
-                box(g,g.guiWidth()/2-hw-7,g.guiHeight()-100,hw*2+14,17,0xe0122024);
-                mid(g,hint,g.guiWidth()/2,g.guiHeight()-96,GOLD);
-            }
             if(board.station().contains("В ЭФИРЕ"))text(g,fit(board.station(),u-20),14,41,RED);
             else if(board.desk().until()>board.ticks()) {
                 var d=board.desk();
@@ -221,6 +249,17 @@ public final class FrontClient {
             }
             SoloHud.draw(g,board);
             OrderWheel.status(g);
+            if(hint!=null) {
+                float scale=textScale/100f;
+                hint=fit(hint,(int)((g.guiWidth()-36)/scale));
+                int hw=len(hint)/2;
+                g.pose().pushPose();
+                g.pose().translate(g.guiWidth()/2f,g.guiHeight()-92,0);
+                g.pose().scale(scale,scale,1);
+                box(g,-hw-7,-8,hw*2+14,17,0xf0122024);
+                mid(g,hint,0,-4,danger==null?GOLD:RED);
+                g.pose().popPose();
+            }
             if(!visible || board.width()==0 || !board.phase().equals("ACTIVE"))return;
             var sky=board.profile().equals("long")?ru.lastbahmut.campaign.Winter.at(board.ticks()):null;
             panel(g,u-2,6,size+4,size+(sky==null?29:42),DEEP,LINE);

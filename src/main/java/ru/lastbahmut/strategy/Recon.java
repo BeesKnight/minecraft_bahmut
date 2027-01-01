@@ -104,7 +104,8 @@ public final class Recon {
         return LANES[lane(peak.x)] + (peak.count == 0 ? " • состав неизвестен"
             : " • " + peak.count + "–" + Math.ceilDiv(peak.count*5,4) + " бойцов • сила ≈" + Math.round(peak.strength))
             + estimate(peak,time) + " • З " + west + "% Ц " + center + "% В " + (100-west-center)
-            + "% • надёжность " + confidence + "%";
+            + "% • надёжность " + confidence + "% • "+(peak.count==0?"разведчик":"дозор")
+            +" · "+(time-peak.seen)/20+" с назад";
     }
 
     void validate(BattleMap map, long time) {

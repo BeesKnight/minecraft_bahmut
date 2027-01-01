@@ -57,11 +57,16 @@ class ProductionPlanTest {
     @Test void firstWinterOrderReplenishesAnEmptyBuildingStockBeforeTwentyMinutesAcrossReloads() {
         capture();
         int reserve=c.reserve(),woodStart=timber();
-        ProductionPlan.start(c,false,LUMBER,0);
+        var row=FacilityBook.book(c,map,"workshop",true).get(1);
+        assertTrue(row.id().startsWith("supply_MATERIAL_LUMBER_"));
+        assertTrue(row.lines().stream().anyMatch(line->line.contains("Лесопилка")));
+        assertTrue(row.lines().stream().anyMatch(line->line.contains("тыл №0")));
+        assertTrue(row.lock().isEmpty());
+        ProductionPlan.startSupplier(c,false,row.id());
         ProductionPlan.start(c,true,WORKSHOP,0);
         assertEquals(reserve,c.reserve());
-        assertTrue(ProductionPlan.start(c,true,LUMBER,0).contains("2:00"));
-        ProductionPlan.start(c,true,LUMBER,0);
+        assertTrue(ProductionPlan.startSupplier(c,true,row.id()).contains("2:00"));
+        ProductionPlan.startSupplier(c,true,row.id());
         assertEquals(reserve-4,c.reserve());
         run(1200,4);
         c=Campaign.load(c.save());
@@ -78,6 +83,7 @@ class ProductionPlanTest {
         assertFalse(outgoing.loaded());
         assertEquals(reserve-1,c.reserve());
         assertEquals(80,c.logistics().incoming(0,TIMBER));
+        assertFalse(ProductionPlan.shortage(c,MATERIAL).lock().isEmpty());
         run(2300,4);
         c=Campaign.load(c.save());
         assertTrue(wood().loaded());
@@ -96,7 +102,10 @@ class ProductionPlanTest {
         assertEquals(timber(),wood().lastStock());
         assertEquals(reserve,c.reserve());
         assertTrue(ProductionPlan.start(c,true,LUMBER,0).contains("Обновите"));
-        assertTrue(ProductionPlan.start(c,true,WORKSHOP,0).contains("2:00"));
+        var next=ProductionPlan.shortage(c,MATERIAL);
+        assertEquals(WORKSHOP,next.next());
+        assertTrue(ProductionPlan.startSupplier(c,true,row.id()).contains("изменилась"));
+        assertTrue(ProductionPlan.startSupplier(c,true,next.id()).contains("2:00"));
         run(1200,4);
         c=Campaign.load(c.save());
         assertTrue(c.logistics().progress(WORKSHOP).reserved());
@@ -105,6 +114,7 @@ class ProductionPlanTest {
         run(1200,4);
         var workshop=c.logistics().progress(WORKSHOP);
         assertEquals(40,c.materials());
+        assertNull(ProductionPlan.shortage(c,MATERIAL));
         assertEquals(1,workshop.rear());
         assertEquals(40,workshop.lastStock());
         assertEquals(600,workshop.seconds());

@@ -102,6 +102,7 @@ final class QuickOrders {
     int size() { return selected().size(); }
     boolean closed() { return closed; }
     boolean fixed() { return fixed; }
+    void lock() {fixed=true;}
     String pending() { return pending; }
     int queued() {
         int n=0;

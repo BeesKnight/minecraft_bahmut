@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.LevelResource;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.campaign.Chronicle;
 import ru.lastbahmut.core.Requests;
 import ru.lastbahmut.evacuation.MillSession;
 import ru.lastbahmut.intelligence.Dispatch;
@@ -26,12 +27,16 @@ final class Match extends SavedData {
     static final class Member {
         String name, kit = "knight", channel = "all";
         boolean ready, fieldRevived;
-        int down, respawn;
+        int down, respawn, number;
         boolean basicKit, medicIssued, chargeIssued;
         int sparePaper, spareMedicine, spareCharges;
         long rageEnd, nextRage;
         transient long aimedAt = -1;
-        int kills, aid, orders, falls;
+        int kills, orders, falls;
+        Chronicle.Contribution service=new Chronicle.Contribution();
+        long nextSignal,signalUntil;
+        int signalX,signalZ;
+        String signal="";
         Medics.Injury injury = new Medics.Injury();
         String pausedKit;
         Participants.FieldState field;
@@ -44,17 +49,20 @@ final class Match extends SavedData {
     }
     static final class State {
         String campaignId = UUID.randomUUID().toString();
-        int priorityX,priorityZ;
+        int priorityX,priorityZ, nextMember;
         long priorityUntil;
-        int schema = 1, mapVersion, buildVersion, cursor, difficulty = 1;
+        String buildId=ru.lastbahmut.core.BuildIdentity.ID;
+        int schema = 2, mapVersion, buildVersion, cursor, difficulty = 1;
         String profile = "", variant = "normal", leader = "", founder="", deputy="";
         Phase phase = Phase.EMPTY;
-        boolean paused, mobs, broken, combat;
+        boolean checkAttendance;
+        boolean paused, mobs, broken, combat, backupClerk;
         MillScene.State scene = new MillScene.State();
         long revision, generation;
         Map<Integer,Stations.Receiver> receivers=new HashMap<>();
         Map<String,Member> team = new LinkedHashMap<>();
         Map<String,Member> departed = new LinkedHashMap<>();
+        Chronicle chronicle=new Chronicle();
         Requests requests = new Requests();
         Dispatch intel = new Dispatch();
         List<String> history = new ArrayList<>();
@@ -62,6 +70,7 @@ final class Match extends SavedData {
         boolean resetting, stopped, stalled;
         int returnIn;
         FieldWorks works = new FieldWorks();
+        HamletScene hamlet=new HamletScene();
         TransportService transport=new TransportService();
         String millData, campaignData;
     }
@@ -130,10 +139,21 @@ final class Match extends SavedData {
         s.founder = s.leader = id(leader);
         s.phase = Phase.BUILDING;
     }
+    private void connectChronicle() {
+        s.chronicle.validate(campaign.ticks());
+        s.team.values().forEach(member->member.service.validate());
+        s.departed.values().forEach(member->member.service.validate());
+        s.chronicle.bind(id->{
+            var member=s.team.getOrDefault(id,s.departed.get(id));
+            return member==null?null:member.service;
+        });
+        campaign.chronicle(s.chronicle);
+    }
     void start() {
         if (s.profile.equals("mill")) mill = MillSession.create(s.variant, s.mobs);
         else {
             campaign = Campaign.start(s.profile, s.difficulty, s.team.size(), 4107);
+            connectChronicle();
             s.team.forEach((id, member) -> {
                 Classes.recordIssue(member);
                 campaign.setOfficer(id, member.kit.equals("officer"));
@@ -152,6 +172,7 @@ final class Match extends SavedData {
         Medics.clear(level,this);
         Recon.clear(this);
         s.works.clear();
+        s.hamlet.clear();
         Stations.clear();
         State old=s;
         var fresh=new State();
@@ -172,6 +193,7 @@ final class Match extends SavedData {
             var prior=old.team.get(id);
             if(prior==null) continue;
             var member=new Member(prior.name);
+            member.number=++fresh.nextMember;
             member.kit=prior.kit;
             fresh.team.put(id,member);
             Participants.spawn(level,player,map.spawn(true),member);
@@ -257,11 +279,16 @@ final class Match extends SavedData {
         return JSON.toJson(s).getBytes(StandardCharsets.UTF_8);
     }
     void restore(byte[] data) {
-        State loaded = JSON.fromJson(new String(data, StandardCharsets.UTF_8), State.class);
-        if (loaded == null || loaded.schema != 1 || loaded.phase == null || loaded.team.size() > 12)
+        var image=com.google.gson.JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject();
+        if(!image.has("buildId") || !ru.lastbahmut.core.BuildIdentity.ID.equals(image.get("buildId").getAsString()))
+            throw new IllegalStateException("Другая сборка Last Bahmut. Откройте мир с исходной сборкой "+
+                    (image.has("buildId")?image.get("buildId").getAsString():"(без номера)"));
+        State loaded = JSON.fromJson(image, State.class);
+        if (loaded == null || loaded.schema != 2 || loaded.phase == null || loaded.team.size() > 12)
             throw new IllegalStateException("Unsupported or damaged Last Bahmut save");
         Recon.clear(this);
         s.works.clear();
+        s.hamlet.clear();
         s.transport.clear();
         s = loaded;
         s.team.values().forEach(member->member.needsRestore=member.field!=null);
@@ -279,12 +306,14 @@ final class Match extends SavedData {
         mill = s.millData == null ? null : MillSession.load(s.millData);
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);
         if(campaign!=null) {
+            connectChronicle();
             campaign.roster(s.team.keySet());
             campaign.commanders(s.leader,s.deputy);
         }
         s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
         s.transport.validate(this);
+        s.hamlet.validate();
         if(campaign!=null && s.works.builders()!=campaign.workersHired())
             throw new IllegalStateException("Construction crew does not match the reserve");
         if ((active() || s.phase == Phase.FINISHED) && (mill == null) == (campaign == null))

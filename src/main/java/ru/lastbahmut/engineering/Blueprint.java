@@ -119,7 +119,8 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ, int
     public boolean protects(BattleMap map) {
         if(minX()<=1 || minZ()<=1 || maxX()>=map.width()-2 || maxZ()>=map.length()-2) return true;
         for(var site:map.points().entrySet()) {
-            int radius=site.getKey().startsWith("flag")?5:site.getKey().equals("bridge")?12:8;
+            int radius=site.getKey().startsWith("flag")?5:site.getKey().equals("bridge")
+                    || site.getKey().endsWith("Hospital") || site.getKey().equals("hospital")?12:8;
             var at=site.getValue();
             if (at.x()>=minX()-radius && at.x()<=maxX()+radius &&
                     at.z()>=minZ()-radius && at.z()<=maxZ()+radius) return true;

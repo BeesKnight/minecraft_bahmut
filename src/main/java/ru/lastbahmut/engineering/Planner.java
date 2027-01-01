@@ -61,6 +61,29 @@ public final class Planner {
             return parts.stream().map(Part::error).filter(s->!s.isEmpty() && !s.equals("Пропуск"))
                     .findFirst().orElse(accepted==0?"Все секции сняты":"");
         }
+        /** Lower bound before terrain, extra warehouse stops and delays at the site. */
+        public Estimate estimate(int workers,int depotX,int depotZ) {
+            double distance=0;
+            int hauled=0;
+            for(var p:parts)if(p.allowed() && p.cost()+p.reinforced()>0) {
+                double d=Math.hypot(p.plan().x()-depotX,p.plan().z()-depotZ);
+                distance=Math.max(distance,d);
+                if(d>48)hauled+=p.cost()+p.reinforced();
+            }
+            int trips=workers>0?Math.ceilDiv(hauled,ConstructionWagon.CAPACITY):0;
+            int handling=trips>0?trips*66+(int)Math.ceil(distance*(2*trips-1)/.49):
+                    workers>0?(int)Math.ceil(distance/.155):0;
+            int labour=Math.ceilDiv(ticks*10,Blueprint.labor(Math.max(1,workers),0));
+            return new Estimate(trips,workers,Math.ceilDiv(handling+labour,20));
+        }
+    }
+    public record Estimate(int trips,int workers,int seconds) {}
+
+    public static Stroke field(int x,int z,int endX,int endZ,int turn) {
+        int dx=Math.abs(endX-x),dz=Math.abs(endZ-z);
+        if(dx!=0 && dz!=0 || Math.max(dx,dz)>=MAX)throw new IllegalArgumentException("Нужна прямая линия до 64 блоков.");
+        var shortCut=new Stroke(Kind.TRENCH,x,z,turn,2,0);
+        return dx+dz==0?shortCut:shortCut.extend(endX,endZ);
     }
     private static Part deny(Blueprint b,String reason) {return new Part(b,0,0,0,reason);}
     private static Part estimate(Blueprint b,BattleMap map,List<Plot> existing,Function<Blueprint,String> check) {

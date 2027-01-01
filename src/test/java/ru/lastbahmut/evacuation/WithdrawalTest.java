@@ -82,6 +82,7 @@ class WithdrawalTest {
         assertFalse(order.active());
         assertEquals(34,quantity(1,Item.IRON));
         restore();
+        assertTrue(order.recovery().contains("Склад №0 · 1 ящ."));
     }
 
     @Test void baseClosesAndGarrisonLeavesAfterLastCart(){
@@ -314,6 +315,8 @@ class WithdrawalTest {
         assertEquals(6,rescue.patients().getFirst().bed());
         assertEquals(1,quantity(2,Item.BANDAGE));
         restore();
+        assertTrue(order.recovery().contains("Передано в лазарет 1"));
+        assertFalse(order.recovery().contains("госпиталь"));
     }
 
     @Test void livePanelReflectsTheActualOrderAndPriorityCannotDuplicateCargo(){

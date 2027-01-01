@@ -61,10 +61,13 @@ final class FieldGuide {
         var choices=field.directions();
         boolean preparing=field.workshop().preparation();
         var plan=field.operation();
+        var wagon=field.hamlet();
+        if(wagon!=null && wagon.near())HamletPanel.draw(p,wagon);
         if(!field.solo())shared(plan,preparing);
+        var alarm=plan.defence();
+        if(alarm!=null)p.tile(0,1,alarm.benefit()+" · "+alarm.title(),DANGER,()->p.focus(alarm.x(),alarm.z()));
+        if(wagon!=null && !wagon.near())HamletPanel.draw(p,wagon);
         if(preparing) {
-            var hut=p.screen.map.chart.map.point("hamlet");
-            p.tile(0,1,"Хутор · вылазка до сигнала",DEFAULT,()->p.focus(hut.x(),hut.z()));
             p.wrap("До сигнала открыт первый сектор. Граница на Z 500.",SOFT);
             p.key("Первый удар");
             p.wrap("Запад · тихий обход. Деревня · лес для стройки. Восток · дозор на пути к карьеру.",PAPER);

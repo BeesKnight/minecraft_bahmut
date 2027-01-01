@@ -54,6 +54,11 @@ public final class General {
 
     public int operation() { return number; }
     public long nextOperation() { return nextOperation; }
+    /** Existing detachments keep fighting. No new operation or reinforcement wave during recovery. */
+    public void regroup(long now,Profile profile) {
+        nextOperation=Math.max(nextOperation,now+profile.minPause);
+    }
+    public long pauseLeft(long now) { return Math.max(0,nextOperation-now); }
     public int lane() { return lane; }
     public Recon friendly() { return friendly; }
     public void geography(BattleMap map) { friendly.geography(map); enemy.geography(map); }
@@ -155,6 +160,14 @@ public final class General {
     }
 
     enum Occupation { INSPECT, FALL_BACK, REOPEN, FORTIFY, RECOVER, RELEASE }
+
+    enum DepotOrder { DEFEND, EVACUATE, ABANDON }
+    /** A local guard tries to disrupt the initial assault, then covers the surviving shipment. */
+    static DepotOrder depotOrder(boolean hasGuard,int progress,boolean open,boolean valuable) {
+        if(hasGuard && progress<300)return DepotOrder.DEFEND;
+        if(open && (hasGuard || valuable))return DepotOrder.EVACUATE;
+        return DepotOrder.ABANDON;
+    }
 
     /** Use only owned positions, completed inspection, traffic and reported pressure. */
     static Occupation occupation(boolean inspected, boolean supplied, boolean brokenCrossing,

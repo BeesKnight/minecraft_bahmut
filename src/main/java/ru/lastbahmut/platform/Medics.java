@@ -373,7 +373,9 @@ final class Medics {
                 cost=" • "+supply.label;
             }
             occupied.add(bed);
+            String lead=wound.care.lead(),partner=wound.care.partner();
             wound.care.admit(bed);
+            if(match.campaign!=null)match.s.chronicle.admitted(lead,partner);
             wound.x = site.x() + .5 + (field ? (index==0?-2:2) : index < 3 ? -5.5 : 5.5);
             wound.y = site.y() + .6;
             wound.z = site.z() + .5 + (field?0:(index % 3 - 1) * 4);
@@ -402,7 +404,6 @@ final class Medics {
             var player = online(level,match,action.player());
             int bandage = npcReachable(level,player,action.x(),action.z()) ? slot(player,Items.PAPER) : -1;
             if (rescue.continueAid(action,bandage >= 0,next)) {
-                match.s.team.get(Match.id(player)).aid++;
                 player.getInventory().removeItem(bandage,1);
                 player.inventoryMenu.broadcastChanges();
                 message(player,"№" + action.id() + " перевязан. Вызовите обоз через /lb rescue " + action.id());
@@ -490,14 +491,15 @@ final class Medics {
             switch (progress.event()) {
                 case INTERRUPTED -> message(helper, "Помощь прервана. Материалы сохранены.");
                 case BANDAGED, REVIVED -> {
-                    match.s.team.get(Match.id(helper)).aid++;
                     helper.getInventory().removeItem(item, 1);
                     helper.inventoryMenu.broadcastChanges();
                     if (revive) {
+                        match.s.chronicle.revived(match.time(),Match.id(helper),member.name);
                         message(helper, member.name + " снова в строю.");
                         finish(level, player, member, 40);
                         return;
                     }
+                    match.s.chronicle.dressed(Match.id(helper));
                     message(player, "Стабилизация завершена. До эвакуации восемь минут.");
                     message(helper, member.name + " стабилизирован. /lb carry — перенести."
                             + (match.s.team.get(Match.id(helper)).role().equals("medic") && !member.fieldRevived

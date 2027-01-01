@@ -49,6 +49,12 @@ final class Drafting {
         store=list.get((list.indexOf(stock())+1)%list.size()).id();
     }
     String command() {return stroke.command(priority)+" "+store;}
+    String estimate() {
+        var source=stock();
+        var work=quote.estimate(board.field().workshop().crew(),source.x(),source.z());
+        return (work.workers()==0?"Вручную":"Бригада "+work.workers()+" · рейсов "+work.trips())
+                +" · ≈ "+Board.time(work.seconds()*20L);
+    }
     boolean press(double u,double v,int key) {
         if(!active || tool==null || key==2 || !map.inside(u,v) || map.overOverview(u,v)
                 || !map.lens.contains(u-map.x,v-map.y))return false;

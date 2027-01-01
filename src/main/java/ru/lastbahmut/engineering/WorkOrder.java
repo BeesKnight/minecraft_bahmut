@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntPredicate;
+import ru.lastbahmut.campaign.Campaign;
 
 /** Persisted as one element of FieldWorks.jobs. Remaining work is measured in tenths of a worker-tick. */
 public final class WorkOrder {
@@ -18,10 +19,11 @@ public final class WorkOrder {
     public boolean rebuild;
     public String owner;
     public boolean paid;
+    private boolean duty;
     /** Null for old saves, direct build/repair commands, free digs and completed deliveries. */
     public MaterialDelivery delivery;
-    /** Prepaid material already unloaded at the worksite, in units of the original bill. */
-    public int unloaded;
+    /** Cumulative quantities. Unissued goods are still held at the warehouse. */
+    public int source=-1, issued, unloaded;
     public transient String status;
 
     public WorkOrder(int id, int site, int duration, int priority, int cost, String owner) {
@@ -59,11 +61,26 @@ public final class WorkOrder {
     }
     public boolean canManage(String player,boolean lead) { return lead || player.equals(owner); }
 
-    /** Called once after Logistics has withdrawn the entire approved bill. */
+    public boolean duty(){return duty;}
+    public boolean callBridgeCrew(Campaign campaign) {
+        if(site!=-1 || duty || paid || cost!=8 || campaign.bridgeOpen()
+                || campaign.materials()<cost || !campaign.hireWorkers(1))return false;
+        duty=true;
+        total=remaining=1200*10;
+        return true;
+    }
+    public void releaseBridgeCrew(Campaign campaign) {
+        if(!duty)return;
+        campaign.releaseWorkers(1);
+        duty=false;
+    }
+
+    /** Called once after Logistics has reserved the entire approved bill. */
     public void prepaid(int depot,int x,int z) {
         if (paid) return;
         paid=true;
         if (cost>0 || steel>0) {
+            source=depot;
             delivery=new MaterialDelivery(depot,x,z);
             status=delivery.status();
         }

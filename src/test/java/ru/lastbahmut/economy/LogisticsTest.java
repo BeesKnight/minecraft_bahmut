@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.campaign.Chronicle;
 import ru.lastbahmut.campaign.Profile;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.Depot.Recipe;
@@ -38,6 +39,44 @@ class LogisticsTest {
     private static void run(Campaign c,int ticks) {
         var online=List.of(new Campaign.Player("clerk",250.5,50.5,true));
         while (ticks-->0) c.tick(online,List.of());
+    }
+
+    @Test void stockPolicyPreservesTheUnderlyingRequestsAndSavedChoice() {
+        assertTrue(network.deposit(1,Map.of(Item.ARROWS,124)));
+        assertTrue(network.order(Mode.REQUEST,-1,1,Item.ARROWS,64,128,3,null,0,Path.AUTO,null,60,"")>0);
+        assertEquals(0,network.orders().getFirst().need());
+        network.policy(Freight.Policy.DEFEND);
+        assertEquals(4,network.orders().getFirst().need());
+        assertEquals(2,network.orders().getFirst().priority());
+        network.policy(Freight.Policy.ASSAULT);
+        assertEquals(0,network.orders().getFirst().need());
+        assertEquals(3,network.orders().getFirst().priority());
+        assertEquals(64,network.orders().getFirst().minimum());
+        network.policy(Freight.Policy.DEFEND);
+        run(300);
+        assertEquals(4,network.incoming(1,Item.ARROWS));
+        assertEquals(0,network.orders().getFirst().need());
+        assertEquals(1,network.orders().size());
+        var c=Campaign.start("long",1,6,42);
+        c.logistics().policy(Freight.Policy.WITHDRAW);
+        assertEquals(Freight.Policy.WITHDRAW,Campaign.load(c.save()).logistics().policy());
+    }
+
+    @Test void lastShipmentFollowsExplicitUrgencyAndIdentifiesTheDelayedRequest() {
+        network.policy(Freight.Policy.ASSAULT);
+        assertTrue(network.deposit(2,Map.of(Item.SHELLS,6)));
+        int fresh=network.create(220,119,30);
+        int low=network.order(Mode.REQUEST,2,1,Item.SHELLS,6,6,3,null,0,Path.AUTO,null,60,"");
+        int high=network.order(Mode.REQUEST,2,fresh,Item.SHELLS,6,6,3,null,0,Path.AUTO,null,60,"");
+        assertTrue(network.manage(high,"urgent"));
+        assertTrue(network.manage(low,"ford"));
+        assertFalse(network.manage(low,"wrong"));
+        run(300);
+        assertEquals(6,network.incoming(fresh,Item.SHELLS));
+        assertEquals(0,network.incoming(1,Item.SHELLS));
+        var delayed=network.orders().stream().filter(o->o.id()==low).findFirst().orElseThrow();
+        assertEquals(Path.FORD,delayed.path());
+        assertTrue(delayed.status().contains("№"+fresh),delayed::status);
     }
 
     @Test void allSixSizesPartialCratesAndAtomicReservations() {
@@ -141,6 +180,10 @@ class LogisticsTest {
     }
 
     @Test void controlledConvoyWaitsForItsGuideAndCanBeDivertedOrRecalled() {
+        var log=new Chronicle();
+        var service=new Chronicle.Contribution();
+        log.bind(key->service);
+        network.chronicle(log);
         assertTrue(network.order(Mode.ONCE,0,1,Item.IRON,16,16,2,Transport.WAGON,0,Path.AUTO,null,60,"clerk")>0);
         run(200);
         var v=network.trips().getFirst();
@@ -159,9 +202,35 @@ class LogisticsTest {
         assertEquals(16,stock(2,Item.IRON));
         assertEquals(0,stock(1,Item.IRON));
         assertEquals(0,depot.drivers());
+        assertTrue(service.report().isEmpty());
+        assertNull(log.first(Chronicle.Kind.FREIGHT));
+    }
+
+    @Test void guideEarnsOneReceiptOnlyWhenGoodsActuallyReachTheStore() {
+        var log=new Chronicle();
+        var driver=new Chronicle.Contribution();
+        log.bind(key->"driver".equals(key)?driver:null);
+        network.chronicle(log);
+        int target=network.create(250,109,30);
+        assertTrue(network.order(Mode.ONCE,0,target,Item.FOOD,30,30,2,Transport.WAGON,0,Path.AUTO,null,60,"driver")>0);
+        run(200);
+        assertTrue(driver.report().isEmpty());
+        for(int tick=0;tick<800 && stock(target,Item.FOOD)==0;tick++) {
+            var wagon=network.trips().getFirst();
+            traffic.witnesses(List.of(new Campaign.Player("driver",250.5,Math.min(109.5,wagon.z()+10),true)),null);
+            run(1);
+        }
+        assertEquals(30,stock(target,Item.FOOD));
+        assertEquals(time,log.first(Chronicle.Kind.FREIGHT).tick());
+        run(2000);
+        driver.validate();
+        assertEquals(1,driver.report().size());
+        assertTrue(driver.report().getFirst().contains("возницу 1"));
     }
 
     @Test void anInterceptedLoadCrossingTheBridgeDoesNotRefillTheBatteryAndFordCanReplaceIt() {
+        var log=new Chronicle();
+        network.chronicle(log);
         int south=network.create(250,460,100);
         assertTrue(network.deposit(1,Map.of(Item.SHELLS,60)));
         assertTrue(network.order(Mode.REQUEST,-1,south,Item.SHELLS,60,60,1,Transport.WAGON,0,Path.AUTO,null,60,"")>0);
@@ -170,10 +239,12 @@ class LogisticsTest {
         traffic.bridge(map,depot,false,events::add);
         assertEquals(1,traffic.lost(true));
         assertEquals(0,stock(south,Item.SHELLS));
+        assertNull(log.first(Chronicle.Kind.FORD));
         assertEquals(60,network.orders().getFirst().need());
         assertTrue(network.deposit(2,Map.of(Item.SHELLS,48)));
         run(5400);
         assertEquals(60,stock(south,Item.SHELLS));
+        assertTrue(log.first(Chronicle.Kind.FORD).text().contains("№"+south));
         assertEquals(0,network.incoming(south,Item.SHELLS));
         traffic.validate(map,depot,false);
     }

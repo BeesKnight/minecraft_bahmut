@@ -165,6 +165,17 @@ public final class PostOffice {
         attached.put(player,post.id);
     }
 
+    /** The same routing rule as the bird's first leg. The address can change while in flight. */
+    public int destination(Point from,java.util.Collection<Point> people) {
+        Set<Integer> staffed=new HashSet<>();
+        for(var person:people) {
+            var post=local(person,false);
+            if(post!=null)staffed.add(post.id);
+        }
+        var target=nearest(from,staffed);
+        return target==null?0:target.id;
+    }
+
     private Loft nearest(Point from, Set<Integer> staffed) {
         Loft best = null;
         double distance = Double.POSITIVE_INFINITY;

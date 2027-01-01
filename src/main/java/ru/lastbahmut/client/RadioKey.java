@@ -5,7 +5,6 @@ import ru.lastbahmut.voice.RadioSwitch;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
@@ -24,7 +23,7 @@ public final class RadioKey {
 
     private RadioKey() {}
     public static void register(IEventBus modBus) {
-        if (!ModList.get().isLoaded("voicechat")) return;
+
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(KEY));
         RadioSwitch.onReply(frequency -> {
             if (!pressed) {
@@ -52,6 +51,17 @@ public final class RadioKey {
         });
     }
 
+    static String keyName(){return KEY.getTranslatedKeyMessage().getString();}
+
+    static void phrases(Minecraft mc) {
+        var board=FrontClient.board;
+        if(board==null || !board.member() || !board.phase().equals("ACTIVE") || board.paused()
+                || mc.screen!=null || !mc.isWindowActive() || OrderWheel.showing())return;
+        var screen=new OperationsScreen();
+        screen.select(board.profile().equals("mill")?4:5);
+        mc.setScreen(screen);
+    }
+
     private static void reset() {
         RadioSwitch.reset();
         pressed = false;
@@ -65,10 +75,16 @@ public final class RadioKey {
             reset();
             return;
         }
-        boolean held = mc.screen == null && mc.isWindowActive() && KEY.isDown() && RadioSwitch.available();
+        while(KEY.consumeClick())if(!RadioSwitch.available())phrases(mc);
+        boolean held = mc.screen == null && mc.isWindowActive() && KEY.isDown() && RadioSwitch.available()
+                && !OrderWheel.showing();
         if (!held) {
             if (pressed) {
                 PacketDistributor.sendToServer(RadioSwitch.press(false));
+                if(mc.screen!=null || !mc.isWindowActive() || OrderWheel.showing()) {
+                    mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal("Рация · эфир завершён"),true);
+                    mc.player.playSound(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(),.35f,.7f);
+                }
             }
             reset();
         } else if (!pressed || --refresh <= 0) {

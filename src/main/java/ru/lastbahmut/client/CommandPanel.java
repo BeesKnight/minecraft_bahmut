@@ -131,6 +131,7 @@ final class CommandPanel {
         } else if(!board.member() || lobby)lobby(ended);
         else if(title.equals("Журнал")) journal();
         else if(ended) results(mill);
+        else if(board.paused() && !board.field().briefing().isEmpty()) intermission();
         else switch(title) {
             case "Штаб"->headquarters();
             case "Дорога"->guide.road();
@@ -193,6 +194,21 @@ final class CommandPanel {
         }
     }
 
+    private void intermission() {
+        key("Перерыв · время остановлено");
+        if(board.leader())tile(0,1,"Продолжить операцию",PRIMARY,()->send("pause off"));
+        else wrap("Продолжит ведущий · "+board.field().leader(),SEA);
+        tile(0,1,"Выйти из игры до продолжения",DEFAULT,()->{
+            var mc=net.minecraft.client.Minecraft.getInstance();
+            if(mc.level==null || !board.paused())return;
+            mc.level.disconnect();
+            mc.disconnect();
+            mc.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
+        });
+        wrap("Рейсы и лечение сохранены. Вернитесь до снятия паузы, чтобы остаться в повозке.",SOFT);
+        for(var row:board.field().briefing())wrap(row,PAPER);
+    }
+
     private void headquarters() {
         var d=board.desk();
         var desk=Grid.desk(screen.map.chart.map);
@@ -206,7 +222,12 @@ final class CommandPanel {
         bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
         text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    "+desk.x()+" / "+desk.z(),x+9,y+21,color);
         y+=40;
+        if(board.field().respite() && board.leader()) {
+            key("Затишье · время для перерыва");
+            tile(0,1,"Сохранить и поставить на паузу",PRIMARY,()->send("pause on"));
+        }
         if(board.field().operation()!=null)guide.headquarters();
+        else if(board.field().hamlet()!=null)HamletPanel.draw(this,board.field().hamlet());
         if(!d.here()) {
             tile(0,1,"Показать штаб",PRIMARY,()->focus(desk.x(),desk.z()));
             label("У стола доступны сводка и общая цель.",SOFT);
@@ -319,6 +340,7 @@ final class CommandPanel {
             tile(0,board.leader()?2:1,board.ready()?"Снять готовность":"Готов",board.ready()?ACTIVE:PRIMARY,
                     ()->send(board.ready()?"ready no":"ready yes"));
             if(board.leader())tile(1,2,board.players()==board.readyCount()?"Начать":"Готовы "+board.readyCount()+" / "+board.players(),board.players()==board.readyCount()?PRIMARY:LOCKED,()->send("start"));
+            if(!board.profile().equals("mill"))wrap(CampaignMenu.role(board.kit()),GOLD);
         }
         key("Участники");
         for(int i=1;i<board.rows().size();i++) label(board.rows().get(i),board.rows().get(i).startsWith("✓")?SEA:SOFT);
@@ -381,6 +403,8 @@ final class CommandPanel {
     private int section,stageAction=1;
     private Gate gate=Gate.ARRIVAL;
     private String operation="";
+    boolean rosterPage() {return section==3;}
+    void rosterPage(boolean roster) {section=roster?3:0;}
 
     boolean commanding() {
         return screen.tab==0 && board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
@@ -425,7 +449,7 @@ final class CommandPanel {
     private void squads(){
         if(!operation.equals(board.campaignId())) {
             operation=board.campaignId();
-            picked.clear();all=false;section=0;gate=Gate.ARRIVAL;stageAction=1;
+            picked.clear();all=false;gate=Gate.ARRIVAL;stageAction=1;
             if(OrderWheel.selected()>0)picked.add(OrderWheel.selected());
         }
         var ids=board.squads();
@@ -499,6 +523,16 @@ final class CommandPanel {
                             (ranks.limit()==3?" Офицер ведёт до 5 отрядов.":""),GOLD);
             }
             if(ids.isEmpty()) wrap("Наймите отряд и укажите рубеж на карте. От шести бойцов в отряде есть медик, от восьми — инженер.",SOFT);
+            if(rosterPage()) {
+                key("Управление в поле");
+                String wheel=FrontClient.WHEEL.getTranslatedKeyMessage().getString();
+                tile(0,1,wheel+(OrderWheel.toggleOnly?" · Только щелчок":" · Жест или щелчок"),ACTIVE,
+                        ()->OrderWheel.toggleOnly=!OrderWheel.toggleOnly);
+                tile(0,1,"Круг и подсказка · "+FrontClient.textScale+"%",DEFAULT,
+                        ()->FrontClient.textScale=FrontClient.textScale==130?100:FrontClient.textScale+15);
+                tile(0,1,"Подсказки у объектов · "+(FrontClient.showHints?"вкл":"выкл"),DEFAULT,
+                        ()->FrontClient.showHints=!FrontClient.showHints);
+            }
             label(board.headline(),GOLD);
             label(board.detail(),PAPER);
             if(!board.rows().isEmpty())label(board.rows().getFirst(),SOFT);
@@ -644,6 +678,10 @@ final class CommandPanel {
                 line(gun.staffed()?"Расчёт на месте":"Нужен расчёт","Снаряды "+gun.ammo()+" / 6",gun.staffed()?SEA:GOLD);
                 if(gun.ready()>board.ticks())label("Перезарядка · "+Board.time(gun.ready()-board.ticks()),GOLD);
             }
+            for(var request:board.field().mail().requests()) {
+                var age=Board.time(board.ticks()-request.seen());
+                tile(0,1,"Запрос · "+request.label()+" · "+age,ACTIVE,()->focus(request.x(),request.z()));
+            }
             key("Боеприпасы");
             String[] types={"Фугас","Осадный","Дым"};
             for(int i=0;i<3;i++) {
@@ -659,6 +697,19 @@ final class CommandPanel {
             if(gun!=null && !gun.staffed())wrap("Встаньте в 6 блоках от орудия или подведите двух бойцов.",GOLD);
             if(gun!=null && point)line("До цели",Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
                     gun.plan().z()-screen.map.tz))+" бл.",PAPER);
+            if(reason.isEmpty()) {
+                int tx=screen.map.tx,tz=screen.map.tz;
+                var shell=ru.lastbahmut.engineering.Shell.fire(gun.plan(),tx,tz,board.ticks());
+                int radius=ru.lastbahmut.siege.FireControl.Round.parse(SHELLS[ammo]).radius;
+                boolean friends=board.marks().stream().anyMatch(m->switch(m.kind()) {
+                    case "squad","friend","care","player","wagon" -> Math.hypot(m.x()-tx,m.z()-tz)<=radius+5;
+                    default -> false;
+                });
+                label("Подлёт "+(shell.duration()/20.0)+" с · разброс 0 м · радиус "+radius+" м",SOFT);
+                board.field().mail().contacts().stream().filter(s->Math.abs(s.x()-tx)<=5 && Math.abs(s.z()-tz)<=5)
+                        .findFirst().ifPresent(s->label("Донесение · "+Board.time(board.ticks()-s.seen())+" назад",GOLD));
+                if(friends)wrap("В зоне огня могут быть свои. Проверьте цель.",RED);
+            }
             tile(0,1,reason.isEmpty()?"Огонь   ·   "+screen.target():reason,reason.isEmpty()?DANGER:LOCKED,
                     ()->send("fire "+screen.target()+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id()));
             cmd(0,2,"Отмена огня","fire cancel");cmd(1,2,"Ремонт карты","fire clear");
@@ -692,7 +743,7 @@ final class CommandPanel {
                     wrap(s,blocked?RED:s.equals(selected)?PAPER:SOFT);
                 }
             } else label("Участки свободны",SOFT);
-            wrap("Для работы встаньте в 8 блоках и держите ПКМ с лопатой. Для укрепления и ремонта нужен топор.",SOFT);
+            wrap("Для работы встаньте в 8 блоках и держите "+FrontClient.useKey()+" с лопатой. Для укрепления и ремонта нужен топор.",SOFT);
             return;
         }
         if(!board.jobs().isEmpty()) {
@@ -724,6 +775,7 @@ final class CommandPanel {
             if(q!=null) {
                 line(draft.placed()?draft.dimensions():"Предпросмотр","Секций  "+q.accepted()+" / "+q.parts().size(),SEA);
                 line("Расход  "+q.basic()+" + "+q.steel()+" усил.","Работа  "+Board.time(q.ticks()),PAPER);
+                if(q.accepted()>0)label(draft.estimate(),SEA);
                 if(q.missingBasic()+q.missingSteel()>0)label("Нужно ещё  "+q.missingBasic()+" + "+q.missingSteel()+" усил.",GOLD);
                 if(!q.reason().isBlank())label(q.reason(),RED);
             } else {
@@ -734,7 +786,7 @@ final class CommandPanel {
             tile(0,1,!state.canPlan()?"Нет прав на утверждение":ok?"Утвердить  ·  "+q.accepted()+" секц.":"Утвердить",
                     ok?PRIMARY:LOCKED,()->send(draft.command()));
             if(k.cut())wrap("Золотой квадрат — огневая ступень. Спрыгните в окоп, запрыгните на жёлтую отметку и стреляйте стоя.",GOLD);
-            if(k==Kind.GUN)wrap("Стрелка показывает направление ствола. ПКМ по готовой пушке открывает прицел.",GOLD);
+            if(k==Kind.GUN)wrap("Стрелка показывает направление ствола. "+FrontClient.useKey()+" по готовой пушке открывает прицел.",GOLD);
             wrap("Бирюзовый — доступно. Красный — занято. Золотой — нехватка. ПКМ по секции исключает её из плана.",SOFT);
         } else {
             wrap("Выберите инструмент. Проведите линию или поставьте объект. Цену и свободные места увидите до утверждения.",SOFT);
@@ -783,6 +835,8 @@ final class CommandPanel {
     private void post(Board.Post post) {
         key("Голубиная почта");
         wrap(post.status(),SEA);
+        if(post.canManage())tile(0,1,post.clerk()?"Снять дежурного":"Дежурный · 1 паёк за метку",
+                post.clerk()?ACTIVE:DEFAULT,()->send(post.clerk()?"clerk off":"clerk on"));
         outbound.removeIf(id->post.entries().stream().noneMatch(r->r.id()==id && r.action()==1));
         inbox.removeIf(id->post.entries().stream().noneMatch(r->r.id()==id && r.action()==2));
         if(address>0 && !post.addresses().contains(address))address=0;
@@ -826,6 +880,13 @@ final class CommandPanel {
     private void intel(){
         key("Прогноз штаба");
         wrap(board.field().forecast(),PAPER);
+        if(!board.field().mail().contacts().isEmpty()) {
+            key("Запросить огонь");
+            for(var mark:board.field().mail().contacts().stream().limit(5).toList())
+                cmd(0,1,mark.label()+" · "+mark.x()+" / "+mark.z()+" · "+Board.time(board.ticks()-mark.seen()),
+                        "support "+mark.mark());
+            wrap("Заявка действует минуту. Выстрел подтверждает расчёт.",SOFT);
+        }
         post(board.field().mail());
         key("Наблюдения");
         for(var m:board.marks())if(m.kind().equals("intel")||m.kind().equals("stale")){
@@ -836,9 +897,9 @@ final class CommandPanel {
     private void medics(){
         key("Помощь рядом");
         var care=board.field().care();
-        if(!care.aidHint().isEmpty())tile(0,1,care.aidHint(),care.aidCommand().isEmpty()?LOCKED:PRIMARY,
+        if(!care.aidHint().isEmpty())tile(0,1,FrontClient.AID.getTranslatedKeyMessage().getString()+" · "+care.aidHint(),care.aidCommand().isEmpty()?LOCKED:PRIMARY,
                 ()->send(care.aidCommand()));
-        if(!care.carryHint().isEmpty())tile(0,1,care.carryHint(),care.carryCommand().isEmpty()?LOCKED:DEFAULT,
+        if(!care.carryHint().isEmpty())tile(0,1,FrontClient.CARRY.getTranslatedKeyMessage().getString()+" · "+care.carryHint(),care.carryCommand().isEmpty()?LOCKED:DEFAULT,
                 ()->send(care.carryCommand()));
         if(care.aidHint().isEmpty() && care.carryHint().isEmpty())wrap("Подойдите к раненому на четыре блока.",SOFT);
         wrap("Медик может поднять стабилизированного бойца. Следующий подъём доступен после визита в госпиталь.",SOFT);
@@ -869,13 +930,17 @@ final class CommandPanel {
     }
 
     private void radio(){
+        key("Сигнал с моей позицией");
+        cmd(0,2,"Помощь","signal help");cmd(1,2,"Иду","signal go");
+        cmd(0,2,"Держу","signal hold");cmd(1,2,"Отхожу","signal back");
         key("Частота");
         for(int i=0;i<CHANS.length;i++){
             String channel=CHANS[i];
             tile(i%2,2,CHANNELS[i],channel.equals(board.radio())?ACTIVE:channel.equals("sos")?DANGER:DEFAULT,()->send("channel "+channel));
         }
         wrap("Текст  /lb radio сообщение",SOFT);
-        wrap("Голос  R и кнопка речи Simple Voice Chat. Дождитесь зелёного индикатора.",SOFT);
+        wrap(RadioKey.keyName()+(ru.lastbahmut.voice.RadioSwitch.available()
+                ?" и кнопка речи Simple Voice Chat. Дождитесь зелёного индикатора.":" · сигналы без голоса."),SOFT);
         key("Командование");
         line("Командующий",board.field().leader(),SEA);
         line("Заместитель",board.field().deputy(),PAPER);
@@ -906,7 +971,7 @@ final class CommandPanel {
             for(int i=0;i<4;i++)cmd(i%2,2,SCENES[i],"replay "+VARIANTS[i]);
         }
         key("Сводка");
-        for(var s:board.rows())label(s,SOFT);
+        for(var s:board.rows())if(mill)label(s,SOFT);else wrap(s,SOFT);
         if(!mill) CampaignMenu.results(this);
     }
 }

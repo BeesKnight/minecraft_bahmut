@@ -64,6 +64,11 @@ final class Skirmish {
         if(event.getBlocked() && defender instanceof ServerPlayer p && p.level().dimension().equals(MatchServer.FRONT)
                 && Classes.active(p, Match.of(p.serverLevel()),"knight")!=null)
             event.setShieldDamage(event.shieldDamage()*.5f);
+        if(event.getBlocked() && match(defender,event.getDamageSource())!=null) {
+            var attacker=event.getDamageSource().getEntity();
+            if(attacker instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,"§e◈ Щит противника");
+            if(defender instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,"§b◈ Блок");
+        }
         if(!event.getBlocked() || !soldier(defender)
                 || !(event.getDamageSource().getDirectEntity() instanceof LivingEntity attacker)
                 || !attacker.getMainHandItem().is(ItemTags.AXES)
@@ -104,6 +109,11 @@ final class Skirmish {
         }
     }
 
+    private static void cue(ServerPlayer player,net.minecraft.sounds.SoundEvent sound,String text) {
+        player.playNotifySound(sound,SoundSource.PLAYERS,.38f,1);
+        player.displayClientMessage(Component.literal(text),true);
+    }
+
     static void after(LivingDamageEvent.Post event) {
         if(event.getNewDamage()<=0)return;
         var who=event.getEntity();
@@ -122,8 +132,9 @@ final class Skirmish {
         var dir=bearing(who,src);
         if(state.hit(src.getEntity().getId(),m.time(),dir.x,dir.z)) {
             who.stopUsingItem();
-            if(src.getEntity() instanceof ServerPlayer p)
-                m.actors.fight.warn(p,m.time(),"§6Выстрел сорван");
+            if(src.getEntity() instanceof ServerPlayer p)cue(p,SoundEvents.ITEM_BREAK,"§6× Выстрел сорван");
+        } else if(src.getEntity() instanceof ServerPlayer p) {
+            cue(p,SoundEvents.ARROW_HIT_PLAYER,"§a+ Попадание");
         }
     }
 }
