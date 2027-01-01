@@ -187,7 +187,7 @@ final class Quartermaster {
         };
         int cap=switch(item) {
             case FOOD -> 8;
-            case ARROWS -> !member.basicKit && (member.kit.equals("sniper") || member.kit.equals("archer"))?64:0;
+            case ARROWS -> !member.basicKit && (member.kit.equals("sniper") || member.kit.equals("archer"))?ru.lastbahmut.api.FieldActions.Arrows.CAP:0;
             case BANDAGE -> !member.basicKit && member.kit.equals("medic")?8:2;
             case CHARGE -> !member.basicKit && member.kit.equals("sapper")?1:0;
             default -> 0;

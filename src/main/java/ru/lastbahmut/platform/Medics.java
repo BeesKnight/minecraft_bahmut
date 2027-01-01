@@ -82,10 +82,10 @@ final class Medics {
         player.setGameMode(GameType.SPECTATOR);
         pin(level, player, wound);
         marker(level, member);
-        String alert = member.name + " ранен у " + player.getBlockX() + ", " + player.getBlockZ()
-                + ". Подойдите и нажмите H.";
+        var alert=Component.literal(member.name+" ранен у "+player.getBlockX()+", "+player.getBlockZ()
+                +". Подойдите и нажмите ").append(Component.keybind("key.lastbahmut.aid")).append(".");
         for (ServerPlayer ally : level.players()) {
-            if (ally != player && match.s.team.containsKey(Match.id(ally))) message(ally, alert);
+            if (ally != player && match.s.team.containsKey(Match.id(ally))) ally.sendSystemMessage(alert);
         }
         message(player, "У вас 30 секунд до перевязки. /lb giveup — отказаться от помощи.");
         match.setDirty();
@@ -501,9 +501,11 @@ final class Medics {
                     }
                     match.s.chronicle.dressed(Match.id(helper));
                     message(player, "Стабилизация завершена. До эвакуации восемь минут.");
-                    message(helper, member.name + " стабилизирован. /lb carry — перенести."
-                            + (match.s.team.get(Match.id(helper)).role().equals("medic") && !member.fieldRevived
-                            ? " H — поднять за комплект." : ""));
+                    var choices=Component.literal(member.name+" стабилизирован. ")
+                            .append(Component.keybind("key.lastbahmut.carry")).append(" — перенести.");
+                    if(match.s.team.get(Match.id(helper)).role().equals("medic") && !member.fieldRevived)
+                        choices.append(" ").append(Component.keybind("key.lastbahmut.aid")).append(" — поднять за 1 мёд.");
+                    helper.sendSystemMessage(choices);
                 }
                 case DISCHARGED -> {
                     finish(level, player, member, 100);

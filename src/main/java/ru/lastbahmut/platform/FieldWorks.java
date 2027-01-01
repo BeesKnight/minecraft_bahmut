@@ -109,7 +109,17 @@ final class FieldWorks {
     }
     boolean occupied(Blueprint b) {return sites.stream().anyMatch(s->s.plan.intersects(b));}
     void labor(ServerPlayer p,Match m,boolean active) {
-        crew.hold(Match.id(p),m.time(),active && m.active() && !m.s.paused && m.s.team.containsKey(Match.id(p)));
+        boolean held=active && m.active() && !m.s.paused && available(p.serverLevel(),p,m)
+                && !m.s.transport.aboard(p) && !FieldUse.busy(p) && !p.isShiftKeyDown();
+        crew.hold(Match.id(p),m.time(),held,()->{
+            var hit=p.pick(p.blockInteractionRange(),1,false);
+            if(!(hit instanceof net.minecraft.world.phys.BlockHitResult b)
+                    || hit.getType()!=net.minecraft.world.phys.HitResult.Type.BLOCK)return 0;
+            var at=b.getBlockPos();
+            if(ru.lastbahmut.maps.Workstations.at(m.map,at.getX(),at.getY(),at.getZ())!=null)return -1;
+            var selected=nearby(p,m).at(plots(),at.getX(),at.getY(),at.getZ());
+            return selected==null?0:selected.id();
+        });
     }
     private static boolean designer(ServerPlayer p,Match m) {
         return m.lead(p) || switch(m.s.team.get(Match.id(p)).role()) {
@@ -128,6 +138,24 @@ final class FieldWorks {
         }
         return plots;
     }
+    private ru.lastbahmut.api.FieldActions nearby(ServerPlayer p,Match m) {
+        if(!m.active() || m.s.paused || m.s.transport.aboard(p) || !available(p.serverLevel(),p,m))
+            return ru.lastbahmut.api.FieldActions.NONE;
+        var id=Match.id(p);
+        var member=m.s.team.get(id);
+        var offers=new ArrayList<ru.lastbahmut.api.FieldActions.Job>();
+        for(var job:jobs) {
+            if(job.site<0)continue;
+            var site=sites.get(job.site);
+            if(site.distance(p)>64)continue;
+            boolean shovel=site.plan.kind().cut() && !site.complete && job.remaining*5>job.total*3;
+            String progress=job.fieldStatus(crew.wagon);
+            offers.add(new ru.lastbahmut.api.FieldActions.Job(job.id,progress,shovel,job.workers.contains(id),
+                    !site.complete || member.role().equals("engineer")));
+        }
+        return new ru.lastbahmut.api.FieldActions(Facilities.arrows(m,p),List.copyOf(offers));
+    }
+
     Board.Workshop workshop(ServerPlayer p,Match m) {
         List<Board.Storage> stores=new ArrayList<>();
         var spawn=m.map.spawn(true);
@@ -145,7 +173,7 @@ final class FieldWorks {
             if(c.friendlyAt(flag.x(),flag.z()))control|=1<<i;
         }
         return new Board.Workshop(plots(),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
-                siege.report(m.time()),siege.batteries(p,m,sites));
+                siege.report(m.time()),siege.batteries(p,m,sites),nearby(p,m));
     }
     private String stock(ServerPlayer p,Match m,String[] args) {
         if(args.length!=4 || !designer(p,m))return "Пополнение склада доступно командиру или инженеру.";
@@ -625,7 +653,8 @@ final class FieldWorks {
             for (String id:job.workers) {
                 var p=level.getServer().getPlayerList().getPlayer(java.util.UUID.fromString(id));
                 if (!available(level,p,m) || p.distanceToSqr(x+0.5,64,z+0.5)>(site==null?144:64)) continue;
-                if(!crew.working(id,now) || !p.getMainHandItem().is(digging?Items.IRON_SHOVEL:Items.IRON_AXE))continue;
+                if(!crew.working(id,now,job.id) || FieldUse.busy(p) || p.isShiftKeyDown()
+                        || !p.getMainHandItem().is(digging?Items.IRON_SHOVEL:Items.IRON_AXE))continue;
                 if(needsEngineer && !m.s.team.get(id).role().equals("engineer"))continue;
                 available.add(id);
                 if(m.s.team.get(id).role().equals("engineer")) engineers.add(id);

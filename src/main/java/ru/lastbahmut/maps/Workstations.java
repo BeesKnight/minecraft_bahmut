@@ -22,9 +22,12 @@ public final class Workstations {
         return Map.copyOf(result);
     }
     public static String hint(String profile,int x,int y,int z) {
-        if(!"long".equals(profile) && !"blitz".equals(profile) && !"normal".equals(profile))return "";
-        var station=CACHE.computeIfAbsent(profile,key->index(BattleMap.load(key))).get(new Pos(x,y,z));
+        var station=at(profile,x,y,z);
         return station==null?"":"ПКМ · "+station.label();
+    }
+    public static Stop at(String profile,int x,int y,int z) {
+        if(!"long".equals(profile) && !"blitz".equals(profile) && !"normal".equals(profile))return null;
+        return CACHE.computeIfAbsent(profile,key->index(BattleMap.load(key))).get(new Pos(x,y,z));
     }
     public static String title(String id) {
         return switch(id) {
@@ -57,6 +60,7 @@ public final class Workstations {
             case "hospital" -> "Полковой госпиталь";
             case "fieldHospital" -> "Полевой госпиталь";
             case "cityHospital" -> "Городской госпиталь";
+            case "fort" -> "Выдача в крепости";
             case "store" -> "Районный склад";
             case "cityStore" -> "Городской склад";
             case "enemyStore" -> "Склад цитадели";
@@ -128,7 +132,10 @@ public final class Workstations {
             }
             case "ruin" -> place(out,s,BARREL_X,5,0,-3);
             case "fort" -> {
-                if(s.id().equals("fort"))break;
+                if(s.id().equals("fort")) {
+                    place(out,s,BARREL,6,0,-3);
+                    break;
+                }
                 if(map.id().equals("long"))place(out,s,CARTOGRAPHY_TABLE,8,0,0);
                 for(int x:new int[]{-9,9})for(int z:new int[]{-34,34})place(out,s,CARTOGRAPHY_TABLE,x+2,0,z+1);
             }

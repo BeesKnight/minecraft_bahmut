@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 public final class Requests {
     private record Entry(String body, String reply) {}
     private final Map<String, Entry> recent = new LinkedHashMap<>();
+    public boolean seen(UUID actor,UUID request) {return recent.containsKey(actor+"/"+request);}
     public String execute(UUID actor, UUID request, long expected, long actual, String body, Supplier<String> action) {
         String key = actor + "/" + request;
         Entry hit = recent.get(key);

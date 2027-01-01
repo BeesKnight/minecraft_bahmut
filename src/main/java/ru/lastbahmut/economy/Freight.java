@@ -43,7 +43,7 @@ public final class Freight {
         Mode mode;
         Item item,back;
         Path path;
-        boolean paused,active;
+        boolean paused,active,delayed;
         String driver,status="Ожидает отправки";
         long next;
     }
@@ -260,11 +260,18 @@ public final class Freight {
         if (slots<=8 && distance<100) return Transport.HANDCART;
         return slots>20?Transport.HEAVY_WAGON:Transport.WAGON;
     }
+    String shortage(Logistics l) {
+        for(var o:orders.values())if(o.delayed && !o.paused && need(l,o)>0)
+            return "Склад №"+o.target+" · "+Logistics.name(o.item)+" · "+o.status;
+        return "";
+    }
     private void send(Logistics l,Order o,long now) {
+        o.delayed=true;
         if (vehicles.size()>=32) { o.status="Нет свободной техники"; return; }
         if (!l.supplied(o.target)) { o.status="Получатель отрезан"; return; }
         int need=need(l,o);
         if (need==0) {
+            o.delayed=false;
             o.status=l.incoming(o.target,o.item)>0?"Уже в пути":"Запас достаточен";
             if (l.amount(o.target,o.item)>=o.goal) o.active=false;
             return;
@@ -317,6 +324,7 @@ public final class Freight {
         t.x=l.point(from).x()+.5; t.z=l.point(from).z()+.5; t.route=best.way; t.path=o.path;
         t.wait=20*t.boxes(); t.driver=o.driver; t.booked=true;
         vehicles.put(t.id,t);
+        o.delayed=false;
         o.status="Обоз №"+t.id+" · "+qty+" ед.";
         if (o.mode==Mode.ONCE) o.remaining-=qty;
         o.next=now+(o.mode==Mode.REGULAR?o.interval*20L:300);
@@ -456,6 +464,7 @@ public final class Freight {
         var pending=orders.values().stream().filter(o->!o.paused && o.next<=now &&
             (o.mode!=Mode.REQUEST || now%300==0) && (o.mode!=Mode.ONCE || o.remaining>0))
             .sorted(Comparator.comparingInt(this::priority)
+                .thenComparingInt(o->l.preferred(o.target)?0:1)
                 .thenComparingDouble(o->l.amount(o.target,o.item)/(double)minimum(o))
                 .thenComparingInt(o->o.id)).toList();
         for (var o:pending) {

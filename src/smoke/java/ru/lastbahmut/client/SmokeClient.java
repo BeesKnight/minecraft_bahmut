@@ -23,7 +23,7 @@ public final class SmokeClient {
     private static String world;
     private static boolean sprint;
     private static int beforeCrew;
-    private static long requested,orderedStart;
+    private static long requested,orderedStart,radioRevision;
     private static void facilityClick(Minecraft mc,int x,int y) {
         if(!(mc.screen instanceof FacilityScreen s))throw new IllegalStateException("Missing facility window");
         double pixel=mc.getWindow().getGuiScale();
@@ -482,6 +482,21 @@ public final class SmokeClient {
                 if(board.field().arrows().stream().noneMatch(a->a.task().equals("follow")))return;
                 mc.player.setYRot(0);
                 mc.player.setXRot(-12);
+                if(PROFILE.equals("blitz") && !ru.lastbahmut.voice.RadioSwitch.available()) {
+                    radioRevision=board.revision();
+                    net.minecraft.client.KeyMapping.click(RadioKey.KEY.getKey());
+                    step(94);return;
+                }
+            }
+            case 94 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=5)
+                    throw new IllegalStateException("R did not open the signal screen without voice");
+                if(board.revision()!=radioRevision)
+                    throw new IllegalStateException("Opening the signals changed the match");
+                shot(mc,"signals");
+                s.onClose();
+                System.out.println("LB-RADIO PASS R opened signals without voice or a match command");
+                step(30);return;
             }
             case 30 -> {
                 Link.command(board.revision(),"loft train");

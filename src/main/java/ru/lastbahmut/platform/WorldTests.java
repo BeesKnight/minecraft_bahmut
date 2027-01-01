@@ -81,6 +81,36 @@ public final class WorldTests {
                 "Duplicate plan or denied approval: "+response);
         Orders.execute(level,player,m,"plan ditch 107 164 2 4 0 1");
         test.assertTrue(m.s.works.queue(8).size()==2,"Second section missing");
+        var previous=ally.position();
+        int slot=ally.getInventory().selected;
+        for(int i=0;i<9;i++)if(ally.getInventory().getItem(i).is(Items.IRON_AXE))ally.getInventory().selected=i;
+        ally.setPos(109.5,64,150.5);
+        ally.setYRot(0);
+        ally.setXRot((float)Math.toDegrees(Math.atan2(ally.getEyeY()-64,3)));
+        var aimed=ally.pick(ally.blockInteractionRange(),1,false);
+        test.assertTrue(aimed instanceof net.minecraft.world.phys.BlockHitResult b &&
+                b.getBlockPos().equals(new BlockPos(109,63,153)),"No surface in reticle · "+aimed.getLocation());
+        var work=m.s.works.workshop(ally,m);
+        var focus=work.nearby().at(work.plots(),109,63,153);
+        test.assertTrue(focus!=null && !focus.joined() && focus.allowed(),"Missing field interaction");
+        String join="interact work 109 63 153 ";
+        Orders.execute(level,ally,m,join+(focus.id()+1));
+        test.assertTrue(!m.s.works.workshop(ally,m).nearby().at(work.plots(),109,63,153).joined(),
+                "Changed work id silently picked the aimed section");
+        String joined=Orders.execute(level,ally,m,join+focus.id());
+        test.assertTrue(m.s.works.workshop(ally,m).nearby().at(work.plots(),109,63,153).joined(),
+                "Failed to join the aimed work · "+joined);
+        ally.setPos(previous);
+        ally.getInventory().selected=slot;
+        var manual=new ConstructionCrew();
+        manual.hold("worker",40,true,()->2);
+        manual.hold("worker",45,true,()->1);
+        test.assertTrue(!manual.working("worker",46,1) && manual.working("worker",46,2)
+                && !manual.working("worker",54,2),"Held input transferred to another section or never expired");
+        manual.hold("worker",54,true,()->1);
+        test.assertTrue(manual.working("worker",54,1),"Fresh labor did not select the new target");
+        manual.hold("worker",55,false,()->1);
+        test.assertTrue(!manual.working("worker",55,1),"Release failed to stop work");
         Orders.execute(level,player,m,"works crew 1");
         test.assertTrue(m.campaign.reserve()==reserve-1,"Builder was not hired");
         var online=java.util.List.of(new Campaign.Player(Match.id(player),104,153,true));
@@ -162,6 +192,64 @@ public final class WorldTests {
         System.out.println("LB-BUILD PASS authorization + payment + crew + restore + flight + smoke + cancellation");
     }
 
+    private static void fieldUse(GameTestHelper test,Match m,FakePlayer player) {
+        var world=test.getLevel();
+        var station=ru.lastbahmut.maps.Workstations.all(m.map).stream().filter(s->s.id().equals("fort"))
+                .findFirst().orElseThrow();
+        var pos=new BlockPos(station.x(),station.y(),station.z());
+        var old=world.getBlockState(pos);
+        world.setBlock(pos,Blocks.BARREL.defaultBlockState(),2);
+        var inv=player.getInventory();
+        int slot=inv.selected;
+        inv.selected=8;
+        test.assertTrue(player.getMainHandItem().isEmpty(),"Need a free hand");
+        player.setPos(pos.getX()-2.5,pos.getY(),pos.getZ()+.5);
+        for(var item:inv.items)if(item.is(Items.ARROW))item.shrink(12);
+        var quote=Views.forPlayer(player,m).field().workshop().nearby().arrows();
+        test.assertTrue(quote!=null && quote.count()==12 && quote.depot()==0,"No local ammunition quote");
+        String command=quote.command(station);
+        int stock=m.campaign.arrows();
+        for(var item:java.util.List.of(Items.SHIELD,Items.BREAD,Items.HONEY_BOTTLE,Items.CROSSBOW,Items.BOW,Items.PAPER)) {
+            player.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,new ItemStack(item));
+            test.assertTrue(FieldUse.busy(player),"Vanilla action lost for "+item);
+            var click=new net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock(
+                    player,net.minecraft.world.InteractionHand.MAIN_HAND,pos,
+                    new net.minecraft.world.phys.BlockHitResult(pos.getCenter(),net.minecraft.core.Direction.WEST,pos,false));
+            test.assertTrue(FieldUse.vanilla(click) && click.isCanceled() &&
+                    click.getCancellationResult()==net.minecraft.world.InteractionResult.PASS,
+                    "Use did not pass through to "+item);
+            Orders.execute(world,player,m,command);
+            test.assertTrue(m.campaign.arrows()==stock && inv.countItem(Items.ARROW)==52,"Busy hand spent arrows");
+        }
+        player.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,ItemStack.EMPTY);
+        inv.selected=slot;
+        test.assertTrue(FieldUse.busy(player),"Crossbow lost priority");
+        inv.selected=8;
+        Orders.execute(world,player,m,command.replace(" 0 12"," 0 13"));
+        player.setPos(pos.getX()-12,pos.getY(),pos.getZ()+.5);
+        Orders.execute(world,player,m,command);
+        test.assertTrue(m.campaign.arrows()==stock && inv.countItem(Items.ARROW)==52,"Wrong quantity or distant refill");
+        player.setPos(pos.getX()-2.5,pos.getY(),pos.getZ()+.5);
+        var obstacle=pos.offset(-1,0,0);
+        var saved=world.getBlockState(obstacle);
+        world.setBlock(obstacle,Blocks.STONE.defaultBlockState(),2);
+        Orders.execute(world,player,m,command);
+        test.assertTrue(m.campaign.arrows()==stock,"Refilled through a wall");
+        world.setBlock(obstacle,saved,2);
+        String reply=Orders.execute(world,player,m,command);
+        Orders.execute(world,player,m,command);
+        test.assertTrue(inv.countItem(Items.ARROW)==64 && m.campaign.arrows()==stock-12
+                && Facilities.arrows(m,player)==null,"Ammunition transfer incorrect · "+reply);
+        world.setBlock(pos,Blocks.SPRUCE_DOOR.defaultBlockState(),2);
+        var door=new net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock(
+                player,net.minecraft.world.InteractionHand.MAIN_HAND,pos,
+                new net.minecraft.world.phys.BlockHitResult(pos.getCenter(),net.minecraft.core.Direction.WEST,pos,false));
+        test.assertTrue(FieldUse.vanilla(door) && !door.isCanceled(),"Door interaction blocked");
+        world.setBlock(pos,old,2);
+        inv.selected=slot;
+        System.out.println("LB-FIELD PASS hands + wall + range + quote + 12 arrows once");
+    }
+
     private static void campaignServices(GameTestHelper test,Match m,FakePlayer officer,FakePlayer medic) {
         var world=test.getLevel();
         var home=m.map.spawn(true);
@@ -181,8 +269,10 @@ public final class WorldTests {
         text=Orders.execute(world,officer,m,"kit archer");
         test.assertTrue(officer.getInventory().countItem(Items.CROSSBOW)==1
                 && m.campaign.arrows()==before-64,"Missing or unpaid crossbow: "+text);
+        fieldUse(test,m,officer);
+        officer.setPos(barracks.x(),barracks.y(),barracks.z());
         Orders.execute(world,officer,m,"kit engineer");
-        test.assertTrue(m.campaign.arrows()==before,"Exchange did not recover ammunition");
+        test.assertTrue(m.campaign.arrows()==before-12,"Exchange did not recover ammunition");
         Orders.execute(world,officer,m,"kit sapper");
         Orders.execute(world,officer,m,"kit engineer");
         Orders.execute(world,officer,m,"kit sapper");

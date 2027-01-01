@@ -33,8 +33,8 @@ public record Board(String phase, String profile, String variant, int difficulty
     public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed) {}
     public record Workshop(List<ru.lastbahmut.engineering.Planner.Plot> plots, List<Storage> stores,
                            int crew, int reserve, int control, boolean canPlan, boolean preparation,List<String> battery,
-                           List<Gun> guns) {
-        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of());
+                           List<Gun> guns,FieldActions nearby) {
+        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE);
     }
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
                            Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
@@ -48,7 +48,8 @@ public record Board(String phase, String profile, String variant, int difficulty
                            ru.lastbahmut.evacuation.Hamlet.View hamlet,boolean respite,List<String> briefing,int number,boolean casualty) {}
     public record Operation(ru.lastbahmut.solo.WinterGoals.Route target,String summary,List<String> duties,
                             List<String> owners,int duty,boolean ready,int readyCount,int total,int countdown,
-                            boolean commander,ru.lastbahmut.solo.WinterGoals.Route defence) {}
+                            boolean commander,ru.lastbahmut.solo.WinterGoals.Route defence,
+                            ru.lastbahmut.campaign.Campaign.Wing wing) {}
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

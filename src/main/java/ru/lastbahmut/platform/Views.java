@@ -194,7 +194,7 @@ final class Views {
         var operation=plan==null?null:new Board.Operation(plan.target(),plan.summary(),plan.duties(),
                 plan.owners().stream().map(owner->owner.isEmpty()?"":name(m,owner)).toList(),
                 plan.duty(),plan.ready(),plan.readyCount(),plan.total(),plan.countdown(),
-                enabled && (solo || id.equals(s.leader) || id.equals(s.deputy)),m.campaign.defence());
+                enabled && m.campaign.mayPlan(id),m.campaign.defence(),m.campaign.wing(id));
         if(enabled && !solo && operation!=null) {
             var target=operation.target();
             String task=plan.duty()==0?"Свободно":plan.duties().get(plan.duty()-1);

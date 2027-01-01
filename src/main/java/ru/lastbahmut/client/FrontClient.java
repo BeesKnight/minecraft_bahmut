@@ -1,5 +1,7 @@
 package ru.lastbahmut.client;
 
+import ru.lastbahmut.core.Playtest;
+
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -20,6 +22,21 @@ import static ru.lastbahmut.client.Ink.*;
 @Mod(value = LastBahmut.ID, dist = Dist.CLIENT)
 public final class FrontClient {
     static Board board;
+    private static final Playtest.Clock measurement=new Playtest.Clock(Playtest::log);
+    private static void measure(Minecraft mc) {
+        long now=net.minecraft.Util.getMillis();
+        if(board==null || !board.member() || mc.player==null || !board.phase().equals("ACTIVE")) {
+            measurement.close(now);
+            return;
+        }
+        var field=board.field();
+        boolean planning=mc.screen instanceof OperationsScreen s && (s.map.draft.active || s.tab==1 ||
+                s.tab==7 && field.operation()!=null && field.operation().commander())
+                || mc.screen instanceof LogisticsScreen || mc.screen instanceof WithdrawalScreen;
+        var state=Playtest.activity(!board.paused() && !mc.isPaused() && mc.isWindowActive(),field.casualty(),
+                field.transport().aboard(),mc.screen!=null,planning);
+        measurement.sample(new Playtest.Participant(field.number(),board.kit(),board.profile()),state,board.ticks(),now);
+    }
     private static boolean working;
     static final KeyMapping OPEN = key("hq",GLFW.GLFW_KEY_B);
     static final KeyMapping MAP = key("map",GLFW.GLFW_KEY_M);
@@ -28,7 +45,7 @@ public final class FrontClient {
     private static boolean visible=true;
     static void toggle(){visible=!visible;}
     static final KeyMapping AID = key("aid",GLFW.GLFW_KEY_H);
-    private static final KeyMapping SPOT = key("spot",GLFW.GLFW_KEY_J);
+    static final KeyMapping SPOT = key("spot",GLFW.GLFW_KEY_J);
     static final KeyMapping CARRY = key("carry",GLFW.GLFW_KEY_K);
     static final KeyMapping ROAD = key("road",GLFW.GLFW_KEY_V);
     static boolean showHints=true;
@@ -37,6 +54,11 @@ public final class FrontClient {
     static String useKey() {
         var key=Minecraft.getInstance().options.keyUse;
         return key.matchesMouse(GLFW.GLFW_MOUSE_BUTTON_RIGHT)?"ПКМ":key.getTranslatedKeyMessage().getString();
+    }
+    static String assigned(String hint) {
+        return hint.replace("B → Штаб",OPEN.getTranslatedKeyMessage().getString()+" → Карта")
+                .replace("Перевяжите раненого · H","Перевяжите раненого · "+AID.getTranslatedKeyMessage().getString())
+                .replace("нажмите H","нажмите "+AID.getTranslatedKeyMessage().getString());
     }
     private static KeyMapping key(String id,int key) {
         return new KeyMapping("key.lastbahmut."+id,key,"key.categories.lastbahmut");
@@ -67,6 +89,7 @@ public final class FrontClient {
             var mc = Minecraft.getInstance();
             Board old = board;
             if(!update.campaignId().equals(TacticalMap.campaign) || (old!=null && old.member() && !update.member())){
+                measurement.close(net.minecraft.Util.getMillis());
                 TacticalMap.clear();TacticalMap.campaign=update.campaignId();
                 alerts.clear();
             } else if(old!=null && update.member() && update.desk().here() && old.desk().here()
@@ -99,6 +122,7 @@ public final class FrontClient {
             else if(Minecraft.getInstance().screen==null)alerts.post(FieldAlerts.Priority.ORDER,s,net.minecraft.Util.getMillis());
         };
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+            if(Playtest.ENABLED)measure(Minecraft.getInstance());
             FrontWeather.update(Minecraft.getInstance(),board);
             OrderWheel.check(Minecraft.getInstance());
             if (Minecraft.getInstance().player == null) return;
@@ -107,20 +131,28 @@ public final class FrontClient {
                 discardActions();
                 return;
             }
-            while (OPEN.consumeClick()) Link.command(-1,"menu");
+            FieldTarget.release(Minecraft.getInstance());
+            while (OPEN.consumeClick()) {
+                if(!Minecraft.getInstance().isWindowActive() || FieldBindings.blocked(OPEN))continue;
+                var target=FieldTarget.aimed(Minecraft.getInstance());
+                if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
+                else Link.command(-1,"menu");
+            }
             while (MAP.consumeClick()) toggle();
             if (board == null || !board.member()) return;
             var mc=Minecraft.getInstance();
             while (ROAD.consumeClick()) {
                 var trips=board.field().transport();
-                if(!trips.available() || !board.profile().equals("long") || !board.phase().equals("ACTIVE"))continue;
+                if(!trips.available() || !board.profile().equals("long") || !board.phase().equals("ACTIVE")
+                        || board.paused() || FieldBindings.blocked(ROAD))continue;
                 var exit=trips.options().stream().filter(o->o.enabled() && o.action().startsWith("ride leave")).findFirst();
                 if(mc.screen!=null || !mc.isWindowActive())continue;
                 if(trips.aboard())exit.ifPresent(o->Link.command(board.revision(),o.action()));
                 else mc.setScreen(new RideScreen());
             }
             var hand=mc.player.getMainHandItem();
-            boolean held=mc.screen==null && mc.options.keyUse.isDown() && !board.jobs().isEmpty()
+            boolean held=mc.screen==null && mc.isWindowActive() && mc.options.keyUse.isDown() && !board.jobs().isEmpty()
+                    && !mc.player.isShiftKeyDown() && !ru.lastbahmut.platform.FieldUse.busy(mc.player)
                     && (hand.is(net.minecraft.world.item.Items.IRON_AXE)||hand.is(net.minecraft.world.item.Items.IRON_SHOVEL));
             if(working!=held || held && mc.player.tickCount%5==0) Link.command(-1,held?"labor":"release");
             working=held;
@@ -130,14 +162,17 @@ public final class FrontClient {
         });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             OrderWheel.reset();
+            FieldTarget.reset();
             FieldReport.cancel();
             alerts.clear();
+            measurement.close(net.minecraft.Util.getMillis());
             working=false;board=null;FrontWeather.reset();TacticalMap.clear();Chart.release();radar.chart=null;
         });
         NeoForge.EVENT_BUS.addListener(OrderWheel::key);
         NeoForge.EVENT_BUS.addListener(OrderWheel::button);
         NeoForge.EVENT_BUS.addListener(OrderWheel::scroll);
         NeoForge.EVENT_BUS.addListener(OrderWheel::screen);
+        NeoForge.EVENT_BUS.addListener(RadioKey::screen);
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
         NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered event)->{
             if(OrderWheel.showing()) {
@@ -147,6 +182,13 @@ public final class FrontClient {
             }
             if(!event.isUseItem() || event.getHand()!=net.minecraft.world.InteractionHand.MAIN_HAND)return;
             var mc=Minecraft.getInstance();
+            if(mc.player==null || !mc.isWindowActive() || ru.lastbahmut.platform.FieldUse.busy(mc.player))return;
+            var target=FieldTarget.aimed(mc);
+            if(FieldTarget.use(target)) {
+                event.setSwingHand(false);
+                event.setCanceled(true);
+                return;
+            }
             var gun=aimedGun(mc);
             if(gun==null || mc.player.isShiftKeyDown())return;
             event.setSwingHand(false);
@@ -198,12 +240,16 @@ public final class FrontClient {
                 && mc.hitResult instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
             var b=hit.getBlockPos();
             if(board.desk().here() && b.getX()==board.width()/2+8 && b.getY()==64 &&
-                    b.getZ()==(board.profile().equals("long")?100:50))return useKey()+"  ·  Открыть штабную карту";
-            var hint=ru.lastbahmut.maps.Workstations.hint(board.profile(),b.getX(),b.getY(),b.getZ());
-            if(!hint.isEmpty())return hint.replace("ПКМ",useKey());
+                    b.getZ()==(board.profile().equals("long")?100:50))
+                return (ru.lastbahmut.platform.FieldUse.busy(mc.player)?OPEN.getTranslatedKeyMessage().getString():useKey())
+                        +"  ·  Открыть штабную карту";
+            var target=FieldTarget.aimed(mc);
+            if(target!=null)return target.show();
         }
         var gun=aimedGun(mc);
-        if(gun!=null)return useKey()+"  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
+        if(gun!=null)return ru.lastbahmut.platform.FieldUse.busy(mc.player)?
+                OPEN.getTranslatedKeyMessage().getString()+" · Работы · орудие №"+gun.id():
+                useKey()+"  ·  Навести орудие №"+gun.id()+"   •   "+gun.ammo()+" / 6";
         if(mc.player==null || mc.level==null || mc.player.getY()>=64)return null;
         var part=FieldBlocks.part(mc.level.getBlockState(mc.player.blockPosition().below()));
         if(part!=Material.FIRE_STEP && part!=Material.WALK)return null;
@@ -214,6 +260,7 @@ public final class FrontClient {
     }
 
     static void overlay(RenderGuiEvent.Post event) {
+        FieldTarget.hide();
         var mc = Minecraft.getInstance();
         if (mc.screen!=null || mc.player==null || mc.options.hideGui || board==null || !board.member()) return;
         var g = event.getGuiGraphics();
@@ -224,10 +271,12 @@ public final class FrontClient {
         g.drawManaged(()->{
             int size=Math.clamp(g.guiWidth()/6,82,132),u=g.guiWidth()-size-8;
             String header = (board.paused()?"ПАУЗА":Board.time(board.ticks()))+"   "+board.headline();
-            int width=Math.min(u-17,Math.max(len(header),len(board.detail()))+18);
+            String radio=RadioKey.status();
+            String detail=radio==null?board.detail():radio;
+            int width=Math.min(u-17,Math.max(len(header),len(detail))+18);
             box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
             text(g,fit(header,width-14),15,12,GOLD);
-            text(g,fit(board.detail(),width-14),15,25,PAPER);
+            text(g,fit(detail,width-14),15,25,radio==null?PAPER:RadioKey.ready()?SEA:GOLD);
             String danger=mc.player.isOnFire()?"Вы горите!":mc.player.hurtTime>0 && mc.player.getHealth()<6?
                     "Тяжёлое ранение · в укрытие":null;
             var capture=board.field().capture();
@@ -236,9 +285,9 @@ public final class FrontClient {
             var wagon=board.field().hamlet();
             if(hint==null && showHints && wagon!=null && wagon.near())
                 hint=OPEN.getTranslatedKeyMessage().getString()+" · Последний обоз · "+wagon.status();
+            if(hint==null && showHints && !mc.player.isUsingItem())hint=tip(mc);
             if(hint==null && showHints && !board.field().mail().hint().isEmpty())
                 hint=SPOT.getTranslatedKeyMessage().getString()+" · "+board.field().mail().hint();
-            if(hint==null && showHints && !mc.player.isUsingItem())hint=tip(mc);
             if(board.station().contains("В ЭФИРЕ"))text(g,fit(board.station(),u-20),14,41,RED);
             else if(board.desk().until()>board.ticks()) {
                 var d=board.desk();

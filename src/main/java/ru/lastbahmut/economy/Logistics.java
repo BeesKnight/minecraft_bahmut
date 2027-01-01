@@ -39,6 +39,16 @@ public final class Logistics {
     public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     ru.lastbahmut.campaign.Chronicle chronicle(){return chronicle;}
     private transient BattleMap map;
+    private transient Integer preferredLane;
+    /** Headquarters breaks equal-urgency ties by the destination, never by the sender. */
+    public void preferredLane(int lane) {
+        if(lane< -1 || lane>2)throw new IllegalArgumentException("Неверное направление");
+        preferredLane=lane<0?null:lane;
+    }
+    boolean preferred(int store) {
+        var site=sites.get(store);
+        return preferredLane!=null && site!=null && Grid.lane(site.x,map.width())==preferredLane;
+    }
     private transient Depot depot;
     private transient Front front;
     private transient Convoys traffic;
@@ -383,6 +393,7 @@ public final class Logistics {
     public boolean manage(int id,String action) { return freight.manage(this,id,action); }
     public Freight.Policy policy() {return freight.policy();}
     public void policy(Freight.Policy value) {freight.policy(value);}
+    public String shortage() {return freight.shortage(this);}
     public List<Freight.OrderView> orders() { return freight.orders(this); }
     public List<Freight.TripView> trips() { return freight.trips(); }
     public boolean control(long id,String action,int target) {

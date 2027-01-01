@@ -37,7 +37,8 @@ final class FieldGuide {
 
     private void shared(Board.Operation plan,boolean preparing) {
         var target=plan.target();
-        p.key("Общая операция");
+        var wing=plan.wing();
+        p.key(wing==null?"Общая операция":"Группа "+wing.number()+(plan.commander()?" · вы старший":" · задача"));
         p.tile(0,1,target.title()+" · "+target.benefit(),ACTIVE,()->p.focus(target.x(),target.z()));
         p.wrap(plan.summary(),PAPER);
         if(preparing) {
@@ -52,7 +53,25 @@ final class FieldGuide {
             p.tile(0,1,plan.duties().get(i)+" · "+(mine?"Отпустить":owner.isEmpty()?"Беру":owner),
                     mine?ACTIVE:owner.isEmpty()?DEFAULT:LOCKED,()->p.send("duty "+(mine?0:task)));
         }
-        p.wrap(plan.duty()==0?"Можно действовать свободно.":"Чтобы сменить дело, выберите свободное.",SOFT);
+        if(wing==null) {
+            p.wrap(plan.duty()==0?"Можно действовать свободно.":"Чтобы сменить дело, выберите свободное.",SOFT);
+            return;
+        }
+        int other=3-wing.number();
+        p.line("Группа 1 · "+wing.firstCount()+" чел.","Группа 2 · "+wing.secondCount()+" чел.",SEA);
+        var route=wing.other();
+        p.tile(0,1,"Группа "+other+" · "+route.title()+" · "+route.benefit(),DEFAULT,()->p.focus(route.x(),route.z()));
+        p.wrap("Общий резерв "+wing.reserve()+" · при равной срочности первым снабжают фланг группы "+wing.priority()+".",PAPER);
+        if(wing.headquarters()) {
+            int next=3-wing.priority();
+            p.cmd(0,1,"Отдать приоритет группе "+next,"wingpriority "+next);
+            if(!wing.shortage().isBlank()) {
+                p.wrap(wing.shortage(),RED);
+                p.tile(0,1,"Проверить заявки",DEFAULT,()->p.logistics(1));
+            }
+        }
+        p.wrap("Сменить дело или группу можно у казармы, в своём дворе или на безопасном посту. Переход освободит дело и снимет готовность.",SOFT);
+        p.cmd(0,1,"Перейти в группу "+other,"wing "+other);
     }
 
     void headquarters() {

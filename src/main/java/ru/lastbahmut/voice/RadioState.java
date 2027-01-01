@@ -13,19 +13,25 @@ final class RadioState {
     private final Set<UUID> connected = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<UUID,Transmission> active = new ConcurrentHashMap<>();
 
-    void join(UUID player) { connected.add(player); }
-    void leave(UUID player) {
+    private final java.util.Map<UUID,Long> sequence=new java.util.HashMap<>();
+
+    synchronized void join(UUID player) { connected.add(player); }
+    synchronized void leave(UUID player) {
+        sequence.remove(player);
         connected.remove(player);
         active.remove(player);
     }
-    void clear() {
+    synchronized void clear() {
+        sequence.clear();
         active.clear();
         connected.clear();
     }
 
     /** Called with an authenticated Minecraft UUID and a server-assigned frequency. */
-    String press(UUID player, boolean held, String frequency, long now) {
-        if (!held || !connected.contains(player) || frequency == null || frequency.isBlank()) {
+    synchronized String press(UUID player, boolean held, String frequency, long pulse, long now) {
+        if(!connected.contains(player) || pulse<=sequence.getOrDefault(player,0L))return "";
+        sequence.put(player,pulse);
+        if (!held || frequency == null || frequency.isBlank()) {
             active.remove(player);
             return "";
         }

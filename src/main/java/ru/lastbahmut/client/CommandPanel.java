@@ -115,8 +115,10 @@ final class CommandPanel {
         if(board.member()) {
             int channel=List.of(CHANS).indexOf(board.radio());
             String name=channel<0?board.radio():CHANNELS[channel];
-            icon(g,"radio",x+w-len(name)-11,top+12,SEA);
-            end(g,name,x+w,top+8,SEA);
+            if(RadioKey.interrupted())name="Эфир завершён";
+            int color=RadioKey.interrupted()?GOLD:SEA;
+            icon(g,"radio",x+w-len(name)-11,top+12,color);
+            end(g,name,x+w,top+8,color);
         }
         clip(g,left+1,start,width-2,bottom-start,scale);
         y=start+2-screen.scroll;
@@ -282,7 +284,7 @@ final class CommandPanel {
         if(d.here() && d.mail()>0)cmd(0,1,"Опубликовать донесения","publish all");
         if(!board.journal().isEmpty()) {
             key("Последние события");
-            board.journal().stream().limit(3).forEach(s->wrap(s,SOFT));
+            board.journal().stream().limit(3).forEach(s->wrap(FrontClient.assigned(s),SOFT));
         }
     }
 
@@ -342,6 +344,7 @@ final class CommandPanel {
             if(board.leader())tile(1,2,board.players()==board.readyCount()?"Начать":"Готовы "+board.readyCount()+" / "+board.players(),board.players()==board.readyCount()?PRIMARY:LOCKED,()->send("start"));
             if(!board.profile().equals("mill"))wrap(CampaignMenu.role(board.kit()),GOLD);
         }
+        FieldBindings.warning(this);
         key("Участники");
         for(int i=1;i<board.rows().size();i++) label(board.rows().get(i),board.rows().get(i).startsWith("✓")?SEA:SOFT);
     }
@@ -532,6 +535,7 @@ final class CommandPanel {
                         ()->FrontClient.textScale=FrontClient.textScale==130?100:FrontClient.textScale+15);
                 tile(0,1,"Подсказки у объектов · "+(FrontClient.showHints?"вкл":"выкл"),DEFAULT,
                         ()->FrontClient.showHints=!FrontClient.showHints);
+                FieldBindings.list(this);
             }
             label(board.headline(),GOLD);
             label(board.detail(),PAPER);
@@ -734,13 +738,13 @@ final class CommandPanel {
                 entry=Math.min(entry,board.jobs().size()-1);
                 var selected=board.jobs().get(entry);
                 var number=selected.substring(1,selected.indexOf(' '));
-                tile(0,1,selected+"  ›",ACTIVE,()->entry=(entry+1)%board.jobs().size());
+                tile(0,1,selected.replace("ПКМ",FrontClient.useKey())+"  ›",ACTIVE,()->entry=(entry+1)%board.jobs().size());
                 cmd(0,3,"Помочь","works join "+number);
                 cmd(1,3,"Срочно","works priority "+number+" 1");
                 cmd(2,3,"Отменить","works cancel "+number);
                 for(String s:board.jobs()) {
                     boolean blocked=s.contains("Нет подъезда") || s.contains("путь перекрыт") || s.contains("Нет доступа");
-                    wrap(s,blocked?RED:s.equals(selected)?PAPER:SOFT);
+                    wrap(s.replace("ПКМ",FrontClient.useKey()),blocked?RED:s.equals(selected)?PAPER:SOFT);
                 }
             } else label("Участки свободны",SOFT);
             wrap("Для работы встаньте в 8 блоках и держите "+FrontClient.useKey()+" с лопатой. Для укрепления и ремонта нужен топор.",SOFT);
@@ -930,17 +934,19 @@ final class CommandPanel {
     }
 
     private void radio(){
+        wrap(RadioKey.keyName()+(ru.lastbahmut.voice.RadioSwitch.available()
+                ?" · удерживайте до подтверждения частоты. Потом нажмите кнопку речи Simple Voice Chat."
+                :" · сигналы без голоса. Нажмите фразу для отправки."),SOFT);
         key("Сигнал с моей позицией");
         cmd(0,2,"Помощь","signal help");cmd(1,2,"Иду","signal go");
         cmd(0,2,"Держу","signal hold");cmd(1,2,"Отхожу","signal back");
+        FieldBindings.warning(this);
         key("Частота");
         for(int i=0;i<CHANS.length;i++){
             String channel=CHANS[i];
             tile(i%2,2,CHANNELS[i],channel.equals(board.radio())?ACTIVE:channel.equals("sos")?DANGER:DEFAULT,()->send("channel "+channel));
         }
         wrap("Текст  /lb radio сообщение",SOFT);
-        wrap(RadioKey.keyName()+(ru.lastbahmut.voice.RadioSwitch.available()
-                ?" и кнопка речи Simple Voice Chat. Дождитесь зелёного индикатора.":" · сигналы без голоса."),SOFT);
         key("Командование");
         line("Командующий",board.field().leader(),SEA);
         line("Заместитель",board.field().deputy(),PAPER);
@@ -959,7 +965,7 @@ final class CommandPanel {
     private void journal(){
         if(board.journal().isEmpty())label("Пока нет событий.",SOFT);
         for(var s:board.journal()) {
-            y+=3;wrap(s,PAPER);box(g,x,y,w,1,LINE);y+=6;
+            y+=3;wrap(FrontClient.assigned(s),PAPER);box(g,x,y,w,1,LINE);y+=6;
         }
     }
     private void results(boolean mill) {

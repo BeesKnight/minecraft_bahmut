@@ -17,7 +17,8 @@ final class CampaignMenu {
             case "officer" -> "Командуйте пятью отрядами. Оставьте резерв до сигнала. В других классах разделите отряды между друзьями.";
             case "medic" -> FrontClient.AID.getTranslatedKeyMessage().getString()+
                     " · Перевяжите раненого, затем поднимите его за 1 мёд. Без медика любой может перевязать и взять носилки.";
-            case "scout" -> "Осмотрите переправу в трубу и отправьте донесение. Без разведчика передайте товарищам словесную отметку.";
+            case "scout" -> "Осмотрите переправу в трубу. "+FrontClient.SPOT.getTranslatedKeyMessage().getString()
+                    +" · отправить свежую метку. Без разведчика передайте товарищам словесную отметку.";
             default -> "Выберите класс для первой операции.";
         };
     }
@@ -52,7 +53,7 @@ final class CampaignMenu {
         p.cmd(0,1,"Передать путевые листы","documents");
         if(board.kit().equals("officer"))p.cmd(0,1,"Отметить ящик для списания","condemn");
         if(board.kit().equals("engineer")) {
-            p.cmd(0,1,"Списать · удерживать ПКМ","discard");
+            p.cmd(0,1,"Списать · удерживать "+FrontClient.useKey(),"discard");
             p.cmd(0,1,"Занять вражескую батарею","claim");
         }
     }

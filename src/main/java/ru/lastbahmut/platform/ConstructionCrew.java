@@ -52,14 +52,22 @@ final class ConstructionCrew {
     private final transient Map<Integer,Villager> actors=new HashMap<>();
     private final transient Set<Integer> assigned=new HashSet<>();
     private final transient Map<Integer,WorkOrder> carrying=new HashMap<>();
-    private final transient Map<String,Long> holding=new HashMap<>();
+    private record Hold(long tick,int job) {}
+    private final transient Map<String,Hold> holding=new HashMap<>();
 
     int size(){return crew.size();}
-    void hold(String id,long tick,boolean active) {
-        if(active)holding.put(id,tick);
-        else holding.remove(id);
+    void hold(String id,long tick,boolean active,java.util.function.IntSupplier aimed) {
+        if(!active) {holding.remove(id);return;}
+        var prior=holding.get(id);
+        // Keep the first section through projection changes. Completion must not move this
+        // gesture to a different order just because the two works share a crew member.
+        int job=prior!=null && prior.tick()>=tick-8?prior.job():aimed.getAsInt();
+        holding.put(id,new Hold(tick,job));
     }
-    boolean working(String id,long tick){return holding.getOrDefault(id,-100L)>=tick-8;}
+    boolean working(String id,long tick,int job) {
+        var held=holding.get(id);
+        return held!=null && held.tick()>=tick-8 && (held.job()==0 || held.job()==job);
+    }
     void clear(){
         transport.clear();
         actors.values().forEach(Entity::discard);

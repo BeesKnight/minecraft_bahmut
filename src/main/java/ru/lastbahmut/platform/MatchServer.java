@@ -1,5 +1,7 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.core.Playtest;
+
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -72,6 +74,11 @@ public final class MatchServer {
         });
         bus.addListener((PlayerInteractEvent.EntityInteract event) -> {
             if(!event.getTarget().getTags().contains(Actors.ACTOR))return;
+            if(FieldUse.busy(event.getEntity())) {
+                event.setCancellationResult(net.minecraft.world.InteractionResult.PASS);
+                event.setCanceled(true);
+                return;
+            }
             event.setCanceled(true);
             if(event.getEntity() instanceof ServerPlayer p && p.serverLevel().dimension().equals(FRONT)
                     && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
@@ -87,6 +94,7 @@ public final class MatchServer {
         });
         bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
             if (!event.getLevel().dimension().equals(FRONT))return;
+            if(FieldUse.vanilla(event))return;
             if(event.getEntity() instanceof ServerPlayer p && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
                 var level=p.serverLevel();
                 var m=Match.of(level);
@@ -110,7 +118,7 @@ public final class MatchServer {
                             for (String word : List.of("create mill","create mill close-entry","create mill break-bridge",
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
-                                    "report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
+                                    "wing 1","wing 2","wingpriority 1","wingpriority 2","report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
                                     "help","solo next","solo escort","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
                                     "plan ","works crew ","works load ","fire status","fire cancel","fire clear","fire "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
@@ -158,7 +166,7 @@ public final class MatchServer {
             return 0;
         }
         if (line.equals("help")) {
-            tell(p,"B → Снабжение · склады, рейсы, отход, казарма. Связь · станция и частоты.");
+            tellMap(p,""," → Тыл → Снабжение · склады, рейсы, отход, казарма. Отряд → Связь · станция и частоты.");
             tell(p,"/lb withdraw move|base <откуда> <куда> [срокСек] [повозки] [bridge|ford] [мест] [товар] [idПрикрытия]");
             tell(p,"/lb withdraw rush|cancel|repair|tow|route|reopen");
             return 1;
@@ -179,8 +187,10 @@ public final class MatchServer {
         if (line.length()>160 || line.isBlank()) return 0;
         long start = System.nanoTime();
         String notice;
+        boolean replayed=false;
         try {
             UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
+            replayed=Playtest.ENABLED && m.s.requests.seen(p.getUUID(),id);
             // A teammate's independent lobby selection cannot invalidate my explicit choice.
             boolean personal = m.s.phase==Match.Phase.LOBBY &&
                     (line.equals("join") || line.startsWith("kit ") || line.equals("ready yes") || line.equals("ready no"));
@@ -210,10 +220,21 @@ public final class MatchServer {
             tell(p,notice);
         }
         Link.send(p,Views.forPlayer(p,m),false,notice);
-        metrics.order(System.nanoTime()-start);
+        if(line.startsWith("interact card "))Facilities.refresh(p,m);
+        long elapsed=System.nanoTime()-start;
+        metrics.order(elapsed);
+        if(Playtest.ENABLED) {
+            var member=m.s.team.getOrDefault(Match.id(p),m.s.departed.get(Match.id(p)));
+            if(member!=null)Playtest.log(Playtest.action(new Playtest.Participant(member.number,member.role(),m.s.profile),
+                    m.time(),line,notice,replayed,elapsed/1_000_000));
+        }
         return 1;
     }
 
+    private static void tellMap(ServerPlayer p,String start,String end) {
+        p.sendSystemMessage(Component.literal("§6[Бахмут] §r"+start)
+                .append(Component.keybind("key.lastbahmut.hq")).append(end));
+    }
     private static void tell(ServerPlayer p,String text) {
         p.sendSystemMessage(Component.literal("§6[Бахмут] §r"+text));
     }
@@ -227,7 +248,7 @@ public final class MatchServer {
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,"У вас есть сохранённая позиция на фронте. Введите /lb join для возврата.");
         if(p.serverLevel()==level) TruceLine.check(level,m,p);
-        if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,"B или /lb — открыть штаб. /lb leave — вернуться.");
+        if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tellMap(p,""," или /lb — открыть штаб. /lb leave — вернуться.");
         Link.send(p,Views.forPlayer(p,m),member!=null && m.s.paused);
     }
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
@@ -292,7 +313,7 @@ public final class MatchServer {
                 m.s.phase = Match.Phase.LOBBY;
                 m.s.revision++;
                 m.checkpoint();
-                for (var p : server.getPlayerList().getPlayers()) tell(p,"Карта готова! Нажмите B или введите /lb join.");
+                for (var p : server.getPlayerList().getPlayers()) tellMap(p,"Карта готова! Нажмите "," или введите /lb join.");
             } else if (now % 100 == 0) m.setDirty();
         } else if (m.active()) {
             List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();

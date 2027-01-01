@@ -19,18 +19,19 @@ public final class RadioPlugin implements VoicechatPlugin {
 
     @Override public void registerEvents(EventRegistration registration) {
         var radio = RadioSwitch.SERVER;
-        registration.registerEvent(ClientVoicechatConnectionEvent.class, e -> RadioSwitch.voiceAvailable = e.isConnected());
-        registration.registerEvent(ClientSoundEvent.class, e -> {
-            if (!RadioSwitch.requesting) {
-                // A just-released transmitter must not forward the first local word to the previous channel.
-                if (RadioSwitch.releasingUntil != 0 && System.nanoTime() - RadioSwitch.releasingUntil < 0) e.cancel();
+        registration.registerEvent(ClientVoicechatConnectionEvent.class, e -> {
+            if(!e.isConnected()) {
+                RadioSwitch.disconnected();
                 return;
             }
-            var client = e.getVoicechat();
-            // Suppress a premature frame while the control packet is still in transit.
-            if (RadioSwitch.readyUntil == 0 || System.nanoTime() - RadioSwitch.readyUntil >= 0
-                    || !client.isPushToTalkKeyPressed() || client.getGroup() != null || e.isWhispering())
-                e.cancel();
+            var client=e.getVoicechat();
+            RadioSwitch.connected(()->!client.isDisconnected() && !client.isMuted()
+                    && !client.isDisabled() && client.getGroup()==null,client::isPushToTalkKeyPressed);
+        });
+        registration.registerEvent(ClientSoundEvent.class, e -> {
+            var client=e.getVoicechat();
+            if(!RadioSwitch.FRAMES.allow(System.nanoTime(),client.isPushToTalkKeyPressed(),
+                    client.isDisabled() || client.isMuted(),client.getGroup()!=null,e.isWhispering()))e.cancel();
         });
         registration.registerEvent(PlayerConnectedEvent.class, e -> radio.join(e.getConnection().getPlayer().getUuid()));
         registration.registerEvent(PlayerDisconnectedEvent.class, e -> radio.leave(e.getPlayerUuid()));

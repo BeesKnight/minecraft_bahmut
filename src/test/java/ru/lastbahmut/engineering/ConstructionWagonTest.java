@@ -78,6 +78,11 @@ class ConstructionWagonTest {
         for(int i=0;i<500;i++)
             assertFalse(job.advance(List.of("builder"),java.util.Set.of(),new java.util.HashSet<>(),n->fail()));
         assertEquals(50,job.percent());
+        assertTrue(job.fieldStatus(wagon).contains("40/80"));
+        for(int t=0;t<2000 && !wagon.carries(job.id);t++)tick();
+        assertTrue(wagon.carries(job.id));
+        assertTrue(job.fieldStatus(wagon).contains("40/80") && job.fieldStatus(wagon).contains("≈"),
+                ()->job.fieldStatus(wagon));
         assertEquals(job.remaining,job.materialLimit());
         for(int t=0;t<3000;t++)tick();
         assertNull(job.delivery);

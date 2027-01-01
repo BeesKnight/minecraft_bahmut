@@ -64,6 +64,11 @@ public final class ConstructionWagon {
             case UNLOADING -> "Разгрузка · "+load()+" ед.";
         };
     }
+    public String deliveryStatus() {
+        if(!paused && stalled<40 && phase==Phase.OUTBOUND)
+            return "Повозка ≈ "+(int)Math.ceil(distance(dropX,dropZ)/9.8)+" с";
+        return status();
+    }
     private int distance(double tx,double tz) {return (int)Math.ceil(Math.hypot(tx-x,tz-z));}
     public String progress(WorkOrder job) {
         if(!running())return "Нет подъезда к складу или стройке";

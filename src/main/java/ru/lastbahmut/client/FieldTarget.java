@@ -1,0 +1,71 @@
+package ru.lastbahmut.client;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import ru.lastbahmut.maps.Workstations;
+import ru.lastbahmut.network.Link;
+import ru.lastbahmut.platform.FieldUse;
+
+import static ru.lastbahmut.client.FrontClient.*;
+
+/** Labels and packets are built together from a single block and a single server snapshot. */
+record FieldTarget(String hint,String quick,String card,long revision) {
+    private static boolean sent;
+    private static FieldTarget shown;
+
+    static void hide() {shown=null;}
+    static void reset() {sent=false;hide();}
+    String show() {
+        shown=this;
+        return hint;
+    }
+
+    static void release(Minecraft mc) {
+        if(mc.player==null || !mc.options.keyUse.isDown())sent=false;
+    }
+
+    static boolean use(FieldTarget target) {
+        if(sent)return true;
+        // An urgent medical hint or a hidden HUD must never perform an unseen purchase.
+        if(target==null || target.quick.isEmpty() || !showHints || Minecraft.getInstance().options.hideGui
+                || !target.equals(shown))return false;
+        Link.command(target.revision,target.quick);
+        sent=true;
+        return true;
+    }
+
+    static FieldTarget aimed(Minecraft mc) {
+        if(!mc.isWindowActive() || board==null || !board.member() || board.paused() || !board.phase().equals("ACTIVE")
+                || mc.player==null || mc.level==null || mc.screen!=null || mc.player.isSpectator()
+                || !mc.player.isAlive() || board.field().transport().aboard()
+                || !(mc.hitResult instanceof BlockHitResult hit) || hit.getType()!=HitResult.Type.BLOCK)return null;
+        var pos=hit.getBlockPos();
+        int x=pos.getX(), y=pos.getY(), z=pos.getZ();
+        var workshop=board.field().workshop();
+        var site=Workstations.at(board.profile(),x,y,z);
+        var hand=mc.player.getMainHandItem();
+        boolean busy=FieldUse.busy(mc.player);
+        boolean shift=mc.player.isShiftKeyDown();
+        String open=OPEN.getTranslatedKeyMessage().getString();
+        if(site!=null) {
+            var arrows=workshop.nearby().arrows();
+            String card="interact card "+x+" "+y+" "+z;
+            String name=site.label();
+            if(arrows!=null && site.id().equals(arrows.site())) {
+                if(arrows.count()>0 && !busy && !shift)
+                    return new FieldTarget(useKey()+" · "+arrows.description(),arrows.command(site),card,board.revision());
+                name=arrows.description();
+            }
+            return new FieldTarget((busy || shift?open:useKey())+" · "+name,"",busy || shift?card:"",board.revision());
+        }
+        var job=workshop.nearby().at(workshop.plots(),x,y,z);
+        if(job==null || shift)return null;
+        boolean suitable=hand.is(job.shovel()?Items.IRON_SHOVEL:Items.IRON_AXE);
+        String action=job.allowed() && !busy && suitable && !job.joined()?
+                "interact work "+x+" "+y+" "+z+" "+job.id():"";
+        String hint=busy?job.status()+" · освободите руки":job.hint(useKey(),suitable);
+        return new FieldTarget(hint,action,"",board.revision());
+    }
+}

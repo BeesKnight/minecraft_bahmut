@@ -13,6 +13,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.Facility;
+import ru.lastbahmut.api.FieldActions;
+import net.minecraft.world.item.Items;
 import ru.lastbahmut.api.Facility.Entry;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.economy.Depot.Item;
@@ -27,12 +29,16 @@ import ru.lastbahmut.platform.map.MapBuilder;
 
 /** No client-provided command text is forwarded. Build the allowed actions anew on each click. */
 final class Facilities {
+    private static boolean front(ServerPlayer p) {
+        return p.serverLevel().dimension().equals(MatchServer.FRONT)
+                || p.isFakePlayer() && p.serverLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer;
+    }
     private static boolean accessible(ServerPlayer p,Match m,Stop stop) {
         var member=m.s.team.get(Match.id(p));
         if(m.campaign==null || !m.active() || m.campaign.finished() || m.s.paused || m.campaign.paused()
                 || member==null || member.down>0 || member.respawn>0 || member.needsRestore
                 || !p.isAlive() || p.isSpectator() || !Participants.enrolled(p)
-                || p.serverLevel().dimension()!=MatchServer.FRONT || p.containerMenu!=p.inventoryMenu)return false;
+                || !front(p) || p.containerMenu!=p.inventoryMenu)return false;
         var level=p.serverLevel();
         var pos=new BlockPos(stop.x(),stop.y(),stop.z());
         var eye=p.getEyePosition();
@@ -41,6 +47,66 @@ final class Facilities {
                 || !level.getBlockState(pos).is(MapBuilder.state(stop.tile()).getBlock()))return false;
         var hit=level.clip(new ClipContext(eye,center,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p));
         return hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(pos);
+    }
+
+    private static int[] bay(Match m,String site) {
+        var b=m.map.point(site);
+        return new int[]{b.x(),b.z()+switch(site) {
+            case "fort" -> 0;
+            case "cityStore" -> 8;
+            default -> -8;
+        }};
+    }
+
+    /** Nearby stock is a quote for a specified site, not a reservation. */
+    static FieldActions.Arrows arrows(Match m,ServerPlayer p) {
+        var member=m.s.team.get(Match.id(p));
+        if(member==null || !member.role().equals("sniper") && !member.role().equals("archer"))return null;
+        int carried=p.getInventory().countItem(Items.ARROW);
+        if(carried>=FieldActions.Arrows.CAP)return null;
+        for(var site:List.of("fort","store","cityStore","enemyStore")) {
+            if(!m.map.points().containsKey(site))continue;
+            var at=bay(m,site);
+            if(p.distanceToSqr(at[0]+.5,64,at[1]+.5)>64 || !m.campaign.ready(site))continue;
+            var l=m.campaign.logistics();
+            for(var store:l.stores())if(store.x()==at[0] && store.z()==at[1] && store.open())
+                return FieldActions.Arrows.quote(member.role(),site,store.id(),carried,
+                        l.available(store.id()).getOrDefault(Item.ARROWS,0));
+        }
+        return null;
+    }
+
+    static String interact(ServerLevel level,ServerPlayer p,Match m,String[] a) {
+        if(a.length<5 || p.serverLevel()!=level || !front(p)
+                || m.s.transport.aboard(p) || !Participants.enrolled(p))return "Действие недоступно";
+        var pos=new BlockPos(Integer.parseInt(a[2]),Integer.parseInt(a[3]),Integer.parseInt(a[4]));
+        if(!p.canInteractWithBlock(pos,0) || !level.hasChunkAt(pos))return "Подойдите к объекту";
+        if(a[1].equals("work") && a.length==6) {
+            if(FieldUse.busy(p) || p.isShiftKeyDown())return "Освободите руки для работы";
+            var hit=p.pick(p.blockInteractionRange(),1,false);
+            if(!(hit instanceof net.minecraft.world.phys.BlockHitResult b) || hit.getType()!=HitResult.Type.BLOCK
+                    || !b.getBlockPos().equals(pos))return "Наведите на секцию";
+            var workshop=m.s.works.workshop(p,m);
+            var job=workshop.nearby().at(workshop.plots(),pos.getX(),pos.getY(),pos.getZ());
+            if(job==null || !job.allowed() || job.id()!=Integer.parseInt(a[5]))
+                return "Проверьте выбранную секцию и класс";
+            if(!p.getMainHandItem().is(job.shovel()?Items.IRON_SHOVEL:Items.IRON_AXE))
+                return job.shovel()?"Возьмите лопату":"Возьмите топор";
+            return m.s.works.execute(level,p,m,new String[]{"works","join",a[5]});
+        }
+        var stop=Workstations.at(m.map,pos.getX(),pos.getY(),pos.getZ());
+        if(stop==null || !accessible(p,m,stop))return "Подойдите к отмеченному рабочему месту";
+        if(a[1].equals("card") && a.length==5) {
+            open(level,p,m,pos);
+            return "";
+        }
+        if(!a[1].equals("arrows") || a.length!=7 || FieldUse.busy(p) || p.isShiftKeyDown())
+            return "Для быстрой выдачи освободите руки";
+        var quote=arrows(m,p);
+        if(quote==null || !quote.site().equals(stop.id()) || quote.depot()!=Integer.parseInt(a[5])
+                || quote.count()!=Integer.parseInt(a[6]) || quote.count()==0)
+            return "Выдача изменилась · проверьте доступ и запас стрел";
+        return Quartermaster.execute(level,p,m,new String[]{"store","issue",a[5],"ARROWS"});
     }
 
     static boolean open(ServerLevel level,ServerPlayer p,Match m,BlockPos pos) {
@@ -185,7 +251,7 @@ final class Facilities {
                 }
             }
             case "hospital" -> hospital();
-            case "store" -> warehouse();
+            case "store","fort" -> warehouse();
             case "bunker" -> {
                 icon="base";
                 add("repair","Ремонт бункера","","Начать ремонт",role.equals("engineer")?"":"Нужен инженер",
@@ -266,8 +332,7 @@ final class Facilities {
         defend();
     }
     private int[] bay() {
-        var b=m.map.point(stop.id());
-        return new int[]{b.x(),b.z()+(stop.id().equals("cityStore")?8:-8)};
+        return bay(m,stop.id());
     }
     private void warehouse() {
         icon="crate";
@@ -284,14 +349,24 @@ final class Facilities {
         int id=store.id();
         var goods=l.available(id);
         String used="Склад №"+id+"    Ящики   "+Logistics.slots(store.goods())+"/"+store.slots();
+        var offer=arrows(m,p);
+        boolean priced=offer!=null && offer.site().equals(stop.id()) && offer.count()>0;
+        if(priced) {
+            add("issueARROWS_"+offer.count(),"Пополнить стрелы","× "+offer.count(),offer.description(),"",
+                    "store issue "+id+" ARROWS",used,"Личный лимит   "+FieldActions.Arrows.CAP,
+                    "Свободно   "+goods.getOrDefault(Item.ARROWS,0));
+            rows.addFirst(rows.removeLast());
+        }
         for(Item item:Item.values()) {
             int n=goods.getOrDefault(item,0),slot=Logistics.units(item);
             String name=FacilityBook.title(item);
             String stock="Свободно   "+n+"    В пути   "+l.incoming(id,item);
-            if(switch(item){case FOOD,ARROWS,BANDAGE,ARMOUR,CHARGE,REPAIR -> true;default -> false;})
+            if(!(priced && item==Item.ARROWS)
+                    && switch(item){case FOOD,ARROWS,BANDAGE,ARMOUR,CHARGE,REPAIR -> true;default -> false;})
                 add("issue"+item,name,""+n,"Получить со склада",!store.open()?"Склад закрыт":n==0?"Нет запаса":
                     p.distanceToSqr(store.x()+.5,64,store.z()+.5)>64?"Откройте пюпитр у ворот":"",
                     "store issue "+id+" "+item,used,stock,"Выдача у ворот   "+store.x()+" / "+store.z());
+            if(id==0)continue;
             add("order"+item,"Подвоз · "+name,""+n,"Заказать пополнение",!manager?"Нужен интендант":
                     store.open()?"":"Склад закрыт","request add 0 "+id+" "+item+" "+slot+" "+slot*2+" 3 auto auto",
                     used,stock,"Пополнять из тыла до "+slot*2,"При остатке меньше "+slot);

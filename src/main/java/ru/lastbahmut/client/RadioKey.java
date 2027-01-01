@@ -8,50 +8,42 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 /** The key changes routing only. The voice client exclusively manages push-to-talk and muting. */
 public final class RadioKey {
-    private static final KeyMapping KEY = new KeyMapping("key.lastbahmut.radio", GLFW.GLFW_KEY_R, "key.categories.lastbahmut");
-    private static boolean pressed;
-    private static int refresh;
-    private static String tuned = "";
-    private static long acknowledgedAt;
+    static final KeyMapping KEY = new KeyMapping("key.lastbahmut.radio", GLFW.GLFW_KEY_R, "key.categories.lastbahmut");
+    private static final RadioControl control=new RadioControl(RadioSwitch.timeout());
+    private static long interruptedUntil;
 
     private RadioKey() {}
     public static void register(IEventBus modBus) {
-
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(KEY));
-        RadioSwitch.onReply(frequency -> {
-            if (!pressed) {
-                if (frequency.isEmpty()) RadioSwitch.endRelease();
-                return;
-            }
-            tuned = frequency;
-            acknowledgedAt = System.nanoTime();
-            RadioSwitch.acknowledged(tuned.isEmpty() ? acknowledgedAt : acknowledgedAt + RadioSwitch.timeout() / 2);
+        RadioSwitch.onReply((pulse,frequency) -> {
+            if(control.acknowledge(pulse,frequency,System.nanoTime()))RadioSwitch.acknowledged(control.readyUntil());
+            else if(!control.pressed() && pulse==control.pulse() && frequency.isEmpty())RadioSwitch.endRelease();
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> tick());
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             RadioSwitch.disconnected();
-            reset();
-        });
-        NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post event) -> {
-            var mc = Minecraft.getInstance();
-            if (!pressed || mc.options.hideGui || mc.screen != null) return;
-            boolean live = !tuned.isEmpty() && System.nanoTime() - acknowledgedAt < RadioSwitch.timeout() / 2;
-            String label = live ? "● RADIO  " + tuned.toUpperCase(java.util.Locale.ROOT) : "○ RADIO  —";
-            var gui = event.getGuiGraphics();
-            int x = (gui.guiWidth()-mc.font.width(label))/2;
-            gui.fill(x-4,38,x+mc.font.width(label)+4,53,0xdc101e20);
-            gui.drawString(mc.font,label,x,42,live ? 0xff8df5ac : 0xffffb569,false);
+            control.end(true);
+            interruptedUntil=0;
         });
     }
 
     static String keyName(){return KEY.getTranslatedKeyMessage().getString();}
+    static boolean interrupted(){return interruptedUntil>net.minecraft.Util.getMillis();}
+    static boolean ready(){return control.ready(System.nanoTime());}
+    static String status() {
+        if(RadioSwitch.waiting())return "Рация · отпустите кнопку речи";
+        if(interrupted())return "Рация · эфир завершён";
+        if(!control.pressed())return null;
+        return (ready()?"● Готово · нажмите речь":"○ Жду частоту")+" · "+
+                FrontClient.board.radio().toUpperCase(java.util.Locale.ROOT);
+    }
 
     static void phrases(Minecraft mc) {
         var board=FrontClient.board;
@@ -62,35 +54,42 @@ public final class RadioKey {
         mc.setScreen(screen);
     }
 
-    private static void reset() {
-        RadioSwitch.reset();
-        pressed = false;
-        tuned = "";
-        refresh = 0;
+    static void screen(ScreenEvent.Opening event) {
+        if(control.pressed())apply(Minecraft.getInstance(),control.end(true));
     }
 
     private static void tick() {
-        var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.getConnection() == null) {
-            reset();
+        var mc=Minecraft.getInstance();
+        boolean click=false;
+        while(KEY.consumeClick())click=true;
+        if(mc.player==null || mc.getConnection()==null) {
+            control.end(true);
+            RadioSwitch.reset();
             return;
         }
-        while(KEY.consumeClick())if(!RadioSwitch.available())phrases(mc);
-        boolean held = mc.screen == null && mc.isWindowActive() && KEY.isDown() && RadioSwitch.available()
-                && !OrderWheel.showing();
-        if (!held) {
-            if (pressed) {
-                PacketDistributor.sendToServer(RadioSwitch.press(false));
-                if(mc.screen!=null || !mc.isWindowActive() || OrderWheel.showing()) {
-                    mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal("Рация · эфир завершён"),true);
-                    mc.player.playSound(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(),.35f,.7f);
-                }
-            }
-            reset();
-        } else if (!pressed || --refresh <= 0) {
-            pressed = true;
-            refresh = 4;
-            PacketDistributor.sendToServer(RadioSwitch.press(true));
+        var board=FrontClient.board;
+        boolean permitted=!RadioSwitch.waiting() && mc.screen==null && mc.getOverlay()==null && mc.isWindowActive()
+                && !OrderWheel.showing() && board!=null && board.member() && board.phase().equals("ACTIVE")
+                && !board.paused();
+        if(permitted && click && FieldBindings.blocked(KEY))permitted=false;
+        var action=control.tick(permitted,RadioSwitch.available(),click,KEY.isDown(),
+                board==null?"":board.campaignId(),board==null?"":board.radio(),RadioSwitch.session(),System.nanoTime());
+        apply(mc,action);
+    }
+
+    private static void apply(Minecraft mc,RadioControl.Action action) {
+        if(action==RadioControl.Action.NONE)return;
+        if(action==RadioControl.Action.SIGNALS) {
+            phrases(mc);
+            return;
+        }
+        boolean held=action==RadioControl.Action.PRESS;
+        if(mc.getConnection()!=null)PacketDistributor.sendToServer(RadioSwitch.press(control.pulse(),held));
+        if(mc.getConnection()==null)RadioSwitch.reset();
+        if(held)interruptedUntil=0;
+        if(action==RadioControl.Action.INTERRUPT && mc.player!=null) {
+            interruptedUntil=net.minecraft.Util.getMillis()+2500;
+            mc.player.playSound(net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(),.35f,.7f);
         }
     }
 }

@@ -85,7 +85,7 @@ final class Orders {
             me.respawn = respawn;
             me.fieldRevived = revived;
             if (down > 0 || respawn > 0) player.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
-            return "Добро пожаловать. Откройте штаб клавишей B.";
+            return "Добро пожаловать. Откройте штаб через /lb.";
         }
         if (action.equals("save") && lead) return "Контрольная точка сохранена.";
         if(s.stalled) {
@@ -256,9 +256,21 @@ final class Orders {
             if(!c.ready(key,ready))return "Сбор недоступен или готовность уже изменена.";
             return ready?"Вы готовы. Дождитесь отряда.":"Готовность снята. Подготовка продолжается.";
         }
-        if(action.equals("duty") && a.length==2) {
+        if(action.equals("wingpriority") && a.length==2) {
+            if(player.isSpectator() || !player.isAlive())return "Выйдите из режима наблюдения.";
+            return c.prioritize(key,number(a,1,1,2))?"Группа снабжается первой при равной срочности.":
+                    "Приоритет уже задан или нет полномочий штаба.";
+        }
+        if((action.equals("wing") || action.equals("duty")) && a.length==2) {
+            if(player.isSpectator() || !player.isAlive() || player.isPassenger() || s.transport.aboard(player))
+                return "Сначала высадитесь у безопасного поста.";
+            if(c.wing(key)!=null && Math.abs(player.getY()-64)>2)return "Спуститесь на землю у своего поста.";
+            if(action.equals("wing"))
+                return c.wing(key,number(a,1,1,2),player.getX(),player.getZ())?"Группа изменена. Проверьте свою задачу.":
+                        "Смена группы недоступна. Подойдите к безопасному посту и оставьте бойца в прежней группе.";
             int task=number(a,1,0,3);
-            if(!c.duty(key,task))return "Дело уже занято или недоступно.";
+            if(!c.duty(key,task,player.getX(),player.getZ()))return c.wing(key)==null?"Дело уже занято или недоступно.":
+                    "Дело занято или для смены нужен безопасный пост.";
             return task==0?"Свободные действия.":"Дело принято.";
         }
         if(action.equals("delegate") || action.equals("revoke")) {
@@ -296,6 +308,7 @@ final class Orders {
                     : c.command(key,arg(a,1),arg(a,2),number(a,3,0,m.map.width()-1),number(a,4,0,m.map.length()-1));
             case "telegraph" -> Facilities.telegraph(player,m,arg(a,1));
             case "facility" -> Facilities.execute(level,player,m,a);
+            case "interact" -> Facilities.interact(level,player,m,a);
             case "solo" -> SoloFront.command(player,m,a);
             case "priority" -> CommandDesk.priority(level,player,m,a);
             case "station" -> Stations.set(m,player,arg(a,1));
@@ -312,7 +325,7 @@ final class Orders {
                     ? c.mark(key,player.getX(),player.getZ(),action.equals("discard")) : "Нужен соответствующий класс";
             case "inspect" -> !me.basicKit && me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";
             case "salvage" -> c.salvage(key,player.getX(),player.getZ());
-            default -> "Нет такого приказа. Откройте штаб клавишей B.";
+            default -> "Нет такого приказа. Откройте штаб через /lb.";
         };
     }
 

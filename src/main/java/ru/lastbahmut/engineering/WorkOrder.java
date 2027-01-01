@@ -86,6 +86,15 @@ public final class WorkOrder {
         }
     }
 
+    public String fieldStatus(ConstructionWagon wagon) {
+        String progress=percent()+"%";
+        if(delivery!=null) {
+            progress+=" · "+unloaded+"/"+(cost+steel);
+            if(wagon.carries(id))return progress+" · "+wagon.deliveryStatus();
+        }
+        return progress+" · "+progress();
+    }
+
     public String progress() {
         if (status!=null) return status;
         return delivery==null?"В очереди":delivery.status();

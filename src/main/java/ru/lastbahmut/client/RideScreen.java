@@ -29,7 +29,7 @@ final class RideScreen extends Screen {
         y=Math.round((height-H*scale)/2);
     }
     private boolean available() {
-        return board!=null && board.member() && board.campaignId().equals(match) && board.phase().equals("ACTIVE")
+        return board!=null && board.member() && board.campaignId().equals(match) && board.phase().equals("ACTIVE") && !board.paused()
                 && board.field().transport().available() && !board.field().transport().aboard();
     }
     void refresh() {

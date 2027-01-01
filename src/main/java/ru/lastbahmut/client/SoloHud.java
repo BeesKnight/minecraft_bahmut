@@ -73,7 +73,7 @@ final class SoloHud {
         String note="";
         for(var mark:board.marks()) {
             if(mark.kind().equals("mission"))mission=mark;
-            if(mark.kind().equals("soloStatus"))note=mark.label();
+            if(mark.kind().equals("soloStatus"))note=FrontClient.assigned(mark.label());
         }
         int y=board.station().contains("В ЭФИРЕ") || board.desk().until()>board.ticks()?58:41;
         int max=g.guiWidth()-Math.clamp(g.guiWidth()/6,82,132)-25;
@@ -98,7 +98,7 @@ final class SoloHud {
             int color=c.blocked()?RED:GOLD;
             boolean progress=c.total()>0;
             String time=progress?"  "+c.progress()/20+"/"+c.total()/20+" с":"";
-            String action=c.action()+time;
+            String action=FrontClient.assigned(c.action())+time;
             int w=Math.min(max,Math.max(len(c.title())+len(range)+34,len(action)+20));
             box(g,7,y,w,progress?35:31,0xec17251d);
             icon(g,"flag",19,y+9,color);
@@ -143,7 +143,7 @@ final class SoloHud {
             for(int j:new int[]{-1,1})for(int i=1;i<=3;i++)
                 box(g,u+(int)Math.round((5-i)*sn+j*i*cs),v-(int)Math.round((5-i)*cs-j*i*sn),2,2,GOLD);
         }
-        text(g,fit(mission.label(),w-len(range)-36),31,y+5,GOLD);
+        text(g,fit(FrontClient.assigned(mission.label()),w-len(range)-36),31,y+5,GOLD);
         end(g,range,w,y+5,PAPER);
         text(g,fit(note,w-14),15,y+18,SOFT);
     }

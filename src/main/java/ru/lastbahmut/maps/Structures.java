@@ -59,6 +59,11 @@ final class Structures {
             default -> throw BattleMap.error(site.id(),site.at(),"unknown structure " + site.kind());
         }
         if (plan.winter()) winterDetails();
+        if(site.id().equals("fort")) {
+            p(YELLOW_CONCRETE,6,-1,-3);
+            p(BARREL,6,0,-3);
+            p(LANTERN,6,1,-3);
+        }
     }
 
     // Shared local coordinates keep every work surface and entrance in the same position

@@ -224,16 +224,46 @@ public final class Campaign {
 
     public record Operation(WinterGoals.Route target,String summary,List<String> duties,List<String> owners,
                             int duty,boolean ready,int readyCount,int total,int countdown,long escort) {}
+    public record Wing(int number,int priority,int firstCount,int secondCount,
+                       WinterGoals.Route other,boolean headquarters,int reserve,String shortage) {}
     public void roster(Collection<String> team) {
-        if(plan!=null)plan.roster(team);
+        if(plan!=null) {
+            plan.roster(team,front);
+            logistics().preferredLane(plan.supplyLane());
+        }
+    }
+    private boolean headquarters(String id) {return id.equals(chief) || id.equals(deputy);}
+    public Wing wing(String id) {
+        if(plan==null || !plan.split() || !plan.member(id))return null;
+        return plan.wing(id,front,headquarters(id),reserve(),headquarters(id)?logistics().shortage():"");
+    }
+    public boolean prioritize(String id,int number) {
+        if(!accepting() || plan==null || !plan.member(id) || !headquarters(id) || !plan.prioritize(number))return false;
+        logistics().preferredLane(plan.supplyLane());
+        message("Штаб · при равной срочности снабжать группу "+number+" первой");
+        return true;
+    }
+    private boolean safePost(double x,double z) {
+        if(!roadSafe(x,z) || !friendlyAt((int)x,(int)z))return false;
+        var f=front.flag(front.slot((int)x,(int)z));
+        if(!f.ready(time) || f.disputed() || f.planting()>0 || f.progress()>0)return false;
+        var home=map.spawn(true);
+        var barracks=map.point("barracks");
+        return Math.hypot(x-home.x(),z-home.z())<=16 || Math.hypot(x-barracks.x(),z-barracks.z())<=12
+                || Math.hypot(x-f.x,z-f.z)<=12 || Math.hypot(x-f.x,z-f.z+32)<=18;
+    }
+    public boolean wing(String id,int number,double x,double z) {
+        return accepting() && plan!=null && plan.split() && safePost(x,z) && plan.switchGroup(id,number);
     }
     public Operation operation(String id) {
         if(plan==null || !plan.member(id))return null;
         return plan.view(id,front,time,time<battleAt,army,
                 solo!=null && army.squad(solo.escort())!=null?solo.escort():0);
     }
-    private boolean mayPlan(String id) {
-        return plan!=null && plan.member(id) && (solo!=null?solo.owns(id):id.equals(chief) || id.equals(deputy));
+    public boolean mayPlan(String id) {
+        if(plan==null || !plan.member(id))return false;
+        if(solo!=null)return solo.owns(id);
+        return plan.split()?plan.senior(id,chief,deputy):headquarters(id);
     }
     public boolean ready(String id,boolean yes) {
         if(!accepting() || plan==null || solo!=null)return false;
@@ -244,13 +274,20 @@ public final class Campaign {
         return true;
     }
     public boolean duty(String id,int task) {
-        return accepting() && plan!=null && plan.duty(id,task);
+        return duty(id,task,Double.NaN,Double.NaN);
+    }
+    public boolean duty(String id,int task,double x,double z) {
+        if(!accepting() || plan==null || !plan.member(id))return false;
+        if(plan.split() && plan.assigned(id) && !safePost(x,z))return false;
+        return plan.duty(id,task);
     }
     /** A disconnect is a server event, including while a campaign is paused. */
     public boolean disconnected(String id) {
         if(plan==null || !plan.member(id))return false;
+        boolean senior=plan.split() && mayPlan(id);
+        plan.absent(id);
         boolean withdrew=plan.ready(id,false,time,battleAt);
-        return plan.duty(id,0) || withdrew;
+        return plan.duty(id,0) || withdrew || senior;
     }
 
     public record Capture(int x,int z,int radius,String title,String action,int progress,int total,boolean blocked) {}
@@ -287,14 +324,16 @@ public final class Campaign {
     public boolean redirect(String player,int index) {
         if(!accepting() || !mayPlan(player) || time<battleAt ||
                 directions(player).stream().noneMatch(r->r.index()==index))return false;
-        setObjective(index);
+        setObjective(player,index);
         return true;
     }
 
-    private void setObjective(int index) {
-        plan.propose(index);
+    private void setObjective(String player,int index) {
+        plan.propose(player,index);
+        logistics().preferredLane(plan.supplyLane());
         if(solo!=null)solo.openFront(index,front.flag(index),time,this::message);
-        else message("Общая цель · "+WinterGoals.name(index)+" · "+WinterGoals.benefit(index));
+        else message((plan.split()?"Группа "+plan.number(player):"Общая цель")+" · "+
+                WinterGoals.name(index)+" · "+WinterGoals.benefit(index));
     }
 
     /** A solo order starts combat on the next tick. A shared proposal needs each member's consent. */
@@ -307,7 +346,7 @@ public final class Campaign {
             battleAt=time+1;
             general.startAt(battleAt);
         }
-        setObjective(index);
+        setObjective(player,index);
         return true;
     }
 
@@ -319,6 +358,7 @@ public final class Campaign {
         if(!accepting() || !mayPlan(player) || time<battleAt)return null;
         FirstShift choice=null;
         for(int lane=0;lane<3;lane++) {
+            if(plan.split() && !headquarters(player) && plan.lane(player)!=lane)continue;
             var flag=front.flag(3+lane);
             if(flag.owner()!=HUMAN || flag.capturedAt()==0 || choice!=null && flag.capturedAt()<=choice.captured)continue;
             var recipe=lane==1?Depot.Recipe.LUMBER:Depot.Recipe.FARM;
@@ -1162,6 +1202,7 @@ public final class Campaign {
         if (!accepting()) return;
         time++;
         if(plan!=null) {
+            plan.attendance(online);
             if(plan.due(time)) {
                 battleAt=time;
                 general.startAt(battleAt);
@@ -1325,6 +1366,7 @@ public final class Campaign {
         traffic.attach(front,false);
         traffic.restore(players);
         traffic.validate(map,depot,front.bridgeOpen());
+        if(plan!=null)logistics().preferredLane(plan.supplyLane());
         if (withdrawal==null) withdrawal=new Withdrawal();
         withdrawal.validate(time,map,front,army,logistics());
         rescue.validateField(logistics());
