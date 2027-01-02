@@ -12,6 +12,7 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.lwjgl.glfw.GLFW;
 import ru.lastbahmut.network.Link;
+import ru.lastbahmut.core.Playtest;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,9 +44,21 @@ final class OrderWheel {
     private final ClientLevel level;
     private final boolean leader;
     private final QuickOrders input;
+    private final Playtest.Participant participant;
+    private final long opened;
+
+    private static void close(boolean submitted) {
+        if(active==null)return;
+        if(active.participant!=null)Playtest.log(Playtest.wheel(active.participant,active.opened,
+                active.input.chosen(),submitted,Util.getMillis()-active.input.pressed));
+        active.input.cancel();
+        active=null;
+    }
 
     private OrderWheel(Minecraft mc,QuickOrders.Target target) {
         level=mc.level;
+        participant=Playtest.ENABLED?new Playtest.Participant(board.field().number(),board.kit(),board.profile()):null;
+        opened=board.ticks();
         leader=board.leader();
         input=new QuickOrders(memory,board.campaignId(),board.revision(),board.squads(),
                 board.field().commands(),target,Util.getMillis());
@@ -92,7 +105,7 @@ final class OrderWheel {
     }
 
     static void reset() {
-        active=null;
+        close(false);
         resumePointer=false;
         memory.current("",List.of());
     }
@@ -101,7 +114,7 @@ final class OrderWheel {
         resumePointer=false;
         if(active==null)return;
         var mc=Minecraft.getInstance();
-        active=null;
+        close(false);
         if(event.getNewScreen() instanceof PauseScreen && mc.isWindowActive()) {
             // Esc closes only the wheel. Resume after Minecraft.pauseGame has paused local sounds.
             event.setCanceled(true);
@@ -120,8 +133,7 @@ final class OrderWheel {
     static void cancel(Minecraft mc) {
         if(active==null)return;
         FrontClient.discardActions();
-        active.input.cancel();
-        active=null;
+        close(false);
         grab(mc);
     }
 
@@ -189,10 +201,15 @@ final class OrderWheel {
         wheel.finish(mc,confirm?wheel.input.confirm():wheel.input.click(action(part(x,y))));
     }
     private void finish(Minecraft mc,String command) {
-        if(input.closed()) {
+        if(!input.closed())return;
+        if(command.isBlank()) {
             cancel(mc);
-            if(!command.isBlank())Link.command(input.revision,command);
+            return;
         }
+        FrontClient.discardActions();
+        close(true);
+        grab(mc);
+        Link.command(input.revision,command);
     }
     private int hover(Pointer pointer) {
         double x=pointer.x,y=pointer.y;

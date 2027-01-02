@@ -16,6 +16,10 @@ public final class Playtest {
     private static final Set<String> TARGETS=Set.of("front","squad","board","return","home","leave","bandage","revive",
             "card","work","arrows","lift","join","drop","request","confirm","go","help","hold","back","done","follow","assault","retreat","patrol",
             "cover","cancel","send","mark","clear","yes","no","on","off","unmark","dig","manual","mark-FIRST","mark-GRAIN","mark-TOOLS","mark-SECOND","FIRST","SECOND","GRAIN","TOOLS");
+    private static final Set<String> WORKS=Set.of("mark","unmark","dig","load","cancel","join","crew","priority");
+    private static final Set<String> MOVES=Set.of("move","base","rush","cancel","priority","route","send","tow","repair");
+    private static final Set<String> SUPPLY=Set.of("refit","once","regular","lead","pause","resume","recall",
+            "redirect","auto","bridge","ford","urgent","cancel","add","issue","production","create","batch","policy");
     public enum Activity { FIELD, MENU, PLANNING, RIDE, AID, INACTIVE }
     private Playtest() {}
     public record Participant(int number,String role,String profile) {
@@ -64,10 +68,15 @@ public final class Playtest {
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String action,String reply) {
         if(action.equals("works") && reply.matches("Начало [0-9]+ / [0-9]+ · .*"))return "accepted reason=-";
+        if((action.equals("store") || action.equals("facility"))
+                && reply.matches(".+ · [0-9]+ чел[.] · .+ × [0-9]+ → тыл №0 · [0-9]+:[0-9]{2}"))return "accepted reason=-";
+        if(starts(reply,"Смена назначена · склад №","Нормы снабжения · ","Приказ передан экипажу.",
+                "Заявка обновлена.","Вы в бригаде на работе №") || reply.matches("Заявка №[0-9]+ (принята[.]|· ведите обоз, .*)"))
+            return "accepted reason=-";
         if(action.equals("facility") && reply.matches(".+ · рабочих [0-9]+/[0-9]+ · склад №[0-9]+( · .*)?"))
             return "accepted reason=-";
         if(starts(reply,"План уже изменён","Кампания сменилась","Запрос с таким номером",
-                "Обоз изменился","Метка изменилась","Рейс изменился","Адресат изменился","Рубеж изменился"))return "denied reason=stale";
+                "Завершён новый выпуск","Потребность изменилась","Обоз изменился","Метка изменилась","Рейс изменился","Адресат изменился","Рубеж изменился"))return "denied reason=stale";
         if(starts(reply,"Не удалось выполнить","Укажите","Неверн"))return "denied reason=arguments";
         if(starts(reply,"Приказ принят","Приказ получен","Этап добавлен","В пути","Вы вышли","Вы готовы",
                 "Готовность","Добро пожаловать","Выбран класс","Операция началась","Перевязка","Полевой подъём",
@@ -84,15 +93,59 @@ public final class Playtest {
             return "denied reason=unavailable";
         return "reply reason=unclassified";
     }
-    public static String action(Participant actor,long tick,String command,String reply,boolean repeated,long durationMs) {
-        String[] parts=command.strip().split("\\s+",4);
-        if(!ACTIONS.contains(parts[0]))return "";
-        String target="-";
-        if(parts.length>1) {
-            if(TARGETS.contains(parts[1]))target=parts[1];
-            else if(parts[1].matches("[0-9]{1,9}"))target=parts[1];
+    private static boolean number(String text) {
+        return !text.isEmpty() && text.length()<=9 && text.chars().allMatch(c->c>='0' && c<='9');
+    }
+    private static String option(String value,Enum<?>[] options) {
+        for(var e:options)if(e.name().equalsIgnoreCase(value))return e.name();
+        return "-";
+    }
+    // Parse targets by command grammar. In particular a station token is private even if all digits.
+    private static String target(String[] p) {
+        if(p.length<2)return "-";
+        String arg=p[1],next=p.length>2?p[2]:"";
+        String id=number(next)?"/"+next:"";
+        switch(p[0]) {
+            case "facility": return option(next,ru.lastbahmut.economy.Depot.Recipe.values());
+            case "kit": return ROLES.contains(arg)?arg:"-";
+            case "plan","build": return option(arg,ru.lastbahmut.engineering.Blueprint.Kind.values());
+            case "works": return WORKS.contains(arg)?arg+(arg.equals("mark") || arg.equals("unmark")?"":id):"-";
+            case "withdraw":
+                if(!MOVES.contains(arg))return "-";
+                if((arg.equals("move") || arg.equals("base")) && !id.isEmpty() && p.length>3 && number(p[3]))
+                    return arg+id+"/"+p[3];
+                return arg+id;
+            case "route","request","store":
+                if(!SUPPLY.contains(arg))return "-";
+                if(arg.equals("policy"))return "policy/"+option(next,ru.lastbahmut.economy.Freight.Policy.values());
+                if(arg.equals("production") || arg.equals("batch"))
+                    return arg+"/"+option(next,ru.lastbahmut.economy.Depot.Recipe.values());
+                if(arg.equals("once") || arg.equals("regular") || arg.equals("add") || arg.equals("lead"))
+                    return p.length>3 && number(p[3])?arg+"/"+p[3]:arg;
+                return arg+id;
+            case "reportmark": return number(arg)?arg+id:"-";
+            case "signal": return TARGETS.contains(arg)?arg:"-";
+            case "delegate","revoke": return number(arg)?arg:"-";
+            case "command","order","queue":
+                if(arg.matches("mobile:[0-9]{1,9}(,[0-9]{1,9}){0,11}"))arg="mobile";
+                else if(!number(arg) && !arg.equals("all"))return "-";
+                return TARGETS.contains(next)?arg+"/"+next:arg;
+            default:
+                String value=TARGETS.contains(arg) || number(arg)?arg:"-";
+                return TARGETS.contains(next)?value+"/"+next:value;
         }
-        if(parts.length>2 && TARGETS.contains(parts[2]))target+="/"+parts[2];
+    }
+
+    /** Local observation. This never sends a packet or implies server acceptance. */
+    public static String wheel(Participant actor,long tick,long selected,boolean submitted,long elapsed) {
+        String target=selected<0?"-":selected==0?"mobile":Long.toString(selected);
+        return actor.prefix(tick)+" event=wheel target="+target+" answer=client reason="+
+                (submitted?"submitted":"cancelled")+" ms="+Math.max(0,elapsed);
+    }
+    public static String action(Participant actor,long tick,String command,String reply,boolean repeated,long durationMs) {
+        String[] parts=command.strip().split("\\s+",5);
+        if(!ACTIONS.contains(parts[0]))return "";
+        String target=target(parts);
         String result=repeated?"replayed reason=duplicate":outcome(parts[0],reply);
         return actor.prefix(tick)+" event="+parts[0]+" target="+target+" answer="+result+" ms="+Math.max(0,durationMs);
     }

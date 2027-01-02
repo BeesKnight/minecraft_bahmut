@@ -36,12 +36,36 @@ final class PlaytestTest {
         var map=ru.lastbahmut.maps.BattleMap.load("long");
         var reply=ru.lastbahmut.economy.FacilityBook.order(c,map,"workshop",true,"SMITH",1,0,1,1);
         var line=Playtest.action(actor,10,"facility Private SMITH 1 0 1 1",reply,false,1);
-        assertTrue(line.contains("event=facility target=- answer=accepted"),reply);
+        assertTrue(line.contains("event=facility target=SMITH answer=accepted"),reply);
         assertFalse(line.contains("Private"));
         assertTrue(Playtest.action(actor,11,"facility Private SMITH 1 0 1 1","Нет доступа к производству",false,1)
                 .contains("answer=denied"));
     }
 
+    @Test void operationTargetsUsePresetsAndLocalNumbersOnly() {
+        var cases=java.util.Map.of(
+            "plan ditch 406 282 2 4 0 1","DITCH",
+            "works crew 2","crew/2",
+            "works mark 407 63 282 998771","mark",
+            "withdraw move 0 1 120 1 bridge 4 food","move/0/1",
+            "store batch WORKSHOP 0","batch/WORKSHOP",
+            "kit medic","medic",
+            "request add auto 3 arrows 64 128 2 auto auto","add/3",
+            "command mobile:13,20 follow","mobile/follow",
+            "request policy defend","policy/DEFEND",
+            "reportmark 114 2","114/2");
+        cases.forEach((cmd,value)->assertTrue(Playtest.action(actor,10,cmd,"",false,10)
+                .contains(" target="+value+" answer="),cmd));
+        for(var cmd:java.util.List.of("facility 1234567 private","facility 1234567 WORKSHOP",
+                "withdraw move 0 1234567name","command mobile:1234567name follow","delegate 5 1234567"))
+            assertFalse(Playtest.action(actor,10,cmd,"",false,5).contains("1234567"),cmd);
+        assertTrue(Playtest.action(actor,10,"store batch WORKSHOP 0",
+                "Мастерская · 4 чел. · стройматериалы × 40 → тыл №0 · 2:00",false,1).contains("answer=accepted"));
+    }
+    @Test void cancelledWheelAndClientSubmissionAreNotServerOrders() {
+        assertTrue(Playtest.wheel(actor,100,14,false,121).endsWith("event=wheel target=14 answer=client reason=cancelled ms=121"));
+        assertTrue(Playtest.wheel(actor,200,0,true,840).endsWith("event=wheel target=mobile answer=client reason=submitted ms=840"));
+    }
     @Test void dutySignalsOnlyLogThePreset() {
         var line=Playtest.action(actor,10,"signal done 2 3 Private","Передано · Готово · Private",false,1);
         assertTrue(line.contains("event=signal target=done answer=accepted"));

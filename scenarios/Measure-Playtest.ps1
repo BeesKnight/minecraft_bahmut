@@ -1,11 +1,15 @@
 param(
-    [Parameter(Mandatory=$true)][string[]]$Log
+    [Parameter(Mandatory=$true)][string[]]$Log,
+    [switch]$Timeline
 )
-$pattern = 'LB-PLAY tick=(?<tick>\d+) participant=(?<who>\d+) role=(?<role>\w+) mode=(?<mode>\w+) event=(?<event>\w+) target=(?<target>[-/\w]+) answer=(?<answer>\w+) reason=(?<reason>[-\w]+) ms=(?<ms>\d+)$'
+$pattern = '^(?:\[[^\]]+\] \[[^\]]+/INFO\] \[(?:lastbahmut|la)\.playtest/?\]: )?LB-PLAY tick=(?<tick>\d+) participant=(?<who>\d+) role=(?<role>\w+) mode=(?<mode>\w+) event=(?<event>\w+) target=(?<target>[-/\w]+) answer=(?<answer>\w+) reason=(?<reason>[-\w]+) ms=(?<ms>\d+)$'
+$sequence = 0
 $events = foreach ($file in $Log) {
     foreach ($line in (Get-Content -Encoding UTF8 -LiteralPath $file -ErrorAction Stop)) {
         if ($line -match $pattern) {
             [PSCustomObject]@{
+                Sequence = $sequence++
+                Tick = [long]$Matches.tick
                 Player = [int]$Matches.who
                 Mode = $Matches.mode
                 Role = $Matches.role
@@ -19,13 +23,22 @@ $events = foreach ($file in $Log) {
     }
 }
 if (-not $events) { throw 'No LB-PLAY entries in the selected files.' }
+if ($Timeline) {
+    $events | Sort-Object Tick,Player,Sequence | Select-Object Tick,Player,Mode,Role,Event,Target,Answer,Reason,Ms
+    return
+}
 foreach ($person in ($events | Group-Object Player, Mode)) {
     $time = @{ FIELD=0L; MENU=0L; PLANNING=0L; RIDE=0L; AID=0L }
-    $orders = @()
-    foreach ($row in $person.Group) {
+    $cancelled = 0
+    $submitted = 0
+    $orders = @(foreach ($row in $person.Group) {
         if ($row.Event -eq 'interval') { $time[$row.Target] += $row.Ms }
-        else { $orders += $row }
-    }
+        elseif ($row.Event -eq 'wheel') {
+            if ($row.Reason -eq 'cancelled') { $cancelled++ }
+            if ($row.Reason -eq 'submitted') { $submitted++ }
+        }
+        elseif ($row.Answer -ne 'client') { $row }
+    })
     $active = $time.FIELD + $time.MENU
     $latency = @($orders.Ms | Sort-Object)
     [PSCustomObject]@{
@@ -37,7 +50,10 @@ foreach ($person in ($events | Group-Object Player, Mode)) {
         RideSeconds = $time.RIDE/1000
         AidSeconds = $time.AID/1000
         MenuPctOfFieldAndMenu = if ($active) { [Math]::Round($time.MENU*100/$active, 1) }
+        WheelCancelled = $cancelled
+        WheelSubmitted = $submitted
         Commands = $orders.Count
+        Replayed = @($orders | Where-Object Answer -eq 'replayed').Count
         Denied = @($orders | Where-Object Answer -eq 'denied').Count
         Unclassified = @($orders | Where-Object Answer -eq 'reply').Count
         ServerP95Ms = if ($orders.Count) { $latency[[Math]::Ceiling($orders.Count*0.95)-1] }

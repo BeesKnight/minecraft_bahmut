@@ -23,6 +23,7 @@ public final class SmokeClient {
     private static String world;
     private static boolean sprint;
     private static int beforeCrew;
+    private static long wheelVersion;
     private static long requested,orderedStart,radioRevision;
     private static int beforeDeparture;
     private static boolean firstOnBoard;
@@ -621,12 +622,19 @@ public final class SmokeClient {
                 if(mc.screen!=null || !OrderWheel.showing() || mc.mouseHandler.isMouseGrabbed())
                     throw new IllegalStateException("Missing order wheel overlay");
                 shot(mc,"wheel");
+                wheelVersion=board.revision();
                 OrderWheel.click(mc,1,77,0);
                 if(OrderWheel.showing() || !mc.mouseHandler.isMouseGrabbed())
                     throw new IllegalStateException("Right-click did not cancel the order wheel");
                 OrderWheel.open(mc);
                 OrderWheel.click(mc,0,0,0);
                 if(OrderWheel.showing())throw new IllegalStateException("Centre did not cancel");
+                step(112);return;
+            }
+            case 112 -> {
+                if(wheelVersion!=board.revision() || board.field().arrows().stream().noneMatch(a->a.task().equals("hold")))
+                    throw new IllegalStateException("Cancelled input changed the guard order");
+                System.out.println("LB-WHEEL PASS two cancellations preserved the order and revision");
                 OrderWheel.open(mc);
                 OrderWheel.click(mc,0,0,-75);
                 step(29);return;
