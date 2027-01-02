@@ -23,9 +23,18 @@ import ru.lastbahmut.arrival.scene.Convoy;
 import ru.lastbahmut.arrival.scene.ConvoyRoute;
 import ru.lastbahmut.arrival.scene.ConvoyRoute.Point;
 import ru.lastbahmut.arrival.scene.ConvoyRoute.Pose;
+import ru.lastbahmut.arrival.scene.SceneColumn;
 
 /** A disposable server projection. The owner saves Convoy, never Minecraft entity IDs. */
 public final class ArrivalScene implements Convoy.World {
+    public enum Beat { HARNESS, AMBULANCE, HORSE, GATE, BRAKE, CARGO }
+    public record Signal(long departure, int tick, Beat beat, Point source, int radius) {}
+
+    /** Optional spatial accents for 06. Neither music nor a second carriage loop. */
+    public interface Soundscape {
+        void sound(ServerPlayer listener, Signal signal);
+    }
+
     public interface Front {
         ServerLevel level();
         /** Recreate the same approach on reload. It must already be graded for a 2.4 by 6.2 cart. */
@@ -43,6 +52,7 @@ public final class ArrivalScene implements Convoy.World {
     private final Runnable saveBeforeCue;
     private final CarriageScene carts = new CarriageScene();
     private final ArrivalSceneDecor decor = new ArrivalSceneDecor();
+    private final ArrivalSceneYard unloading = new ArrivalSceneYard();
     private final Map<UUID,ServerPlayer> present = new LinkedHashMap<>();
     private final Map<UUID,ServerPlayer> mounted = new HashMap<>();
     private final Map<UUID,Vec3> waiting = new HashMap<>();
@@ -75,6 +85,7 @@ public final class ArrivalScene implements Convoy.World {
         waiting.clear();
         carts.clear();
         decor.clear();
+        unloading.clear();
         projected = false;
     }
 
@@ -106,12 +117,14 @@ public final class ArrivalScene implements Convoy.World {
         // Even while stopped, reattach a returning passenger to their original seat.
         if (convoy.waiting() && (!mounted.keySet().containsAll(present.keySet())
                 || present.values().stream().anyMatch(p -> !p.isPassenger()))) move(convoy.tick());
+        int previous = convoy.tick();
         convoy.advance(present.keySet(), this);
+        if (previous != convoy.tick() && convoy.full() && front instanceof Soundscape sound) score(sound);
         // ArrivalCoordinator now deploys each player once, in this same server tick.
         if (convoy.done()) clear();
     }
 
-    private void place(ServerPlayer p, Pose pose, int tick) {
+    private void place(ServerPlayer p, Pose pose, int slot, int tick) {
         p.stopRiding();
         var point = pose.at();
         // Start with a view down the road. Returning passengers keep their camera,
@@ -119,7 +132,10 @@ public final class ArrivalScene implements Convoy.World {
         boolean boarding = tick == Convoy.BOARD && p.level() != front.level();
         float yaw = boarding ? pose.yaw() : p.getYRot();
         float pitch = boarding ? 0 : p.getXRot();
-        p.teleportTo(front.level(), point.x(), point.y() + 1.3, point.z(), yaw, pitch);
+        // Use the same cushion and pitch as the marker, including the raised rear seats.
+        var bench = CarriageScene.bench(front.level(), point.x(),point.y(),point.z(),
+                pose.yaw(),CarriageScene.Kind.PASSENGER,slot);
+        p.teleportTo(front.level(),bench.x,bench.y-.60,bench.z,yaw,pitch);
         p.setDeltaMovement(Vec3.ZERO);
         p.fallDistance = 0;
     }
@@ -163,9 +179,11 @@ public final class ArrivalScene implements Convoy.World {
         }
 
         projected = true;
+        var load = unloading.unload(front.level(),carts,this::key,convoy.wagons(),poses,tick);
+        int firstBench = convoy.seats().values().iterator().next().wagon();
         for (int i = 0; i < n; i++) {
             var p = poses.get(i);
-            var w = convoy.wagons().get(i);
+            var w = load.get(i);
             var kind = switch (w.kind()) {
                 case PEOPLE -> CarriageScene.Kind.PASSENGER;
                 case SUPPLIES -> CarriageScene.Kind.FREIGHT;
@@ -173,9 +191,11 @@ public final class ArrivalScene implements Convoy.World {
             };
             int patients = w.kind() == Convoy.Kind.AMBULANCE ? w.riders().size() : 0;
             int guards = w.kind() == Convoy.Kind.PEOPLE ? w.riders().size() : 0;
-            boolean startled = tick >= Convoy.BLAST+1+i && tick <= Convoy.BLAST+28+i;
+            int reaction = SceneColumn.reaction(tick,i,firstBench);
+            if (w.kind() == Convoy.Kind.PEOPLE)
+                carts.crewSeats(key(i),convoy.wagons().get(i).riders().size());
             if (!carts.show(front.level(), key(i), kind, p.at().x(), p.at().y(), p.at().z(),
-                    p.yaw(), w.cargo().size(), patients, guards, startled)) return false;
+                    p.yaw(), w.cargo().size(), patients, guards, reaction)) return false;
             carts.manifest(key(i), w);
         }
         for (var entry : present.entrySet()) {
@@ -184,7 +204,7 @@ public final class ArrivalScene implements Convoy.World {
             var pose = poses.get(seat.wagon());
             var at = pose.at();
             if (p.level() != front.level() || p.distanceToSqr(at.x(), at.y(), at.z()) > 25) {
-                place(p, pose, tick);
+                place(p, pose, seat.slot(), tick);
                 waiting.remove(entry.getKey());
             }
             if (!carts.seat(p, key(seat.wagon()), seat.slot())) return false;
@@ -196,6 +216,44 @@ public final class ArrivalScene implements Convoy.World {
     }
 
     private String key(int index) { return "arrival-" + convoy.departure() + "-" + index; }
+
+    private void score(Soundscape sound) {
+        int tick = convoy.tick();
+        int count = convoy.wagons().size();
+        var road = front.route();
+        Beat beat = switch (tick) {
+            case Convoy.BOARD+4 -> Beat.HARNESS;
+            case SceneColumn.PASS -> Beat.AMBULANCE;
+            case Convoy.BLAST+3 -> Beat.HORSE;
+            case Convoy.STOP -> Beat.BRAKE;
+            case SceneColumn.SET_DOWN -> Beat.CARGO;
+            default -> tick > Convoy.ORDER && tick <= Convoy.GATE && road.gateDue(tick,count)
+                    && (tick == Convoy.ORDER+1 || !road.gateDue(tick-1,count)) ? Beat.GATE : null;
+        };
+        if (beat == null) return;
+        int radius = switch (beat) {
+            case HARNESS, HORSE -> 10;
+            case AMBULANCE -> 46;
+            case GATE, CARGO -> 48;
+            case BRAKE -> 8;
+        };
+        saveBeforeCue.run();
+        for (var entry : present.entrySet()) {
+            var p = entry.getValue();
+            if (p.hasDisconnected() || p.isFakePlayer() || p.level()!=front.level()) continue;
+            int wagon = convoy.seats().get(entry.getKey()).wagon();
+            var pose = road.pose(road.lead(tick,count)-wagon*ConvoyRoute.SPACING);
+            Point source = switch (beat) {
+                case AMBULANCE -> decor.ambulance();
+                case CARGO -> unloading.landing();
+                case GATE -> road.point(road.gateDistance(count));
+                case HARNESS, HORSE -> pose.offset(0,CarriageFrame.HORSE);
+                case BRAKE -> pose.at();
+            };
+            if (source != null && p.distanceToSqr(source.x(),source.y(),source.z()) <= radius*radius)
+                sound.sound(p,new Signal(convoy.departure(), tick, beat, source, radius));
+        }
+    }
 
     static boolean ready(ServerLevel level, Point p, int radius) {
         var source = level.getChunkSource();

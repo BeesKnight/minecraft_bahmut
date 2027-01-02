@@ -1,117 +1,149 @@
 package ru.lastbahmut.platform;
 
-import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.core.Rotations;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.FloatTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import ru.lastbahmut.arrival.scene.Convoy;
 import ru.lastbahmut.arrival.scene.ConvoyRoute;
 import ru.lastbahmut.arrival.scene.ConvoyRoute.Point;
 import ru.lastbahmut.arrival.scene.ConvoyRoute.Pose;
+import ru.lastbahmut.arrival.scene.SceneColumn;
 
 /**
- * Roadside vignettes are views, never additions to the army. Nothing here
- * places blocks, produces a drop, spends ammunition or mutates a campaign.
+ * Replaceable projections on the approach. The field gun, cottage, trees and
+ * lanterns belong to terrain. The wounded roadside crew are silent extras,
+ * without a unit or crew ID, an inventory, a treatment or a combat tick.
  */
 final class ArrivalSceneDecor {
     private static final String AMBULANCE = "arrival-return";
-    private final List<Entity> wreckage = new ArrayList<>();
-    private final List<Entity> cottage = new ArrayList<>();
-    private final Mob[] soldiers = new Mob[5];
+    private final ArmorStand[] soldiers = new ArmorStand[7];
+    private Point ambulance;
+    private int lastTick = -1;
+
+    Point ambulance() { return ambulance; }
 
     void clear() {
-        discard(wreckage);
-        discard(cottage);
         for (int i = 0; i < soldiers.length; i++) retire(i);
-    }
-
-    private static void discard(List<Entity> props) {
-        props.forEach(Entity::discard);
-        props.clear();
+        ambulance = null;
+        lastTick = -1;
     }
 
     void frame(ServerLevel level, CarriageScene carts, int t, ConvoyRoute road,
                List<Pose> poses, double lead) {
         int count = poses.size();
-        // Keep each landmark in view until the last bench, including its
-        // rear-facing passengers, has passed. Do not despawn it on a time cut.
-        double tail = lead - (count-1) * ConvoyRoute.SPACING;
-        double gunAt = road.lead(325, count), houseAt = road.lead(515, count);
-        if (lead+50 >= gunAt && tail-50 <= gunAt) {
-            var gun = roadside(level, road.pose(gunAt), -5.7);
-            if (gun != null && wreckage.isEmpty()) abandonGun(level, gun);
-        } else discard(wreckage);
-        if (lead+50 >= houseAt && tail-50 <= houseAt) {
-            var house = roadside(level, road.pose(houseAt), 9);
-            if (house != null) {
-                if (cottage.isEmpty()) burnedHouse(level, house);
-                if (t % 8 == 0) {
-                    var hearth = house.offset(-1.7, 1.2);
-                    level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, hearth.x(), hearth.y()+1,
-                            hearth.z(), 2, .4, .18, .45, .012);
-                    level.sendParticles(ParticleTypes.SMALL_FLAME, hearth.x(), hearth.y()+.5,
-                            hearth.z(), 2, .21, .03, .17, .01);
-                }
-            }
-        } else discard(cottage);
-        // The returning column runs counter to the camera. Its movement is
-        // sampled on the same road, not extrapolated across bends.
-        double at = road.lead(430, count) + (430 - t)*.085;
-        if (lead+50 >= at && tail-50 <= at+11) {
-            Pose cart = roadside(level, road.pose(at), 3.8);
-            if (cart != null && at > 2 && at < road.length()-2
-                    && ArrivalScene.clearance(level, new Pose(cart.at(), cart.yaw()+180))) {
-                Point p = cart.at();
-                carts.show(level, AMBULANCE, CarriageScene.Kind.MEDICAL,
-                        p.x(),p.y(),p.z(),cart.yaw()+180,0,2,0,false);
+        double tail = lead - (count-1)*ConvoyRoute.SPACING;
+        double gate = road.gateDistance(count);
+        boolean fresh = t != lastTick;
+        lastTick = t;
+        // Winter road runs north, with a second lane on the west and a
+        // separate footpath beyond the lanterns. All offsets are road local.
+        double at = SceneColumn.ambulance(road,count,t);
+        ambulance = null;
+        if (at > 5 && at < road.length()-5 && lead+58 >= at && tail-58 <= at+11) {
+            var pose = SceneColumn.returning(road,at);
+            Point p = grounded(level,pose.at(),6);
+            if (p != null && ArrivalScene.clearance(level,new Pose(p,pose.yaw()))
+                    && carts.show(level,AMBULANCE,CarriageScene.Kind.MEDICAL,
+                    p.x(),p.y(),p.z(),pose.yaw(),0,2,0,-1)) {
+                ambulance = p;
+                if (fresh && t%47 < 4) breath(level,new Pose(p,pose.yaw()));
             } else carts.remove(AMBULANCE);
             for (int i = 0; i < 3; i++) {
-                double position = at + 5.3 + i*2.7;
-                if (position <= 0 || position >= road.length()) { retire(i); continue; }
-                var pace = road.pose(position);
-                infantry(level, i, pace.offset(i == 1 ? 4.65 : 3.35, 0), pace.yaw()+180,
-                        (float)(pace.yaw()+180+Math.sin((t+i*8)*.047)*11));
+                double position = at+5.25+i*2.7+.17*Math.sin((t+i*29)*.053);
+                if (position >= road.length()) { retire(i); continue; }
+                var heading = road.pose(position);
+                var soldier = actor(level,i,heading.offset(i == 1 ? 9 : 8,0),heading.yaw()+180);
+                if (soldier == null) continue;
+                double stride = Math.sin(t*.30+i*2.3);
+                // A limping scout, a rifleman looking back and the rear guard.
+                float swing = (float)(stride*(i==0 ? 13 : 26));
+                float glance = (float)(i==1 ? 52*Math.sin(t*.041) : 11*Math.cos(t*.064+i));
+                soldier.setHeadPose(new Rotations(i==0 ? 19 : 6,glance,0));
+                soldier.setBodyPose(new Rotations(i==0 ? 14 : 6,0,i==0 ? 7 : 0));
+                soldier.setRightLegPose(new Rotations(swing,0,0));
+                soldier.setLeftLegPose(new Rotations(i==0 ? -swing*.5f : -swing,0,0));
+                soldier.setRightArmPose(new Rotations(i==0 ? -65 : -26-swing*.5f,-17,0));
+                soldier.setLeftArmPose(new Rotations(i==0 ? -54 : -12+swing*.75f,14,0));
+                if (fresh && Math.abs(stride) > .98) {
+                    level.sendParticles(ParticleTypes.SNOWFLAKE,soldier.getX(),soldier.getY()+.08,
+                            soldier.getZ(),1,.08,.04,.06,.012);
+                }
             }
         } else {
             carts.remove(AMBULANCE);
             for (int i = 0; i < 3; i++) retire(i);
         }
-        // Sentries turn towards the incoming team, then look back down the road.
-        if (t >= 910) {
-            double gate = road.gateDistance(count);
-            var post = road.pose(gate);
-            float glance = (float)Math.clamp((lead-gate)*6, -80, 80);
-            for (int i = 3; i < 5; i++) {
-                int side = i == 3 ? 1 : -1;
-                float yaw = post.yaw()+90*side;
-                infantry(level, i, post.offset(2.85*side, 0), yaw, yaw-glance*side);
+
+        // The abandoned gun and burned cottage sit 156 and 97 blocks south
+        // of the gate. Retain each detail until the last bench is past it.
+        if (gate > 156 && lead+46 >= gate-156 && tail-46 <= gate-156) {
+            var gun = road.pose(gate-156);
+            var wounded = actor(level,5,gun.offset(-15,0),gun.yaw()-82);
+            if (wounded != null) {
+                wounded.moveTo(wounded.getX(),wounded.getY()-.64,wounded.getZ(),gun.yaw()-82,0);
+                wounded.setLeftLegPose(new Rotations(-82,11,0));
+                wounded.setRightLegPose(new Rotations(-69,-9,0));
+                wounded.setLeftArmPose(new Rotations(-55,35,0));
+                wounded.setRightArmPose(new Rotations(-45,-35,0));
+                wounded.setHeadPose(new Rotations((float)(19+3*Math.sin(t*.09)),0,9));
+            }
+            var medic = actor(level,6,gun.offset(-13.94,.18),gun.yaw()+80);
+            if (medic != null) {
+                float dressing = (float)Math.sin(t*.14);
+                medic.setBodyPose(new Rotations(28,0,0));
+                medic.setHeadPose(new Rotations(38,0,0));
+                medic.setLeftArmPose(new Rotations(-52+dressing*8,12,0));
+                medic.setRightArmPose(new Rotations(-53-dressing*8,-11,0));
+            }
+        } else {
+            retire(5);
+            retire(6);
+        }
+        if (fresh && gate > 97 && t%7 == 0 && lead+60 >= gate-97 && tail-45 <= gate-97) {
+            var hearth = grounded(level,road.pose(gate-97).offset(20,0),2);
+            if (hearth != null) {
+                level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,hearth.x(),hearth.y()+1.3,
+                        hearth.z(),2,.75,.22,.46,.014);
+                level.sendParticles(ParticleTypes.SMALL_FLAME,hearth.x(),hearth.y()+.21,
+                        hearth.z(),2,.28,.07,.29,.01);
             }
         }
-        for (int i = 0; i < count; i++) {
-            if ((t+i*11)%48 > 3) continue;
-            Point nose = poses.get(i).offset(.1, 4.05);
-            level.sendParticles(ParticleTypes.CLOUD, nose.x(), nose.y()+1.55,
-                    nose.z(), 1, .07,.03,.07,.009);
+
+        // Sentries stand in front of the grille, signal the drivers, and
+        // turn to follow the column. Never spawn them inside the iron bars.
+        if (t >= Convoy.ORDER+10) {
+            var post = road.pose(gate);
+            float glance = (float)Math.clamp((lead-gate)*6,-70,70);
+            for (int i = 3; i < 5; i++) {
+                int side = i == 3 ? 1 : -1;
+                var guard = actor(level,i,post.offset(2.85*side,-3),post.yaw()+90*side);
+                if (guard == null) continue;
+                guard.setHeadPose(new Rotations(0,-glance*side,0));
+                double signal = SceneColumn.ease((lead-gate+15)/5)*SceneColumn.ease((gate-lead+5)/7);
+                guard.setLeftArmPose(new Rotations((float)(-15-signal*104),8,0));
+                guard.setRightArmPose(new Rotations(-38,-10,0));
+            }
+        }
+        if (fresh) for (int i = 0; i < count; i++) {
+            if ((t+i*11)%48 < 4) breath(level,poses.get(i));
         }
     }
 
-    private static Pose roadside(ServerLevel level, Pose road, double lateral) {
-        var p = road.offset(lateral,0);
-        if (!ArrivalScene.ready(level,p,6)) return null;
+    private static void breath(ServerLevel level, Pose pose) {
+        Point nose = pose.offset(.1,4.05);
+        level.sendParticles(ParticleTypes.CLOUD,nose.x(),nose.y()+1.55,nose.z(),1,.07,.03,.07,.009);
+    }
+
+    private static Point grounded(ServerLevel level, Point p, int radius) {
+        if (!ArrivalScene.ready(level,p,radius)) return null;
         double floor = ArrivalScene.support(level,p,1.3);
-        return Double.isFinite(floor) ? new Pose(new Point(p.x(),floor,p.z()),road.yaw()) : null;
+        return Double.isFinite(floor) ? new Point(p.x(),floor,p.z()) : null;
     }
 
     private void retire(int i) {
@@ -119,84 +151,34 @@ final class ArrivalSceneDecor {
         soldiers[i] = null;
     }
 
-    private void infantry(ServerLevel level, int i, Point p, float yaw, float glance) {
-        if (!ArrivalScene.ready(level,p,1)) { retire(i); return; }
-        double y = ArrivalScene.support(level,p,1.25);
-        if (!Double.isFinite(y)) { retire(i); return; }
-        Mob actor = soldiers[i];
+    private ArmorStand actor(ServerLevel level, int i, Point p, float yaw) {
+        var spot = grounded(level,p,1);
+        if (spot == null) { retire(i); return null; }
+        var box = new AABB(p.x()-.3,spot.y()+.01,p.z()-.3,p.x()+.3,spot.y()+1.96,p.z()+.3);
+        if (level.containsAnyLiquid(box) || level.getBlockCollisions(null,box).iterator().hasNext()) {
+            retire(i);
+            return null;
+        }
+        var actor = soldiers[i];
         boolean spawn = actor == null || actor.isRemoved();
         if (spawn) {
-            actor = EntityType.VINDICATOR.create(level);
-            if (actor == null) return;
-            actor.addTag(Actors.ACTOR);
-            actor.setNoAi(true);
-            actor.setNoGravity(true);
-            actor.setSilent(true);
-            actor.setInvulnerable(true);
-            actor.setCanPickUpLoot(false);
-            actor.setPersistenceRequired();
-            actor.noPhysics = true;
-            actor.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
-            actor.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(i < 3 ? Items.CROSSBOW : Items.IRON_SWORD));
-        }
-        actor.moveTo(p.x(),y,p.z(),yaw,0);
-        actor.setYBodyRot(yaw);
-        actor.setYHeadRot(glance);
-        actor.setDeltaMovement(Vec3.ZERO);
-        if (spawn && level.addFreshEntity(actor)) soldiers[i] = actor;
-    }
-
-    private void abandonGun(ServerLevel level, Pose at) {
-        // A dropped trail, one upright wheel and the broken one in the snow.
-        part(level, wreckage, at, Blocks.DARK_OAK_LOG, 0,.39,-.67, .46,.32,2.4,.22);
-        part(level, wreckage, at, Blocks.IRON_BLOCK, 0,.65,0, 1.92,.17,.19,0);
-        part(level, wreckage, at, Blocks.POLISHED_DEEPSLATE, 0,.94,.55, .52,.53,2.7,.18);
-        part(level, wreckage, at, Blocks.COAL_BLOCK, 0,.71,1.88, .37,.37,.09,.18);
-        for (int i = 0; i < 4; i++) {
-            part(level, wreckage, at, Blocks.DARK_OAK_WOOD, .82,.68,0, .17,.23,1.36,i*Math.PI/4);
-        }
-        part(level, wreckage, at, Blocks.DARK_OAK_PLANKS, -1.32,.12,-.43, 1.18,.16,1.18,0);
-        part(level, wreckage, at, Blocks.SNOW_BLOCK, -1.46,.22,-.32, .91,.09,.87,0);
-    }
-
-    private void burnedHouse(ServerLevel level, Pose at) {
-        part(level,cottage,at,Blocks.COBBLED_DEEPSLATE, 0,.19,0, 5,.38,5.6,0);
-        part(level,cottage,at,Blocks.BLACKSTONE, -1.65,.43,1.2, 1.6,.18,1.8,0);
-        part(level,cottage,at,Blocks.BRICKS, 1.34,2.25,1.83, .91,4.5,.87,0);
-        part(level,cottage,at,Blocks.BRICKS, 1.34,4.48,1.83, 1.04,.22,1.04,0);
-        for (int s : new int[]{-1,1}) {
-            part(level,cottage,at,Blocks.DARK_OAK_PLANKS, 0,1.1,s*2.5, 4.7,1.6,.28,0);
-            for (int x : new int[]{-2,2}) {
-                double height = x*s > 0 ? 2.4 : 3.6;
-                part(level,cottage,at,Blocks.DARK_OAK_LOG, x,height/2,s*2.47, .4,height,.4,0);
+            actor = CarriageScene.marker(level);
+            if (actor == null) return null;
+            CarriageCrew.dress(actor,switch (i) {
+                case 0, 5 -> Convoy.Role.WOUNDED;
+                case 6 -> Convoy.Role.MEDIC;
+                default -> Convoy.Role.SOLDIER;
+            },i);
+            if (i == 3 || i == 4) {
+                actor.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.IRON_SWORD));
+                actor.setItemSlot(EquipmentSlot.OFFHAND,new ItemStack(Items.LANTERN));
             }
-            part(level,cottage,at,Blocks.COAL_BLOCK, s*1.8,1.63,.18, .22,.28,5,s*.51);
         }
-        part(level,cottage,at,Blocks.SPRUCE_PLANKS, 1,2.65,-1.27, 2.61,.3,2.9,-.64);
-        part(level,cottage,at,Blocks.SNOW_BLOCK, 1,2.87,-1.17, 2.5,.13,2.78,-.64);
-    }
-
-    /** Local rotated block displays, centred about their own axes. */
-    private static void part(ServerLevel level, List<Entity> owner, Pose anchor, Block block,
-                             double x, double y, double z, double w, double h, double d, double pitch) {
-        var display = EntityType.BLOCK_DISPLAY.create(level);
-        if (display == null) return;
-        var tag = display.saveWithoutId(new CompoundTag());
-        tag.put("block_state", NbtUtils.writeBlockState(block.defaultBlockState()));
-        var matrix = new ListTag();
-        double c = Math.cos(pitch), s = Math.sin(pitch);
-        for (double v : new double[]{
-                w,0,0,x-w/2,
-                0,c*h,-s*d,y-(c*h-s*d)/2,
-                0,s*h,c*d,z-(s*h+c*d)/2,
-                0,0,0,1}) matrix.add(FloatTag.valueOf((float)v));
-        tag.put("transformation",matrix);
-        display.load(tag);
-        display.addTag(Actors.ACTOR);
-        display.setInvulnerable(true);
-        display.setNoGravity(true);
-        var p = anchor.at();
-        display.moveTo(p.x(),p.y(),p.z(),anchor.yaw(),0);
-        if (level.addFreshEntity(display)) owner.add(display);
+        actor.moveTo(p.x(),spot.y(),p.z(),yaw,0);
+        actor.setYBodyRot(yaw);
+        actor.setYHeadRot(yaw);
+        if (spawn && !level.addFreshEntity(actor)) return null;
+        soldiers[i] = actor;
+        return actor;
     }
 }

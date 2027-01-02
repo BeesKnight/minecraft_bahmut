@@ -11,6 +11,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -37,12 +38,83 @@ final class ArrivalStationProps {
         scene.signs();
         scene.office();
         scene.stable();
+        scene.staff();
+    }
+
+    private static UUID identity(String key) {
+        return UUID.nameUUIDFromBytes(("lastbahmut:station/"+key).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Animate existing actors only. A missing chunk is never loaded to play a gesture. */
+    static void animate(ServerLevel level, long tick, boolean departure) {
+        var scene = new ArrivalStationProps(level);
+        scene.patrol("porter", 15.5, -9.5, 5.5, tick, departure);
+        scene.patrol("quartermaster", -17.5, -8.5, 3.5, tick + 53, false);
+        var signalman = scene.worker("signalman");
+        if (signalman != null) {
+            signalman.setYHeadRot(departure ? -90 : -40);
+            if (departure && tick%40 == 0) signalman.swing(InteractionHand.MAIN_HAND);
+        }
+        var clerk = scene.worker("clerk");
+        if (clerk != null && level.getNearestPlayer(clerk, 5) == null) {
+            clerk.setXRot(16);
+            clerk.setYHeadRot((float)(8 * Math.sin(tick*.04)));
+            if (tick%64 == 0) clerk.swing(InteractionHand.MAIN_HAND);
+        }
+        var quill = level.getEntity(identity("item/quill"));
+        if (quill != null) {
+            double sway = Math.sin(tick*.14);
+            quill.moveTo(10.64 + .065*sway, 65.38 + .02*Math.cos(tick*.14), .55, 10, (float)(sway*12));
+        }
+        for (String id : new String[]{"draft", "horse/0", "horse/1"}) {
+            if (!(level.getEntity(identity(id)) instanceof Mob horse)) continue;
+            float look = (float)(Math.sin(tick*.045 + id.hashCode()%12)*14);
+            horse.setYHeadRot(horse.getYRot() + look);
+            horse.setXRot((float)(Math.sin(tick*.06)*4));
+            if (tick%32 == 0 && level.getNearestPlayer(horse, 18) != null)
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.CLOUD,
+                        horse.getX(),horse.getY()+1.55,horse.getZ()+(id.equals("draft")?-1:1),
+                        1,.06,.05,.06,.009);
+        }
+    }
+
+    private Mob worker(String id) {
+        return level.getEntity(identity(id)) instanceof Mob actor ? actor : null;
+    }
+
+    private void patrol(String id, double x, double north, double south, long tick, boolean departure) {
+        var worker = worker(id);
+        if (worker == null) return;
+        // A brief pause at each end lets the porter check the freight and the quartermaster
+        // face the uniforms. No pathfinding, interactions or moving hitboxes on the main walk.
+        int phase = (int)(tick%400);
+        boolean returning = phase >= 200;
+        double fraction = Math.clamp((phase%200 - 20)/160., 0, 1);
+        double z = north + (south-north)*(returning ? 1-fraction : fraction);
+        if (departure) z = north;
+        double delta = Math.clamp(z - worker.getZ(), -.42, .42);
+        z = worker.getZ() + delta;
+        boolean paused = delta == 0;
+        float yaw = paused ? (id.equals("porter") ? -90 : 90) : delta < 0 ? 180 : 0;
+        worker.moveTo(x, 64, z, yaw, 0);
+        worker.setYBodyRot(yaw);
+        worker.setYHeadRot(yaw);
+        if (paused && phase%40 == 0) worker.swing(InteractionHand.MAIN_HAND);
+    }
+
+    private void staff() {
+        place("porter",EntityType.VILLAGER,15.5,64,-9.5,0,0,
+                v -> v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.MASON)));
+        place("quartermaster",EntityType.VILLAGER,-17.5,64,-8.5,0,0,
+                v -> v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.ARMORER)));
+        place("signalman",EntityType.VILLAGER,-8.5,64,-27.5,-40,0,
+                v -> v.setVillagerData(v.getVillagerData().setProfession(VillagerProfession.CARTOGRAPHER)));
     }
 
     private <E extends Entity> E place(String key, EntityType<E> type, double x, double y, double z,
                                        float yaw, float pitch, Consumer<E> dress) {
         if (!level.isPositionEntityTicking(BlockPos.containing(x,y,z))) return null;
-        UUID id = UUID.nameUUIDFromBytes(("lastbahmut:station/"+key).getBytes(StandardCharsets.UTF_8));
+        UUID id = identity(key);
         Entity previous = level.getEntity(id);
         if (previous != null) return type.tryCast(previous);
         E entity = type.create(level);
@@ -144,6 +216,8 @@ final class ArrivalStationProps {
     private static Component name(String id) { return Component.translatable(PREFIX+id); }
 
     private void signs() {
+        label("left",-4.5,67.1,16.5,Component.literal("← ").append(name("barracks")),1.02f);
+        label("right",5.5,67.1,16.5,Component.empty().append(name("office")).append(" →"),1.02f);
         label("barracks",-16.5,69.3,9.3,name("barracks"),1.42f);
         label("office",11.5,69.5,9.3,name("office"),1.42f);
         label("gate",.5,70.15,-30.8,name("gate"),1.45f);

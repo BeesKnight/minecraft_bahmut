@@ -20,21 +20,46 @@ final class CarriageScene {
     private record Mount(String id,int slot,ArmorStand anchor) {}
     private final Map<UUID,Mount> mounts=new HashMap<>();
 
+    private WagonModels.Cart cart(String id) {
+        return carts.computeIfAbsent(id,key->new WagonModels.Cart((key.hashCode()&1)==0));
+    }
+
+    /** Keep the original low cushions during unloading, including a restart in the yard. */
+    void crewSeats(String id,int count) {
+        cart(id).crewSeats=Math.clamp(count,0,CarriageFrame.LAST_SEAT);
+    }
+
     boolean show(ServerLevel level,String id,Kind kind,double x,double y,double z,float yaw,
-                 int boxes,int patients,int guards,boolean startled) {
+                 int boxes,int patients,int guards,int reactionTick) {
         var frame=frame(level,x,y,z,yaw);
         var horse=frame.horse();
         if(!level.hasChunkAt(BlockPos.containing(x,y,z))
                 || !level.hasChunkAt(BlockPos.containing(horse.x(),horse.y(),horse.z())))return false;
-        var cart=carts.computeIfAbsent(id,key->new WagonModels.Cart((key.hashCode()&1)==0));
+        var cart=cart(id);
         double distance=Double.POSITIVE_INFINITY;
         for(var player:level.players())distance=Math.min(distance,player.distanceToSqr(x,y,z));
-        cart.update(level,frame,distance,kind,patients,boxes,guards,null,startled);
+        cart.update(level,frame,distance,kind,patients,boxes,guards,null,reactionTick);
         return kind==Kind.WRECK || cart.horse!=null;
     }
 
     void manifest(String id,Convoy.Wagon wagon) {
         carts.get(id).manifest(wagon);
+    }
+
+    /** Before the first frame after a restore there may be no seat projection to transfer. */
+    ArmorStand detach(String id,int slot) {
+        var cart=carts.get(id);
+        return cart==null?null:cart.detach(slot);
+    }
+
+    /** The caller decides when the support is clear and owns the resulting projection. */
+    static ArmorStand onFoot(ServerLevel level,Convoy.Crew member) {
+        var actor=marker(level);
+        if(actor!=null) {
+            CarriageCrew.identify(actor,member);
+            CarriageCrew.stand(actor);
+        }
+        return actor;
     }
 
     boolean seat(ServerPlayer player,String id,int slot) {
