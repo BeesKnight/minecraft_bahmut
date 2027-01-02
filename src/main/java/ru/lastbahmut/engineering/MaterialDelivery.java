@@ -2,6 +2,7 @@ package ru.lastbahmut.engineering;
 
 import static ru.lastbahmut.maps.TerrainText.ru;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.relief.Relief;
 import ru.lastbahmut.simulation.Navigation;
 
 /**
@@ -46,7 +47,8 @@ public final class MaterialDelivery {
     }
     public boolean valid(BattleMap map,int count) {
         return depot>=0 && carrier>=-1 && carrier<count && (carrier<0 || picked)
-                && Double.isFinite(y) && x>0 && z>0 && x<map.width() && z<map.length() && handling>=0 && handling<=10;
+                && (carrier>=0 || handling==0) && (y==0 && !picked || y>0 && y<=Relief.MAX_Y_EXCLUSIVE-2)
+                && x>0 && z>0 && x<map.width() && z<map.length() && handling>=0 && handling<=10;
     }
     public String status() {
         return carrier>=0?ru("lastbahmut.01.crew.carrying"):picked?ru("lastbahmut.01.crew.recover"):ru("lastbahmut.01.crew.fetching", depot);
@@ -63,7 +65,17 @@ public final class MaterialDelivery {
         if (carrier>=0 && carrier!=builder) throw new IllegalStateException(ru("lastbahmut.01.crew.assigned"));
         if (!picked && !supplied)
             return new Step(bx,by,bz,false,false,false,ru("lastbahmut.01.crew.access",depot));
-        if(!picked)y=nav.floor(x,z);
+        // A porter who had to evacuate must retrieve the original parcel.
+        if (carrier>=0 && (Math.hypot(x-bx,z-bz)>.30 || Math.abs(y-by)>.3)) release();
+        if (!picked) {
+            y=nav.floor(x,nav.map().feet((int)x,(int)z),z);
+        } else if (carrier<0 && !nav.fits(x,y,z,.3,2)) {
+            // Settle a bundle on a single changed step, never on a roof above it.
+            int height=nav.floor(x,y,z);
+            if(height>0 && nav.fits(x,height,z,.3,2))y=height;
+        }
+        if(carrier<0 && !nav.fits(x,y,z,.3,2))
+            return new Step(bx,by,bz,false,false,false,ru("lastbahmut.01.crew.blocked"));
         if (carrier<0 && Math.hypot(x-bx,z-bz)<=.30 && Math.abs(y-by)<=.3 && nav.fits(bx,by,bz,.3,2)) {
             carrier=builder;
             picked=true;

@@ -24,12 +24,16 @@ final class TerrainImpactGame {
         var strike=new Shell.Position(hill.x()+.5,hill.y(),hill.z()+.5);
         var ledger=new BattleDamage();
         SiegeTerrain.strike(level,m,ledger,strike,Round.SMOKE);
-        test.assertTrue(level.getBlockState(surface)==original,"Smoke excavated the hill");
+        SiegeTerrain.strike(level,m,ledger,new Shell.Position(strike.x(),strike.y()+5,strike.z()),Round.SIEGE);
+        SiegeTerrain.strike(level,m,ledger,new Shell.Position(strike.x(),Double.NaN,strike.z()),Round.SIEGE);
+        test.assertTrue(level.getBlockState(surface)==original && m.s.terrain.craters().isEmpty(),
+                "Smoke, high burst or invalid shot excavated the hill");
         SiegeTerrain.strike(level,m,ledger,strike,Round.SIEGE);
         test.assertTrue(level.getBlockState(surface).isAir() && level.getBlockState(surface.below()).isAir(),
                 "The shell did not excavate the crest");
-        test.assertTrue(m.campaign.navigation().floor(strike.x(),strike.z())==hill.y()-2,
-                "The army cannot see the crater");
+        test.assertTrue(m.campaign.navigation().floor(strike.x(),strike.z())==hill.y()-2
+                && SiegeTerrain.shellSurface(m,hill.x(),hill.z())==hill.y()-2,
+                "The army and artillery cannot see the crater");
 
         var far=m.map.points().values().stream().filter(p->p.z()>2200 &&
                 level.getChunkSource().getChunkNow(p.x()>>4,p.z()>>4)==null).findFirst().orElseThrow();
@@ -44,9 +48,10 @@ final class TerrainImpactGame {
         m.restore(m.bytes());
         m.s.terrain.bind(level);
         m.s.terrain.reconcile(level);
-        SiegeTerrain.repair(level,m,ledger);
-        test.assertTrue(m.campaign.navigation().floor(strike.x(),strike.z())==hill.y()-2,
-                "Crater vanished during restore");
+        test.assertTrue(m.campaign.navigation().floor(strike.x(),strike.z())==hill.y()-2
+                && SiegeTerrain.shellSurface(m,hill.x(),hill.z())==hill.y()-2,
+                "Crater vanished during restore before the first repair tick");
+        SiegeTerrain.repair(level,m,m.s.works.siege.damageLedger());
         ChunkFixture.paint(level,m.map,far.x()>>4,far.z()>>4);
         test.assertTrue(level.getBlockState(point)==stone,"First chunk visit lost the remote edit");
         var newer=m.s.terrain;
@@ -56,7 +61,8 @@ final class TerrainImpactGame {
         m.s.terrain.bind(level);
         m.s.terrain.reconcile(level);
         test.assertTrue(level.getBlockState(point).isAir() && level.getBlockState(surface)==original
-                && m.campaign.navigation().floor(strike.x(),strike.z())==hill.y(),"Rollback lost the original surface");
+                && m.campaign.navigation().floor(strike.x(),strike.z())==hill.y()
+                && SiegeTerrain.shellSurface(m,hill.x(),hill.z())==hill.y(),"Rollback lost the original surface");
         System.out.println("LB-IMPACT PASS crest "+hill.y()+" -> "+(hill.y()-2)+" -> "+hill.y()
                 +", unloaded edit at "+point+", restart and rollback");
     }

@@ -19,6 +19,23 @@ final class RoadNetworkTest {
     private static final List<Node> LINE=List.of(new Node(100,50),new Node(115,50));
     private final Gson gson=new Gson();
 
+    @Test void blastIsMeasuredFromTheRoadSurfaceAtEachHeight() {
+        var roads=new RoadNetwork();
+        Ground ramp=(x,z)->new Terrain(x<102?63:64,Surface.GROUND);
+        int id=roads.order(0,LINE,ramp,n->true).id();
+        assertEquals(Issue.NONE,roads.advance(id,roads.current(id).ticks(),ramp,BUILD));
+        long before=roads.revision();
+        assertEquals(0,roads.damage(102,Double.NaN,50,2,BUILD));
+        assertEquals(0,roads.damage(102,65.1,50,1,BUILD));
+        assertEquals(before,roads.revision());
+        assertEquals(1,roads.damage(102,65.0,50,1,BUILD));
+        assertTrue(roads.blocked(102,50));
+        assertEquals(0,roads.damage(102,65.0,50,1,BUILD));
+        assertEquals(3,roads.damage(102,64.0,50,1,BUILD));
+        assertTrue(roads.paved(101,50));
+        assertEquals(1,roads.damage(101,63.0,50,0,BUILD));
+    }
+
     @Test void onlyOneHoldAndNoPaymentOnStaleOrConflictingIntent(){
         var roads=new RoadNetwork();
         var paid=new AtomicInteger();

@@ -1,12 +1,14 @@
 package ru.lastbahmut.platform;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -58,18 +60,19 @@ final class SiegeBunkers {
     }
 
     private static void build(ServerLevel level,List<MapPlan.Change> changes) {
-        for (var c : changes) {
+        for (var c : changes.stream().sorted(Comparator.comparingInt(MapPlan.Change::y)).toList()) {
             Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),MapBuilder.state(c.tile()),
                     Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
         }
     }
 
     void hit(ServerLevel level,Match m,Shell.Position at,int amount) {
-        String id=FixedFort.nearest(m.map,at.x(),at.z());
-        if (id==null || Math.abs(at.y()-m.map.point(id).y())>6) return;
+        String id=SiegeZones.bunker(m.map,at);
+        if (id==null || amount<=0) return;
         int old=health.getOrDefault(id,FixedFort.MAX);
         if (old==0) return;
         int rest=Math.max(0,old-amount);
+        if(!matches(level,m.map,id,old,rest))return;
         health.put(id,rest);
         m.campaign.navigation().bunkers(health);
         if (rest==0) jobs.removeIf(r -> r.id.equals(id));
@@ -120,7 +123,7 @@ final class SiegeBunkers {
             if (!SiegeTerrain.ready(level,p.x(),p.z(),8)) continue;
             int old=health.get(job.id), restored=job.rebuild ? FixedFort.MAX : Math.min(old+100,FixedFort.MAX);
             var cells=MapPlan.bunkerChanges(arena,job.id,old,restored);
-            if (occupied(level,m,cells)) {
+            if (!canRepair(level,m,job.id,old,restored,cells)) {
                 if (m.time()%20==0) worker.displayClientMessage(Component.translatable("lastbahmut.01.bunker.occupied"),true);
                 continue;
             }
@@ -138,9 +141,24 @@ final class SiegeBunkers {
         }
     }
 
-    private static boolean occupied(ServerLevel level,Match m,List<MapPlan.Change> cells) {
-        return SiegeTerrain.occupied(level,m,cells.stream().filter(c->c.tile()!=MapPlan.Tile.AIR)
-                .map(c->new BlockPos(c.x(),c.y(),c.z())).toList(),false);
+    /** Reversing the template diff yields exactly the states that this operation owns. */
+    private static boolean matches(ServerLevel level,BattleMap map,String id,int old,int next) {
+        for(var c:MapPlan.bunkerChanges(map,id,next,old))
+            if(!Battlefield.matches(level,new BlockPos(c.x(),c.y(),c.z()),MapBuilder.state(c.tile())))return false;
+        return true;
+    }
+
+    private static boolean canRepair(ServerLevel level,Match m,String id,int old,int next,List<MapPlan.Change> cells) {
+        if(!matches(level,m.map,id,old,next))return false;
+        var positions=cells.stream().filter(c->c.tile()!=MapPlan.Tile.AIR)
+                .map(c->new BlockPos(c.x(),c.y(),c.z())).toList();
+        var fill=new HashSet<>(positions);
+        int floor=m.map.point(id).y();
+        // A roof may span the courtyard. The foundation and wall bases must bear on
+        // solid ground or on a foundation being reinstated by this very operation.
+        for(var pos:positions)if(pos.getY()<=floor && !fill.contains(pos.below())
+                && !SiegeTerrain.support(level,pos.below(),Direction.UP))return false;
+        return !SiegeTerrain.occupied(level,m,positions,false);
     }
 
     /** A player repair reserves its objective. Never close a breach on a unit, including a virtual one. */
@@ -154,7 +172,7 @@ final class SiegeBunkers {
                     || !SiegeTerrain.ready(level,p.x(),p.z(),8)) continue;
             int restored=Math.min(old+100,FixedFort.MAX);
             var cells=MapPlan.bunkerChanges(arena,id,old,restored);
-            if(occupied(level,m,cells))continue;
+            if(!canRepair(level,m,id,old,restored,cells))continue;
             if(!c.fundWork(1,0))continue;
             build(level,cells);
             if(restored==FixedFort.MAX)health.remove(id);

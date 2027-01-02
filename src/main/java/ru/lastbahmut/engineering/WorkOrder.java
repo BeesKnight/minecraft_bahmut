@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.IntPredicate;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.maps.relief.Relief;
 
 /** Persisted as one element of FieldWorks.jobs. Remaining work is measured in tenths of a worker-tick. */
 public final class WorkOrder {
@@ -27,12 +28,13 @@ public final class WorkOrder {
     public int source=-1, issued, unloaded;
     /** A road order can be cancelled while the middle of the section is still impassable.
      * Return its unused bundle from the actual unloading spot, outside the work area. */
-    public double dropX,dropZ;
-    public void unload(int quantity,double x,double z) {
+    public double dropX,dropY,dropZ;
+    public void unload(int quantity,double x,double y,double z) {
         if(delivery==null || quantity<=0 || quantity>cost+steel-unloaded || !(x>0 && z>0)
-                || !Double.isFinite(x) || !Double.isFinite(z))throw new IllegalStateException("Invalid unload");
+                || !Double.isFinite(x) || !Double.isFinite(z) || !(y>0 && y<=Relief.MAX_Y_EXCLUSIVE-2 && y==Math.rint(y)))throw new IllegalStateException("Invalid unload");
         unloaded+=quantity;
         dropX=x;
+        dropY=y;
         dropZ=z;
         if(unloaded==cost+steel) {
             delivery=null;

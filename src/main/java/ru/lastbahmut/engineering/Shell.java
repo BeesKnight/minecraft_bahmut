@@ -14,6 +14,10 @@ public record Shell(int x, int z, int targetX, int targetZ, long launch, int dur
         if (range<40 || range>240 || duration!=(int)Math.ceil(range/2)
                 || launch<0 || launch>Long.MAX_VALUE-duration || !height(muzzleY) || !height(targetY))
             throw new IllegalArgumentException("Invalid shell trajectory");
+        double rise=duration+12;
+        double apex=Math.clamp((rise+targetY-muzzleY)/(2*rise),0,1);
+        if (!height(muzzleY+(targetY-muzzleY)*apex+rise*apex*(1-apex)))
+            throw new IllegalArgumentException("Shell leaves the dimension");
     }
 
     private static boolean height(double y) { return y>=Relief.MIN_Y && y<Relief.MAX_Y_EXCLUSIVE; }

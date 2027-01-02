@@ -15,7 +15,7 @@ import ru.lastbahmut.simulation.Navigation;
 /** Approved bills are held at their actual warehouse. A pickup transfers a contiguous
  * portion of the bill. Cancellation never credits issued stock before its return. */
 public final class ConstructionStock {
-    public record Return(int job,int store,int basic,int steel,double x,double z,boolean loaded) {
+    public record Return(int job,int store,int basic,int steel,double x,double y,double z,boolean loaded) {
         public int count(){return basic+steel;}
         public String title(){return ru("lastbahmut.01.plan.return",job,count(),store);}
     }
@@ -41,26 +41,24 @@ public final class ConstructionStock {
     public static boolean issue(Logistics l,WorkOrder job,int to) {
         if(to<job.issued || to>job.cost+job.steel || job.source<0)return false;
         if(to==job.issued)return true;
-        if(!l.supplied(job.source))return false;
-        var bill=part(job,job.issued,to);
-        l.release(job.source,bill);
-        if(!l.withdraw(job.source,bill))throw new IllegalStateException(ru("lastbahmut.01.plan.shortage"));
+        if(!l.issue(job.source,part(job,job.issued,to)))return false;
         job.issued=to;
         return true;
     }
 
-    private void sendBack(WorkOrder job,int from,int end,double x,double z) {
+    private void sendBack(WorkOrder job,int from,int end,double x,double y,double z) {
         if(from>=end)return;
         int n=basic(job,from,end);
-        returns.add(new Return(job.id,job.source,n,end-from-n,x,z,from==job.unloaded));
+        returns.add(new Return(job.id,job.source,n,end-from-n,x,y,z,from==job.unloaded));
     }
-    public Balance cancel(Logistics l,WorkOrder job,double siteX,double siteZ,double loadX,double loadZ) {
+    public Balance cancel(Logistics l,WorkOrder job,double siteX,double siteY,double siteZ,
+                          double loadX,double loadY,double loadZ) {
         if(job.source<0)return new Balance(0,0,0);
         int n=job.cost+job.steel;
         int spent=Math.min(job.unloaded,(int)Math.ceilDiv((long)n*(job.total-job.remaining),job.total));
         if(job.issued<n)l.release(job.source,part(job,job.issued,n));
-        sendBack(job,spent,job.unloaded,siteX,siteZ);
-        sendBack(job,job.unloaded,job.issued,loadX,loadZ);
+        sendBack(job,spent,job.unloaded,siteX,siteY,siteZ);
+        sendBack(job,job.unloaded,job.issued,loadX,loadY,loadZ);
         job.source=-1;
         return new Balance(n-job.issued,job.issued-spent,spent);
     }
@@ -75,7 +73,8 @@ public final class ConstructionStock {
             if(!l.supplied(cargo.store))continue;
             var depot=l.store(cargo.store);
             double x=depot.x()+.5,z=depot.z()+.5;
-            if(Math.hypot(cargo.x-x,cargo.z-z)<=2.5) {
+            double y=nav.floor(x,z);
+            if(Math.abs(cargo.y-y)<=1 && Math.hypot(cargo.x-x,cargo.z-z)<=2.5) {
                 if(l.deposit(cargo.store,goods(cargo.basic,cargo.steel))) {
                     returns.remove(index);
                     cursor--;
@@ -84,15 +83,15 @@ public final class ConstructionStock {
                 continue;
             }
             long path=Long.MIN_VALUE+1000L+cargo.job*2L+(cargo.loaded?1:0);
-            var step=nav.step(path,cargo.x,cargo.z,x,z,.155);
-            returns.set(index,new Return(cargo.job,cargo.store,cargo.basic,cargo.steel,step.x(),step.z(),cargo.loaded));
+            var step=nav.step(path,cargo.x,cargo.y,cargo.z,x,y,z,.155,"worker");
+            returns.set(index,new Return(cargo.job,cargo.store,cargo.basic,cargo.steel,step.x(),step.y(),step.z(),cargo.loaded));
         }
     }
 
     public void validate(Logistics l,BattleMap map,List<WorkOrder> jobs) {
         for(var cargo:returns)if(cargo.job<1 || cargo.basic<0 || cargo.steel<0 || cargo.count()<=0
                 || cargo.count()>80 || l.store(cargo.store)==null || !(cargo.x>0 && cargo.x<map.width()
-                && cargo.z>0 && cargo.z<map.length()))throw new IllegalStateException(ru("lastbahmut.01.plan.refund_error"));
+                && cargo.y>0 && cargo.y<=300 && cargo.z>0 && cargo.z<map.length()))throw new IllegalStateException(ru("lastbahmut.01.plan.refund_error"));
         var held=new java.util.HashMap<Integer,Map<Item,Integer>>();
         for(var job:jobs)if(job.source>=0) {
             if(job.unloaded<0 || job.unloaded>job.issued || job.issued>job.cost+job.steel

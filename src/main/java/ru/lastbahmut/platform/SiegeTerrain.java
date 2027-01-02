@@ -2,9 +2,11 @@ package ru.lastbahmut.platform;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -51,16 +53,26 @@ final class SiegeTerrain {
     }
 
     static boolean deploy(ServerLevel level, Blueprint gun, boolean intact) {
-        if (!ready(level,gun.x(),gun.z(),2)) return false;
-        for (var c : gun.cells(intact ? gun.kind().maxHealth : 0)) {
-            var pos = new BlockPos(c.x(),c.y(),c.z());
+        if (gun.kind()!=Blueprint.Kind.GUN || !ready(level,gun.x(),gun.z(),gun.kind().radius))return false;
+        var cells=gun.cells(intact ? gun.kind().maxHealth : 0);
+        for (var c : cells) {
+            var pos=new BlockPos(c.x(),c.y(),c.z());
             var previous=level.getBlockState(pos);
+            // The first brick of each raised pad and every ground-level carriage
+            // component need real support. The barrel itself overhangs its mount.
+            if (intact && c.y()==gun.feet(c.x(),c.z()) && !support(level,pos.below(),Direction.UP))return false;
+            if (c.y()<gun.feet() && (previous.is(Blocks.STONE_BRICKS) || previous.is(Blocks.DIRT)))continue;
             if (intact && FieldBlocks.part(previous)==null && !previous.isAir() && !previous.canBeReplaced()
                     && !previous.is(Blocks.SPRUCE_PLANKS) && !previous.is(Blocks.IRON_BLOCK)
-                    && !previous.is(Blocks.POLISHED_DEEPSLATE)) return false;
+                    && !previous.is(Blocks.POLISHED_DEEPSLATE))return false;
         }
-        for (var c : gun.cells(intact ? gun.kind().maxHealth : 0)) {
-            Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),FieldBlocks.state(c),WRITE);
+        for (var c : cells) {
+            var pos=new BlockPos(c.x(),c.y(),c.z());
+            if(!intact) {
+                var old=level.getBlockState(pos);
+                if(c.y()<gun.feet()?!old.is(Blocks.STONE_BRICKS):FieldBlocks.part(old)==null)continue;
+            }
+            Battlefield.write(level,pos,FieldBlocks.state(c),WRITE);
         }
         return true;
     }
@@ -92,9 +104,23 @@ final class SiegeTerrain {
         return MapBuilder.state(c.tile());
     }
 
+    /** Reconnect saved terrain before the campaign can issue new routes or fire missions. */
+    static void restore(Match m) {
+        if(m.campaign==null)return;
+        var ledger=m.s.works.siege.damageLedger();
+        m.s.terrain.impacts.restore(m.map,m.time(),ledger);
+        var nav=m.campaign.navigation();
+        nav.changes("craters",m.s.terrain.craters());
+        nav.clouds(ledger.clouds());
+    }
+
+    static int shellSurface(Match m,int x,int z) {
+        return SiegeZones.surface(m.map,m.campaign.navigation(),x,z);
+    }
+
     static void strike(ServerLevel level,Match m,BattleDamage ledger,Shell.Position at,Round round) {
-        if (round==Round.SMOKE || !(at.x()>=0 && at.z()>=0 && at.x()<m.map.width() && at.z()<m.map.length()))return;
-        if (BattleDamage.bridge(m.map,at.x(),at.y(),at.z())) {
+        if (round==Round.SMOKE || !SiegeZones.inside(m.map,at))return;
+        if (SiegeZones.bridge(m.map,at)) {
             if (!m.s.broken) {
                 MapBuilder.setBridge(level,m.map,false);
                 m.s.broken=true;
@@ -104,7 +130,7 @@ final class SiegeTerrain {
             return;
         }
         int x=(int)at.x(), z=(int)at.z();
-        var gate=BattleDamage.gate(m.map,at.x(),at.y(),at.z());
+        var gate=SiegeZones.gate(m.map,at);
         var cells = new ArrayList<Cell>();
         if (gate!=null) {
             // The central arch already admits convoys. Open a second passage through the struck tower.
@@ -123,14 +149,17 @@ final class SiegeTerrain {
                 if (cell!=null && cell.original()==Surface.BARS) cells.add(cell);
             }
         } else {
-            if (Math.abs(at.y()-m.map.feet(x,z))>2)return;
             int radius=round==Round.SIEGE ? 3 : 2;
-            if(TerrainWorks.damage(level,m,x,z,radius))return;
-            // BattleDamage owns the original level carriageways. New grades and open fields
-            // use the excavation ledger so all layers of a stepped crater can be restored.
-            if(m.map.feet(x,z)!=Relief.DATUM || !BattleDamage.road(m.map,x,z)) {
-                var hole=m.s.terrain.impacts.excavate(m.map,x,z,radius,c->Battlefield.matches(level,
-                        new BlockPos(c.x(),c.y(),c.z()),ground(m,c)));
+            if(TerrainWorks.damage(level,m,x,at.y(),z,radius))return;
+            if(!SiegeZones.reaches(at.y(),shellSurface(m,x,z),0,radius))return;
+            // The original carriageways use the siege ledger at each column's actual grade.
+            // Other paths and open fields preserve all layers of a stepped crater.
+            if(!SiegeZones.road(m.map,x,z)) {
+                var hole=m.s.terrain.impacts.excavate(m.map,x,at.y(),z,radius,c->{
+                    var pos=new BlockPos(c.x(),c.y(),c.z());
+                    return Battlefield.matches(level,pos,ground(m,c))
+                            && (c.tile()==MapPlan.Tile.AIR || support(level,pos.below(),Direction.UP));
+                });
                 if(hole==null)return;
                 for(var c:hole.removed())
                     Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),Blocks.AIR.defaultBlockState(),WRITE);
@@ -139,11 +168,11 @@ final class SiegeTerrain {
                 return;
             }
             for (int dx=-radius; dx<=radius; dx++) for (int dz=-radius; dz<=radius; dz++) {
-                if (dx*dx+dz*dz>radius*radius || !BattleDamage.road(m.map,x+dx,z+dz)
-                        || m.map.feet(x+dx,z+dz)!=Relief.DATUM) continue;
-                BlockPos pos=new BlockPos(x+dx,Relief.DATUM-1,z+dz);
-                if (!level.getBlockState(pos.above()).isAir() || !level.getBlockState(pos.below()).isSolidRender(level,pos.below()))
-                    continue;
+                if (dx*dx+dz*dz>radius*radius || !SiegeZones.road(m.map,x+dx,z+dz))continue;
+                int feet=m.map.feet(x+dx,z+dz);
+                if(!SiegeZones.reaches(at.y(),feet,dx*dx+dz*dz,radius))continue;
+                BlockPos pos=new BlockPos(x+dx,feet-1,z+dz);
+                if (!level.getBlockState(pos.above()).isAir() || !support(level,pos.below(),Direction.UP))continue;
                 Cell cell=capture(level,x+dx,pos.getY(),z+dz,true);
                 if (cell!=null) cells.add(cell);
             }
@@ -204,7 +233,7 @@ final class SiegeTerrain {
     }
 
     private static boolean nearby(ServerPlayer p,Match m,int x,int z) {
-        return p.distanceToSqr(x+.5,m.map.feet(x,z),z+.5)<=64 && p.isAlive() && !p.isSpectator();
+        return p.distanceToSqr(x+.5,shellSurface(m,x,z),z+.5)<=64 && p.isAlive() && !p.isSpectator();
     }
 
     private static void fill(ServerLevel level,Match m,BattleDamage damage) {
@@ -229,7 +258,8 @@ final class SiegeTerrain {
                 continue;
             }
             if(!ready(level,hole.x(),hole.z(),4))continue;
-            if(occupied(level,m,hole.removed().stream().map(c->new BlockPos(c.x(),c.y(),c.z())).toList(),true)) {
+            var positions=hole.removed().stream().map(c->new BlockPos(c.x(),c.y(),c.z())).toList();
+            if(!supported(level,positions) || occupied(level,m,positions,true)) {
                 if(m.time()%20==0)worker.displayClientMessage(Component.translatable("lastbahmut.01.siege.occupied"),true);
                 continue;
             }
@@ -262,7 +292,7 @@ final class SiegeTerrain {
                 continue;
             }
             if (m.time()%10==0) {
-                level.sendParticles(ParticleTypes.CRIT,d.x()+.5,m.map.feet(d.x(),d.z()),d.z()+.5,4,.7,.25,.7,.01);
+                level.sendParticles(ParticleTypes.CRIT,d.x()+.5,shellSurface(m,d.x(),d.z()),d.z()+.5,4,.7,.25,.7,.01);
                 worker.displayClientMessage(Component.translatable("lastbahmut.01.siege.progress",
                         Math.max(0,Math.ceilDiv(task.due()-m.time(),20))),true);
             }
@@ -285,38 +315,65 @@ final class SiegeTerrain {
             if(!human && Math.abs(d.z()-m.map.spawn(false).z())>38)continue;
             boolean clear=ready(level,d.x(),d.z(),8) && !occupied(level,m,d);
             if(!human && clear)clear=level.players().stream().noneMatch(p->p.isAlive() && !p.isSpectator()
-                    && p.distanceToSqr(d.x()+.5,m.map.feet(d.x(),d.z()),d.z()+.5)<=144);
+                    && p.distanceToSqr(d.x()+.5,shellSurface(m,d.x(),d.z()),d.z()+.5)<=144);
             boolean repaired=human ? m.campaign.settlement().restoreGate(damage,d.id(),clear)
                     : m.campaign.mendGate(damage,d.id(),clear);
             if(repaired) {
-                restore(level,d);
+                restore(level,m,d);
                 update(m,damage);
                 m.s.revision++;
             }
         }
     }
 
-    /** The caller has checked the worker, the deadline and the physical clearance. */
+    /** Re-check the reservation and physical state before debiting even a prepaid job. */
     static boolean finishManual(ServerLevel level,Match m,BattleDamage damage,BattleDamage.Repair task) {
         var d=damage.damage(task.damage());
-        if(d==null || !damage.repairs().contains(task) || m.time()<task.due())return false;
+        if(d==null || !damage.repairs().contains(task) || m.time()<task.due()
+                || !ready(level,d.x(),d.z(),8) || occupied(level,m,d))return false;
         if(!prepaidGate(m,d) && !m.campaign.spendMaterial(1))return false;
         if(!damage.finish(task,m.time()))throw new IllegalStateException("Двойное завершение расчистки.");
         if(task.duty())m.campaign.releaseWorkers(1);
-        restore(level,d);
+        restore(level,m,d);
         update(m,damage);
         m.note(ru(d.gate()?"lastbahmut.01.siege.gate_fixed":"lastbahmut.01.siege.road_fixed",d.x(),d.z()));
         m.s.revision++;
         return true;
     }
 
-    private static void restore(ServerLevel level,Damage d) {
-        for(var c:d.cells())
-            Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),original(c.original()).defaultBlockState(),WRITE);
+    private static void restore(ServerLevel level,Match m,Damage d) {
+        var plan=MapPlan.forMap(m.map);
+        for(var c:d.cells().stream().sorted(Comparator.comparingInt(Cell::y)).toList()) {
+            var template=MapBuilder.state(plan.tileAt(c.x(),c.y(),c.z()));
+            var block=original(c.original());
+            // Preserve the portcullis connections as well as the material.
+            var state=template.is(block)?template:block.defaultBlockState();
+            Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),state,WRITE);
+        }
+    }
+
+    static boolean support(ServerLevel level,BlockPos pos,Direction face) {
+        var state=level.getBlockState(pos);
+        return state.getFluidState().isEmpty() && state.isFaceSturdy(level,pos,face);
+    }
+
+    private static boolean supported(ServerLevel level,List<BlockPos> cells) {
+        var fill=new HashSet<>(cells);
+        for(var pos:cells)
+            if(!fill.contains(pos.below()) && !support(level,pos.below(),Direction.UP))return false;
+        return true;
     }
 
     private static boolean occupied(ServerLevel level,Match m,Damage d) {
-        return occupied(level,m,d.cells().stream().map(c->new BlockPos(c.x(),c.y(),c.z())).toList(),true);
+        var positions=new ArrayList<BlockPos>();
+        var bearing=new ArrayList<BlockPos>();
+        for(var c:d.cells()) {
+            var pos=new BlockPos(c.x(),c.y(),c.z());
+            positions.add(pos);
+            if(c.original()!=Surface.BARS)bearing.add(pos);
+            else if(!support(level,pos.above(),Direction.DOWN))return true;
+        }
+        return !supported(level,bearing) || occupied(level,m,positions,true);
     }
 
     /** Snapshot each actor list once per repair, even for an entire bunker roof. */
@@ -333,14 +390,16 @@ final class SiegeTerrain {
         for(var u:m.campaign.units()) {
             double x=u.x(),z=u.z();
             if(u.health()<=0 || x<area.minX-1 || x>area.maxX+1 || z<area.minZ-1 || z>area.maxZ+1)continue;
-            double y=m.campaign.navigation().floor(x,z);
+            double y=u.y()!=0?u.y():m.campaign.navigation().floor(x,z);
             double radius=switch(u.role()) { case "ravager" -> .975; case "spider" -> .7; default -> .3; };
             bodies.add(new AABB(x-radius,y==0?area.minY:y,z-radius,
                     x+radius,y==0?area.maxY:y+(radius>.8?3:2),z+radius));
         }
         for(var c:m.campaign.convoys()) {
             if(c.x()<area.minX-2 || c.x()>area.maxX+2 || c.z()<area.minZ-2 || c.z()>area.maxZ+2)continue;
-            bodies.add(new AABB(c.x()-1.5,area.minY,c.z()-1.5,c.x()+1.5,area.maxY,c.z()+1.5));
+            double y=c.y()!=0?c.y():m.campaign.navigation().floor(c.x(),c.z());
+            bodies.add(new AABB(c.x()-1.5,y==0?area.minY:y,c.z()-1.5,
+                    c.x()+1.5,y==0?area.maxY:y+3,c.z()+1.5));
         }
         for(var pos:cells) {
             var block=new AABB(pos);

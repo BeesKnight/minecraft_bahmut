@@ -13,6 +13,7 @@ import ru.lastbahmut.maps.ConvoyApproach;
 import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.maps.SiteAccess;
 import ru.lastbahmut.platform.map.ChunkFixture;
+import ru.lastbahmut.platform.map.MapBuilder;
 import ru.lastbahmut.siege.BattleDamage;
 import ru.lastbahmut.siege.FireControl.Round;
 
@@ -59,6 +60,8 @@ final class GateRepairGame {
             for(int cz=(gate.z()-8)>>4;cz<=(gate.z()+8)>>4;cz++)
                 ChunkFixture.paint(level,match.map,cx,cz);
         var original=match.campaign.navigation();
+        SiegeTerrain.strike(level,match,damage,new Shell.Position(gate.x()+7.5,gate.y()+7,gate.z()+.5),Round.HE);
+        test.assertTrue(damage.damage().isEmpty(),"A hit above the arch opened a lower breach");
         SiegeTerrain.strike(level,match,damage,new Shell.Position(gate.x()+7.5,gate.y()+1,gate.z()+.5),Round.HE);
         var breach=damage.damage().getFirst();
         var cell=breach.cells().getFirst();
@@ -84,6 +87,14 @@ final class GateRepairGame {
             test.assertTrue(damage.damage(breach.id())!=null && level.getBlockState(pos).is(Blocks.STONE),
                     "Repair overwrote an occupied cell");
             level.setBlock(pos,Blocks.AIR.defaultBlockState(),2);
+            var base=pos.below();
+            var support=level.getBlockState(base);
+            level.setBlock(base,Blocks.AIR.defaultBlockState(),2);
+            for(int i=0;i<20;i++)tick();
+            SiegeTerrain.repair(level,match,damage);
+            test.assertTrue(damage.damage(breach.id())!=null && level.getBlockState(pos).isAir()
+                    && match.campaign.materials()==materials,"An unsupported breach consumed a repair");
+            level.setBlock(base,support,2);
             for(int i=0;i<20;i++)tick();
             if(manual) {
                 var order=damage.assign(breach.id(),leader,match.time(),false);
@@ -99,6 +110,12 @@ final class GateRepairGame {
                     && match.campaign.materials()==materials && !level.getBlockState(pos).isAir()
                     && nav.tileAt(cell.x(),cell.y(),cell.z())!=MapPlan.Tile.AIR && nav.routing().revision()!=revision,
                     "Missing gate, stale navigation or duplicate payment");
+            var plan=MapPlan.forMap(match.map);
+            for(var c:breach.cells()) {
+                var cellPos=new BlockPos(c.x(),c.y(),c.z());
+                test.assertTrue(level.getBlockState(cellPos)==MapBuilder.state(plan.tileAt(c.x(),c.y(),c.z())),
+                        "Gate repair lost a template state at "+cellPos);
+            }
             if(!manual)for(var c:breach.cells())
                 level.setBlock(new BlockPos(c.x(),c.y(),c.z()),Blocks.AIR.defaultBlockState(),2);
         }

@@ -15,6 +15,7 @@ final class RoadDeliveryTest {
     @Test void winterHollowUsesOnePhysicalLoadEvenWhenTheServerRestartsAndAnotherOrderIsCancelled() {
         var map=BattleMap.load("long");
         var target=map.point("hollowWest");
+        var bed=map.point("hollowBed");
         var campaign=Campaign.start("long",1,3,101);
         var stock=new ConstructionStock();
         var wagon=new ConstructionWagon();
@@ -22,7 +23,7 @@ final class RoadDeliveryTest {
         var source=campaign.logistics().store(0);
         int stockBefore=campaign.materials();
         assertTrue(campaign.logistics().reserve(0,Map.of(Item.MATERIAL,6)));
-        for(int i=1;i<=2;i++)orders.add(WorkOrder.section(i,i,target.x()+32+i*4,target.z(),180,1,3,"builder",
+        for(int i=1;i<=2;i++)orders.add(WorkOrder.section(i,i,bed.x()+i*4,bed.z(),180,1,3,"builder",
                 0,source.x(),source.z()));
         boolean restored=false;
         int expected=-1,actual=-1;
@@ -35,16 +36,20 @@ final class RoadDeliveryTest {
             if(orders.getFirst().delivery==null)actual=tick;
             for(var job:orders)if(wagon.carries(job.id))
                 assertTrue(ConstructionStock.issue(campaign.logistics(),job,job.unloaded+wagon.amount(job.id)));
-            if(!restored && wagon.z()>target.z()-220 && wagon.load()==6) {
+            if(!restored && Math.abs(wagon.z()-bed.z())<3 && wagon.y()<target.y() && wagon.load()==6) {
+                // Restart on the descent, where using a flat ground-level route would strand cargo.
+                double savedY=wagon.y();
                 campaign=Campaign.load(campaign.save());
                 wagon=JSON.fromJson(JSON.toJson(wagon),ConstructionWagon.class);
                 orders.replaceAll(j->JSON.fromJson(JSON.toJson(j),WorkOrder.class));
                 stock.validate(campaign.logistics(),map,orders);
                 wagon.validate(map,orders,1);
+                assertEquals(savedY,wagon.y());
                 var cancelled=orders.removeLast();
                 wagon.cancel(cancelled.id);
                 assertEquals(new ConstructionStock.Balance(0,3,0),
-                        stock.cancel(campaign.logistics(),cancelled,0,0,wagon.x(),wagon.z()));
+                        stock.cancel(campaign.logistics(),cancelled,0,0,0,wagon.x(),wagon.y(),wagon.z()));
+                assertEquals(wagon.y(),stock.returns().getFirst().y());
                 assertEquals(3,wagon.load());
                 assertEquals(stockBefore-6,campaign.materials());
                 restored=true;
@@ -57,8 +62,10 @@ final class RoadDeliveryTest {
         assertEquals(3,orders.getFirst().unloaded);
         assertEquals(3,orders.getFirst().issued);
         assertEquals(wagon.x(),orders.getFirst().dropX);
+        assertEquals(wagon.y(),orders.getFirst().dropY);
         assertEquals(wagon.z(),orders.getFirst().dropZ);
         assertEquals(map.feet((int)wagon.x(),(int)wagon.z()),wagon.y());
+        assertEquals(bed.y(),wagon.y(),"The delivery must reach the bottom, not stop above the cutting");
         assertTrue(Math.hypot(wagon.x()-orders.getFirst().road.x(),wagon.z()-target.z())<14);
         assertFalse(wagon.running());
         for(int i=0;i<3500 && !stock.returns().isEmpty();i++){
@@ -71,16 +78,19 @@ final class RoadDeliveryTest {
 
     @Test void partialUnloadCannotBeDuplicatedAcrossRestart() {
         var order=WorkOrder.section(8,3,548,460,160,1,3,"builder",0,500,100);
-        order.unload(2,541.5,454.5);
+        int y=BattleMap.load("long").feet(541,454);
+        order.unload(2,541.5,y,454.5);
         var copy=JSON.fromJson(JSON.toJson(order),WorkOrder.class);
         assertEquals(2,copy.unloaded);
         assertEquals(3,copy.road.order());
         assertEquals(541.5,copy.dropX);
-        assertThrows(IllegalStateException.class,()->copy.unload(2,541.5,454.5));
+        assertEquals(y,copy.dropY);
+        assertThrows(IllegalStateException.class,()->copy.unload(1,541.5,y+.5,454.5));
+        assertThrows(IllegalStateException.class,()->copy.unload(2,541.5,y,454.5));
         assertEquals(2,copy.unloaded);
-        copy.unload(1,541.5,454.5);
+        copy.unload(1,541.5,y,454.5);
         assertNull(copy.delivery);
-        assertThrows(IllegalStateException.class,()->copy.unload(1,541.5,454.5));
+        assertThrows(IllegalStateException.class,()->copy.unload(1,541.5,y,454.5));
         assertEquals(3,copy.unloaded);
     }
 

@@ -131,7 +131,7 @@ public final class TerrainWorksGame {
         double paved=travel();
         test.assertTrue(paved<detour,"Road did not improve travel");
         var pavedRun = new SawmillGame(test,m,player).run("paved");
-        test.assertTrue(TerrainWorks.damage(level,m,bed.getX(),bed.getZ(),3),"Damage failed");
+        test.assertTrue(TerrainWorks.damage(level,m,bed.getX(),bed.getY()+1,bed.getZ(),3),"Damage failed");
         test.assertTrue(level.getBlockState(bed.above()).is(Blocks.COBBLESTONE),"Missing rubble");
         test.assertTrue(travel()==detour,"Wagon did not return to bypass");
         var damagedRun = new SawmillGame(test,m,player).run("damaged");

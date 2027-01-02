@@ -224,11 +224,22 @@ public final class RoadNetwork {
         revision++;
         return release;
     }
+    /** Map-only damage uses a disc. A shell strike is a sphere centred on its actual hit. */
     public int damage(int x,int z,int radius,Builder builder){
+        return damage(x,null,z,radius,builder);
+    }
+    public int damage(int x,double y,int z,int radius,Builder builder){
+        return Double.isFinite(y)?damage(x,Double.valueOf(y),z,radius,builder):0;
+    }
+    private int damage(int x,Double y,int z,int radius,Builder builder){
         if(radius<0 || radius>64 || !inside(x,z))return 0;
         var cells=new ArrayList<Cell>();
         for(int u=x-radius;u<=x+radius;u++)for(int v=z-radius;v<=z+radius;v++){
-            if((x-u)*(x-u)+(z-v)*(z-v)<=radius*radius && paved(u,v))cells.add(finished.get(key(u,v)));
+            int horizontal=(x-u)*(x-u)+(z-v)*(z-v);
+            if(horizontal>radius*radius || !paved(u,v))continue;
+            var cell=finished.get(key(u,v));
+            double dy=y==null?0:y-cell.feet();
+            if(horizontal+dy*dy<=radius*radius)cells.add(cell);
         }
         if(cells.isEmpty() || !builder.apply(new Section(new Node(x,z),cells,false),Stage.DAMAGED))return 0;
         for(Cell c:cells)damage.add(key(c));

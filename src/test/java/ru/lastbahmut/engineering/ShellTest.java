@@ -38,4 +38,10 @@ final class ShellTest {
         assertEquals(200,hit.z(),1e-8);
         assertNull(shell.terrainHit(11,(x,z)->64));
     }
+
+    @Test void bothEndpointsCanBeLegalEvenWhenTheArcExitsTheDimension() {
+        assertThrows(IllegalArgumentException.class,()->new Shell(100,100,100,340,0,120,300,300));
+        var inside=new Shell(100,100,100,340,0,120,286,286);
+        assertEquals(319,inside.at(60).y());
+    }
 }

@@ -39,7 +39,7 @@ class ConstructionStockTest {
     }
 
     private ConstructionStock.Balance cancel() {
-        return stock.cancel(c.logistics(),job,500.5,220.5,500.5,185.5);
+        return stock.cancel(c.logistics(),job,500.5,map.feet(500,220),220.5,500.5,map.feet(500,185),185.5);
     }
 
     private void returned(int trips) {
@@ -52,6 +52,34 @@ class ConstructionStockTest {
         assertTrue(stock.returns().isEmpty());
         assertEquals(steel,c.logistics().available(0).get(Item.REINFORCED));
         reload();
+    }
+
+    @Test void issueWillNotSpendUnreservedGoodsWhenPartOfTheBillIsMissing() {
+        approve();
+        var l=c.logistics();
+        l.release(0,Map.of(Item.REINFORCED,1));
+        var held=l.available(0);
+        var goods=l.store(0).goods();
+        assertFalse(ConstructionStock.issue(l,job,50));
+        assertEquals(0,job.issued);
+        assertEquals(held,l.available(0));
+        assertEquals(goods,l.store(0).goods());
+        assertTrue(l.reserve(0,Map.of(Item.REINFORCED,1)));
+        assertTrue(ConstructionStock.issue(l,job,50));
+        assertEquals(50,job.issued);
+    }
+
+    @Test void bothReturnTripsRememberTheirOwnHeightAfterLoading() {
+        approve();
+        assertTrue(ConstructionStock.issue(c.logistics(),job,50));
+        job.unloaded=40;
+        var low=map.point("hollowBed");
+        var high=map.point("hollowWest");
+        assertNotEquals(low.y(),high.y());
+        stock.cancel(c.logistics(),job,low.x()+.5,low.y(),low.z()+.5,high.x()+.5,high.y(),high.z()+.5);
+        reload();
+        assertEquals(low.y(),stock.returns().getFirst().y());
+        assertEquals(high.y(),stock.returns().getLast().y());
     }
 
     @Test void cancellingBeforePickupReleasesTheWholeBillWithoutTransport() {

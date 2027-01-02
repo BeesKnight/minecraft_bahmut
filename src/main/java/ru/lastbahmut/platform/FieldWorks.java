@@ -92,16 +92,26 @@ final class FieldWorks {
         while(it.hasNext()) {
             var job=it.next();
             if(job.road.order()!=roadId)continue;
-            double x=job.unloaded==0?job.road.x()+.5:job.dropX,z=job.unloaded==0?job.road.z()+.5:job.dropZ;
-            boolean onboard=crew.wagon.carries(job.id);
-            stock.cancel(m.campaign.logistics(),job,x,z,
-                    onboard?crew.wagon.x():job.delivery==null?x:job.delivery.x(),
-                    onboard?crew.wagon.z():job.delivery==null?z:job.delivery.z());
+            refund(m,job,job.delivery,job.road.x(),m.map.feet(job.road.x(),job.road.z()),job.road.z());
             crew.release(job.id);
             it.remove();
         }
         terrainStatus.remove(roadId);
     }
+    /** A cancellation can split the bill between delivered stock and goods still in transit. */
+    private ConstructionStock.Balance refund(Match m,WorkOrder job,ru.lastbahmut.engineering.MaterialDelivery parcel,
+                                             int siteX,int siteY,int siteZ) {
+        double x=job.unloaded==0?siteX+.5:job.dropX;
+        double y=job.unloaded==0?siteY:job.dropY;
+        double z=job.unloaded==0?siteZ+.5:job.dropZ;
+        var wagon=crew.wagon;
+        if(wagon.carries(job.id))
+            return stock.cancel(m.campaign.logistics(),job,x,y,z,wagon.x(),wagon.y(),wagon.z());
+        if(parcel!=null && parcel.picked())
+            return stock.cancel(m.campaign.logistics(),job,x,y,z,parcel.x(),parcel.y(),parcel.z());
+        return stock.cancel(m.campaign.logistics(),job,x,y,z,x,y,z);
+    }
+
     private List<WorkOrder> deliveries() {
         if(sections.isEmpty())return jobs;
         var all=new ArrayList<>(jobs);
@@ -159,7 +169,9 @@ final class FieldWorks {
         checkSections();
         var all=deliveries();
         if(all.stream().anyMatch(j->j.id<=0 || j.id>nextOrder || j.priority<1 || j.priority>5
-                    || j.road!=null && j.unloaded>0 && !(j.dropX>0 && j.dropX<m.map.width()
+                    || j.unloaded>0 && !(j.dropX>0 && j.dropX<m.map.width()
+                        && j.dropY>0 && j.dropY==Math.rint(j.dropY)
+                        && j.dropY<=ru.lastbahmut.maps.relief.Relief.MAX_Y_EXCLUSIVE-2
                         && j.dropZ>0 && j.dropZ<m.map.length()))
                 || all.stream().map(j->j.id).distinct().count()!=all.size())
             throw new IllegalStateException("Invalid work queue");
@@ -172,7 +184,7 @@ final class FieldWorks {
                     || job.remaining<job.materialLimit()
                     || job.road==null && (job.site<0 || job.site>=sites.size() || sites.get(job.site).complete)
                     || job.issued!=(job.delivery.picked()?job.cost+job.steel:job.unloaded+crew.wagon.amount(job.id))
-                    || !job.delivery.valid(m.map,crew.size()) || carrier>=0 && (!carriers.add(carrier) || crew.wagon.aboard(carrier)))
+                    || !job.delivery.valid(m.map,crew.size()) || carrier>=0 && (!carriers.add(carrier) || !crew.holds(job)))
                 throw new IllegalStateException(ru("lastbahmut.01.crew.invalid_delivery"));
         }
         crew.wagon.validate(m.map,all,crew.size());
@@ -189,9 +201,16 @@ final class FieldWorks {
                 || jobs.stream().anyMatch(j->j.road!=null || j.site< -1 || j.site>=sites.size() || j.priority<1 || j.priority>5
                         || j.duty() && (j.site!=-1 || j.cost!=8 || !m.s.broken)))
             throw new IllegalStateException("Invalid construction ledger");
+        for(int i=0;i<sites.size();i++)for(int k=0;k<i;k++) {
+            var a=sites.get(i);
+            var b=sites.get(k);
+            if(!a.trophy && !b.trophy && !a.plan.intersects(b.plan) && Planner.blocksAccess(a.plan,b.plan))
+                throw new IllegalStateException(ru("lastbahmut.01.crew.overlap"));
+        }
         if(sites.stream().filter(s->s.trophy).count()!=(siege.captured()?1:0))
             throw new IllegalStateException(ru("lastbahmut.01.crew.duplicate"));
         siege.validate(m);
+        SiegeTerrain.restore(m);
         if(m.campaign!=null)for(var site:sites) link(m,site);
     }
 
@@ -563,10 +582,7 @@ final class FieldWorks {
         selected.releaseBridgeCrew(m.campaign);
         String result=selected.paid?ru("lastbahmut.01.crew.spent"):ru("lastbahmut.01.crew.no_charge");
         if(partial!=null && selected.source>=0) {
-            double x=partial.plan.x()+.5,z=partial.plan.z()+.5;
-            boolean wagon=crew.wagon.carries(selected.id);
-            var balance=stock.cancel(m.campaign.logistics(),selected,x,z,
-                    wagon?crew.wagon.x():pickup==null?x:pickup.x(),wagon?crew.wagon.z():pickup==null?z:pickup.z());
+            var balance=refund(m,selected,pickup,partial.plan.x(),partial.plan.feet(),partial.plan.z());
             result=ru("lastbahmut.01.crew.return", balance.released(),balance.returning(),balance.spent());
         }
         crew.release(selected.id);
@@ -677,7 +693,10 @@ final class FieldWorks {
         if (m.campaign.preparationLeft()>0 && plan.maxZ()>=Grid.depth(m.map.length())) return ru("lastbahmut.01.crew.rear");
         for (int i=0;i<sites.size();i++) {
             Site existing=sites.get(i);
-            if (!plan.intersects(existing.plan)) continue;
+            if (!plan.intersects(existing.plan)) {
+                if(Planner.blocksAccess(plan,existing.plan))return ru("lastbahmut.01.crew.overlap");
+                continue;
+            }
             if (allowJoin && !existing.complete && existing.plan.kind()==plan.kind() && existing.distance(p)<=64) {
                 for (WorkOrder job:jobs) if (job.site==i) return join(job,p,m);
             }
@@ -722,7 +741,8 @@ final class FieldWorks {
                     break;
                 }
                 if(junction) {
-                    if(b.kind()==Kind.ROOF && !level.getBlockState(pos.above(2)).isAir())return ru("lastbahmut.01.crew.roof");
+                    if(b.kind()==Kind.ROOF)for(int y=2;y<=4;y++)
+                        if(!level.getBlockState(pos.above(y)).isAir())return ru("lastbahmut.01.crew.roof");
                     continue;
                 }
                 if(b.kind()==Kind.ROOF)return ru("lastbahmut.01.crew.ditch");
@@ -737,7 +757,13 @@ final class FieldWorks {
                 if(!level.getBlockState(foot).isSolid() || !level.getFluidState(foot).isEmpty()
                         || level.getBlockEntity(foot)!=null)return ru("lastbahmut.01.crew.foundation");
             }
-            for(int y=1;y<=5;y++) if (!level.getBlockState(pos.above(y)).isAir())
+            int rise=b.terraced()?Math.max(0,b.feet()-b.feet(x,z)):0;
+            if(rise>0) {
+                var footing=b.kind()==Kind.GUN?pos:pos.below();
+                if(!level.getBlockState(footing).isSolid() || !level.getFluidState(footing).isEmpty()
+                        || level.getBlockEntity(footing)!=null)return ru("lastbahmut.01.crew.foundation");
+            }
+            for(int y=1;y<=5+rise;y++) if (!level.getBlockState(pos.above(y)).isAir())
                 return ru("lastbahmut.01.crew.obstacle");
         }
         return null;
@@ -995,8 +1021,7 @@ final class FieldWorks {
                     job.status=ru("lastbahmut.01.crew.isolated");
                     continue;
                 }
-                job.unloaded=job.issued;
-                job.delivery=null;
+                job.unload(job.issued-job.unloaded,x+.5,y,z+.5);
             }
             if(!job.paid && job.refill>0) {
                 int availableShells=job.refill;
@@ -1016,6 +1041,9 @@ final class FieldWorks {
             if(!job.paid && !needsEngineer && job.cost+job.steel>0) {
                 job.source=0;
                 job.issued=job.unloaded=job.cost+job.steel;
+                job.dropX=x+.5;
+                job.dropY=y;
+                job.dropZ=z+.5;
             }
             if(!job.paid && needsEngineer && job.refill==0 && m.s.hamlet.takeTools()) {
                 job.total=job.remaining=Math.ceilDiv(job.total,2);

@@ -70,4 +70,35 @@ final class TerrainCratersTest {
         navigation.changes("craters",copy.overlay());
         assertEquals(at.y(),navigation.floor(at.x()+.5,at.z()+.5));
     }
+
+    @Test void highBurstsOnlyReachTheRimWithinTheirThreeDimensionalRadius() {
+        var map=BattleMap.load("long");
+        var p=map.point("hollowBed");
+        var top=TerrainCraters.shape(map,p.x(),p.y()+3.,p.z(),3,c->true);
+        assertEquals(1,top.size());
+        assertEquals(p.y()-1,top.getFirst().y());
+        assertTrue(TerrainCraters.shape(map,p.x(),p.y()+3.01,p.z(),3,c->true).isEmpty());
+        assertTrue(TerrainCraters.shape(map,p.x(),Double.NaN,p.z(),3,c->true).isEmpty());
+        assertTrue(TerrainCraters.shape(map,p.x(),Double.POSITIVE_INFINITY,p.z(),3,c->true).isEmpty());
+        var full=TerrainCraters.shape(map,p.x(),p.z(),3,c->true);
+        for(int i=1;i<full.size();i++)assertTrue(full.get(i-1).y()<=full.get(i).y());
+    }
+
+    @Test void aBuriedLowerLayerCannotBeForgedOrClaimedByTwoDamageLedgers() {
+        var map=BattleMap.load("long");
+        var p=map.point("hollowBed");
+        var impacts=new TerrainCraters();
+        var cut=impacts.excavate(map,p.x(),p.z(),3,c->true);
+        var center=cut.removed().stream().filter(c->c.x()==p.x() && c.z()==p.z()).toList();
+        assertEquals(2,center.size());
+        var json=new Gson();
+        var image=json.toJsonTree(impacts).getAsJsonObject();
+        image.getAsJsonArray("holes").get(0).getAsJsonObject().add("removed",json.toJsonTree(List.of(center.getFirst())));
+        var forged=json.fromJson(image,TerrainCraters.class);
+        assertThrows(IllegalArgumentException.class,()->forged.restore(map,0,new BattleDamage()));
+        var damage=new BattleDamage();
+        damage.mark(p.x(),p.z(),false,List.of(
+                new BattleDamage.Cell(p.x(),p.y()-1,p.z(),BattleDamage.Surface.ROAD)));
+        assertThrows(IllegalArgumentException.class,()->impacts.restore(map,0,damage));
+    }
 }

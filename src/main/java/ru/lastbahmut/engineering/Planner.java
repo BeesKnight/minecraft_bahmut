@@ -130,6 +130,44 @@ public final class Planner {
         var shortCut=new Stroke(Kind.TRENCH,x,z,turn,2,0);
         return dx+dz==0?shortCut:shortCut.extend(endX,endZ);
     }
+    /** A depot's receiving point is two blocks outside its door. Keep that approach
+     * and the gun's loading position clear, while allowing neighbours to share a lane. */
+    public static boolean blocksAccess(Blueprint a,Blueprint b) {
+        return blocksEntrance(a,b) || blocksEntrance(b,a);
+    }
+    private static boolean blocksEntrance(Blueprint site,Blueprint barrier) {
+        if(!site.terraced())return false;
+        int r=site.kind().radius;
+        for(int d=r+1;d<=r+2;d++)for(int s=-1;s<=1;s++) {
+            int x=site.x()+s*site.forwardZ(),z=site.z()-s*site.forwardX();
+            if(barrier.covers(x-d*site.forwardX(),z-d*site.forwardZ())
+                    || site.kind()==Kind.STORE && barrier.covers(x+d*site.forwardX(),z+d*site.forwardZ()))return true;
+        }
+        return false;
+    }
+
+    /** Keep the three central carriageway blocks through each grade and bend.
+     * The diagonal timber track occupies just its swept strip, not the whole rectangle. */
+    static boolean blocksRoute(Blueprint b,BattleMap map) {
+        if(!b.terraced() || !map.id().equals("long"))return false;
+        for(String route:List.of("hollowBypass","timberLink","switchbacks")) {
+            var path=map.route(route);
+            for(int i=1;i<path.size();i++) {
+                var a=path.get(i-1);
+                var end=path.get(i);
+                if(Math.min(a.x(),end.x())>b.maxX()+1 || Math.max(a.x(),end.x())<b.minX()-1
+                        || Math.min(a.z(),end.z())>b.maxZ()+1 || Math.max(a.z(),end.z())<b.minZ()-1)continue;
+                int dx=end.x()-a.x(),dz=end.z()-a.z();
+                if(dx==0 || dz==0)return true;
+                for(int j=0;j<=Math.abs(dx);j++) {
+                    int x=a.x()+j*Integer.signum(dx),z=a.z()+j*Integer.signum(dz);
+                    if(x>=b.minX()-1 && x<=b.maxX()+1 && z>=b.minZ()-1 && z<=b.maxZ()+1)return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static Part deny(Blueprint b,Reason reason) {return new Part(b,0,0,0,reason);}
     private static Part estimate(Blueprint b,BattleMap map,List<Plot> existing,Function<Blueprint,String> check) {
         if(b.steep(map))return deny(b,Reason.SLOPE);
@@ -137,8 +175,13 @@ public final class Planner {
         var common=new java.util.HashSet<Integer>();
         for(var site:existing) {
             var other=site.plan;
+            if(blocksAccess(b,other))return deny(b,Reason.OCCUPIED);
             if(!b.intersects(other))continue;
-            boolean roof=b.kind()==Kind.ROOF && other.kind()==Kind.DITCH && site.ready && site.health>0;
+            // A collapsed ditch has to be repaired before it can support a roof or a junction.
+            if(site.ready && site.health<=0)return deny(b,Reason.OCCUPIED);
+            boolean roof=b.kind()==Kind.ROOF && other.kind()==Kind.DITCH && site.ready;
+            if(roof && (b.forwardX()!=other.forwardX() || b.forwardZ()!=other.forwardZ()))
+                return deny(b,Reason.REQUIRES);
             if(!roof && !(b.kind().cut() && other.kind().cut()))return deny(b,Reason.OCCUPIED);
             for(int x=b.minX();x<=b.maxX();x++)for(int z=b.minZ();z<=b.maxZ();z++)
                 if(other.covers(x,z))common.add(x*Grid.LONG_LENGTH+z);

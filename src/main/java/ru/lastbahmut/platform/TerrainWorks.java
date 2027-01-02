@@ -76,9 +76,9 @@ final class TerrainWorks {
         }
     }
 
-    static boolean damage(ServerLevel level,Match m,int x,int z,int radius) {
+    static boolean damage(ServerLevel level,Match m,int x,double y,int z,int radius) {
         var terrain = m.s.works.terrain;
-        if (terrain.roads.damage(x,z,radius,new RoadSurface(level,m)) == 0) return false;
+        if (terrain.roads.damage(x,y,z,radius,new RoadSurface(level,m)) == 0) return false;
         terrain.publish(m);
         m.s.revision++;
         return true;

@@ -25,7 +25,10 @@ final class FieldLayout {
         if(b.terraced() && b.grade()!=null)for(int z=b.minZ();z<=b.maxZ();z++)for(int x=b.minX();x<=b.maxX();x++){
             int from=b.feet(x,z)-(b.kind()==GUN?0:1);
             int to=b.feet()-(b.kind()==GUN?0:1);
-            for(int y=from;y<to;y++)l.out.add(new Cell(x,y,z,hp>0?BRICK:DIRT,0));
+            for(int y=from;y<to;y++) {
+                Material support=hp>0?BRICK:y<b.feet(x,z)?DIRT:EMPTY;
+                l.out.add(new Cell(x,y,z,support,0));
+            }
         }
         switch(b.kind()) {
             case TRENCH, DITCH -> l.cut();
@@ -39,10 +42,19 @@ final class FieldLayout {
 
     private void put(int s,int y,int f,Material material) {put(s,y,f,material,0);}
     private void put(int s,int y,int f,Material material,int rotation) {
+        Cell cell=plan.cell(s,y,f,material,rotation);
         if(percent==0) {
-            material=y<0?DIRT:plan.kind()==FORT && y==0 && (s+f)%3==0?BAG:EMPTY;
+            // Ruins refill excavated soil only. No floating plinth or rubble over the low side.
+            int ground=plan.feet(cell.x(),cell.z());
+            cell=cell.with(cell.y()<ground?DIRT:
+                    plan.kind()==FORT && cell.y()==ground && y==0 && (s+f)%3==0?BAG:EMPTY);
         }
-        out.add(plan.cell(s,y,f,material,rotation));
+        out.add(cell);
+    }
+
+    private int level(int s,int f) {
+        return plan.feet(plan.x()+f*plan.forwardX()+s*plan.forwardZ(),
+                plan.z()+f*plan.forwardZ()-s*plan.forwardX());
     }
 
     private void cut() {
@@ -60,9 +72,14 @@ final class FieldLayout {
                 boolean exit=f==0 && i==0 && !firing;
                 put(s,-3,f,WALK,turn);
                 put(s,-2,f,firing?FIRE_STEP:exit?LADDER:i%2==0?SHORE_POST:SHORE,firing?0:turn);
-                put(s,-1,f,exit?LADDER:firing?EMPTY:i==1 && f==plan.depth()-1?SHORE_LIT:
+                // Keep the firing lip below the eye of a defender standing on the raised step.
+                int rise=f==1 && s==plan.firingSide()?level(s,1)-level(s,0):0;
+                put(s,-1,f,rise>0?BAGS_LOW:exit?LADDER:firing?EMPTY:i==1 && f==plan.depth()-1?SHORE_LIT:
                         i%2==0?SHORE_POST:SHORE,turn);
-                if(f==1)put(s,0,f,percent<=50 || s==plan.firingSide()?BAGS_LOW:BAG, i%2*2);
+                if(f==1) {
+                    boolean low=percent<=50 || s==plan.firingSide() && rise==0;
+                    put(s,0,f,rise>0?EMPTY:low?BAGS_LOW:BAG,i%2*2);
+                }
             }
         }
     }
@@ -70,15 +87,21 @@ final class FieldLayout {
     private void roof() {
         for(int i=0;i<plan.size();i++) for(int f=0;f<2;f++) {
             int s=i-plan.size()/2;
-            put(s,1,f,percent<=50 && i%2==1?EMPTY:i%3==0?BEAM:TOP,2*f);
-            if(f==1)put(s,2,f,percent>50?BAGS_LOW:EMPTY);
+            int beam=1+Math.max(level(s,0),level(s,1))-level(s,f);
+            put(s,beam,f,percent<=50 && i%2==1?EMPTY:i%3==0?BEAM:TOP,2*f);
+            if(f==1)put(s,beam+1,f,percent>50?BAGS_LOW:EMPTY);
         }
     }
 
     private void wall() {
         for(int s=-3;s<=3;s++) {
-            put(s,0,0,BAG,Math.abs(s)%2*2);
-            put(s,1,0,Math.abs(s)==2 || percent<=50?EMPTY:Math.abs(s)==3?BAG:BAGS_LOW);
+            // The defenders stand a column behind the wall, sometimes one step above or below it.
+            int rear=level(s,-1)-level(s,0);
+            boolean slit=Math.abs(s)==2;
+            if(rear>0)put(s,0,0,BAG,Math.abs(s)%2*2);
+            int base=rear>0?1:0;
+            put(s,base,0,rear<0 && (slit || percent<=50)?BAGS_LOW:BAG,Math.abs(s)%2*2);
+            put(s,base+1,0,slit || rear<0 || percent<=50?EMPTY:Math.abs(s)==3?BAG:BAGS_LOW);
         }
     }
 

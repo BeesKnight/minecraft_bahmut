@@ -58,12 +58,21 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ, int
         int min=Integer.MAX_VALUE,max=Integer.MIN_VALUE;
         for(int u=minX();u<=maxX();u++)for(int v=minZ();v<=maxZ();v++){
             int y=map.feet(u,v);
+            if(kind==Kind.WALL && !withinStep(map,u-forwardX,v-forwardZ,y))return true;
             min=Math.min(min,y);
             max=Math.max(max,y);
             if(max-min>(terraced() && kind!=Kind.GUN?1:2) || u>minX() && Math.abs(y-map.feet(u-1,v))>1
                     || v>minZ() && Math.abs(y-map.feet(u,v-1))>1)return true;
         }
-        return false;
+        // The middle aisle is the only unobstructed loading position behind the gun.
+        return terraced() && (!accessible(map,-1,max) || kind==Kind.STORE && !accessible(map,1,max));
+    }
+    private static boolean withinStep(BattleMap map,int u,int v,int height) {
+        return u>=0 && v>=0 && u<map.width() && v<map.length() && Math.abs(map.feet(u,v)-height)<=1;
+    }
+    private boolean accessible(BattleMap map,int sign,int deck) {
+        int u=x+sign*(kind.radius+1)*forwardX,v=z+sign*(kind.radius+1)*forwardZ;
+        return withinStep(map,u,v,deck) && withinStep(map,u+sign*forwardX,v+sign*forwardZ,map.feet(u,v));
     }
 
     public Blueprint(Kind kind,int x,int z,int forwardX,int forwardZ) {
@@ -196,7 +205,7 @@ public record Blueprint(Kind kind, int x, int z, int forwardX, int forwardZ, int
 
     public boolean protects(BattleMap map) {
         if(minX()<=1 || minZ()<=1 || maxX()>=map.width()-2 || maxZ()>=map.length()-2) return true;
-        if(steep(map))return true;
+        if(steep(map) || Planner.blocksRoute(this,map))return true;
         for(int u=minX();u<=maxX();u++)for(int v=minZ();v<=maxZ();v++)
             if(SiteAccess.protectedCell(map,u,v))return true;
         for(var site:map.points().entrySet()) {

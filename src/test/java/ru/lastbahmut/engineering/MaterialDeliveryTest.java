@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.simulation.Navigation;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -121,5 +122,31 @@ final class MaterialDeliveryTest {
         roof.steel=3;
         roof.prepaid(1,278,106);
         assertEquals(1,roof.delivery.depot());
+    }
+
+    @Test void releasedParcelFollowsASingleLostStepAcrossSaveAndReload() {
+        var nav=new Navigation(map);
+        var load=order().delivery;
+        double x=load.x(),z=load.z(),y=nav.floor(x,z);
+        assertTrue(load.step(nav,0,x,y,z,x,y,z+5,true).loaded());
+        load.release();
+        var saved=JSON.fromJson(JSON.toJson(load),MaterialDelivery.class);
+        nav.changes("crater",List.of(new MapPlan.Change((int)x,(int)y-1,(int)z,MapPlan.Tile.AIR)));
+        assertFalse(saved.step(nav,1,x,y+4,z,x,y,z+5,false).loaded());
+        assertEquals(y-1,saved.y());
+        assertTrue(saved.step(nav,1,x,y-1,z,x,y,z+5,false).loaded());
+        assertEquals(1,saved.carrier());
+    }
+
+    @Test void porterCannotMoveTheParcelToAnotherFloorByChangingPositionDuringHandling() {
+        var nav=new Navigation(map);
+        var load=order().delivery;
+        double x=load.x(),z=load.z(),y=nav.floor(x,z);
+        assertTrue(load.step(nav,0,x,y,z,x,y,z+5,true).loaded());
+        assertFalse(load.step(nav,0,x,y+4,z,x,y,z+5,false).loaded());
+        assertEquals(y,load.y());
+        assertEquals(-1,load.carrier());
+        assertTrue(load.picked());
+        assertFalse(load.handling());
     }
 }

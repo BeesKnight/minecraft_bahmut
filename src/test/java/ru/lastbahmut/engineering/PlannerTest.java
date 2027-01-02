@@ -15,6 +15,51 @@ class PlannerTest {
         return Planner.quote(s,MAP,sites,stock,20,b->null);
     }
 
+    @Test void fieldDepotAndBatteryKeepTheirAisleInEveryOrientation() {
+        for(int turn=0;turn<4;turn++)for(var kind:List.of(GUN,BUNKER,STORE,FORT)) {
+            var p=new Stroke(kind,109,153,turn,1,0).plans().getFirst();
+            int d=kind.radius+2,dx=p.forwardX(),dz=p.forwardZ();
+            var rear=new Blueprint(TRENCH,p.x()-d*dx,p.z()-d*dz,dx,dz,1);
+            var side=new Blueprint(WALL,p.x()+d*dz,p.z()-d*dx,dx,dz);
+            var front=new Blueprint(TRENCH,p.x()+d*dx,p.z()+d*dz,dx,dz,1);
+            assertFalse(p.intersects(rear));
+            assertTrue(blocksAccess(p,rear));
+            assertTrue(blocksAccess(rear,p));
+            assertEquals(kind==STORE,blocksAccess(p,front));
+            assertFalse(blocksAccess(p,side));
+            assertFalse(blocksAccess(side,rear));
+        }
+    }
+
+    @Test void loadingBayIsProtectedBeforeDeliveryAndAfterCompletion() {
+        var gun=new Stroke(GUN,109,153,2,1,0);
+        var cut=new Stroke(DITCH,107,149,2,4,0);
+        var active=new Plot(gun.plans().getFirst(),1,0,20,false);
+        var ready=new Plot(cut.plans().getFirst(),2,240,100,true);
+        assertEquals(Reason.OCCUPIED,preview(cut,20,List.of(active)).parts().getFirst().reason());
+        assertEquals(Reason.OCCUPIED,preview(gun,20,List.of(ready)).parts().getFirst().reason());
+    }
+
+    @Test void collapsedCutDoesNotDiscountACrossingAndRoofMustFaceItsParapet() {
+        var trench=LINE.plans().getFirst();
+        var reverse=new Stroke(ROOF,108,154,0,4,0);
+        var ready=new Plot(trench,10,240,100,true);
+        assertEquals(Reason.REQUIRES,preview(reverse,20,List.of(ready)).parts().getFirst().reason());
+        var ruined=new Plot(trench,10,0,100,true);
+        assertEquals(Reason.OCCUPIED,preview(LINE,20,List.of(ruined)).parts().getFirst().reason());
+    }
+
+    @Test void permanentWorksRespectTheExactWinterBendsAndLeaveFieldWorksAvailable() {
+        var winter=BattleMap.load("long");
+        var gun=new Stroke(GUN,540,480,2,1,0);
+        assertEquals(Reason.PROTECTED,quote(gun,winter,List.of(),100,20,b->null).parts().getFirst().reason());
+        assertFalse(blocksRoute(new Blueprint(DITCH,540,480,0,1,4),winter));
+        assertTrue(blocksRoute(new Blueprint(STORE,610,474,0,1),winter));
+        assertFalse(blocksRoute(new Blueprint(STORE,600,480,0,1),winter));
+        assertTrue(blocksRoute(new Blueprint(FORT,630,3530,0,1),winter));
+        assertFalse(blocksRoute(new Blueprint(GUN,540,484,0,1),winter));
+    }
+
     @Test void fieldStakesMustBeStraightRespectHospitalsAndDoNotDuplicateSharedGround() {
         assertEquals(2,field(105,153,105,153,2).blocks());
         assertThrows(IllegalArgumentException.class,()->field(105,153,107,155,2));
