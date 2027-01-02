@@ -17,7 +17,7 @@ final class ArrivalLayers {
             VanillaGuiLayers.PLAYER_HEALTH,VanillaGuiLayers.FOOD_LEVEL,VanillaGuiLayers.HOTBAR,
             VanillaGuiLayers.CROSSHAIR,VanillaGuiLayers.ARMOR_LEVEL,VanillaGuiLayers.EXPERIENCE_BAR,
             VanillaGuiLayers.EXPERIENCE_LEVEL,VanillaGuiLayers.SELECTED_ITEM_NAME,
-            VanillaGuiLayers.VEHICLE_HEALTH,VanillaGuiLayers.JUMP_METER);
+            VanillaGuiLayers.VEHICLE_HEALTH,VanillaGuiLayers.JUMP_METER,VanillaGuiLayers.OVERLAY_MESSAGE);
     private static final ArrayDeque<TutorialToast> deferred=new ArrayDeque<>();
 
     private ArrivalLayers() {}
