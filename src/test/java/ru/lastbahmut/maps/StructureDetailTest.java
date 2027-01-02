@@ -15,6 +15,40 @@ import static ru.lastbahmut.maps.MapPlan.Tile.*;
 final class StructureDetailTest {
     @ParameterizedTest
     @ValueSource(strings = {"blitz","normal","long"})
+    void bothTowerStairwaysConnectTheLodestoneRoomToTheGallery(String id) {
+        var map=BattleMap.load(id);
+        var plan=MapPlan.forMap(map);
+        for(boolean human:new boolean[]{true,false}) {
+            int front=human?1:-1;
+            var tower=map.magnets(human).get(2);
+            int x=tower.x(),z=tower.z();
+            assertEquals(LODESTONE,plan.tileAt(x,64,z));
+            for(int y=64;y<=65;y++) {
+                assertEquals(AIR,plan.tileAt(x,y,z+4*front));
+                for(int i=0;i<=3;i++)assertEquals(AIR,plan.tileAt(x+i,y,z+3*front));
+            }
+            int stair=x+MagnetRoom.STAIR_X;
+            for(int i=0;i<6;i++) {
+                int row=z+(2-i)*front;
+                assertEquals(human?SLATE_STAIRS_NORTH:SLATE_STAIRS_SOUTH,plan.tileAt(stair,64+i,row));
+                for(int h=1;h<=3;h++)assertEquals(AIR,plan.tileAt(stair,64+i+h,row));
+                assertFalse(MagnetRoom.TOWER.contains(stair+.5-x,row+.5-z));
+            }
+            int gap=Math.abs(map.point(human?"fort":"citadel").z()-31*front-z);
+            for(int i=0;i<=2;i++)assertEquals(POLISHED_DEEPSLATE,plan.tileAt(x+i,69,z-3*front));
+            for(int i=3;i<=gap+1;i++)for(int col=0;col<2;col++) {
+                int row=z-i*front,h=i<=4?69:70;
+                assertNotEquals(AIR,plan.tileAt(x+col,h,row));
+                assertEquals(AIR,plan.tileAt(x+col,h+1,row));
+                assertEquals(AIR,plan.tileAt(x+col,h+2,row));
+                if(i==5)assertEquals(human?WOOD_STAIRS_NORTH:WOOD_STAIRS_SOUTH,plan.tileAt(x+col,h,row));
+                if(i>4 && i<gap)for(int y=64;y<=66;y++)assertEquals(AIR,plan.tileAt(x+col,y,row));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"blitz","normal","long"})
     void twoStandardsRiseAboveTheCaptureZoneWithoutBlockingTheCentre(String id) {
         var map=BattleMap.load(id);
         var plan=new MapPlan(map);

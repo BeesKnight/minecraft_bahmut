@@ -136,6 +136,9 @@ public final class MapPlan {
     }
 
     boolean winter() { return map.id().equals("long"); }
+    int galleryZ(boolean human) {
+        return map.point(human?"fort":"citadel").z()+(human?-31:31);
+    }
 
     private MapPlan(BattleMap map, boolean intact) {
         this.map = map;

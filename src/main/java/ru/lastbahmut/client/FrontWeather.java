@@ -43,8 +43,11 @@ final class FrontWeather {
                         return world.hasChunkAt(pos) && world.getBlockState(pos).is(Blocks.LANTERN);
                     });
             nextBell=board.ticks()+(lamp==null?10:160);
-            if(lamp!=null)world.playLocalSound(lamp.x()+.5,lamp.y()+.5,lamp.z()+.5,
-                    SoundEvents.BELL_BLOCK,SoundSource.BLOCKS,.58f,1.35f,false);
+            if(lamp!=null) {
+                FieldSubtitles.bell(lamp.x()+.5,lamp.z()+.5);
+                world.playLocalSound(lamp.x()+.5,lamp.y()+.5,lamp.z()+.5,
+                        SoundEvents.BELL_BLOCK,SoundSource.BLOCKS,.58f,1.35f,false);
+            }
         }
         var r=world.random;
         for(int i=0;i<5*gust;i++) {

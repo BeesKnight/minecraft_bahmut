@@ -114,7 +114,7 @@ final class Classes {
         if(player.isUsingItem() && player.getUseItem().is(Items.BOW) && player.getTicksUsingItem()==35
                 && active(player,match,"sniper")!=null) {
             player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP,SoundSource.PLAYERS,.32f,1.8f);
-            player.displayClientMessage(Component.literal("§6◎ Полное натяжение"),true);
+            Skirmish.notice(player,ru.lastbahmut.api.FieldCue.DRAW);
         }
     }
 

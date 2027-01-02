@@ -29,7 +29,9 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
         if(team.isEmpty())return List.of();
         var result=new ArrayList<Need>();
         boolean command=online.stream().anyMatch(p->p.active() && plan.member(p.id()) && c.headquarters(p.id()));
-        if(command && c.reserve()>0)for(var cart:c.withdrawal().breakdowns(c.logistics())) {
+        if(command)for(var cart:c.withdrawal().breakdowns(c.logistics())) {
+            var transfer=cart.transfer();
+            if(c.reserve()<=0 && transfer==null)continue;
             if(!c.friendlyAt(cart.x(),cart.z()) || team.stream().noneMatch(p->near(p,cart.x(),cart.z(),128)))continue;
             var destination=c.logistics().store(cart.store());
             if(!front.flag(front.slot(destination.x(),destination.z())).ready(c.ticks()))continue;
@@ -37,6 +39,8 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
                     && Math.hypot(f.x-cart.x(),f.z-cart.z())<140);
             if(!post && Math.hypot(destination.x()-cart.x(),destination.z()-cart.z())>128)continue;
             result.add(new Need(CART,cart.incident(),cart.x(),cart.z(),"Обездвижена повозка №"+cart.wagon(),
+                    transfer!=null?"Штаб · перегрузить до "+transfer.boxes()+" ящ. в №"+transfer.receiver()+
+                            " при встрече. Первый груз — "+transfer.first()+". Приказ в разделе «Отход базы».":
                     cart.kit()?"Запросите у штаба мастера с комплектом или буксир со склада №"+cart.store():
                             "Попросите штаб выслать буксир со склада №"+cart.store()+". Нужен один человек.",
                     "Через минуту тыл попробует выслать буксир по открытой дороге. На буксире скорость ниже вдвое."));

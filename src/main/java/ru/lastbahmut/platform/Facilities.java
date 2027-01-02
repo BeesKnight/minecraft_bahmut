@@ -165,6 +165,8 @@ final class Facilities {
         }
         if(a.length==3 && choice.id().startsWith("supply_"))
             return ProductionPlan.startSupplier(desk.c,desk.manager,choice.id());
+        if(a.length==3 && choice.id().startsWith("millcart_"))
+            return FacilityBook.dispatchMill(desk.c,desk.stop.id(),desk.manager,choice.id());
         if(session.remote())return "По телеграфу доступны только производственные смены";
         if(a.length!=3)return "Проверьте параметры";
         if(choice.id().equals("openStore")) {

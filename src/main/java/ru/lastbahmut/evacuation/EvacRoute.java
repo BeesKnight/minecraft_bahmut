@@ -62,6 +62,21 @@ final class EvacRoute {
         return path.isEmpty();
     }
 
+    /** First encounter on the untravelled polyline. A nearby parallel road is not a rendezvous. */
+    double distanceTo(double targetX,double targetZ) {
+        double a=x,b=z,travelled=0;
+        for(var p:path) {
+            double length=Math.hypot(p.x-a,p.z-b);
+            double distance=Math.hypot(targetX-a,targetZ-b);
+            if(Math.abs(distance+Math.hypot(p.x-targetX,p.z-targetZ)-length)<1e-8)
+                return travelled+distance;
+            travelled+=length;
+            a=p.x;
+            b=p.z;
+        }
+        return Double.POSITIVE_INFINITY;
+    }
+
     double remaining() {
         double a=x,b=z,total=0;
         for(var p:path) {

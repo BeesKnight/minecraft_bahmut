@@ -45,6 +45,7 @@ final class Objectives {
     String caption() {
         if(target==null)return "";
         var text=target.task.text;
+        if(target.task==Duty.ASSAULT)text+=" "+ru.lastbahmut.maps.MagnetRoom.of("mob"+target.id%3).title;
         if(target.task==Duty.PUSH) {
             if(winter)
                 text=WinterGoals.name((int)target.id)+" · захватить рубеж";
@@ -187,7 +188,8 @@ final class Objectives {
     private void check(Campaign c,Army army,BattleMap map,Front front,Player p,Army.Squad team,long now,
                        Consumer<String> log) {
         double d=target.distance(p);
-        if(d<=12)lastPresent=now;
+        if(d<=12 && (target.task!=Duty.ASSAULT ||
+                front.inRoom(front.magnets().get((int)target.id),p.x(),p.z(),p.id(),0)))lastPresent=now;
         if(!chosen && now-started>12000 && d>64) { defer(now);return; }
         switch(target.task) {
             case MUSTER -> {

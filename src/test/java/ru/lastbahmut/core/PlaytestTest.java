@@ -8,6 +8,17 @@ import static ru.lastbahmut.core.Playtest.Activity.*;
 final class PlaytestTest {
     private final Playtest.Participant actor=new Playtest.Participant(2,"medic","long");
 
+    @Test void transferQuotesAndEarlyCollectionOnlyExposeTheActionAndCartNumbers() {
+        var order=Playtest.action(actor,10,"withdraw transfer 2 3 811 105 FOOD",
+                "Попутка №3 заберёт до 2 ящ. у №2",false,4);
+        assertTrue(order.contains("target=transfer/2/3 answer=accepted"));
+        var pickup=Playtest.action(actor,11,"facility private millcart_1_0_713",
+                "Обоз №4 выехал за мукой · прикройте дорогу",false,4);
+        assertTrue(pickup.contains("target=millcart answer=accepted"));
+        assertFalse(pickup.contains("private") || pickup.contains("713"));
+        assertTrue(Playtest.action(actor,12,"facility private millcart_1_0_Alice",
+                "Действие больше недоступно",false,1).contains("target=- answer=denied reason=stale"));
+    }
     @Test void noFreeTextEvenForMalformedPacketsAndReplies() {
         var unknown=new Playtest.Participant(2,"Private","Alice");
         assertEquals("",Playtest.action(actor,10,"chat Secret","Secret",false,500));

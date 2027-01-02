@@ -10,6 +10,14 @@ import java.util.List;
 /** Only the dedicated test profile can open this disposable save. Launch twice to test restart. */
 @EventBusSubscriber(modid="lastbahmut",value=Dist.DEDICATED_SERVER)
 public final class SmokeServer {
+    public static void caption(net.minecraft.server.MinecraftServer server,java.util.UUID id) {
+        server.execute(()->{
+            var player=server.getPlayerList().getPlayer(id);
+            if(player!=null && player.serverLevel().dimension().equals(MatchServer.FRONT))
+                Skirmish.notice(player,ru.lastbahmut.api.FieldCue.BLOCK);
+        });
+    }
+
     public static void wound(net.minecraft.server.MinecraftServer server,java.util.UUID id) {
         server.execute(()->{
             var level=server.getLevel(MatchServer.FRONT);

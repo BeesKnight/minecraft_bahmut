@@ -80,6 +80,7 @@ public final class FrontClient {
         ru.lastbahmut.network.FacilityLink.receive=FacilityScreen::receive;
         NeoForge.EVENT_BUS.addListener(FrontWeather::fog);
         NeoForge.EVENT_BUS.addListener(SoloHud::boundary);
+        NeoForge.EVENT_BUS.addListener(FieldSubtitles::message);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderNameTagEvent event)->{
             var player=Minecraft.getInstance().player;
             if(player!=null && board!=null && board.field().transport().aboard()
@@ -94,6 +95,7 @@ public final class FrontClient {
                 measurement.close(net.minecraft.Util.getMillis());
                 TacticalMap.clear();TacticalMap.campaign=update.campaignId();
                 alerts.clear();
+                FieldSubtitles.clear();
                 FieldReport.cancel();
             } else if(old!=null && update.member() && update.desk().here() && old.desk().here()
                     && !update.journal().isEmpty() && !update.journal().equals(old.journal())) {
@@ -177,6 +179,7 @@ public final class FrontClient {
             FieldTarget.reset();
             FieldReport.cancel();
             alerts.clear();
+            FieldSubtitles.clear();
             measurement.close(net.minecraft.Util.getMillis());
             working=false;board=null;FrontWeather.reset();TacticalMap.clear();Chart.release();radar.chart=null;
         });
@@ -296,13 +299,17 @@ public final class FrontClient {
         }
         g.drawManaged(()->{
             int size=Math.clamp(g.guiWidth()/6,82,132),u=g.guiWidth()-size-8;
-            String header = (board.paused()?"ПАУЗА":Board.time(board.ticks()))+"   "+board.headline();
+            String clock=board.paused()?"ПАУЗА":Board.time(board.ticks());
+            String header=clock+"   "+board.headline();
             String radio=RadioKey.status();
-            String detail=radio==null?board.detail():radio;
-            int width=Math.min(u-17,Math.max(len(header),len(detail))+18);
-            box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
-            text(g,fit(header,width-14),15,12,GOLD);
-            text(g,fit(detail,width-14),15,25,radio==null?PAPER:RadioKey.ready()?SEA:GOLD);
+            int radioColor=RadioKey.ready()?SEA:GOLD;
+            if(!FieldSubtitles.draw(g,radio==null?header:clock+"   "+radio,radio==null?GOLD:radioColor,u-17)) {
+                String detail=radio==null?board.detail():radio;
+                int width=Math.min(u-17,Math.max(len(header),len(detail))+18);
+                box(g,7,7,width,32,0xec18241c);box(g,7,7,2,32,GOLD);
+                text(g,fit(header,width-14),15,12,GOLD);
+                text(g,fit(detail,width-14),15,25,radio==null?PAPER:radioColor);
+            }
             String danger=mc.player.isOnFire()?"Вы горите!":mc.player.hurtTime>0 && mc.player.getHealth()<6?
                     "Тяжёлое ранение · в укрытие":null;
             var capture=board.field().capture();

@@ -14,6 +14,7 @@ import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
+import ru.lastbahmut.api.FieldCue;
 import ru.lastbahmut.simulation.Engagement;
 
 /** Bound to a match. IDs are local to the live entities, so rejoining cannot inherit another fighter's hit. */
@@ -66,8 +67,8 @@ final class Skirmish {
             event.setShieldDamage(event.shieldDamage()*.5f);
         if(event.getBlocked() && match(defender,event.getDamageSource())!=null) {
             var attacker=event.getDamageSource().getEntity();
-            if(attacker instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,"§e◈ Щит противника");
-            if(defender instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,"§b◈ Блок");
+            if(attacker instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,FieldCue.SHIELD);
+            if(defender instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,FieldCue.BLOCK);
         }
         if(!event.getBlocked() || !soldier(defender)
                 || !(event.getDamageSource().getDirectEntity() instanceof LivingEntity attacker)
@@ -80,7 +81,7 @@ final class Skirmish {
         defender.stopUsingItem();
         defender.level().playSound(null,defender.blockPosition(),SoundEvents.SHIELD_BREAK,SoundSource.HOSTILE,.85f,1);
         if(attacker instanceof ServerPlayer p)
-            p.displayClientMessage(Component.literal("§6Щит сбит  ·  2,5 с на удар"),true);
+            notice(p,FieldCue.BREAK);
     }
 
     static void before(LivingDamageEvent.Pre event) {
@@ -109,9 +110,13 @@ final class Skirmish {
         }
     }
 
-    private static void cue(ServerPlayer player,net.minecraft.sounds.SoundEvent sound,String text) {
+    static void notice(ServerPlayer player,FieldCue cue) {
+        player.displayClientMessage(Component.translatableWithFallback(cue.key,cue.caption).withColor(cue.rgb),true);
+    }
+
+    private static void cue(ServerPlayer player,net.minecraft.sounds.SoundEvent sound,FieldCue cue) {
         player.playNotifySound(sound,SoundSource.PLAYERS,.38f,1);
-        player.displayClientMessage(Component.literal(text),true);
+        notice(player,cue);
     }
 
     static void after(LivingDamageEvent.Post event) {
@@ -134,9 +139,9 @@ final class Skirmish {
         var dir=bearing(who,src);
         if(state.hit(src.getEntity().getId(),m.time(),dir.x,dir.z)) {
             who.stopUsingItem();
-            if(src.getEntity() instanceof ServerPlayer p)cue(p,SoundEvents.ITEM_BREAK,"§6× Выстрел сорван");
+            if(src.getEntity() instanceof ServerPlayer p)cue(p,SoundEvents.ITEM_BREAK,FieldCue.INTERRUPT);
         } else if(src.getEntity() instanceof ServerPlayer p) {
-            cue(p,SoundEvents.ARROW_HIT_PLAYER,"§a+ Попадание");
+            cue(p,SoundEvents.ARROW_HIT_PLAYER,FieldCue.HIT);
         }
     }
 }

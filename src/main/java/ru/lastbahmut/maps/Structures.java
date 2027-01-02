@@ -277,21 +277,20 @@ final class Structures {
             p(CHISELED_TUFF,s,-1,-s);
         }
         p(LODESTONE,0,0,0);
-        // Keep the parade road through the central courtyard. The arsenal has a side
-        // entrance and the tower a guarded front door. No walls cross the stairs.
-        int room=site.id().charAt(site.id().length()-1)-'0';
+        // Keep the parade road through the central courtyard clear.
+        var room=MagnetRoom.of(site.id());
         int front=site.kind().equals("mob")?-1:1;
-        if(room==1) {
+        if(room==MagnetRoom.COURT) {
             for(int s:new int[]{-1,1}) {
                 box(TUFF_BRICKS,s*4,0,-3,s*4,2,3);
                 box(POLISHED_TUFF,s*4,3,-3,s*4,3,3);
                 box(color,s*4,1,-1,s*4,1,1);
             }
         } else {
-            var wall=room==0?STONE_BRICKS:DEEPSLATE_BRICKS;
+            var wall=room==MagnetRoom.ARSENAL?STONE_BRICKS:DEEPSLATE_BRICKS;
             shell(wall,4,0,4,4);
-            box(room==0?SPRUCE_PLANKS:POLISHED_DEEPSLATE,-4,5,-4,4,5,4);
-            if(room==0) {
+            box(room==MagnetRoom.ARSENAL?SPRUCE_PLANKS:POLISHED_DEEPSLATE,-4,5,-4,4,5,4);
+            if(room==MagnetRoom.ARSENAL) {
                 box(AIR,4,0,-1,4,2,1);
                 box(STRIPPED_BEAM_Z,4,3,-2,4,3,2);
                 for(int s:new int[]{-1,1})box(COPPER_GRATE,-1,2,4*s,1,3,4*s);
@@ -303,8 +302,36 @@ final class Structures {
                     p(DEEPSLATE_BRICKS,i,7,4*s);
                     p(DEEPSLATE_BRICKS,4*s,7,i);
                 }
+                towerApproach(front);
             }
             p(color,0,4,4*front);
+        }
+    }
+
+    private void towerApproach(int front) {
+        int x=MagnetRoom.STAIR_X;
+        // Six half-step pairs from the lit entry landing to the fighting platform.
+        box(AIR,x,0,3*front,x,4,3*front);
+        p(SEA_LANTERN,x,-1,3*front);
+        for(int i=0;i<6;i++) {
+            int z=(2-i)*front;
+            if(i>0)box(DEEPSLATE_BRICKS,x,0,z,x,i-1,z);
+            p(front==1?SLATE_STAIRS_NORTH:SLATE_STAIRS_SOUTH,x,i,z);
+            box(AIR,x,i+1,z,x,i+3,z);
+        }
+        p(SEA_LANTERN,4,4,0);
+        // From Y=70 the last step joins the existing Y=71 wall walk. Neither the
+        // timber parapets nor the deck reach the ground-level patrol route.
+        int rear=-front;
+        int gap=Math.abs(plan.galleryZ(front==1)-site.at().z());
+        box(AIR,0,6,4*rear,1,7,4*rear);
+        box(AIR,0,7,gap*rear,1,8,gap*rear);
+        box(STRIPPED_BEAM_Z,-1,6,5*rear,2,6,(gap-1)*rear);
+        box(front==1?WOOD_STAIRS_NORTH:WOOD_STAIRS_SOUTH,0,6,5*rear,1,6,5*rear);
+        for(int side:new int[]{-1,2}) {
+            box(WOOD_RAIL_Z,side,7,6*rear,side,7,(gap-1)*rear);
+            p(STRIPPED_SPRUCE_LOG,side,7,5*rear);
+            p(front==1?LANTERN:SOUL_LANTERN,side,8,5*rear);
         }
     }
 

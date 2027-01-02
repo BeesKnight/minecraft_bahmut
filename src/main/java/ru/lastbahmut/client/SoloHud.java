@@ -43,7 +43,7 @@ final class SoloHud {
         var mc=Minecraft.getInstance();
         if(board==null || !board.member() || mc.level==null || mc.player==null || mc.options.hideGui)return;
         var c=board.field().capture();
-        if(c==null || board.field().transport().aboard())return;
+        if(c==null || c.magnet() || board.field().transport().aboard())return;
         var cam=event.getCamera().getPosition();
         var pose=event.getPoseStack().last().pose();
         var buffers=mc.renderBuffers().bufferSource();
@@ -120,16 +120,16 @@ final class SoloHud {
         var c=board.field().capture();
         if(c!=null) {
             int distance=(int)Math.ceil(Math.hypot(player.getX()-c.x(),player.getZ()-c.z()));
-            String range=distance+" / "+c.radius()+" м";
+            String range=c.magnet()?distance+" м":distance+" / "+c.radius()+" м";
             int color=c.blocked()?RED:GOLD;
             boolean progress=c.total()>0;
             String time=progress?"  "+c.progress()/20+"/"+c.total()/20+" с":"";
             String action=FrontClient.assigned(c.action())+time;
             int w=Math.min(max,Math.max(len(c.title())+len(range)+34,len(action)+20));
             box(g,7,y,w,progress?35:31,0xec17251d);
-            icon(g,"flag",19,y+9,color);
+            icon(g,c.magnet()?"magnet":"flag",19,y+9,color);
             text(g,fit(c.title(),w-len(range)-32),30,y+5,PAPER);
-            end(g,range,w,y+5,distance<=c.radius()?SEA:SOFT);
+            end(g,range,w,y+5,!c.magnet() && distance<=c.radius()?SEA:SOFT);
             text(g,fit(action,w-14),15,y+18,color);
             if(progress) {
                 box(g,14,y+30,w-14,2,LINE);
