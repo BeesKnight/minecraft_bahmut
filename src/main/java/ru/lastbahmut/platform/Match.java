@@ -46,6 +46,7 @@ final class Match extends SavedData {
         int kills, orders, falls;
         ru.lastbahmut.core.ReturnWatch returnWatch;
         Chronicle.Contribution service=new Chronicle.Contribution();
+        ru.lastbahmut.simulation.Engagement engagement = new ru.lastbahmut.simulation.Engagement();
         long nextSignal,signalUntil;
         int signalX,signalZ;
         String signal="";
@@ -206,8 +207,11 @@ final class Match extends SavedData {
     }
     void connectChronicle() {
         s.chronicle.validate(campaign.ticks());
-        s.team.values().forEach(member->member.service.validate());
-        s.departed.values().forEach(member->member.service.validate());
+        var participants = java.util.stream.Stream.concat(s.team.values().stream(),s.departed.values().stream());
+        participants.forEach(member -> {
+            member.service.validate();
+            member.engagement.validate(campaign.ticks());
+        });
         s.chronicle.bind(id->{
             var member=s.team.getOrDefault(id,s.departed.get(id));
             return member==null?null:member.service;

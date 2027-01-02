@@ -370,7 +370,7 @@ public final class MatchServer {
         if (level == null) return;
         var m = Match.of(level);
         if(m.s.arrival!=null && m.s.arrival.connect(p)) {
-            if(m.s.phase==Match.Phase.FINISHED && m.s.team.containsKey(Match.id(p))) {
+            if(m.s.phase==Match.Phase.FINISHED && p.serverLevel()==level && m.s.team.containsKey(Match.id(p))) {
                 Link.send(p,Views.forPlayer(p,m),false);
                 sendReplay(m,p);
             }
@@ -385,6 +385,8 @@ public final class MatchServer {
         var member=returnOrResume(level,m,p);
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,message("arrival.restore"));
+        if(member!=null && !member.needsRestore && p.serverLevel()==level && m.active()
+                && m.s.transport.aboard(p))m.s.transport.restore(level,p,m);
         if(member!=null && !member.needsRestore && p.serverLevel()==level && m.active()
                 && m.campaign!=null && m.campaign.reconnected(Match.id(p))) {
             m.s.revision++;
@@ -426,8 +428,7 @@ public final class MatchServer {
         }
         if(logoutLobby(m,p) || p.serverLevel()!=level)return;
         m.s.works.labor(p,m,false);
-        if(m.s.paused || Medics.awaitingBearer(m,Match.id(p)))m.s.transport.suspend(p);
-        else m.s.transport.disconnect(p.serverLevel(),p,m);
+        m.s.transport.logout(p,m);
         var member=m.s.team.get(Match.id(p));
         if (member!=null) {
             if(m.campaign!=null && m.campaign.disconnected(Match.id(p)))m.s.revision++;
@@ -522,8 +523,9 @@ public final class MatchServer {
             } else advance(level,m,players);
         } else if (m.s.phase == Match.Phase.FINISHED) {
             Medics.hold(level,m);
-            if((m.campaign!=null || m.s.arrival!=null) && m.s.returnIn>0
-                    && !level.players().isEmpty() && --m.s.returnIn==0) {
+            var station = m.s.arrival==null ? null : server.getLevel(ArrivalStation.STATION);
+            boolean present = !level.players().isEmpty() || station!=null && !station.players().isEmpty();
+            if((m.campaign!=null || m.s.arrival!=null) && m.s.returnIn>0 && present && --m.s.returnIn==0) {
                 m.replay(level);
                 m.checkpoint();
             }
@@ -628,7 +630,10 @@ public final class MatchServer {
             c.magnetAccess((point,x,z,player,unit)->m.actors.inChamber(level,c,point,x,z,player,unit));
             m.s.works.tick(level,m);
             c.logistics().planner().batteries(m.s.works.batteries());
-            for(var p:players)Classes.draw(p,m);
+            for (var p : players) {
+                m.actors.fight.bind(p,m.s.team.get(Match.id(p)).engagement);
+                Classes.draw(p,m);
+            }
             c.commanders(m.s.leader,m.s.deputy);
             if(c.spoils().gun()==ru.lastbahmut.economy.Trophies.Gun.DISMANTLING)
                 c.spoils().gunCrew(id->players.stream().anyMatch(p->Match.id(p).equals(id) && Orders.yardEngineer(m,p)));

@@ -29,7 +29,7 @@ import ru.lastbahmut.network.ArrivalLink;
 import ru.lastbahmut.simulation.Navigation;
 
 /** Server-thread bridge between the signed contract, the immutable approach and the campaign. */
-final class ArrivalPort implements ArrivalCoordinator.Port {
+final class ArrivalPort implements ArrivalCoordinator.Port, ArrivalScene.Soundscape {
     private final Match match;
     private final ServerLevel level;
     private ConvoyRoute route;
@@ -222,6 +222,14 @@ final class ArrivalPort implements ArrivalCoordinator.Port {
 
     @Override public void frame(ServerPlayer passenger, ArrivalFrame frame) {
         if (!passenger.isFakePlayer()) ArrivalLink.frame(passenger, match.s.campaignId, frame);
+    }
+
+    @Override public void sound(ServerPlayer listener, ArrivalScene.Signal signal) {
+        if (listener.isFakePlayer() || listener.hasDisconnected() || listener.serverLevel()!=level) return;
+        var source = signal.source();
+        var beat = ru.lastbahmut.audio.SceneSound.Beat.valueOf(signal.beat().name());
+        ru.lastbahmut.network.AudioLink.scene(listener,
+                new ru.lastbahmut.audio.SceneSound(beat,source.x(),source.y(),source.z(),signal.radius()));
     }
 
     @Override public void cue(ServerPlayer listener, ArrivalCoordinator.Cue cue, long operation, long version) {

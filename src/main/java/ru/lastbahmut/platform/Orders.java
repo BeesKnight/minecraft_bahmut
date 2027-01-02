@@ -272,6 +272,21 @@ final class Orders {
         }
         if (!m.active() || s.paused) return translated("lobby.inactive","Операция не идёт.");
         if (action.equals("signal") && m.campaign!=null) return FieldSignals.issue(m,player,line,a);
+        if (action.equals("badge")) {
+            if (m.campaign==null || me.down>0 || me.respawn>0 || player.isSpectator()
+                    || !player.isAlive() || me.needsRestore || s.transport.aboard(player))
+                return translated("orders.badge.denied","Нет доступа к отряду.");
+            var fields = line.trim().split("\\s+",5);
+            if (fields.length!=5) return translated("orders.badge.invalid","Укажите знак и название отряда.");
+            long squad=Long.parseLong(fields[1]), revision=Long.parseLong(fields[2]);
+            int emblem=Integer.parseInt(fields[3]);
+            var current=m.campaign.commandStatus(squad,key);
+            if(current==null || current.revision()!=revision)
+                return translated("orders.badge.stale","Состав или приказ изменился. Откройте отряд заново.");
+            if (!m.campaign.badge(squad,key,fields[4],emblem))
+                return translated("orders.badge.invalid","Укажите знак и название отряда.");
+            return translated("orders.badge.saved","Название и знак отряда сохранены.");
+        }
         if (action.equals("offer")) {
             if (a.length!=2 || me.needsRestore || player.isUsingItem() || player.isSpectator()
                     || player.serverLevel()!=level || !player.isAlive() || m.campaign==null || s.stalled)
