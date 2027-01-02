@@ -394,6 +394,7 @@ final class Match extends SavedData {
         }
         s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
+        if(campaign!=null)campaign.logistics().planner().batteries(s.works.batteries());
         connectRoutes();
         s.transport.validate(this);
         if(world!=null && s.arrival!=null)bindArrival();

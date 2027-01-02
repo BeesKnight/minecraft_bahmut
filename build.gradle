@@ -98,7 +98,7 @@ if (project.hasProperty('lbTerrainTests')) {
 jar {
     exclude '**/SmokeAssault*.class', '**/SmokeBattleClient*.class', '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
     exclude '**/SurveyGame*.class', '**/ArrivalStationGameTest*.class', '**/SawmillGame*.class', '**/TerrainWorksGame*.class', '**/TerrainImpactGame*.class', '**/ChunkFixture*.class'
-    exclude '**/GateRepairGame*.class', '**/ArmyCombatTest*.class', '**/SmokeCompany*.class', '**/AcceptanceGameTests*.class', '**/AssistDesk*.class', '**/acceptance/**'
+    exclude '**/ArmyMedicalTest*.class', '**/ArrivalFlowGameTest*.class', '**/GateRepairGame*.class', '**/ArmyCombatTest*.class', '**/SmokeCompany*.class', '**/AcceptanceGameTests*.class', '**/AssistDesk*.class', '**/acceptance/**'
     exclude 'data/lastbahmut/structure/stand.nbt'
 }
 tasks.register('playtestZip', Zip) {

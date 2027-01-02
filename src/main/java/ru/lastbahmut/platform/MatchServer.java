@@ -587,6 +587,7 @@ public final class MatchServer {
             c.sight(m.actors::canSee,m.actors::canSeePlayer);
             c.magnetAccess((point,x,z,player,unit)->m.actors.inChamber(level,c,point,x,z,player,unit));
             m.s.works.tick(level,m);
+            c.logistics().planner().batteries(m.s.works.batteries());
             for(var p:players)Classes.draw(p,m);
             c.commanders(m.s.leader,m.s.deputy);
             if(c.spoils().gun()==ru.lastbahmut.economy.Trophies.Gun.DISMANTLING)
