@@ -11,6 +11,8 @@ import ru.lastbahmut.engineering.Planner;
 import ru.lastbahmut.engineering.Planner.Stake;
 import ru.lastbahmut.engineering.FortGarrison;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.TeamSignals;
+import ru.lastbahmut.maps.BattleMap.Point;
 import net.minecraft.world.item.Items;
 import java.util.List;
 
@@ -133,6 +135,21 @@ final class FieldWorks {
         return sites.stream().filter(s->s.plan.kind()==Kind.GUN && s.complete && s.health>0)
                 .map(s->new ru.lastbahmut.economy.RearPlanner.Battery(
                         s.key,s.plan.x(),s.plan.z(),s.ammunition)).toList();
+    }
+
+    /** Server candidates only. FieldSignals checks the sender's access and sight on every request. */
+    public List<TeamSignals.Target> signalTargets() {
+        var targets=new ArrayList<TeamSignals.Target>();
+        for(var site:sites) {
+            if(!site.complete || site.key<=0)continue;
+            var plan=site.plan;
+            var point=new Point(plan.x(),plan.feet(),plan.z());
+            if(site.health<plan.kind().maxHealth)
+                targets.add(new TeamSignals.Target(TeamSignals.Kind.REPAIR,TeamSignals.repairSite(site.key),point));
+            if(plan.kind()==Kind.GUN && site.health>0 && site.ammunition<6)
+                targets.add(new TeamSignals.Target(TeamSignals.Kind.SUPPLY,TeamSignals.supplyGun(site.key),point));
+        }
+        return List.copyOf(targets);
     }
 
     ru.lastbahmut.transport.PassengerTrip.Vehicle passengerVehicle(){return crew.wagon.passengerVehicle();}
