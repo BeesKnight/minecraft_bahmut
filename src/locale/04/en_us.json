@@ -5,6 +5,7 @@
   "lastbahmut.04.actors.wreck": "Wreck №%s · /lb salvage",
   "lastbahmut.04.care.ally_wounded": "%1$s is wounded at %2$s, %3$s. Move closer and press %4$s.",
   "lastbahmut.04.care.bearer_lost": "Stretcher dropped. Carrier moved away.",
+  "lastbahmut.04.care.confirmation": "You have %s s to confirm. Otherwise, you’ll keep waiting for help.",
   "lastbahmut.04.care.headline.approaching": "Medic %s is on the way",
   "lastbahmut.04.care.headline.bleeding": "Until first aid",
   "lastbahmut.04.care.headline.calculating": "%s · calculating route",
