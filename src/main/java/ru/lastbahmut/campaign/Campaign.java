@@ -477,7 +477,7 @@ public final class Campaign {
         return true;
     }
 
-    private void applyWeather() { march.weather(Winter.phase(time,weatherMode)); }
+    private void applyWeather() { march.weather(time,weatherMode); }
 
     public void pause(boolean paused) {
         if (finished()) return;

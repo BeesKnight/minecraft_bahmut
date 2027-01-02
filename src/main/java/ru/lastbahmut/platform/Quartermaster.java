@@ -168,8 +168,13 @@ final class Quartermaster {
                     return planner.drop(RearPlanner.Goal.valueOf(upper(a[2])))?"Цель снята.":"Цель уже снята.";
                 if(a[1].equals("goal") && (a.length==5 || a.length==6)) {
                     var goal=RearPlanner.Goal.valueOf(upper(a[2]));
-                    long squad=a.length==6?Long.parseLong(a[3]):0;
-                    var request=new RearPlanner.Request(goal,squad,num(a[a.length-2]),num(a[a.length-1]));
+                    boolean targeted=goal==RearPlanner.Goal.ARROWS || goal==RearPlanner.Goal.BATTERY;
+                    if(targeted!=(a.length==6))return "Укажите номер отряда или батареи.";
+                    long squad=goal==RearPlanner.Goal.ARROWS?Long.parseLong(a[3]):0;
+                    int battery=goal==RearPlanner.Goal.BATTERY?num(a[3]):0;
+                    if(battery>0)planner.batteries(m.s.works.workshop(p,m).guns().stream()
+                            .map(g->new RearPlanner.Battery(g.id(),g.plan().x(),g.plan().z(),g.ammo())).toList());
+                    var request=new RearPlanner.Request(goal,squad,num(a[a.length-2]),num(a[a.length-1]),battery);
                     return planner.request(m.campaign,request)?"Цель принята.":"Проверьте цель, отряд и ограничения.";
                 }
                 if(a[1].equals("approve") && a.length==5)

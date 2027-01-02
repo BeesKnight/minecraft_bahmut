@@ -171,6 +171,14 @@ public final class Freight {
         for (var t:vehicles.values()) if (t.target==target && t.item==item) n+=t.count;
         return n;
     }
+    int pending(int target,Item item) {
+        return orders.values().stream().filter(o->o.mode==Mode.ONCE && !o.paused && o.target==target && o.item==item)
+                .mapToInt(o->o.remaining).sum();
+    }
+    int eta(int target,Item item) {
+        return vehicles.values().stream().filter(t->t.target==target && t.item==item && t.count>0)
+                .mapToInt(t->t.haul.eta()).min().orElse(-1);
+    }
     private boolean boosted(Order o) {
         return o.mode==Mode.REQUEST && policy.items.contains(o.item);
     }

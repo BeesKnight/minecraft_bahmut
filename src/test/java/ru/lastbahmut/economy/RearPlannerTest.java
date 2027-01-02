@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static ru.lastbahmut.economy.Depot.Item.MATERIAL;
 import static ru.lastbahmut.economy.Depot.Item.TIMBER;
 import static ru.lastbahmut.economy.RearPlanner.Goal.ARROWS;
+import static ru.lastbahmut.economy.RearPlanner.Goal.BATTERY;
+import static ru.lastbahmut.economy.RearPlanner.Goal.HOSPITAL;
 import static ru.lastbahmut.economy.RearPlanner.Goal.MATERIALS;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -69,5 +71,60 @@ class RearPlannerTest {
         assertEquals(RearPlanner.Mode.MANUAL,saved.planner().mode());
         assertEquals(timber,saved.depot().get(TIMBER));
         assertTrue(saved.progress(Depot.Recipe.WORKSHOP).reserved());
+    }
+
+    @Test void hospitalRequiresARealReceivingStoreAndPreservesTheOrderThroughModeChanges() {
+        var c=Campaign.start("long",1,6,4110);
+        var l=c.logistics();
+        var p=l.planner();
+        assertTrue(p.request(c,new RearPlanner.Request(HOSPITAL,0,1,6)));
+        var blocked=p.quotes(c).getFirst();
+        assertEquals(RearPlanner.Status.NO_STORE,blocked.status());
+        var ward=l.map().point("hospital");
+        assertEquals(ward.x(),blocked.targetX());
+        int site=l.create(ward.x()+14,ward.z(),8);
+        assertTrue(site>0);
+        assertTrue(l.deposit(site,Map.of(Depot.Item.BANDAGE,5)));
+        assertTrue(l.reserve(site,Map.of(Depot.Item.BANDAGE,2)));
+        var quote=p.quotes(c).getFirst();
+        assertEquals(site,quote.destination());
+        assertEquals(3,quote.available());
+        assertEquals(2,quote.reserved());
+        assertEquals(13,quote.shipment());
+        assertEquals(0,quote.batches());
+        p.tick(c);
+        p.tick(c);
+        assertEquals(1,l.orders().size());
+        assertEquals(13,l.orders().getFirst().goal());
+        assertEquals(13,p.quotes(c).getFirst().incoming());
+        p.mode(RearPlanner.Mode.MANUAL);
+        var restored=Campaign.load(c.save()).logistics();
+        assertEquals(RearPlanner.Mode.MANUAL,restored.planner().mode());
+        assertEquals(site,restored.orders().getFirst().target());
+    }
+
+    @Test void batteryDemandFollowsActualAmmunitionAndTargetLossReleasesTheGoal() {
+        var c=Campaign.start("long",1,6,4110);
+        var l=c.logistics();
+        var p=l.planner();
+        var request=new RearPlanner.Request(BATTERY,0,1,4,91);
+        assertFalse(p.request(c,request));
+        var store=l.store(1);
+        p.batteries(java.util.List.of(new RearPlanner.Battery(91,store.x(),store.z(),2)));
+        assertTrue(p.request(c,request));
+        assertTrue(l.deposit(store.id(),Map.of(Depot.Item.SHELLS,1)));
+        var quote=p.quotes(c).getFirst();
+        assertEquals(3,quote.shipment());
+        p.tick(c);
+        assertTrue(l.orders().isEmpty());
+        p.batteries(java.util.List.of(new RearPlanner.Battery(91,store.x(),store.z(),3)));
+        assertFalse(p.approve(c,BATTERY,quote.revision(),quote.made()));
+        p.mode(RearPlanner.Mode.AUTO);
+        p.tick(c);
+        assertEquals(2,l.orders().getFirst().goal());
+        p.batteries(java.util.List.of());
+        p.tick(c);
+        assertTrue(p.quotes(c).isEmpty());
+        assertEquals(1,l.orders().size());
     }
 }

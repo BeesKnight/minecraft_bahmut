@@ -329,6 +329,21 @@ public final class Logistics {
             max=Math.max(max,amount(s.id,item));
         return max;
     }
+    int receivingStore(int x,int z,Item item,int radius) {
+        int chosen=-1,stock=-1;
+        double closest=Double.POSITIVE_INFINITY;
+        for(var s:sites.values()) {
+            double distance=Math.hypot(s.x-x,s.z-z);
+            if(distance>radius || !supplied(s.id))continue;
+            int amount=amount(s.id,item)+incoming(s.id,item)+freight.pending(s.id,item);
+            if(amount>stock || amount==stock && distance<closest) {
+                chosen=s.id;
+                stock=amount;
+                closest=distance;
+            }
+        }
+        return chosen;
+    }
     public boolean takeNear(int x,int z,Item item,int amount,int radius) {
         if (item==null || amount<=0 || radius<0) return false;
         int id=source(x,z,item,amount,radius,false);

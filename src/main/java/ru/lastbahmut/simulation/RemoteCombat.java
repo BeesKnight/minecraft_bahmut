@@ -91,6 +91,7 @@ public final class RemoteCombat {
             float amount=armor(defender,attack.damage);
             defender.health-=state.damage(amount,source.id,now,dx,dz);
             state.hit(source.id,now,dx,dz);
+            if(defender.health>0)field.tactics.recoil(defender,dx,dz,now);
         }
         for(var group:sectors.values())for(var f:group)if(f.health<=0)army.kill(f.id,now,message);
     }

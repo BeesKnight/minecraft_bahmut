@@ -39,6 +39,8 @@ class MedicsTest {
         assertTrue(Medics.awaitingBearer(match,id.toString()));
         assertEquals(17,Medics.bearerDeadline(match,id.toString()));
         assertFalse(Medics.awaitingBearer(match,casualty.toString()));
+        match.s.departed.put(casualty.toString(),match.s.team.remove(casualty.toString()));
+        assertTrue(Medics.awaitingBearer(match,id.toString()));
         patient.down=1;
         assertEquals(1,Medics.bearerDeadline(match,id.toString()));
         patient.down=0;

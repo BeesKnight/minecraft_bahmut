@@ -210,4 +210,35 @@ class SettlementTest {
         assertTrue(scene.town.smithAvailable(smith.id));
         assertEquals(1, scene.rescue.saved());
     }
+
+    @Test void gateAlarmInterruptsOnlyBuildersDuringAnAdmissionAndAnUnloading() {
+        var scene = new Scene();
+        var ward = MAP.point("hospital");
+        var group = scene.army.form(Army.GUARD, 1, ward.x(), ward.z(), false);
+        var patient = scene.army.lead(group);
+        scene.rescue.down(patient, 0, scene.alarms::add);
+        scene.army.kill(patient.id, 0, scene.alarms::add);
+        scene.rescue.queueHamlet(patient.id, 0, false);
+        assertFalse(scene.town.unload(74, 0, 20));
+        while (scene.tick < 1200 && scene.town.unloading().getFirst().work() < 30)
+            scene.advance(1, false);
+        assertEquals(30, scene.town.unloading().getFirst().work());
+        assertEquals(1, scene.town.hospital().occupied());
+        assertTrue(scene.repair().done() > 0);
+        int repairs = scene.repair().done();
+        scene.advance(40, true);
+        assertEquals(repairs, scene.repair().done());
+        assertEquals(70, scene.town.unloading().getFirst().work());
+        assertEquals(1, scene.town.hospital().occupied());
+        assertEquals(1, scene.town.lastSignal().id());
+        scene.town = JSON.fromJson(JSON.toJson(scene.town), Settlement.class);
+        scene.advance(100, true);
+        assertEquals(170, scene.town.unloading().getFirst().work());
+        assertEquals(repairs, scene.repair().done());
+        assertEquals(1, scene.town.lastSignal().id());
+        scene.advance(300, false);
+        assertEquals(2, scene.town.lastSignal().id());
+        assertTrue(scene.town.unload(74, 0, 20));
+        assertTrue(scene.repair().done() > repairs);
+    }
 }

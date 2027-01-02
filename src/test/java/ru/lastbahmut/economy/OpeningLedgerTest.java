@@ -87,6 +87,20 @@ class OpeningLedgerTest {
         d.validate();
     }
 
+    @Test void emergencyTransferOnlyTakesUnoccupiedStorekeepers() {
+        var d=new Depot(Profile.LONG,1,3);
+        assertTrue(d.opening(2,1,4,4,1,20));
+        assertEquals(4,d.storekeepers());
+        assertTrue(d.hire(d.hireable()));
+        d.busyStorekeepers(()->2);
+        assertFalse(d.order(Depot.Recipe.LUMBER,3,0,1,1));
+        assertEquals(4,d.storekeepers());
+        assertTrue(d.order(Depot.Recipe.LUMBER,2,0,1,1));
+        assertEquals(2,d.storekeepers());
+        assertEquals(4,d.workers());
+        assertEquals(0,d.availableWorkers());
+    }
+
     @Test void noPartialRepairBill() {
         var d=new Depot(Profile.LONG,1,3);
         int material=d.get(MATERIAL),timber=d.get(TIMBER);

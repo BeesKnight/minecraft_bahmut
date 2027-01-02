@@ -20,14 +20,23 @@ public final class RearPlanner {
         Goal(Recipe recipe,int target) { this.recipe=recipe; this.target=target; }
     }
     public enum Status {
-        READY, SATISFIED, WAITING, CLOSED, CAPACITY, WORKERS, DRIVER, SUPPLY, STALE, PAUSED;
+        READY, SATISFIED, WAITING, CLOSED, CAPACITY, WORKERS, DRIVER, SUPPLY, STALE, PAUSED, NO_STORE;
         public String key() { return "lastbahmut.04.rear."+name().toLowerCase(java.util.Locale.ROOT); }
     }
-    public record Request(Goal goal,long squad,int priority,int maxWorkers) {}
+    public record Battery(int id,int x,int z,int ammo) {}
+    public record Request(Goal goal,long squad,int priority,int maxWorkers,int battery) {
+        public Request(Goal goal,long squad,int priority,int maxWorkers) {
+            this(goal,squad,priority,maxWorkers,0);
+        }
+    }
     public record Quote(Request request,long revision,int available,int reserved,int incoming,int need,
                         int batches,int output,int surplus,Recipe next,int made,Map<Item,Integer> cost,
                         int workers,String site,int x,int z,int flagX,int flagZ,int seconds,int eta,
-                        Status status,String reason) {}
+                        Status status,String reason,int destination,int targetX,int targetZ,
+                        int shipment,int expected) {}
+    private record Destination(int id,int x,int z,int target) {}
+    private transient List<Battery> batteries;
+    public void batteries(List<Battery> current) { batteries=List.copyOf(current); }
     private Mode mode=Mode.MIXED;
     private long revision;
     private final Map<Goal,Request> requests=new EnumMap<>(Goal.class);
@@ -47,16 +56,18 @@ public final class RearPlanner {
     private static boolean valid(Request request) {
         return request.goal!=null && request.priority>=1 && request.priority<=5
                 && request.maxWorkers>=1 && request.maxWorkers<=8
-                && (request.goal==Goal.ARROWS?request.squad>0:request.squad==0);
+                && (request.goal==Goal.ARROWS?request.squad>0:request.squad==0)
+                && (request.goal==Goal.BATTERY?request.battery>0:request.battery==0);
     }
 
-    private static boolean squadPresent(Campaign c,Request request) {
+    private boolean targetPresent(Campaign c,Request request) {
+        if(request.goal==Goal.BATTERY)return batteries!=null && batteries.stream().anyMatch(b->b.id==request.battery);
         return request.goal!=Goal.ARROWS || c.units().stream().anyMatch(f->f.human()
                 && f.squad()==request.squad && f.role().equals("archer"));
     }
 
     public boolean request(Campaign c,Request request) {
-        if(!valid(request) || c.paused() || c.finished() || !squadPresent(c,request)
+        if(!valid(request) || c.paused() || c.finished() || !targetPresent(c,request)
                 || request.equals(requests.get(request.goal)))return false;
         requests.put(request.goal,request);
         revision++;
@@ -86,6 +97,25 @@ public final class RearPlanner {
         return l.incoming(0,recipe.product)+waiting+l.depot().scheduled(recipe);
     }
 
+    private Destination destination(Campaign c,Request request) {
+        var l=c.logistics();
+        if(request.goal==Goal.HOSPITAL) {
+            var field=c.rescue().field();
+            if(field!=null && c.rescue().prefersField())
+                return new Destination(l.supplied(field.store())?field.store():-1,field.x(),field.z(),16);
+            var ward=l.map().point("hospital");
+            int id=c.ready("hospital")?l.receivingStore(ward.x(),ward.z(),Item.BANDAGE,24):-1;
+            return new Destination(id,ward.x(),ward.z(),16);
+        }
+        if(request.goal==Goal.BATTERY && batteries!=null)for(var battery:batteries) {
+            if(battery.id!=request.battery)continue;
+            int id=l.receivingStore(battery.x,battery.z,Item.SHELLS,24);
+            return new Destination(id,battery.x,battery.z,Math.max(0,6-battery.ammo));
+        }
+        var rear=l.point(0);
+        return new Destination(0,rear.x(),rear.z(),request.goal.target);
+    }
+
     private static Recipe supplier(Item item) {
         for(var recipe:Recipe.values())if(recipe.product==item)return recipe;
         throw new IllegalArgumentException("Нет производства для "+item);
@@ -109,21 +139,30 @@ public final class RearPlanner {
     }
 
     private Quote quote(Campaign c,Request request) {
+        return quote(c,request,destination(c,request));
+    }
+
+    private Quote quote(Campaign c,Request request,Destination destination) {
         var l=c.logistics();
         var goal=request.goal;
         var product=goal.recipe.product;
-        int available=l.depot().get(product);
-        int reserved=l.store(0).goods().getOrDefault(product,0)-l.amount(0,product);
-        int incoming=incoming(l,goal.recipe);
-        int target=goal.target;
+        int store=destination.id;
+        int available=store<0?0:l.amount(store,product);
+        int reserved=store<0?0:l.store(store).goods().getOrDefault(product,0)-available;
+        int incoming=store<0?0:store==0?incoming(l,goal.recipe):l.incoming(store,product)+l.freight().pending(store,product);
+        int target=destination.target;
         if(goal==Goal.ARROWS) {
             target=l.depot().arrowNeed(request.squad);
             incoming+=l.traffic().arrowCargo(request.squad);
         }
         int need=Math.max(0,target-available-incoming);
-        int batches=Math.ceilDiv(need,goal.recipe.quantity);
+        int supply=store>0?Math.max(0,l.depot().get(product)-l.depot().protectedStock(product)):0;
+        int shipment=Math.min(need,supply);
+        int expected=store>0?incoming(l,goal.recipe):0;
+        int toProduce=Math.max(0,need-shipment-expected);
+        int batches=Math.ceilDiv(toProduce,goal.recipe.quantity);
         int output=batches*goal.recipe.quantity;
-        var recipe=need==0?goal.recipe:next(l,goal.recipe);
+        var recipe=toProduce==0 || shipment>0?goal.recipe:next(l,goal.recipe);
         var progress=l.progress(recipe);
         String site=l.location(recipe);
         var point=l.map().point(site);
@@ -131,9 +170,13 @@ public final class RearPlanner {
         Status status=Status.READY;
         String reason="";
         if(c.paused() || c.finished())status=Status.PAUSED;
-        else if(!squadPresent(c,request))status=Status.STALE;
+        else if(!targetPresent(c,request))status=Status.STALE;
         else if(need==0)status=goal==Goal.ARROWS && target>0 || available<target?Status.WAITING:Status.SATISFIED;
+        else if(store<0)status=Status.NO_STORE;
         else if(!l.open(0))status=Status.CLOSED;
+        else if(store>0 && l.space(store,product)<need)status=Status.CAPACITY;
+        else if(shipment>0)status=l.depot().readyDrivers()==0?Status.DRIVER:Status.READY;
+        else if(toProduce==0)status=Status.WAITING;
         else if(!(reason=ProductionPlan.access(c,site)).isEmpty())status=Status.SUPPLY;
         else if(progress.workers()>0 || progress.waiting()>0 || progress.reserved() || progress.trip()>0
                 || recipe!=goal.recipe && incoming(l,recipe)>0)status=Status.WAITING;
@@ -142,19 +185,29 @@ public final class RearPlanner {
         else if(recipe.team>request.maxWorkers || recipe.team>l.depot().availableWorkers())
             status=Status.WORKERS;
         else if(!site.equals("workshop") && l.depot().readyDrivers()==0)status=Status.DRIVER;
-        int seconds=progress.workers()>0?progress.left():progress.seconds();
-        int eta=progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
+        int seconds=shipment>0?0:progress.workers()>0?progress.left():progress.seconds();
+        int eta=store>0?l.freight().eta(store,product):progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
         long version=31*revision+Integer.toUnsignedLong(java.util.Objects.hash(goal.name(),request.squad,
-                request.priority,request.maxWorkers,available,reserved,incoming,target,recipe.name(),
+                request.priority,request.maxWorkers,request.battery,store,shipment,expected,available,reserved,incoming,target,recipe.name(),
                 progress.made(),site,status.name(),l.depot().hireable(),l.depot().freeStorekeepers(),l.depot().readyDrivers(),
                 l.space(0,recipe.product),recipe.inputs().keySet().stream().sorted().map(l.depot()::get).toList()));
-        return new Quote(request,version,available,reserved,incoming,need,batches,output,output-need,
-                recipe,progress.made(),recipe.inputs(),recipe.team,site,point.x(),point.z(),flag.x,flag.z,
-                seconds,eta,status,reason);
+        return new Quote(request,version,available,reserved,incoming,need,batches,output,output-toProduce,
+                recipe,progress.made(),shipment>0?Map.of(product,shipment):recipe.inputs(),
+                shipment>0?1:recipe.team,site,point.x(),point.z(),flag.x,flag.z,
+                seconds,eta,status,reason,store,destination.x,destination.z,shipment,expected);
     }
 
     private boolean start(Campaign c,Quote quote) {
         if(quote.status!=Status.READY)return false;
+        if(quote.shipment>0) {
+            var l=c.logistics();
+            int id=l.order(Logistics.Mode.ONCE,0,quote.destination,quote.next.product,quote.shipment,quote.shipment,
+                    quote.request.priority,ru.lastbahmut.logistics.Transport.WAGON,0,
+                    Logistics.Path.AUTO,null,15,"");
+            if(id<0)return false;
+            revision++;
+            return true;
+        }
         // A single funded batch preserves emergency stocks through later shortages.
         if(!c.logistics().depot().schedule(quote.next,1,quote.request.priority))return false;
         revision++;
@@ -171,7 +224,8 @@ public final class RearPlanner {
     public void tick(Campaign c) {
         if(c.paused() || c.finished())return;
         for(var request:queue()) {
-            if(!squadPresent(c,request)) {
+            if(!targetPresent(c,request)) {
+                if(request.goal==Goal.BATTERY && batteries==null)continue;
                 drop(request.goal);
                 continue;
             }
@@ -185,7 +239,8 @@ public final class RearPlanner {
             return;
         var depot=c.logistics().depot();
         if(!requests.containsKey(Goal.HOSPITAL) && depot.get(Item.BANDAGE)<depot.protectedStock(Item.BANDAGE)) {
-            var quote=quote(c,new Request(Goal.HOSPITAL,0,1,6));
+            var home=c.logistics().point(0);
+            var quote=quote(c,new Request(Goal.HOSPITAL,0,1,6),new Destination(0,home.x(),home.z(),16));
             if(mode==Mode.AUTO || quote.next()==Recipe.BANDAGE)start(c,quote);
         }
     }

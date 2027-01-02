@@ -118,6 +118,22 @@ class CombatBalanceTest {
         assertEquals(0,shield.service);
     }
 
+    @Test void aWoundPushesTheDefenderBackWithoutTeleportationOrAChangeOfOrders() {
+        var army=new Army();
+        var defender=fighter(army,"a","infantry",250.5,160.5);
+        var foe=fighter(army,Army.ENEMY,"infantry",250.5,162.5);
+        var post=army.squad(defender.squad);
+        pulse(army,20);
+        assertEquals(160.5,defender.z);
+        assertTrue(defender.engagement.moveZ()<defender.z);
+        assertTrue(foe.engagement.moveZ()>foe.z);
+        field.tactics.update(army,21);
+        field.move(army,true,false);
+        assertTrue(defender.z<160.5);
+        assertEquals("hold",post.action);
+        assertEquals(160.5,post.z);
+    }
+
     private Army line(long seed) {
         var random=new Random(seed);
         var army=new Army();

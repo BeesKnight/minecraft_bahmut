@@ -46,7 +46,10 @@ public final class MillSession {
             delivered = List.copyOf(delivered);
             left = List.copyOf(left);
         }
-        public boolean gunDelivered() { return delivered.stream().anyMatch(b -> b.kind() == Kind.GUN); }
+        public int gunsDelivered() {
+            return delivered.stream().filter(b -> b.kind() == Kind.GUN).mapToInt(CargoLedger.Batch::amount).sum();
+        }
+        public boolean gunDelivered() { return gunsDelivered() > 0; }
     }
     public record Handling(String patient, boolean unloading, double progress) {}
     enum Stage { LOAD, DEPART, ROUTE, ROAD, ARRIVE, ADMIT, LOSS, ORDER, FINISH }

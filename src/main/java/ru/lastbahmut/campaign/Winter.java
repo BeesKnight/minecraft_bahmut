@@ -47,15 +47,6 @@ public final class Winter {
         return new Forecast(weather,weather,Integer.MAX_VALUE,weather.snow,wind(weather));
     }
 
-    static long phase(long ticks, Mode mode) {
-        return switch (mode) {
-            case DYNAMIC -> ticks;
-            case SNOW -> 0;
-            case CLEAR -> 20L * SECONDS[0];
-            case BLIZZARD -> 20L * (SECONDS[0] + SECONDS[1] + SECONDS[2]);
-        };
-    }
-
     public static Forecast at(long ticks) {
         int phase=Math.floorMod(ticks,PERIOD),i=0;
         while(phase>=20*SECONDS[i])phase-=20*SECONDS[i++];
