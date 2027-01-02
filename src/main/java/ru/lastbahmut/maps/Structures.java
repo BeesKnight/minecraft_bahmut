@@ -41,7 +41,9 @@ final class Structures {
         }
     }
 
-    void build() {
+    void build() { build(false); }
+
+    void build(boolean gunRemoved) {
         switch(site.kind()) {
             case "spawn", "loading", "unloading", "junction", "bridge", "pad" -> { }
             case "mill" -> mill();
@@ -52,7 +54,7 @@ final class Structures {
             case "fort" -> new Fortress(plan,site).build();
             case "tower" -> tower(0,0,9,site.id().equals("necropolis"));
             case "farm" -> farm();
-            case "battery" -> gun();
+            case "battery" -> gun(gunRemoved);
             case "tent" -> tent();
             case "ruin" -> ruin();
             case "quarry" -> pit();
@@ -797,10 +799,34 @@ final class Structures {
         p(DARK_OAK_SLAB,4,4,-6);
     }
 
-    private void gun() {
+    private void gun(boolean removed) {
         box(COARSE_DIRT,-5,-1,-5,5,-1,6);
         box(ANDESITE,-3,-1,-4,3,-1,5);
         box(SPRUCE_PLANKS,-2,-1,-4,2,-1,3);
+        for (int s : new int[]{-1,1}) {
+            // Alternating full and half sacks; leave an open slot down the line of fire.
+            box(PACKED_MUD,4*s,0,-2,4*s,0,5);
+            box(MUD_BRICKS,2*s,0,5,4*s,0,5);
+            for (int z=-2; z<=5; z++) p(z%2==0?CUT_SANDSTONE_SLAB:MUD_SLAB,4*s,1,z);
+            box(CUT_SANDSTONE_SLAB,2*s,1,5,3*s,1,5);
+            p(BARREL_Z,s*4,0,-4);
+            p(BARREL_X,s*4,0,-3);
+            p(BARREL_X,s*4,1,-4);
+            p(LANTERN,s*4,2,-4);
+            p(CHISELED_DEEPSLATE,3*s,0,4);
+            p(BASALT,3*s,1,4);
+            p(POLISHED_BLACKSTONE_SLAB,3*s,2,4);
+        }
+        p(CARTOGRAPHY_TABLE,-4,0,-5);
+        if(removed) {
+            // The tread runs between the wheel hubs and the rear of the wooden platform.
+            for(int s:new int[]{-1,1}) {
+                box(BROWN_CARPET,2*s,0,-4,2*s,0,0);
+                p(DARK_OAK_SLAB,s,0,-3);
+            }
+            p(CHAIN_X,0,0,-3);
+            return;
+        }
         // Field carriage with a split trail, iron tyres, hub caps and raised trunnions.
         for (int s : new int[]{-1,1}) {
             box(STRIPPED_BEAM_Z,s,0,-3,s,0,1);
@@ -818,18 +844,6 @@ final class Structures {
             p(s>0?SHUTTER_EAST:SHUTTER_WEST,s*3,1,0);
             p(WEATHERED_COPPER,s,2,0);
             p(IRON_GRILLE_Z,s,2,1);
-            // Alternating full and half sacks; leave an open slot down the line of fire.
-            box(PACKED_MUD,4*s,0,-2,4*s,0,5);
-            box(MUD_BRICKS,2*s,0,5,4*s,0,5);
-            for (int z=-2; z<=5; z++) p(z%2==0?CUT_SANDSTONE_SLAB:MUD_SLAB,4*s,1,z);
-            box(CUT_SANDSTONE_SLAB,2*s,1,5,3*s,1,5);
-            p(BARREL_Z,s*4,0,-4);
-            p(BARREL_X,s*4,0,-3);
-            p(BARREL_X,s*4,1,-4);
-            p(LANTERN,s*4,2,-4);
-            p(CHISELED_DEEPSLATE,3*s,0,4);
-            p(BASALT,3*s,1,4);
-            p(POLISHED_BLACKSTONE_SLAB,3*s,2,4);
         }
         box(STRIPPED_BEAM_X,-1,0,0,1,0,0);
         p(ANVIL,0,1,-1);
@@ -843,7 +857,6 @@ final class Structures {
         p(POLISHED_BLACKSTONE_SLAB,0,3,5);
         p(GRINDSTONE,0,3,-1);
         p(CHAIN_Z,0,1,-2);
-        p(CARTOGRAPHY_TABLE,-4,0,-5);
     }
 
     private void tent() {

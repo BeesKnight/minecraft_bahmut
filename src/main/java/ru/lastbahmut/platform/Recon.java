@@ -111,7 +111,7 @@ final class Recon {
                     && m.campaign.isCommander(data.getLong("lbUnit"));
             String label = wagon ? "Обоз" : e.getTags().contains("lb.general") ? "Генерал" :
                     commander || e.getTags().contains("lb.commander") || e.getTags().contains("lb.officer") ? "Командир" :
-                    e.getTags().contains("lb.battery") ? "Батарея" : "Пехота";
+                    e.getTags().contains("lb.battery") && !vacated(m,e.getBlockX(),e.getBlockZ()) ? "Батарея" : "Пехота";
             String key = wagon ? "wagon:" + data.getLong("lbConvoy") :
                     data.contains("lbUnit") ? "unit:" + data.getLong("lbUnit") : e.getUUID().toString();
             return new Target(key,label,e.getBlockX(),e.getBlockZ());
@@ -120,13 +120,24 @@ final class Recon {
         var hit = block.getBlockPos();
         // level.clip already hit the nearest collider. A wall is not a walkable unit position.
         if (!m.campaign.clearAir(eye.x,eye.z,end.x,end.z)) return null;
+        return landmark(m,hit);
+    }
+
+    private static boolean vacated(Match m,int x,int z) {
+        if(m.campaign==null || !m.campaign.yardGunRemoved())return false;
+        var west=m.map.point("gunWest");
+        return Math.abs(x-west.x())<=3 && Math.abs(z-west.z())<=6;
+    }
+
+    static Target landmark(Match m,BlockPos hit) {
+        if(m.campaign==null)return null;
         var battery = m.campaign.enemyBattery();
         if (Math.abs(hit.getX()-battery.x()) <= 2 && Math.abs(hit.getZ()-battery.z()) <= 2
                 && hit.getY() >= 64 && hit.getY() <= 66 && m.s.works.siege.hostileGun())
             return new Target("site:enemyBattery","Батарея",battery.x(),battery.z());
         for (Landmark landmark : LANDMARKS) {
             var site = m.map.points().get(landmark.id);
-            if (site == null) continue;
+            if (site == null || landmark.id.equals("gunWest") && m.campaign.yardGunRemoved()) continue;
             int dx = Math.abs(hit.getX() - site.x()), dz = Math.abs(hit.getZ() - site.z());
             int dy = hit.getY() - site.y();
             if (dx > landmark.x || dz > landmark.z || dy < 0 || dy >= landmark.height) continue;

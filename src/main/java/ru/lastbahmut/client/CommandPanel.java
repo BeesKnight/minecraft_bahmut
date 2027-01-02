@@ -943,6 +943,16 @@ final class CommandPanel {
                 var p=gun.plan();
                 tile(0,1,get("desk.label.battery")+gun.id()+"   ·   "+p.x()+" / "+p.z()+"    ›",ACTIVE,draft::nextGun);
                 line(gun.staffed()?get("desk.label.crew_ready"):get("desk.label.crew_needed"),get("desk.label.shells_3")+gun.ammo()+" / 6",gun.staffed()?SEA:GOLD);
+                if(gun.mission()!=0) {
+                    wrap(get("desk.battery.mission",gun.mission(),gun.remaining()),GOLD);
+                    if(gun.canCancel())cmd(0,1,get("desk.battery.cancel",gun.mission()),"fire cancel "+gun.mission());
+                }
+                if(gun.ammo()<6) {
+                    wrap(get("desk.battery.supply",gun.supply()),SOFT);
+                    if(gun.refill()>0)cmd(0,1,get("desk.battery.refill",gun.refill()),
+                            "repair gun "+gun.id()+" "+gun.refill());
+                    else wrap(get("desk.battery.engineer",FrontClient.useKey()),SOFT);
+                }
                 if(gun.ready()>board.ticks())label(get("desk.label.reloading")+Board.time(gun.ready()-board.ticks()),GOLD);
             }
             for(var request:board.field().mail().requests()) {
@@ -958,33 +968,46 @@ final class CommandPanel {
             counter(get("desk.label.rounds"),shots,()->shots=Math.max(1,shots-1),()->shots=Math.min(6,shots+1));
             counter(get("desk.label.delay_s"),delay,()->delay=Math.max(0,delay-5),()->delay=Math.min(300,delay+5));
             boolean point=screen.map.tx>=0;
-            String reason=gun==null?get("desk.label.no_guns"):!point?get("desk.label.choose_a_target_on_the_map"):state.preparation()?get("desk.label.preparing"):
+            String reason=gun==null?get("desk.label.no_guns"):
+                    gun.mission()!=0?get("desk.battery.busy",gun.mission()):
+                    !point?get("desk.label.choose_a_target_on_the_map"):state.preparation()?get("desk.label.preparing"):
                     board.field().transport().aboard()?get("desk.label.dismount_first"):!gun.staffed()?get("desk.label.crew_needed"):
+                    !gun.canFire()?get("desk.battery.approach"):
                     shots>gun.ammo()?get("desk.label.not_enough_shells"):draft.range(gun,screen.map.tx,screen.map.tz);
             if(gun!=null && !point)wrap(get("desk.label.pick_a_point_between_the_red_and_gold_ar"),GOLD);
             if(gun!=null && !gun.staffed())wrap(get("desk.label.stand_within_6_blocks_of_the_gun_or_brin"),GOLD);
+            if(gun!=null && gun.staffed() && gun.mission()==0 && !gun.canFire())
+                wrap(get("desk.battery.remote"),GOLD);
             if(gun!=null && point)line(get("desk.label.range"),Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
                     gun.plan().z()-screen.map.tz))+get("desk.label.blocks"),PAPER);
             if(reason.isEmpty()) {
                 int tx=screen.map.tx,tz=screen.map.tz;
                 var shell=ru.lastbahmut.engineering.Shell.fire(gun.plan(),tx,tz,board.ticks());
-                int radius=ru.lastbahmut.siege.FireControl.Round.parse(SHELLS[ammo]).radius;
+                var round=ru.lastbahmut.siege.FireControl.Round.parse(SHELLS[ammo]);
+                boolean smoke=round==ru.lastbahmut.siege.FireControl.Round.SMOKE;
+                int radius=smoke?ru.lastbahmut.siege.BattleDamage.SMOKE_RADIUS:round.radius;
                 boolean friends=ru.lastbahmut.siege.FireSafety.near(state.allies(),tx,tz,radius)
                         || board.marks().stream().anyMatch(m->switch(m.kind()) {
                     case "squad","friend","care","player","wagon" -> Math.hypot(m.x()-tx,m.z()-tz)<=radius+5;
                     default -> false;
                 });
-                label(get("desk.label.flight_time")+(shell.duration()/20.0)+get("desk.label.s_spread_0_m_radius")+radius+get("desk.label.m"),SOFT);
-                board.field().mail().contacts().stream().filter(s->s.seen()<=board.ticks() && s.until()>board.ticks()
-                        && Math.abs(s.x()-tx)<=5 && Math.abs(s.z()-tz)<=5)
-                        .max(java.util.Comparator.comparingLong(s->s.seen()))
-                        .ifPresent(s->wrap(get("desk.label.report")+s.label()+" · "+Board.time(board.ticks()-s.seen())+get("desk.label.ago"),GOLD));
-                if(friends)wrap(get("desk.label.friendlies_may_be_in_the_blast_area_chec"),RED);
-            }
-            tile(0,1,reason.isEmpty()?get("desk.label.fire")+screen.target():reason,reason.isEmpty()?DANGER:LOCKED,
-                    ()->screen.confirm(get("desk.fire",types[ammo],shots,screen.target(),delay),
-                            "fire "+screen.target()+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id()));
-            cmd(0,2,get("desk.label.cancel_fire"),"fire cancel");cmd(1,2,get("desk.label.repair_map"),"fire clear");
+                String flight=smoke?get("desk.battery.smoke",shell.duration()/20.0,
+                        ru.lastbahmut.siege.BattleDamage.SMOKE_TICKS/20,radius):
+                        get("desk.battery.flight",shell.duration()/20.0,radius);
+                wrap(flight,SOFT);
+                var fix=ru.lastbahmut.siege.FireSafety.latest(state.evidence(),tx,tz);
+                if(fix!=null)wrap(get("desk.battery.report",fix.label(),Board.time(board.ticks()-fix.seen())),GOLD);
+                else wrap(get("desk.battery.sight"),GOLD);
+                String warning=friends?get(smoke?"desk.battery.allies":"desk.label.friendlies_may_be_in_the_blast_area_chec"):"";
+                if(friends)wrap(warning,RED);
+                // Keep the gun, target and cost that were actually drawn, even if a key moves the cursor.
+                String target=screen.target();
+                String order="fire "+target+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id();
+                String review=get("desk.label.battery")+gun.id()+" · "+get("desk.fire",types[ammo],shots,target,delay)
+                        +" "+flight+(friends?" "+warning:"");
+                tile(0,1,get("desk.label.fire")+target,DANGER,()->screen.confirm(review,order));
+            } else tile(0,1,reason,LOCKED,null);
+            cmd(0,1,get("desk.battery.repair"),"fire clear");
             key(get("desk.label.fire_missions"));
             for(String s:state.battery())wrap(s,SOFT);
             wrap(get("desk.label.range_40_240_blocks_distant_targets_requ"),SOFT);
@@ -1080,6 +1103,7 @@ final class CommandPanel {
     }
 
     private void supply(){
+        if(CampaignMenu.yard(this))return;
         relief();
         council();
         var mill=board.field().millRepair();

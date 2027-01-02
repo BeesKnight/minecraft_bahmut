@@ -93,6 +93,37 @@ public final class Withdrawal {
     private Pickup pickup;
     private long revision;
 
+    /** A saved draft is not an order. It retains stable store and squad IDs across reloads. */
+    public record Draft(int from,int to,int seconds,int count,boolean ford,int limit,Item preferred,
+                        long cover,int x,int z,boolean heavy) {
+        public String options() {
+            return from+" "+to+" "+seconds+" "+count+" "+(ford?"ford":"bridge")+" "+limit
+                    +" "+(preferred==null?"auto":preferred.name())+" "+cover+" "+x+" "+z+" "+(heavy?"heavy":"wagon");
+        }
+    }
+
+    public record Preview(long id,long expires,Draft draft,List<String> lines) {
+        public String confirm() {return "confirm "+id;}
+        public String dismiss() {return "dismiss "+id;}
+    }
+    private record Guard(long id,List<Long> members,String order,double x,double z,
+                         List<ru.lastbahmut.military.CommandPlan.Stage> queue) {}
+    private record Terms(Map<Item,Integer> goods,List<Seat> passengers,int left,int missed,int crew,
+                         boolean detour,boolean alreadyClosed,int room,List<Long> redirects,List<Guard> guards) {}
+    private record Pending(Preview view,Terms terms) {}
+    private final Map<String,Map<Integer,Draft>> drafts=new LinkedHashMap<>();
+    private long nextPreview;
+    // A restart never silently restores permission to close a base.
+    private final transient Map<String,Pending> approvals=new LinkedHashMap<>();
+
+    public void invalidatePreviews() {approvals.clear();}
+    public void invalidatePreview(String player) {approvals.remove(player);}
+
+    public Preview preview(String player,long now) {
+        var q=approvals.get(player);
+        return q==null || q.view.expires<=now || active()?null:q.view;
+    }
+
     /** Server quote. Before the meeting the boxes remain physically on the damaged cart. */
     public record Transfer(int wagon,int receiver,long incident,long revision,int boxes,
                            String first,int seconds,boolean ordered,List<Item> choices) {
@@ -261,8 +292,19 @@ public final class Withdrawal {
                 closed.remove(id);
                 return "Работа базы №"+id+" возобновлена";
             }
-            if(cmd.equals("base") || cmd.equals("move"))
-                return start(player,a,cmd.equals("base"),w);
+            if(cmd.equals("confirm") || cmd.equals("dismiss")) {
+                var previous=approvals.get(player);
+                if(a.length!=3 || previous==null || !a[2].equals(Long.toString(previous.view.id)))
+                    return "Нет вашего расчёта. Сначала запросите вывод базы.";
+                approvals.remove(player);
+                if(cmd.equals("dismiss"))return "Расчёт отменён. База продолжает работу.";
+                if(now>=previous.view.expires)return "Срок расчёта истёк. Проверьте условия заново.";
+                return start(player,("withdraw base "+previous.view.draft.options()).split(" "),w,previous);
+            }
+            if(cmd.equals("base") || cmd.equals("move") || cmd.equals("draft")) {
+                approvals.remove(player);
+                return start(player,a,w,null);
+            }
             if(!active())return "Нет рейса. /lb withdraw move <склад> <куда> [сек] [повозки]";
             return switch(cmd){
                 case "rush","cancel" -> {
@@ -307,13 +349,15 @@ public final class Withdrawal {
         throw new NumberFormatException();
     }
 
-    private String start(String owner,String[] a,boolean full,World w) {
+    private String start(String owner,String[] a,World w,Pending approved) {
+        boolean full=!a[1].equals("move");
         if(active())return "Уже есть действующий приказ";
         if(a.length<4 || a.length==11 || a.length>13)
             return "/lb withdraw move|base <откуда> <куда> [сек] [повозки] [bridge|ford] [мест] [товар] [прикрытие] [X Z] [wagon|heavy]";
         int from=number(a,2,0,Integer.MAX_VALUE,-1), to=number(a,3,0,Integer.MAX_VALUE,-1);
         Store src=w.stocks.store(from), dst=w.stocks.store(to);
         if(from==to || src==null || dst==null)return "Укажите два разных склада";
+        if(full && closed.containsKey(from))return "База уже закрыта. Доступен вывоз имущества.";
         if(!w.own(src.x(),src.z()) || (!src.open() && !closed.containsKey(from)))return "Исходный склад недоступен";
         if(!w.usable(dst))return "Склад назначения закрыт или отрезан";
         boolean big=heavy(arg(a,12,"wagon"));
@@ -327,7 +371,13 @@ public final class Withdrawal {
         if(!w.own(rx,rz))return "Сбор назначается в своей ячейке";
         if(cover>0){
             var s=w.army.squad(cover);
-            if(s==null || !s.human || !s.controller().equals(owner))return "Нужен собственный отряд прикрытия";
+            if(s==null || !s.human || !s.controller().equals(owner) || s.demobilizing || w.army.lead(s)==null)
+                return "Нужен собственный отряд прикрытия с сержантом, не на роспуске";
+        }
+        var draft=new Draft(from,to,seconds,count,west,slots,first,cover,rx,rz,big);
+        if(a[1].equals("draft")) {
+            drafts.computeIfAbsent(owner,k->new LinkedHashMap<>()).put(from,draft);
+            return "План №"+from+" → №"+to+" сохранён. Погрузка не началась.";
         }
         var available=w.stocks.available(from);
         List<Cart> plan=new ArrayList<>();
@@ -378,6 +428,50 @@ public final class Withdrawal {
             crew+=c.crew;
         }
         if(w.depot.reserve()<crew)return "Для рейса нужно "+crew+" из резерва. Уменьшите число повозок";
+        var covering=new ArrayList<Army.Squad>();
+        for(var s:w.army.squads()) {
+            if(!s.human || (s.id!=cover && !(full && s.owner.equals(Army.GUARD))))continue;
+            if(w.army.lead(s)==null || s.id!=cover && Math.hypot(s.x-src.x(),s.z-src.z())>RADIUS)continue;
+            covering.add(s);
+        }
+        if(full) {
+            var views=ru.lastbahmut.military.CommandPlan.views(w.army,owner,w.now);
+            var protection=covering.stream().map(s->new Guard(s.id,List.copyOf(s.members),s.action,
+                    s.pinned()?s.x:0,s.pinned()?s.z:0,
+                    views.containsKey(s.id)?views.get(s.id).queue():List.of())).toList();
+            var passengers=plan.stream().flatMap(c->c.waiting.stream()).toList();
+            var redirects=w.stocks.trips().stream().filter(t->t.target()==from).map(t->t.id()).sorted().toList();
+            int room=dst.slots()-Logistics.slots(dst.goods());
+            boolean detour=plan.stream().anyMatch(c->c.route.detour);
+            var terms=new Terms(Map.copyOf(booking),passengers,left,missed,crew,detour,closed.containsKey(from),
+                    room,redirects,protection);
+            if(approved==null) {
+                int lostSteps=protection.stream().mapToInt(g->g.queue.size()).sum();
+                int load=plan.stream().mapToInt(c->loadTicks(c)+(int)Math.ceil(c.route.remaining()/(big?.2:.3)))
+                        .max().orElse(0);
+                var lines=new ArrayList<String>();
+                lines.add("Закрыть склад №"+from+" → №"+to);
+                lines.add("Работы в радиусе "+RADIUS+" м остановятся.");
+                lines.add("Рейсы пойдут к №"+to+" · в пути к №"+from+" сейчас "+redirects.size());
+                lines.add("Повозки "+plan.size()+" · люди из резерва "+crew);
+                lines.add("Раненые · места для "+passengers.size()+" · останутся "+missed);
+                lines.add("Ящики · к погрузке "+boxes+" · останутся "+left);
+                lines.add("Свободно мест в №"+to+" · "+room);
+                if(boxes>room)lines.add("Груз может не поместиться на складе.");
+                if(plan.isEmpty())lines.add("Пеший отход без груза и носилок.");
+                else {
+                    lines.add((detour?"Брод":"Дорога")+" · подъезд и погрузка ≈ "+Math.ceilDiv(load,20)+" с");
+                    lines.add("Срок "+seconds+" с"+(load>seconds*20?" · часть останется у склада":""));
+                }
+                lines.add("Прикрытие · отрядов "+covering.size()+" · сбор "+rx+" / "+rz);
+                if(cover>0)lines.add("Отряд №"+cover+" сменит приказ · снимется этапов "+lostSteps);
+                var view=new Preview(++nextPreview,w.now+600,draft,List.copyOf(lines));
+                approvals.put(owner,new Pending(view,terms));
+                return String.join(" · ",lines)+" · Подтвердите /lb withdraw "+view.confirm();
+            }
+            if(!approved.terms.equals(terms))
+                return "Груз, люди, путь или место приёма изменились. Запросите новый расчёт.";
+        }
         if(!booking.isEmpty() && !w.stocks.reserve(from,booking))return "Груз уже занят";
         if(full && !closed.containsKey(from) && !w.stocks.close(from,to)){
             if(!booking.isEmpty())w.stocks.release(from,booking);
@@ -387,6 +481,7 @@ public final class Withdrawal {
         for(var c:plan)for(var seat:c.waiting)
             if(!w.rescue.reserveSeat(seat.id,c.medical()))throw new IllegalStateException("Изменилась бронь носилок");
         if(full)closed.put(from,new Site(src.x(),src.z()));
+        approvals.clear();
         revision++;
         carts.clear(); carts.addAll(plan);
         unloaded.clear();
@@ -402,10 +497,8 @@ public final class Withdrawal {
         guards.clear();escorts.clear();delayed.clear();
         assembled=injured=missing=0;
         recountUntil=deadline+18000;
-        for(var s:w.army.squads()){
-            if(!s.human || (s.id!=cover && !(full && s.owner.equals(Army.GUARD))))continue;
+        for(var s:covering){
             var leader=w.army.lead(s);
-            if(leader==null || s.id!=cover && Math.hypot(s.x-src.x(),s.z-src.z())>RADIUS)continue;
             guards.add(s.id);
             escorts.addAll(s.members);
             s.issue("cover",loadX,loadZ,leader);
@@ -772,13 +865,44 @@ public final class Withdrawal {
         releaseCoverIfReady(w);
     }
 
-    public record Bay(int id,int x,int z,int slots,int used,boolean open,boolean evacuated) {}
+    public record Bay(int id,int x,int z,int slots,int used,boolean open,boolean evacuated,
+                      String receiving,String ward,boolean repairKit) {
+        public String destinationIssue(int from) {
+            return from==id?"Тот же склад":receiving;
+        }
+        public String reliefIssue(int reserve,boolean tow) {
+            if(!receiving.isEmpty())return receiving;
+            if(reserve<=0)return "Нет резерва";
+            return tow || repairKit?"":"Нет ремкомпл.";
+        }
+    }
+    private Bay bay(Store site,Logistics logistics,BattleMap map,Front front,long now) {
+        int id=site.id(),x=site.x(),z=site.z();
+        var flag=front==null?null:front.flag(Grid.slot(x,z,map));
+        String receiving="";
+        if(!site.open())receiving="Закрыт";
+        else if(flag!=null && flag.owner()!=Front.HUMAN)receiving="Нет контроля";
+        else if(flag!=null && !flag.supplied())receiving="Нет снабжения";
+        else if(flag!=null && !flag.ready(now))receiving="Флаг не готов";
+        var free=site.open()?logistics.available(id):Map.<Item,Integer>of();
+        String ward="";
+        if(id<=0)ward="выберите местный склад";
+        else if(!logistics.supplied(id))ward="нужен снабжаемый склад";
+        else if(site.slots()<8)ward="нужен склад от 8 мест";
+        else if(map!=null && (x<5 || x>=map.width()-5 || z<5 || z>=map.length()-5
+                || Math.abs(z-map.point("bridge").z())<=map.riverRadius()+4))ward="нужен сухой берег";
+        else if(free.getOrDefault(Item.MATERIAL,0)<8 || free.getOrDefault(Item.BANDAGE,0)<2)
+            ward="нужны 8 строймат. и 2 бинта";
+        return new Bay(id,x,z,site.slots(),site.open()?Logistics.slots(site.goods()):-1,site.open(),
+                closed.containsKey(id),receiving,ward,free.getOrDefault(Item.REPAIR,0)>0);
+    }
     public record Wagon(int id,double x,double z,float yaw,String phase,int passengers,int boxes,int reserved,
                         long seconds,boolean broken,boolean relief,boolean loading,boolean ford,String manifest) {}
     public record Panel(List<Bay> sites,List<Wagon> wagons,List<String> report,boolean active,int from,int to,
                         int x,int z,long left,boolean ford,boolean heavy,long started,int seconds,int count,
                         int limit,Item preferred,List<Item> queued,List<Long> guards,int field,boolean preferField,
-                        boolean open,int free,int bandages,List<Transfer> transfers) {}
+                        boolean open,int free,int bandages,List<Transfer> transfers,boolean canCommand,
+                        List<Draft> drafts,Preview preview) {}
     private List<Item> queued(){
         var result=java.util.EnumSet.noneOf(Item.class);
         for(var c:carts)for(var b:c.pending)result.add(b.item);
@@ -836,15 +960,20 @@ public final class Withdrawal {
         return display(logistics,now,null);
     }
     public String display(Logistics logistics,long now,Rescue rescue){
+        return display(logistics,now,rescue,"",false,null,null);
+    }
+    public String display(Logistics logistics,long now,Rescue rescue,String player,boolean canCommand,
+                          BattleMap map,Front front){
         int field=rescue==null || rescue.field()==null?-1:rescue.field().store();
-        var sites=logistics.stores().stream().map(s->new Bay(s.id(),s.x(),s.z(),s.slots(),
-                s.open()?Logistics.slots(s.goods()):-1,s.open(),closed.containsKey(s.id()))).toList();
+        var sites=logistics.stores().stream().map(s->bay(s,logistics,map,front,now)).toList();
         return JSON.toJson(new Panel(sites,wagons(),report(now),active(),source,target,rallyX,rallyZ,
                 Math.max(0,(deadline-now+19)/20),ford,transport==Transport.HEAVY_WAGON,started,
                 (int)((deadline-started)/20),carts.size(),limit,preferred,queued(),List.copyOf(guards),
                 field,field>0 && rescue.prefersField(),field>0 && rescue.fieldOpen(logistics),
                 field>0?rescue.freeFieldBeds(now):0,field>0 && rescue.fieldOpen(logistics)
-                ?logistics.available(field).getOrDefault(Item.BANDAGE,0):0,transfers()));
+                ?logistics.available(field).getOrDefault(Item.BANDAGE,0):0,transfers(),canCommand,
+                canCommand?List.copyOf(drafts.getOrDefault(player,Map.of()).values()):List.of(),
+                canCommand?preview(player,now):null));
     }
 
     private static void require(boolean valid){
@@ -855,6 +984,17 @@ public final class Withdrawal {
     }
     public void validate(long now,BattleMap map,Front front,Army army,Logistics stocks) {
         checkedAt=now;
+        require(nextPreview>=0 && nextPreview<Long.MAX_VALUE && drafts!=null);
+        for(var entry:drafts.entrySet()) {
+            require(entry.getKey()!=null && !entry.getKey().isBlank() && entry.getValue()!=null);
+            for(var saved:entry.getValue().entrySet()) {
+                var d=saved.getValue();
+                require(d!=null && saved.getKey()==d.from && d.from>=0 && d.to>=0 && d.from!=d.to
+                        && d.seconds>=10 && d.seconds<=1800 && d.count>=0 && d.count<=3
+                        && d.limit>=1 && d.limit<=(d.heavy?40:20) && d.cover>=0
+                        && EvacRoute.inside(map,d.x,d.z));
+            }
+        }
         for(var entry:closed.entrySet()){
             var store=stocks.store(entry.getKey());
             require(store!=null && !store.open() && store.x()==entry.getValue().x && store.z()==entry.getValue().z);

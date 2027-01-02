@@ -169,6 +169,64 @@ class SiegeYardTest {
         assertTrue(restored.enemyFireMission(1));
         assertEquals(c.enemyShells()-1,restored.enemyShells());
     }
+    private static final BattleMap.Point WEST=MAP.point("gunWest");
+    private static final List<Campaign.Player> AT_GUN=List.of(new Campaign.Player("engineer",WEST.x()+4,WEST.z(),true),
+            new Campaign.Player("scout",WEST.x()+5,WEST.z(),true));
+    private static void work(Campaign c,int ticks) {
+        for(int i=0;i<ticks;i++) {
+            c.spoils().gunCrew("engineer"::equals);
+            c.tick(AT_GUN,List.of());
+        }
+    }
+    private static long propose(Campaign c) {
+        work(c,1);
+        assertTrue(c.yardOrder("engineer",WEST.x()+4,WEST.z(),"disable",0).contains("10 с"));
+        return c.yard("engineer",WEST.x()+4,WEST.z(),true).offer();
+    }
+    @Test void personalProposalIsSingleUseAndExpiresWithoutAnyChangeToStock() {
+        var c=inspected();
+        var id=propose(c);
+        assertTrue(id>0);
+        assertEquals(0,c.yard("scout",WEST.x()+5,WEST.z(),true).offer());
+        assertTrue(c.yardOrder("scout",WEST.x()+5,WEST.z(),"confirm",id).contains("изменён"));
+        var copy=Campaign.load(c.save());
+        work(copy,1);
+        assertTrue(copy.yardOrder("engineer",WEST.x()+4,WEST.z(),"confirm",id).contains("изменён"));
+        work(c,200);
+        assertTrue(c.yardOrder("engineer",WEST.x()+4,WEST.z(),"confirm",id).contains("изменён"));
+        long fresh=propose(c);
+        assertTrue(c.yardOrder("engineer",WEST.x()+4,WEST.z(),"cancel",fresh).contains("отменён"));
+        assertTrue(c.yardOrder("engineer",WEST.x()+4,WEST.z(),"confirm",fresh).contains("изменён"));
+        assertTrue(c.spoils().hasCargo(25));
+        assertEquals(0,field(c,"yardLostAt"));
+    }
+    @Test void takingReservePieceCostsOneMagazineAndStopsOnlyNewIssuesForOneMinute() {
+        var c=inspected();
+        var id=propose(c);
+        assertTrue(c.enemyFireReady());
+        assertTrue(c.yardOrder("engineer",WEST.x()+4,WEST.z(),"confirm",id).contains("12 с"));
+        work(c,239);
+        assertFalse(c.yardGunRemoved());
+        int before=c.enemyShells();
+        assertTrue(before>0);
+        work(c,1);
+        assertTrue(c.yardGunRemoved());
+        assertFalse(c.spoils().hasCargo(25));
+        assertFalse(c.enemyFireMission(1));
+        assertEquals(Math.max(0,before-6),c.enemyShells());
+        assertEquals(2,c.enemyGunners().size());
+        var frozen=JsonParser.parseString(c.save()).getAsJsonObject();
+        frozen.addProperty("yardLostAt",0);
+        assertThrows(IllegalArgumentException.class,()->Campaign.load(frozen.toString()));
+        c=Campaign.load(c.save());
+        run(c,1199);
+        assertFalse(c.enemyFireMission(1));
+        assertFalse(c.documents("engineer",YARD.x(),YARD.z()).contains("изъята"));
+        run(c,1);
+        int stock=c.enemyShells();
+        assertTrue(c.enemyFireMission(1),"stock="+stock);
+        assertEquals(stock-1,c.enemyShells());
+    }
     private static long field(Campaign c,String key) {
         return JsonParser.parseString(c.save()).getAsJsonObject().get(key).getAsLong();
     }

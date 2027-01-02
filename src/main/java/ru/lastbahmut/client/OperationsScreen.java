@@ -9,7 +9,7 @@ import ru.lastbahmut.client.desk.DeskPage;
 import static ru.lastbahmut.client.desk.DeskPage.*;
 import static ru.lastbahmut.client.ui.Texts.get;
 import ru.lastbahmut.network.Link;
-import java.util.ArrayList;
+import ru.lastbahmut.client.DeskInput.Area;
 import java.util.List;
 import static ru.lastbahmut.client.Ink.*;
 import static ru.lastbahmut.client.FrontClient.board;
@@ -21,29 +21,24 @@ final class OperationsScreen extends Screen {
     private final java.util.Map<Integer,Bookmark> locations=new java.util.HashMap<>();
     private Area restore;
     private Confirmation confirmation;
-    private boolean enterDown;
     private String lastCommand="";
     private long lastPress;
-    private record Area(int x,int y,int w,int h,String label,Runnable action) {
-        boolean same(Area other) {
-            return other!=null && x==other.x && y==other.y && w==other.w && h==other.h
-                    && java.util.Objects.equals(label,other.label);
-        }
-    }
+    private final DeskInput input=new DeskInput();
+    private DeskInput.Cursor cursor;
+    private boolean drawingPanel,drawingConfirmation;
     record Control(double x,double y) {}
     Control visibleControl(String label) {
-        for(var a:areas.reversed())if(label.equals(a.label))return new Control((a.x+a.w*.5)*scale,(a.y+a.h*.5)*scale);
+        for(var a:input.frontFirst())if(label.equals(a.label()))
+            return new Control((a.x()+a.w()*.5)*scale,(a.y()+a.h()*.5)*scale);
         return null;
     }
-    private final List<Area> areas=new ArrayList<>();
     final TacticalMap map=new TacticalMap(false);
     final CommandPanel panel=new CommandPanel(this);
     int w,h,mx,my,tab,scroll,scrollMax;
     Board.Gun focusGun;
     Board.Mark focusSite;
     private float scale;
-    private int split,top,bottom,focus=-1;
-    private boolean layers;
+    private int split,top,bottom;
     private String toast="",tip="";
     private long until;
     private GuiGraphics g;
@@ -63,10 +58,10 @@ final class OperationsScreen extends Screen {
     }
     @Override public boolean isPauseScreen() {return false;}
     @Override public void removed() {
-        var selected=focused();
+        var selected=input.layers()?null:input.focused();
         cancelInput();
         restore=selected;
-        enterDown=false;
+        input.reset();
         map.remember(board);
         super.removed();
     }
@@ -78,23 +73,30 @@ final class OperationsScreen extends Screen {
         w=(int)(width/scale);h=(int)(height/scale);
         split=w-Math.clamp(w*34/100,241,338)-10;
         top=77;bottom=h-40;
+        input.reset();
+        cursor=null;
     }
     void update(Board previous) {
         boolean reset=previous==null || !previous.phase().equals(board.phase()) || previous.member()!=board.member()
                 || !previous.campaignId().equals(board.campaignId());
         boolean roster=reset || !previous.squads().equals(board.squads())
                 || !previous.field().roster().equals(board.field().roster()) || previous.leader()!=board.leader();
-        if(roster || previous.revision()!=board.revision() || previous.field().casualty()!=board.field().casualty()
+        boolean yardChanged=reset || !java.util.Objects.equals(previous.field().yard(),board.field().yard());
+        if(!reset && yardChanged && tab==2) {
+            var before=previous.field().yard();
+            var after=board.field().yard();
+            if(before==null || after==null || before.offer()!=after.offer())scroll=0;
+        }
+        if(roster || yardChanged || previous.revision()!=board.revision() || previous.field().casualty()!=board.field().casualty()
                 || !previous.field().commands().equals(board.field().commands())
                 || !previous.field().workshop().guns().equals(board.field().workshop().guns())
                 || previous.field().mail().destination()!=board.field().mail().destination()
                 || previous.field().mail().latest()!=board.field().mail().latest()
                 || previous.paused()!=board.paused() || previous.field().stalled()!=board.field().stalled()) {
-            restore=roster?null:focused();
-            areas.clear();
-            focus=-1;
+            restore=roster || yardChanged || input.layers()?null:input.focused();
+            if(!input.layers())input.clear();
             if(confirmation!=null) {
-                confirmation=null;
+                cancelInput();
                 feedback(get("desk.label.conditions_changed_select_the_action_aga"));
             }
         }
@@ -124,21 +126,20 @@ final class OperationsScreen extends Screen {
         toast=message;
         until=System.currentTimeMillis()+3600;
     }
-    private Area focused(){return focus>=0 && focus<areas.size()?areas.get(focus):null;}
     private int currentPage(){return tab==0 && panel.rosterPage()?DeskSection.ROSTER:tab;}
     void cancelInput(){
         confirmation=null;
         map.cancelGesture();
         panel.editing=false;
         panel.cancelAction();
-        layers=false;
-        focus=-1;
+        input.layers(false);
+        if(minecraft!=null && !minecraft.isWindowActive())input.reset();
+        cursor=null;
         restore=null;
-        areas.clear();
     }
     void select(int page){
         boolean object=panel.closeObject();
-        if(page!=currentPage())locations.put(currentPage(),new Bookmark(currentPage(),scroll,object?null:focused()));
+        if(page!=currentPage())locations.put(currentPage(),new Bookmark(currentPage(),scroll,object || input.layers()?null:input.focused()));
         cancelInput();
         if(page==DeskSection.ROSTER || page==0)panel.rosterPage(page==DeskSection.ROSTER);
         tab=page==DeskSection.ROSTER?0:page;
@@ -153,19 +154,20 @@ final class OperationsScreen extends Screen {
         if(command.equals(lastCommand) && now-lastPress<350)return;
         lastCommand=command;
         lastPress=now;
-        areas.clear();
-        focus=-1;
+        input.clear();
+        restore=null;
         Link.command(board.revision(),command);
     }
     void confirm(String description,String command) {
         map.cancelGesture();
-        areas.clear();
-        focus=-1;
+        input.layers(true);
+        cursor=null;
+        restore=null;
         confirmation=new Confirmation(description,command,board.revision(),net.minecraft.Util.getMillis());
     }
     private void confirmDialog() {
         var pending=confirmation;
-        areas.clear();
+        drawingConfirmation=true;
         tip="";
         box(g,0,0,w,h,0xa8000000);
         int width=Math.min(w-32,334),u=(w-width)/2;
@@ -190,23 +192,26 @@ final class OperationsScreen extends Screen {
         });
         panel(g,right,y,bw,20,accept?0xff703832:SURFACE,accept?GOLD:LINE);
         mid(g,get("desk.label.confirm"),right+bw/2,y+6,ready?RED:SOFT);
+        drawingConfirmation=false;
     }
-    private void aim(){map.clearSelection();panel.closeObject();}
+    private void aim(){cursor=null;map.clearSelection();panel.closeObject();}
     String target(){
         return map.tx>=0?map.tx+" "+map.tz:minecraft.player.getBlockX()+" "+minecraft.player.getBlockZ();
     }
-    private void keyZoom(double factor){map.zoom(map.x+map.w*.5,map.y+map.h*.5,factor);}
-    boolean hot(int x,int y,int width,int height){return hit(mx,my,x,y,width,height);}
-    void tooltip(String s){tip=s;}
+    private void keyZoom(double factor){
+        map.zoom(cursor==null?map.x+map.w*.5:map.sx(cursor.x()),cursor==null?map.y+map.h*.5:map.sy(cursor.z()),factor);
+    }
+    boolean hot(int x,int y,int width,int height){return !input.layers() && hit(mx,my,x,y,width,height);}
+    void tooltip(String s){if(!input.layers())tip=s;}
     boolean area(int x,int y,int width,int height,String desc,Runnable action) {
         return area(x,y,width,height,desc,desc,action);
     }
     boolean area(int x,int y,int width,int height,String desc,String label,Runnable action) {
-        int n=areas.size();
-        if(action!=null)areas.add(new Area(x,y,width,height,label,action));
-        boolean over=hot(x,y,width,height) && !(layers && x<split && hit(mx,my,17,top+6,150,185));
-        if((over || focus==n) && desc!=null && !desc.isBlank())tip=desc;
-        return over || (focus==n && action!=null);
+        if(input.layers()!=drawingConfirmation)return false;
+        boolean selected=input.add(new Area(x,y,width,height,label,drawingPanel,action),drawingConfirmation);
+        boolean over=hit(mx,my,x,y,width,height);
+        if((over || selected) && desc!=null && !desc.isBlank())tip=desc;
+        return over || selected;
     }
     private void tool(int x,int width,String label,String icon,boolean selected,String desc,Runnable action){
         boolean over=area(x,top-23,width,20,desc,action);
@@ -303,7 +308,11 @@ final class OperationsScreen extends Screen {
     }
     private void tools() {
         box(g,10,top-23,split-14,22,PANEL);
-        tool(10,58,get("desk.label.layers"),"layers",layers,get("desk.label.map_layers"),()->layers=!layers);
+        tool(10,58,get("desk.label.layers"),"layers",input.layers() && confirmation==null,get("desk.label.map_layers"),()->{
+            map.cancelGesture();
+            cursor=null;
+            input.layers(true);
+        });
         tool(70,70,get("desk.label.me"),"intel",false,get("desk.label.centre_on_me"),()->map.focus(board));
         tool(142,60,get("desk.label.region"),null,false,get("desk.label.reset_zoom"),()->map.region(board));
         tool(204,63,get("desk.label.front"),"crop",map.lens.overview(),get("desk.label.view_the_whole_front"),map.lens::all);
@@ -319,7 +328,7 @@ final class OperationsScreen extends Screen {
         boolean[] active={TacticalMap.sites,TacticalMap.forces,TacticalMap.intel,TacticalMap.routes,TacticalMap.grid};
         for(int i=0;i<5;i++){
             int y=v+5+22*i;int j=i;
-            areas.add(new Area(u+4,y,142,21,names[i],()->{
+            boolean selected=input.add(new Area(u+4,y,142,21,names[i],false,()->{
                 switch(j) {
                     case 0->TacticalMap.sites=!TacticalMap.sites;
                     case 1->TacticalMap.forces=!TacticalMap.forces;
@@ -327,8 +336,8 @@ final class OperationsScreen extends Screen {
                     case 3->TacticalMap.routes=!TacticalMap.routes;
                     case 4->TacticalMap.grid=!TacticalMap.grid;
                 }
-            }));
-            if(hot(u+4,y,142,21))box(g,u+4,y,142,21,HOVER);
+            }),true);
+            if(selected || hit(mx,my,u+4,y,142,21))box(g,u+4,y,142,21,HOVER);
             frame(g,u+10,y+5,11,11,active[i]?SEA:EDGE);
             if(active[i])icon(g,"check",u+15,y+10,SEA);
             text(g,names[i],u+28,y+6,active[i]?PAPER:SOFT);
@@ -336,12 +345,12 @@ final class OperationsScreen extends Screen {
         String[] moves={get("desk.label.my_squad"),get("desk.label.latest_event"),get("desk.label.clear_selection")};
         for(int i=0;i<3;i++){
             int y=v+115+22*i,j=i;
-            boolean over=area(u+4,y,142,21,"",moves[i],()->{
+            boolean over=input.add(new Area(u+4,y,142,21,moves[i],false,()->{
                 if(j==0)map.focusSquad(board);
                 else if(j==1)map.focusEvent(board);
                 else aim();
-                layers=false;
-            });
+                input.layers(false);
+            }),true) || hit(mx,my,u+4,y,142,21);
             if(over)box(g,u+4,y,142,21,HOVER);
             text(g,moves[i],u+10,y+6,over?PAPER:GOLD);
         }
@@ -349,9 +358,10 @@ final class OperationsScreen extends Screen {
     private void footer(){
         int v=bottom+1;
         box(g,10,v,split-14,16,PANEL);
-        boolean cursor=map.inside(mx,my)&&map.lens.contains(mx-map.x,my-map.y);
-        int u=cursor?map.wx(mx):(int)map.lens.x(),z=cursor?map.wz(my):(int)map.lens.z();
-        text(g,"X "+u+"   Z "+z,16,v+4,PAPER);
+        boolean hover=map.inside(mx,my)&&map.lens.contains(mx-map.x,my-map.y);
+        int u=cursor!=null?cursor.x():hover?map.wx(mx):(int)map.lens.x();
+        int z=cursor!=null?cursor.z():hover?map.wz(my):(int)map.lens.z();
+        text(g,"X "+u+"   Z "+z,16,v+4,cursor==null?PAPER:SEA);
         if(map.tx>=0){
             String aim=get("desk.label.target")+map.tx+" / "+map.tz+"   ×";
             int a=split-len(aim)-14;
@@ -362,9 +372,14 @@ final class OperationsScreen extends Screen {
         String help=map.help();
         if(w>=760)help+="     "+FieldBindings.keyName(FrontClient.MAP)+get("desk.label.minimap");
         if(w>=825 && !board.squads().isEmpty())help+="     "+FieldBindings.keyName(FrontClient.WHEEL)+get("desk.label.order_2");
-        if(map.draft.active && map.draft.tool!=null)help=get("desk.label.left_draw_right_section_r_rotate_middle");
+        if(confirmation!=null)help=get("desk.keys.confirm");
+        else if(input.layers())help=get("desk.keys.layers");
+        else if(cursor!=null)help=get("desk.keys.cursor");
+        else if(input.focused()!=null)help=get("desk.keys.focus");
+        else if(map.draft.active && map.draft.tool!=null)help=get("desk.label.left_draw_right_section_r_rotate_middle");
+        else if(scrollMax>0)help=get("desk.keys.scroll");
         help=fit(help,w-(board.member()?205:24));
-        if(confirmation!=null || !FieldReport.preview(this,g,w-205,h-13))text(g,help,12,h-13,SOFT);
+        if(input.layers() || cursor!=null || input.focused()!=null || !FieldReport.preview(this,g,w-205,h-13))text(g,help,12,h-13,SOFT);
         if(board.member()){
             boolean out=area(w-111,h-19,104,19,get("desk.label.return_with_original_gear"),()->confirm(get("desk.label.leave_the_unit_and_recover_your_original"),"leave"));
             end(g,get("desk.label.leave_unit"),w-12,h-13,out?RED:SOFT);
@@ -383,8 +398,7 @@ final class OperationsScreen extends Screen {
     @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float delta) {
         if(board==null || minecraft.player==null)return;
         g=graphics;mx=(int)(mouseX/scale);my=(int)(mouseY/scale);
-        var last=restore!=null?restore:focused();restore=null;
-        areas.clear();tip="";
+        input.begin();tip="";
         g.pose().pushPose();g.pose().scale(scale,scale,1);
         g.drawManaged(()->{
             frameTop();
@@ -403,25 +417,35 @@ final class OperationsScreen extends Screen {
             map.draft.aiming=work && panel.page==2;
             map.paint(g,board,mx,my,scale);
             corners(g,10,top,split-14,bottom-top);
-            if(!layers && map.inside(mx,my) && !map.overOverview(mx,my))tip=map.hint;
+            if(cursor!=null)crosshair();
+            if(!input.layers() && map.inside(mx,my) && !map.overOverview(mx,my))tip=map.hint;
             tools();
+            drawingPanel=true;
             panel.render(g,split,top-23,w-split-10,bottom+17,scale);
+            drawingPanel=false;
             footer();
-            if(layers){areas.clear();tip="";layerMenu();}
             if(confirmation!=null)confirmDialog();
-            if(last!=null) {
-                focus=-1;
-                for(int i=0;i<areas.size();i++)if(areas.get(i).same(last)){focus=i;break;}
+            else if(input.layers())layerMenu();
+            input.end(scroll);
+            if(restore!=null) {
+                // A bookmark only restores focus on the same visible, enabled control.
+                input.unfocus();
+                for(var area:input.frontFirst().reversed()) {
+                    input.navigate(DeskInput.Key.NEXT,0,0,0,0);
+                    if(area.same(restore))break;
+                }
+                if(!restore.same(input.focused()))input.unfocus();
+                restore=null;
             }
-            var selected=focused();
-            if(selected!=null)frame(g,selected.x,selected.y,selected.w,selected.h,GOLD);
-            if(!tip.isBlank()) {
+            var selected=input.focused();
+            if(selected!=null)frame(g,selected.x(),selected.y(),selected.w(),selected.h(),GOLD);
+            if(!tip.isBlank() && cursor==null && !input.layers()) {
                 var lines=FONT.split(Component.literal(tip),Math.min(350,w-30));
                 int tw=lines.stream().mapToInt(line->FONT.width(line)).max().orElse(0)+12;
                 int th=lines.size()*11+8;
-                int anchor=selected!=null?selected.x:mx;
-                int base=selected!=null?selected.y:my;
-                int offset=selected!=null?selected.h+3:9;
+                int anchor=selected!=null?selected.x():mx;
+                int base=selected!=null?selected.y():my;
+                int offset=selected!=null?selected.h()+3:9;
                 int u=Math.clamp(anchor+10,5,w-tw-5);
                 int v=base+offset+th<h?base+offset:Math.max(4,base-th-4);
                 panel(g,u,v,tw,th,DEEP,EDGE);
@@ -433,31 +457,33 @@ final class OperationsScreen extends Screen {
     @Override public boolean mouseClicked(double x,double y,int key) {
         if(!minecraft.isWindowActive())return false;
         panel.editing=false;
+        cursor=null;
+        input.unfocus();
         double u=x/scale,v=y/scale;
         if(!map.inside(u,v))map.cancelGesture();
         if(confirmation!=null && key==1){cancelInput();return true;}
-        if(layers && !hit(u,v,17,top+6,150,185)){
+        if(confirmation==null && input.layers() && !hit(u,v,17,top+6,150,185)){
             cancelInput();return true;
         }
-        focus=-1;
-        if(key==0) for(var region:areas.reversed()){
-            if(hit(u,v,region.x,region.y,region.w,region.h)){
-                region.action.run();
+        if(key==0)for(var a:input.frontFirst()){
+            if(hit(u,v,a.x(),a.y(),a.w(),a.h())){
+                a.action().run();
                 return true;
             }
         }
-        return confirmation!=null || !layers && map.lens!=null && map.press(u,v,key);
+        return input.layers() || map.lens!=null && map.press(u,v,key);
     }
-    @Override public boolean mouseReleased(double x,double y,int key){return confirmation!=null || map.release(x/scale,y/scale,key);}
+    @Override public boolean mouseReleased(double x,double y,int key){return input.layers() || map.release(x/scale,y/scale,key);}
     @Override public boolean mouseDragged(double x,double y,int key,double dx,double dy){
-        return confirmation!=null || map.drag(x/scale,y/scale,key);
+        return input.layers() || map.drag(x/scale,y/scale,key);
     }
     @Override public boolean mouseScrolled(double x,double y,double dx,double dy) {
-        if(confirmation!=null||layers||map.lens==null)return true;
-        focus=-1;
+        if(input.layers()||map.lens==null)return true;
+        cursor=null;
+        input.clear();
         double u=x/scale,v=y/scale;
         if(map.inside(u,v))map.zoom(u,v,Math.pow(1.23,Math.clamp(dy,-5.,5.)));
-        else {scroll=Math.clamp(scroll-(int)Math.signum(dy)*27,0,scrollMax);areas.clear();}
+        else scroll=Math.clamp(scroll-(int)Math.signum(dy)*27,0,scrollMax);
         return true;
     }
     @Override public boolean charTyped(char ch,int mods) {
@@ -466,60 +492,110 @@ final class OperationsScreen extends Screen {
             panel.comment+=ch;
         return true;
     }
-    @Override public boolean keyReleased(int key,int scan,int mods){
-        if(key==GLFW.GLFW_KEY_ENTER || key==GLFW.GLFW_KEY_KP_ENTER)enterDown=false;
+    private void crosshair() {
+        int u=Math.clamp(map.sx(cursor.x()),map.x+1,map.x+map.w-2);
+        int v=Math.clamp(map.sy(cursor.z()),map.y+1,map.y+map.h-2);
+        clip(g,map.x,map.y,map.w,map.h,scale);
+        box(g,u-10,v-1,21,3,DEEP);box(g,u-1,v-10,3,21,DEEP);
+        box(g,u-9,v,19,1,SEA);box(g,u,v-9,1,19,SEA);
+        frame(g,u-4,v-4,9,9,DEEP);frame(g,u-3,v-3,7,7,SEA);
+        unclip(g);
+    }
+
+    private void move(int dx,int dz,int step) {
+        input.unfocus();
+        if(cursor==null) {
+            boolean visible=map.tx>=0 && map.inside(map.sx(map.tx),map.sy(map.tz));
+            cursor=visible?new DeskInput.Cursor(map.tx,map.tz):
+                    new DeskInput.Cursor((int)map.lens.x(),(int)map.lens.z());
+        }
+        cursor=cursor.move(dx,dz,step,map.chart.map.width(),map.chart.map.length());
+        map.lens.center(cursor.x()+.5,cursor.z()+.5);
+    }
+
+    /** Commit just the client-side target or blueprint. A separate button issues the order. */
+    private void accept(boolean drafting) {
+        if(cursor==null) {
+            var a=input.focused();
+            if(a!=null)a.action().run();
+            return;
+        }
+        if(map.floor()!=0) {
+            feedback(get("desk.keys.ground"));
+            return;
+        }
+        if(drafting || map.draft.active && map.draft.drawingWork()) {
+            int u=map.sx(cursor.x()),v=map.sy(cursor.z());
+            if(map.wx(u)!=cursor.x() || map.wz(v)!=cursor.z() || !map.draft.press(u,v,0)) {
+                feedback(get("desk.keys.zoom"));
+                return;
+            }
+            map.draft.release();
+        } else {
+            map.tx=cursor.x();map.tz=cursor.z();
+        }
+        cursor=null;
+        input.clear();
+    }
+
+    @Override public boolean keyReleased(int key,int scan,int mods) {
+        input.release(key);
         return super.keyReleased(key,scan,mods);
     }
+
     @Override public boolean keyPressed(int key,int scan,int mods){
-        boolean enter=key==GLFW.GLFW_KEY_ENTER || key==GLFW.GLFW_KEY_KP_ENTER;
-        if(!minecraft.isWindowActive() || enter && enterDown)return true;
-        if(enter)enterDown=true;
+        if(!minecraft.isWindowActive())return true;
+        boolean drafting=map.draft.active && map.draft.tool!=null;
+        boolean shift=(mods&GLFW.GLFW_MOD_SHIFT)!=0 || hasShiftDown();
+        var action=DeskInput.key(key,shift,input.layers(),drafting);
+        if(action==DeskInput.Key.ACCEPT && !input.press(key))return true;
         if(panel.editing) {
-            if(key==GLFW.GLFW_KEY_ESCAPE || key==GLFW.GLFW_KEY_ENTER || key==GLFW.GLFW_KEY_TAB)
+            if(action==DeskInput.Key.BACK || action==DeskInput.Key.ACCEPT || key==GLFW.GLFW_KEY_TAB)
                 panel.editing=false;
             if(key==GLFW.GLFW_KEY_BACKSPACE && !panel.comment.isEmpty())
                 panel.comment=panel.comment.substring(0,panel.comment.length()-1);
             return true;
         }
-        if(map.contextKey(key))return true;
-        if(key==GLFW.GLFW_KEY_ESCAPE && (layers || confirmation!=null)){cancelInput();return true;}
-        if(key==GLFW.GLFW_KEY_TAB && !areas.isEmpty()){
-            focus=focus<0?(hasShiftDown()?areas.size()-1:0):Math.floorMod(focus+(hasShiftDown()?-1:1),areas.size());
-            return true;
+        if(!input.layers() && map.contextKey(key))return true;
+        switch(action) {
+            case PREVIOUS,NEXT,PAGE_DOWN,PAGE_UP -> {
+                cursor=null;
+                // CommandPanel clips from its top + 30 to its bottom - 6.
+                scroll=input.navigate(action,scroll,scrollMax,top+7,bottom+11);
+                return true;
+            }
+            case ACCEPT -> {accept(drafting);return true;}
+            case BACK -> {
+                if(input.layers())cancelInput();
+                else if(cursor!=null)cursor=null;
+                else if(panel.closeObject())cancelInput();
+                else if(drafting || map.draft.active && map.draft.drawingWork())map.draft.stop();
+                else return super.keyPressed(key,scan,mods);
+                return true;
+            }
+            case ROTATE -> {map.draft.rotate();return true;}
+            case IGNORE -> {return true;}
+            case OTHER -> {}
         }
-        if(enter && focused()!=null){focused().action.run();return true;}
-        if(confirmation!=null || layers)return true;
-        if(key==GLFW.GLFW_KEY_ESCAPE && panel.closeObject()){cancelInput();return true;}
+        if(map.lens!=null) {
+            int step=shift?1:((mods&GLFW.GLFW_MOD_CONTROL)!=0 || hasControlDown())?100:10;
+            switch(key) {
+                case GLFW.GLFW_KEY_EQUAL,GLFW.GLFW_KEY_KP_ADD -> {keyZoom(1.3);return true;}
+                case GLFW.GLFW_KEY_MINUS,GLFW.GLFW_KEY_KP_SUBTRACT -> {keyZoom(1/1.3);return true;}
+                case GLFW.GLFW_KEY_HOME -> {cursor=null;map.focus(board);return true;}
+                case GLFW.GLFW_KEY_LEFT -> {move(-1,0,step);return true;}
+                case GLFW.GLFW_KEY_RIGHT -> {move(1,0,step);return true;}
+                case GLFW.GLFW_KEY_UP -> {move(0,-1,step);return true;}
+                case GLFW.GLFW_KEY_DOWN -> {move(0,1,step);return true;}
+                case GLFW.GLFW_KEY_DELETE -> {
+                    cursor=null;
+                    if(drafting)map.draft.clear();else aim();
+                    return true;
+                }
+            }
+        }
         if(FrontClient.OPEN.matches(key,scan)){if(!FieldBindings.blocked(FrontClient.OPEN))onClose();return true;}
         if(FrontClient.MAP.matches(key,scan)){if(!FieldBindings.blocked(FrontClient.MAP))FrontClient.toggle();return true;}
-        if(map.lens==null)return super.keyPressed(key,scan,mods);
-        if(key==GLFW.GLFW_KEY_PAGE_UP || key==GLFW.GLFW_KEY_PAGE_DOWN){
-            int dir=key==GLFW.GLFW_KEY_PAGE_UP?-1:1;
-            scroll=Math.clamp(scroll+dir*Math.max(40,bottom-top-35),0,scrollMax);
-            focus=-1;
-            areas.clear();
-            return true;
-        }
-        if(map.draft.active && map.draft.drawingWork() && key==GLFW.GLFW_KEY_ESCAPE){
-            map.draft.stop();
-            return true;
-        }
-        if(map.draft.active && map.draft.tool!=null){
-            if(key==GLFW.GLFW_KEY_R){map.draft.rotate();return true;}
-            if(key==GLFW.GLFW_KEY_DELETE){map.draft.clear();return true;}
-            if(key==GLFW.GLFW_KEY_ESCAPE){map.draft.stop();return true;}
-        }
-        switch(key) {
-            case GLFW.GLFW_KEY_EQUAL,GLFW.GLFW_KEY_KP_ADD->keyZoom(1.3);
-            case GLFW.GLFW_KEY_MINUS,GLFW.GLFW_KEY_KP_SUBTRACT->keyZoom(1/1.3);
-            case GLFW.GLFW_KEY_HOME->map.focus(board);
-            case GLFW.GLFW_KEY_LEFT->map.lens.pan(30,0);
-            case GLFW.GLFW_KEY_RIGHT->map.lens.pan(-30,0);
-            case GLFW.GLFW_KEY_UP->map.lens.pan(0,30);
-            case GLFW.GLFW_KEY_DOWN->map.lens.pan(0,-30);
-            case GLFW.GLFW_KEY_DELETE->aim();
-            default->{return super.keyPressed(key,scan,mods);}
-        }
-        return true;
+        return super.keyPressed(key,scan,mods);
     }
 }

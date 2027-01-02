@@ -200,6 +200,9 @@ record FieldTarget(String hint,String quick,String card,long revision,int entity
             }
             return new FieldTarget((busy || shift?open:useKey())+" · "+name,"",card,board.revision());
         }
+        var yard=board.field().yard();
+        if(yard!=null && yard.aimed(x,y,z))
+            return new FieldTarget(open+" · Осадный двор · западное орудие","","yard",board.revision());
         var job=workshop.nearby().at(workshop.plots(),x,y,z);
         if(job==null || shift) {
             if(FieldUse.supportsStake(mc.player,hit))return stake(mc,workshop,x,y,z,shift);

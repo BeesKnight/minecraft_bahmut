@@ -375,7 +375,12 @@ public final class FrontClient {
 
     private static void openDesk(Minecraft mc) {
         var target=board!=null && board.field().casualty()?null:FieldTarget.aimed(mc);
-        if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
+        if(target!=null && target.card().equals("yard")) {
+            // The siege yard is a supply page. Opening it spends nothing and sends no order.
+            var screen=new OperationsScreen();
+            screen.select(2);
+            mc.setScreen(screen);
+        } else if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
         else if(!openGun(mc) && !FieldTarget.openCart(mc))Link.command(-1,"menu");
     }
 

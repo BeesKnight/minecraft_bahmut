@@ -146,10 +146,76 @@ public final class MapPlan {
         deck(intact);
     }
 
-    private MapPlan(BattleMap map, Site site) {
+    private MapPlan(BattleMap map, Site site, boolean gunRemoved) {
         this.map = map;
         this.random = new Random(map.seed());
-        new Structures(this,site).build();
+        new Structures(this,site).build(gunRemoved);
+    }
+
+    /** Last write wins, including overlaps between the wheels, axle and barrel. */
+    private static Map<Point,Tile> template(BattleMap map, Site site, boolean gunRemoved) {
+        Map<Point,Tile> cells=new LinkedHashMap<>();
+        for(Fill f:new MapPlan(map,site,gunRemoved).fills())
+            for(int z=f.z;z<f.z+f.dz;z++)for(int x=f.x;x<f.x+f.dx;x++)
+                for(int y=Math.max(64,f.y);y<f.y+f.dy;y++) {
+                    Point point=new Point(x,y,z);
+                    if(f.tile==AIR)cells.remove(point);
+                    else cells.put(point,f.tile);
+                }
+        return cells;
+    }
+
+    public record GunChange(int x,int y,int z,Tile before,Tile after) {}
+
+    /** Only replace the movable part of the west gun. Retain the surrounding emplacement. */
+    public static List<GunChange> yardGunChanges(BattleMap map) {
+        if(!map.id().equals("long"))return List.of();
+        Site site=map.sites().stream().filter(s->s.id().equals("gunWest") && s.kind().equals("battery"))
+                .findFirst().orElseThrow();
+        var before=template(map,site,false);
+        var after=template(map,site,true);
+        after.keySet().forEach(p->before.putIfAbsent(p,AIR));
+        var changes=new ArrayList<GunChange>();
+        before.forEach((p,tile)->{
+            var next=after.getOrDefault(p,AIR);
+            if(tile!=next)changes.add(new GunChange(p.x(),p.y(),p.z(),tile,next));
+        });
+        return List.copyOf(changes);
+    }
+
+    /** Saved progress per chunk, independent of the shared immutable map template. */
+    public static final class YardProjection {
+        private record Chunk(int x,int z) {}
+        private final java.util.Set<Chunk> done=new java.util.HashSet<>();
+        private transient Map<Chunk,List<GunChange>> groups;
+
+        private Map<Chunk,List<GunChange>> changes(BattleMap map) {
+            if(groups==null) {
+                groups=new LinkedHashMap<>();
+                for(var cell:yardGunChanges(map))
+                    groups.computeIfAbsent(new Chunk(cell.x>>4,cell.z>>4),p->new ArrayList<>()).add(cell);
+            }
+            return groups;
+        }
+
+        public void validate(BattleMap map,boolean removed) {
+            if(done==null || removed && !map.id().equals("long") ||
+                    !done.isEmpty() && (!removed || !changes(map).keySet().containsAll(done)))
+                throw new IllegalArgumentException("Повреждено состояние западной батареи");
+        }
+
+        /** A failed write is retried in that chunk only. Never fetch the unloaded half of a gun. */
+        public boolean project(BattleMap map,java.util.function.BiPredicate<Integer,Integer> loaded,
+                               java.util.function.Predicate<GunChange> apply) {
+            var chunks=changes(map);
+            if(done.size()==chunks.size())return true;
+            for(var group:chunks.entrySet()) {
+                var chunk=group.getKey();
+                if(done.contains(chunk) || !loaded.test(chunk.x,chunk.z))continue;
+                if(group.getValue().stream().allMatch(apply))done.add(chunk);
+            }
+            return done.size()==chunks.size();
+        }
     }
 
     public record Change(int x,int y,int z,Tile tile) {}
@@ -159,14 +225,7 @@ public final class MapPlan {
     public static List<Change> bunkerChanges(BattleMap map, String id, int before, int after) {
         Site site = map.sites().stream().filter(s -> s.id().equals(id) && s.kind().equals("bunker"))
                 .findFirst().orElseThrow();
-        Map<Point,Tile> original = new LinkedHashMap<>();
-        for (Fill f : new MapPlan(map,site).fills())
-            for (int z=f.z; z<f.z+f.dz; z++) for (int x=f.x; x<f.x+f.dx; x++)
-                for (int y=Math.max(64,f.y); y<f.y+f.dy; y++) {
-                    Point point = new Point(x,y,z);
-                    if (f.tile == AIR) original.remove(point);
-                    else original.put(point,f.tile);
-                }
+        var original=template(map,site,false);
         Map<Point,Tile> previous = damaged(map,site,original,before);
         Map<Point,Tile> next = damaged(map,site,original,after);
         var changes = new ArrayList<Change>();

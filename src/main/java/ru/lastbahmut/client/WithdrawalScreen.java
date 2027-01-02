@@ -1,48 +1,55 @@
 package ru.lastbahmut.client;
 
 import com.google.gson.Gson;
-import ru.lastbahmut.client.planning.LedgerScreen;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.client.planning.SupplyForecast;
 import ru.lastbahmut.client.uniform.FieldIcon;
 import ru.lastbahmut.economy.SupplyView;
 import static ru.lastbahmut.client.planning.PlanText.*;
-import java.util.Locale;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.Component;
-import ru.lastbahmut.api.Board;
-import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.evacuation.Withdrawal.Bay;
+import ru.lastbahmut.evacuation.Withdrawal.Draft;
 import ru.lastbahmut.evacuation.Withdrawal.Panel;
+import ru.lastbahmut.evacuation.Withdrawal.Preview;
 import static ru.lastbahmut.client.FrontClient.board;
 import static ru.lastbahmut.client.Ink.*;
 
 /** Planning and live control use the same permission-checked server orders as /lb withdraw. */
-final class WithdrawalScreen extends LedgerScreen {
+final class WithdrawalScreen extends Screen {
     private static final Gson JSON=new Gson();
     private static final int W=704,H=382;
-    private static final int[] TIMES={30,60,90,120,180,240,300,450,600,900,1200,1800};
+    private static final List<Integer> TIMES=List.of(10,30,60,90,120,180,240,300,450,600,900,1200,1800);
     private final OperationsScreen parent;
-    private final String campaign=board==null?"":board.campaignId();
-    private Panel state;
-    private SupplyView stock;
-    private String previous="",supply="",notice="",tip="";
-    private long noticeUntil,selection;
+    private final String campaign=board.campaignId();
+    private final int member=board.field().number();
+    private final DeskFocus controls=new DeskFocus();
+    private static final WithdrawalMemory memory=new WithdrawalMemory();
     private record Decision(String command,String prompt,String action,long revision,long started,long expires) {}
     private Decision decision;
-    private boolean stale;
+    private SupplyView stock;
+    private String supply="",tip="",lastCommand="";
+    private long retryAt;
+    private boolean focusCancel;
+    private long rendered=-1;
+    private List<Long> roster=List.of();
+    private Draft requested;
+    private long previousPreview;
+    private Preview review;
+    private Panel state;
+    private String previous="",notice="";
+    private long noticeUntil,selection;
+    private Item selectedItem;
+    private String wagonFocus="";
+    private int from,to=1,count=1,seconds=180,priority,limit=20,mx,my,markX=-1,markZ=-1;
     private long guard;
-    @Override protected long version() {return board==null?-1:board.revision();}
-    @Override protected boolean current() {
-        return board!=null && board.member() && campaign.equals(board.campaignId()) && board.phase().equals("ACTIVE")
-                && previous.equals(board.withdrawal()) && supply.equals(board.logistics());
-    }
-    private boolean canOrder() {
-        return current() && !board.paused() && !board.field().casualty() && (board.leader()
-                || minecraft.player!=null && minecraft.player.getGameProfile().getName().equals(board.field().deputy()));
-    }
-    private int selectedItem;
-    private int from,to=1,count=1,timeout=4,priority,limit=20,mx,my;
-    private boolean heavy,ford,mark;
+    private boolean heavy,ford;
     private float scale,ox,oy;
     private GuiGraphics g;
 
@@ -50,88 +57,149 @@ final class WithdrawalScreen extends LedgerScreen {
         super(Component.translatable("lastbahmut.03.plan.retreat"));
         this.parent=parent;
     }
-    void cancelInput() { input.reset();input.release();decision=null; }
-    void feedback(String msg){notice=msg;noticeUntil=System.currentTimeMillis()+4700;}
+    void cancelInput() {
+        if(review!=null)decline();
+        else dismiss();
+    }
+    void feedback(String msg){
+        if(requested!=null) {
+            update();
+            if(review!=null)return;
+            requested=null;
+        }
+        notice=msg;
+        noticeUntil=System.currentTimeMillis()+4700;
+    }
     @Override public boolean isPauseScreen(){return false;}
     @Override public void onClose(){
-        if(decision!=null) {decision=null;input.reset();return;}
+        if(review!=null){decline();return;}
+        if(decision!=null){dismiss();return;}
+        if(state!=null && state.canCommand() && !state.active() && bay(to)!=null)
+            memory.remember(campaign,member,draft());
         minecraft.setScreen(parent);
     }
+
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta) {}
     @Override protected void init(){
-        cancelInput();
+        controls.reset();
+        focusCancel=review!=null || decision!=null;
         scale=(float)Math.min(width/(W+6.),height/(H+6.));
         ox=(width-W*scale)*.5f;
         oy=(height-H*scale)*.5f;
     }
     private void update(){
+        if(board==null || board.withdrawal()==null || board.withdrawal().isEmpty())return;
         if(!supply.equals(board.logistics())) {
             supply=board.logistics()==null?"":board.logistics();
             stock=supply.isEmpty()?null:JSON.fromJson(supply,SupplyView.class);
         }
-        if(board.withdrawal()==null || board.withdrawal().isEmpty()) {
-            state=null;decision=null;previous="";
-            return;
-        }
-        if(guard!=0 && !board.squads().contains(guard)) {
-            guard=0;invalidate();
-        }
         if(!board.withdrawal().equals(previous)){
             var fresh=JSON.fromJson(board.withdrawal(),Panel.class);
-            boolean newOrder=fresh.active() && (state==null || !state.active() || state.started()!=fresh.started());
-            if(state!=null && (state.active()!=fresh.active() || state.started()!=fresh.started())) {
-                decision=null;
-                input.reset();
+            boolean initial=state==null;
+            boolean newOrder=fresh.active() && (initial || !state.active() || state.started()!=fresh.started());
+            if(initial && !fresh.active() && !fresh.sites().isEmpty()) {
+                var p=minecraft.player;
+                int nearby=fresh.sites().stream().filter(s->p.distanceToSqr(s.x()+.5,p.getY(),s.z()+.5)<=24*24)
+                        .min(java.util.Comparator.comparingDouble(s->p.distanceToSqr(s.x()+.5,p.getY(),s.z()+.5)))
+                        .map(Bay::id).orElse(-1);
+                var old=fresh.canCommand()?memory.recall(campaign,member,nearby):null;
+                if(old==null)old=fresh.drafts().stream().filter(d->nearby<0 || d.from()==nearby).findFirst().orElse(null);
+                if(old!=null)restore(old,fresh);
+                else {
+                    from=nearby>=0?nearby:fresh.sites().getFirst().id();
+                    to=fresh.sites().stream().filter(s->s.destinationIssue(from).isEmpty()).map(Bay::id).findFirst().orElse(-1);
+                }
             }
             if(newOrder){
-                stale=false;
                 selection=0;
-                from=index(fresh,fresh.from());
-                to=index(fresh,fresh.to());
+                from=fresh.from();
+                to=fresh.to();
                 ford=fresh.ford();
                 heavy=fresh.heavy();
                 count=fresh.count();
                 limit=fresh.limit();
-                for(int i=0;i<TIMES.length;i++)if(TIMES[i]==fresh.seconds())timeout=i;
-            } else if(state!=null && !state.sites().isEmpty()) {
-                int source=state.sites().get(from).id(),target=state.sites().get(to).id();
-                from=index(fresh,source);
-                to=index(fresh,target);
-                if(fresh.sites().isEmpty() || fresh.sites().get(from).id()!=source || fresh.sites().get(to).id()!=target)
-                    invalidate();
-            } else if(!fresh.sites().isEmpty())to=Math.min(1,fresh.sites().size()-1);
+                seconds=fresh.seconds();
+            }
             if(newOrder || fresh.active() && fresh.preferred()!=state.preferred())
                 priority=fresh.preferred()==null?0:fresh.preferred().ordinal()+1;
             state=fresh;
             previous=board.withdrawal();
+            if(!fresh.canCommand() || newOrder || review!=null && !review.equals(fresh.preview()))dismiss();
+            if(requested!=null && fresh.preview()!=null && fresh.preview().id()!=previousPreview
+                    && requested.equals(fresh.preview().draft())) {
+                review=fresh.preview();
+                requested=null;
+                controls.reset();
+                focusCancel=true;
+                noticeUntil=0;
+                decision=null;
+            }
         }
     }
-    private void invalidate() {
-        stale=true;
+    private void dismiss() {
+        requested=null;
+        review=null;
         decision=null;
-        input.reset();
-        feedback(tr("stale"));
+        focusCancel=false;
+        controls.reset();
     }
-    private static int index(Panel panel,int id){
-        for(int i=0;i<panel.sites().size();i++)if(panel.sites().get(i).id()==id)return i;
-        return 0;
+    private void decline() {
+        var old=review;
+        dismiss();
+        if(old!=null && board!=null && campaign.equals(board.campaignId())
+                && member==board.field().number() && board.ticks()<old.expires()
+                && state.canCommand() && minecraft.getConnection()!=null)
+            parent.send("withdraw "+old.dismiss());
+    }
+    @Override public void removed() {
+        if(review!=null)decline();
+        super.removed();
+    }
+    private Bay bay(int id) {
+        return state.sites().stream().filter(s->s.id()==id).findFirst().orElse(null);
+    }
+    private void restore(Draft d,Panel panel) {
+        from=d.from();to=d.to();seconds=d.seconds();count=d.count();ford=d.ford();
+        limit=d.limit();heavy=d.heavy();guard=d.cover();
+        priority=d.preferred()==null?0:d.preferred().ordinal()+1;
+        boolean warehouse=panel.sites().stream().anyMatch(s->s.id()==to && s.x()==d.x() && s.z()==d.z());
+        markX=warehouse?-1:d.x();markZ=warehouse?-1:d.z();
+    }
+    private Draft draft() {
+        var dst=bay(to);
+        return new Draft(from,to,seconds,count,ford,limit,item(),guard,
+                markX>=0?markX:dst==null?-1:dst.x(),markX>=0?markZ:dst==null?-1:dst.z(),heavy);
+    }
+    private void preview(Draft draft) {
+        if(send("base "+draft.options())) {
+            requested=draft;
+            previousPreview=state.preview()==null?0:state.preview().id();
+        }
     }
     private String route(){return ford?"ford":"bridge";}
     private Item item(){return priority==0?null:Item.values()[priority-1];}
     private String goods(){return priority==0?"auto":item().name().toLowerCase(Locale.ROOT);}
-    private void send(String command){
+    private boolean canOrder() {
+        return state!=null && state.canCommand() && !board.paused() && !board.field().casualty();
+    }
+    private boolean send(String command){
+        long now=net.minecraft.Util.getMillis();
+        if(!canOrder() || command.equals(lastCommand) && now<retryAt)return false;
+        retryAt=now+500;
+        lastCommand=command;
         decision=null;
-        if(!canOrder() || !input.send(net.minecraft.Util.getMillis()))return;
         parent.send("withdraw "+command);
+        return true;
     }
     private void confirm(String command,String prompt,String action){
         if(!canOrder())return;
-        input.reset();
-        decision=new Decision(command,prompt,action,version(),state.started(),net.minecraft.Util.getMillis()+12000);
+        controls.reset();
+        focusCancel=true;
+        decision=new Decision(command,prompt,action,board.revision(),state.started(),net.minecraft.Util.getMillis()+12000);
     }
     private void dialog() {
         var request=decision;
-        input.begin(version());
+        controls.invalidate();
         box(g,0,0,W,H,0xb0080f0b);
         brass(g,147,138,410,106);
         FieldIcon.DANGER.draw(g,165,155);
@@ -141,12 +209,25 @@ final class WithdrawalScreen extends LedgerScreen {
         button(request.action(),331,207,208,RED,()->send(request.command()));
     }
     private void button(String value,int x,int y,int w,int color,Runnable click){
-        boolean hot=hit(mx,my,x,y,w,19) || input.focused(x,y);
-        if(hot && len(value)>w-8)tip=value;
+        if(!canOrder() || requested!=null)click=null;
+        control(value,x,y,w,color,click);
+    }
+    private void control(String value,int x,int y,int w,int color,Runnable click){
+        boolean hot=hit(mx,my,x,y,w,19);
         boolean over=click!=null && hot;
         panel(g,x,y,w,19,over?HOVER:click==null?INK:SURFACE,over?color:LINE);
         mid(g,fit(value,w-8),x+w/2,y+6,click==null?EDGE:over?PAPER:color);
-        input.add(x,y,w,19,click);
+        if(hot && len(value)>w-8)tip=value;
+        String context=review!=null?"review/"+review.id():decision!=null?"decision/"+decision.command():
+                state!=null && state.active()?"convoy/"+state.started()+wagonFocus:"plan";
+        controls.add(context+"/"+value,x,y,w,19,click);
+    }
+    private void outline() {
+        if(focusCancel) {
+            controls.key(DeskFocus.Key.TAB,false,true,n->{});
+            focusCancel=false;
+        }
+        SupplyInput.outline(g,controls);
     }
     private void row(int i,String title,String value,boolean enable,java.util.function.IntConsumer swap){
         int y=59+i*25;
@@ -159,15 +240,14 @@ final class WithdrawalScreen extends LedgerScreen {
         return "№"+s.id()+" · "+s.x()+" "+s.z()+" · "+(s.open()?s.used()+"/"+s.slots():s.evacuated()?tr("evacuated"):tr("locked"));
     }
     private void form(){
-        int n=state.sites().size();
-        from=Math.floorMod(from,n);
-        to=Math.floorMod(to,n);
+        var ids=state.sites().stream().map(Bay::id).toList();
         boolean edit=!state.active();
-        Bay src=state.sites().get(from),dst=state.sites().get(to);
+        Bay src=bay(from),dst=bay(to);
         int slots=heavy?40:20;
-        row(0,tr("from"),label(src),edit,d->{from=Math.floorMod(from+d,n);stale=false;});
-        row(1,tr("to"),label(dst),true,d->{to=Math.floorMod(to+d,n);stale=false;});
-        row(2,tr("deadline"),tr("seconds",edit?TIMES[timeout]:state.seconds()),edit,d->timeout=Math.floorMod(timeout+d,TIMES.length));
+        row(0,tr("from"),src==null?tr("missing_depot",from):label(src),edit,d->from=WithdrawalMemory.cycle(ids,from,d));
+        String issue=dst==null?tr("no_depot"):dst.id()==from?tr("same"):dst.destinationIssue(from);
+        row(1,tr("to"),issue.isEmpty()?label(dst):"№"+to+" · "+issue,true,d->to=WithdrawalMemory.cycle(ids,to,d));
+        row(2,tr("deadline"),tr("seconds",edit?seconds:state.seconds()),edit,d->seconds=WithdrawalMemory.cycle(TIMES,seconds,d));
         row(3,tr("transport"),count==0?tr("foot"):count+" × "+(heavy?tr("heavy"):tr("horse")),edit,d->{
             int i=Math.floorMod((count==0?6:count-1+(heavy?3:0))+d,7);
             count=i==6?0:i%3+1;
@@ -181,28 +261,34 @@ final class WithdrawalScreen extends LedgerScreen {
             do priority=Math.floorMod(priority+d,Item.values().length+1);
             while(!edit && priority>0 && !state.queued().contains(item()));
         });
-        long squad=guard;
+        var guards=new ArrayList<>(List.of(0L));
+        for(var id:board.squads()) {
+            var detail=board.field().commands().get(id);
+            if(detail!=null && !detail.demobilizing())guards.add(id);
+        }
         String cover=state.guards().isEmpty()?tr("absent"):tr("squads",state.guards());
-        row(7,tr("cover"),edit?(guard==0?tr("garrison"):tr("squad",squad)):cover,edit,
-                d->{
-                    int next=Math.floorMod(board.squads().indexOf(guard)+1+d,board.squads().size()+1);
-                    guard=next==0?0:board.squads().get(next-1);
-                    stale=false;
+        String choice=guard==0?tr("garrison"):guards.contains(guard)?tr("squad",guard):tr("no_squad",guard);
+        row(7,tr("cover"),edit?choice:cover,edit && (guard!=0 || guards.size()>1),d->guard=WithdrawalMemory.cycle(guards,guard,d));
+        var draft=draft();
+        row(8,tr("rally"),edit?tr(markX>=0?"marker":"depot",draft.x(),draft.z()):state.x()+" "+state.z(),
+                edit && (markX>=0 || parent.map.tx>=0),d->{
+                    if(markX>=0)markX=markZ=-1;
+                    else {markX=parent.map.tx;markZ=parent.map.tz;}
                 });
-        boolean use=mark && parent.map.tx>=0;
-        int rx=use?parent.map.tx:dst.x(),rz=use?parent.map.tz:dst.z();
-        row(8,tr("rally"),edit?tr(use?"marker":"depot",rx,rz):state.x()+" "+state.z(),
-                edit && parent.map.tx>=0,d->mark=!mark);
+        boolean available=issue.isEmpty();
         if(edit){
-            String opts=" "+src.id()+" "+dst.id()+" "+TIMES[timeout]+" "+count+" "+route()+" "+limit+" "+goods()
-                    +" "+squad+" "+rx+" "+rz+" "+(heavy?"heavy":"wagon");
-            boolean ready=canOrder() && !stale && src.id()!=dst.id() && dst.open() && (src.open() || src.evacuated());
-            button(tr("evacuate"),21,298,148,SEA,ready && count>0?()->send("move"+opts):null);
-            button(tr("abandon"),174,298,155,RED,ready?()->confirm("base"+opts,tr("abandon_prompt"),tr("abandon")):null);
-            button(tr("reopen",src.id()),21,323,308,GOLD,src.evacuated() && canOrder()?()->send("reopen "+src.id()):null);
+            boolean ready=available && src!=null && (src.open() || src.evacuated()) && guards.contains(guard);
+            var saved=state.drafts().stream().filter(d->d.from()==from).findFirst().orElse(null);
+            button(tr("evacuate"),21,298,148,SEA,ready && count>0?()->send("move "+draft.options()):null);
+            button(tr("withdraw_estimate"),174,298,155,GOLD,ready && src.open() && requested==null?()->preview(draft):null);
+            if(src!=null && src.evacuated())
+                button(tr("reopen",from),21,323,148,GOLD,()->send("reopen "+from));
+            else button(saved==null?tr("save_draft"):tr("update_draft"),21,323,148,GOLD,
+                    ready && !draft.equals(saved)?()->send("draft "+draft.options()):null);
+            button(tr("load_draft",from),174,323,155,SEA,saved!=null && !draft.equals(saved)?()->restore(saved,state):null);
         } else {
-            button(tr("change_path"),21,298,160,SEA,canOrder() && !stale && dst.open() && src.id()!=dst.id()?()->send("route "+route()+" "+dst.id()):null);
-            button(tr("change_priority"),186,298,143,GOLD,canOrder() && pending && item()!=state.preferred()
+            button(tr("change_path"),21,298,160,SEA,available?()->send("route "+route()+" "+to):null);
+            button(tr("change_priority"),186,298,143,GOLD,pending && item()!=state.preferred()
                     && (priority==0 || state.queued().contains(item()))?()->send("priority "+goods()):null);
             button(tr("rush"),21,323,148,RED,canOrder()?()->confirm("rush",tr("rush_prompt"),tr("rush")):null);
             button(tr("cancel_load"),174,323,155,GOLD,canOrder()?()->confirm("cancel",tr("stop_prompt"),tr("cancel_load")):null);
@@ -228,6 +314,7 @@ final class WithdrawalScreen extends LedgerScreen {
             text(g,fit(name,226),380,y+7,PAPER);
             end(g,c.seconds()<0?tr("stopped"):tr("seconds",c.seconds()),677,y+7,GOLD);
             var transfer=state.transfers().stream().filter(t->t.wagon()==c.id()).findFirst().orElse(null);
+            wagonFocus="/"+c.id()+(transfer==null?"":"/"+transfer.incident()+"/"+transfer.receiver());
             String cargo=c.manifest().isBlank()?tr("pending",c.reserved()):c.manifest();
             if(transfer!=null && transfer.ordered())
                 cargo=tr("haul",transfer.receiver(),transfer.boxes(),transfer.seconds(),transfer.first());
@@ -235,39 +322,46 @@ final class WithdrawalScreen extends LedgerScreen {
             if(transfer==null || transfer.ordered())text(g,fit(cargo,312),365,y+22,transfer==null?SOFT:GOLD);
             if(c.broken()){
                 boolean command=canOrder();
-                boolean canHelp=command && state.wagons().stream().noneMatch(w->w.relief() && w.id()==100+c.id());
+                var store=bay(state.to());
+                int reserve=board.field().workshop().reserve();
+                boolean travelling=state.wagons().stream().anyMatch(w->w.relief() && w.id()==100+c.id());
+                String issue=travelling?tr("travelling"):store==null?tr("no_depot"):store.reliefIssue(reserve,true);
+                String missing=issue.isEmpty()?store.reliefIssue(reserve,false):issue;
                 String repair="repair "+c.id(),tow="tow "+c.id();
                 boolean ordered=transfer!=null && transfer.ordered();
-                button(tr("repair"),365,y+38,82,SEA,!canHelp?null:ordered?
+                button(missing.isEmpty()?tr("repair"):missing,365,y+38,82,SEA,!missing.isEmpty()?null:ordered?
                         ()->confirm(repair,tr("repair_prompt"),tr("repair")):()->send(repair));
-                button(tr("tow"),452,y+38,82,GOLD,!canHelp?null:ordered?
+                button(issue.isEmpty()?tr("tow"):issue,452,y+38,82,GOLD,!issue.isEmpty()?null:ordered?
                         ()->confirm(tow,tr("tow_prompt"),tr("tow")):()->send(tow));
                 if(transfer==null || ordered || transfer.choices().isEmpty()) {
                     button(ordered?tr("wait",transfer.receiver()):tr("no_wagon"),539,y+38,136,SEA,null);
                 } else {
                     int choices=transfer.choices().size();
-                    int pick=selection==transfer.incident()?selectedItem%choices:0;
-                    var first=transfer.choices().get(pick);
+                    boolean same=selection==transfer.incident() && selectedItem!=null;
+                    int pick=same?transfer.choices().indexOf(selectedItem):0;
+                    var first=transfer.choices().get(Math.max(0,pick));
                     String summary=tr("limit_boxes",transfer.boxes(),transfer.seconds());
                     text(g,fit(summary,117),365,y+22,GOLD);
-                    String label=choices>1?tr("first",name(first)):transfer.first();
-                    button(label,487,y+17,188,GOLD,command && choices>1?()->{
+                    String label=pick<0?tr("pick"):choices>1?tr("first",name(first)):name(first);
+                    button(label,487,y+17,188,GOLD,command && (choices>1 || pick<0)?()->{
                         selection=transfer.incident();
-                        selectedItem=(pick+1)%choices;
+                        selectedItem=transfer.choices().get((pick+1)%choices);
                     }:null);
                     button(tr("reload",transfer.receiver()),539,y+38,136,SEA,
-                            command?()->send(transfer.command(first)):null);
+                            command && pick>=0?()->send(transfer.command(first)):null);
                 }
             } else {
                 text(g,(int)c.x()+" "+(int)c.z()+" · "+(c.ford()?tr("ford_way"):tr("road_way")),365,y+44,SEA);
                 button(tr("send"),523,y+38,152,GOLD,canOrder() && c.loading()?()->send("send "+c.id()):null);
             }
+            wagonFocus="";
             y+=69;
         }
     }
     private void preview(int y) {
-        var src=state.sites().get(from);
-        var dst=state.sites().get(to);
+        var src=bay(from);
+        var dst=bay(to);
+        if(src==null || dst==null){text(g,tr("no_match"),359,y,RED);return;}
         FieldIcon.CARGO.draw(g,359,y);
         bold(g,tr("preview"),376,y+2,GOLD);
         var source=stock==null?null:stock.stores().stream().filter(s->s.id()==src.id()).findFirst().orElse(null);
@@ -286,28 +380,59 @@ final class WithdrawalScreen extends LedgerScreen {
         text(g,tr("then_cover"),359,y+124,PAPER);
         text(g,tr("allow_time"),359,y+151,SOFT);
         text(g,tr("wards"),359,y+166,SOFT);
-        String lock=stale?tr("stale"):src.id()==dst.id()?tr("same"):
+        String lock=src.id()==dst.id()?tr("same"):!dst.receiving().isEmpty()?dst.receiving():
                 !dst.open() || !src.open() && !src.evacuated()?tr("no_match"):"";
         if(!lock.isEmpty())text(g,lock,359,y+186,RED);
     }
 
+    private void confirmation(Preview offer) {
+        brass(g,0,0,W,H);
+        bold(g,tr("close_base"),25,17,RED);
+        end(g,tr("expires",Math.ceilDiv(offer.expires()-board.ticks(),20)),W-24,17,GOLD);
+        panel(g,20,40,W-40,243,PANEL,LINE);
+        int y=54;
+        for(var line:offer.lines()) {
+            text(g,fit(line,W-68),34,y,y==54?GOLD:PAPER);
+            y+=17;
+        }
+        text(g,tr("recheck"),27,296,SOFT);
+        button(tr("cancel_key"),40,325,244,PAPER,this::decline);
+        button(tr("close_confirm",offer.draft().from()),372,325,292,RED,()->{
+            if(review==offer && board.ticks()<offer.expires() && send(offer.confirm()))dismiss();
+        });
+        text(g,tr("review_keys"),26,360,SOFT);
+    }
+
     @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float delta){
-        if(board==null || !campaign.equals(board.campaignId()) || !board.member() || !board.phase().equals("ACTIVE")){minecraft.setScreen(null);return;}
+        if(board==null || !board.member() || !board.phase().equals("ACTIVE") || minecraft.player==null
+                || !campaign.equals(board.campaignId()) || member!=board.field().number()
+                || board.withdrawal()==null || board.withdrawal().isBlank()) {
+            minecraft.setScreen(null);
+            return;
+        }
         update();
-        input.begin(version());
         tip="";
-        if(decision!=null && (state==null || decision.revision()!=version() || decision.started()!=state.started()
-                || !canOrder() || decision.expires()<net.minecraft.Util.getMillis())) {
-            decision=null;
-            input.reset();
+        if(review!=null && (board.ticks()>=review.expires() || !minecraft.isWindowActive() || !canOrder()))decline();
+        if(decision!=null && (decision.revision()!=board.revision() || decision.started()!=state.started()
+                || !canOrder() || decision.expires()<net.minecraft.Util.getMillis() || !minecraft.isWindowActive())) {
+            dismiss();
             feedback(tr("stale"));
         }
+        controls.invalidate();
+        rendered=board.revision();
+        roster=board.squads();
         this.g=graphics;
         mx=(int)((mouseX-ox)/scale);my=(int)((mouseY-oy)/scale);
         box(g,0,0,width,height,0xda061014);
         g.pose().pushPose();
         g.pose().translate(ox,oy,0);
         g.pose().scale(scale,scale,1);
+        if(review!=null) {
+            confirmation(review);
+            outline();
+            g.pose().popPose();
+            return;
+        }
         brass(g,0,0,W,H);
         panel(g,10,35,330,317,PANEL,LINE);
         panel(g,347,35,347,317,PANEL,LINE);
@@ -316,9 +441,9 @@ final class WithdrawalScreen extends LedgerScreen {
         text(g,Board.time(board.ticks()),192,13,SOFT);
         if(state!=null && !state.sites().isEmpty()){
             if(state.field()<0){
-                var dest=state.sites().get(Math.floorMod(to,state.sites().size()));
-                button(tr("aid",dest.id()),259,8,318,GOLD,
-                        canOrder() && dest.id()>0 && dest.open() && dest.slots()>=8 ?
+                var dest=bay(to);
+                if(dest!=null)button(dest.ward().isEmpty()?tr("aid",dest.id()):tr("field",dest.id(),dest.ward()),
+                        259,8,318,GOLD,dest.ward().isEmpty()?
                         ()->confirm("ward "+dest.id(),tr("beds",dest.id()),tr("confirm")):null);
             }else{
                 button(state.preferField()?tr("field_first"):tr("hospital_first"),239,8,133,SEA,
@@ -327,7 +452,7 @@ final class WithdrawalScreen extends LedgerScreen {
                 text(g,fit(caption,202),381,13,state.open() && state.bandages()>0?PAPER:RED);
             }
         }
-        button(tr("back_hq"),589,8,105,PAPER,this::onClose);
+        control(tr("back_hq"),589,8,105,PAPER,this::onClose);
         text(g,tr("directive"),21,44,GOLD);
         text(g,tr("column"),359,44,GOLD);
         if(state!=null && state.sites().size()>=2){
@@ -336,14 +461,55 @@ final class WithdrawalScreen extends LedgerScreen {
         }
         else text(g,tr("two"),22,67,SOFT);
         boolean show=System.currentTimeMillis()<noticeUntil;
-        String hint=!tip.isEmpty()?tip:canOrder()?tr("withdraw_help"):tr("watch_only");
+        String hint=requested!=null?tr("calculating"):!tip.isEmpty()?tip:canOrder()?tr("withdraw_help"):tr("watch_only");
         text(g,fit(show?notice:hint,665),17,363,show?GOLD:SOFT);
         if(decision!=null)dialog();
-        focusRing(g);
+        outline();
         g.pose().popPose();
     }
+    private boolean current(){
+        return SupplyInput.active(this) && board!=null && board.member() && board.phase().equals("ACTIVE")
+                && rendered==board.revision() && campaign.equals(board.campaignId()) && member==board.field().number()
+                && roster.equals(board.squads()) && previous.equals(board.withdrawal());
+    }
     @Override public boolean mouseClicked(double x,double y,int button){
-        if(button==1 && decision!=null){onClose();return true;}
-        return click((x-ox)/scale,(y-oy)/scale,button);
+        if(!current())return false;
+        boolean modal=decision!=null || review!=null;
+        if(button==1 && modal){onClose();return true;}
+        if(button!=0)return false;
+        boolean clicked=controls.click((x-ox)/scale,(y-oy)/scale);
+        if(!clicked && modal)controls.key(DeskFocus.Key.TAB,false,true,n->{});
+        return clicked;
+    }
+    @Override public boolean keyPressed(int key,int scan,int mods) {
+        if(key==GLFW.GLFW_KEY_ESCAPE){onClose();return true;}
+        if(!current())return true;
+        if(key==GLFW.GLFW_KEY_LEFT || key==GLFW.GLFW_KEY_RIGHT || key==GLFW.GLFW_KEY_UP || key==GLFW.GLFW_KEY_DOWN)
+            return controls.key(DeskFocus.Key.TAB,key==GLFW.GLFW_KEY_LEFT || key==GLFW.GLFW_KEY_UP,true,n->{});
+        return SupplyInput.key(this,controls,key,scan,mods,n->{}) || super.keyPressed(key,scan,mods);
+    }
+    @Override public boolean keyReleased(int key,int scan,int mods) {
+        controls.release(SupplyInput.local(key));
+        return super.keyReleased(key,scan,mods);
+    }
+}
+
+/** In-session edits are local. Only the explicit save command creates a durable personal plan. */
+final class WithdrawalMemory {
+    private String campaign="";
+    private int member;
+    private Draft edit;
+    void remember(String match,int player,Draft draft) {
+        campaign=match;
+        member=player;
+        edit=draft;
+    }
+    Draft recall(String match,int player,int source) {
+        return campaign.equals(match) && player==member && edit!=null &&
+                (source<0 || edit.from()==source)?edit:null;
+    }
+    static <T> T cycle(List<T> ids,T value,int step) {
+        int i=ids.indexOf(value);
+        return ids.get(i<0?step>0?0:ids.size()-1:Math.floorMod(i+step,ids.size()));
     }
 }

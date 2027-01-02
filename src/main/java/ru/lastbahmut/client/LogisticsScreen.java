@@ -1,7 +1,9 @@
 package ru.lastbahmut.client;
 
 import com.google.gson.Gson;
-import ru.lastbahmut.client.planning.LedgerScreen;
+import java.util.HashMap;
+import net.minecraft.Util;
+import org.lwjgl.glfw.GLFW;
 import ru.lastbahmut.client.planning.SupplyForecast;
 import ru.lastbahmut.client.uniform.FieldIcon;
 import java.util.Locale;
@@ -27,7 +29,7 @@ import static ru.lastbahmut.client.Ink.*;
 import static ru.lastbahmut.client.FrontClient.board;
 
 /** A single desk for the warehouse, route editor, wagon control and industrial orders. */
-final class LogisticsScreen extends LedgerScreen {
+final class LogisticsScreen extends Screen {
     private static final Gson JSON=new Gson();
     private static final int W=692,H=384;
     static final int MATERIALS=5;
@@ -42,11 +44,9 @@ final class LogisticsScreen extends LedgerScreen {
     private final String campaign=board==null?"":board.campaignId();
     private String candidate;
     private boolean removedCandidate,showAll,newDepot;
-    @Override protected long version() { return board==null?-1:board.revision(); }
-    @Override protected boolean current() {
-        return board!=null && board.member() && campaign.equals(board.campaignId()) && board.phase().equals("ACTIVE")
-                && snapshot.equals(board.logistics());
-    }
+    private final DeskFocus controls=new DeskFocus();
+    private final Map<Integer,String> tips=new HashMap<>();
+    private long revision;
     private GuiGraphics g;
     private String snapshot="",toast="",tip="";
     private SupplyView view;
@@ -55,7 +55,7 @@ final class LogisticsScreen extends LedgerScreen {
     private int store,target=1,source=-1,mode,priority=3,vehicle,guards=-1,path,capacity=2;
     private int quantity=128,minimum=64,step=16,shipment,workers,batches,jobPriority=3,recipient,order=-1,interval=60;
     private long trip=-1,until;
-    private long pending;
+    private long pending,retryAt;
     private Item item=Item.ARROWS,back;
     private Recipe recipe;
 
@@ -67,12 +67,22 @@ final class LogisticsScreen extends LedgerScreen {
         this(parent);
         tab=Math.clamp(page,0,TABS.length-1);
     }
-    void cancelInput() { input.reset();input.release(); }
-    void feedback(String response) { toast=response; until=System.currentTimeMillis()+4500; pending=0; }
+    void cancelInput() { controls.reset(); }
+    void feedback(String response) { toast=response; until=Util.getMillis()+4500; pending=0; }
+    private boolean available() {
+        return board!=null && board.member() && campaign.equals(board.campaignId()) && board.phase().equals("ACTIVE")
+                && board.logistics()!=null && !board.logistics().isBlank();
+    }
+    private boolean current() {
+        return available() && revision==board.revision() && snapshot.equals(board.logistics());
+    }
     private void send(String line) {
-        if(!current() || board.paused() || board.field().casualty() || !input.send(net.minecraft.Util.getMillis()))return;
-        Link.command(version(),line);
-        pending=System.currentTimeMillis()+1500;
+        long now=Util.getMillis();
+        if(!SupplyInput.active(this) || !current() || board.paused() || board.field().casualty()
+                || now<pending || now<retryAt)return;
+        retryAt=now+500;
+        pending=now+1500;
+        Link.command(revision,line);
     }
     private static String site(String id) { return tr("site."+id.toLowerCase(Locale.ROOT)); }
     @Override public boolean isPauseScreen() { return false; }
@@ -87,23 +97,37 @@ final class LogisticsScreen extends LedgerScreen {
         top=Math.round((height/scale-H)*.5f);
     }
 
-    private boolean area(int x,int y,int w,int h,Runnable action) {
-        input.add(x,y,w,h,action);
-        return input.focused(x,y) || hit(mx,my,x,y,w,h);
+    private String context(int y) {
+        if(y<64)return "header";
+        return tab+"/"+switch(tab) {
+            case 0 -> Integer.toString(store);
+            case 1 -> Integer.toString(order);
+            case 2 -> Long.toString(trip);
+            case 3 -> recipe.name();
+            case 4 -> y==186?"quartermaster/"+candidate:"rear";
+            default -> "materials";
+        };
+    }
+    private void tooltip(int x,int y,String line,boolean hovered) {
+        tips.put(y*W+x,line);
+        if(hovered)tip=line;
     }
     private void button(int x,int y,int w,String label,boolean primary,Runnable action) {
-        boolean hot=area(x,y,w,19,action);
+        controls.add(context(y)+"/"+label,x,y,w,19,action);
+        boolean hot=hit(mx,my,x,y,w,19);
         panel(g,x,y,w,19,action==null?INK:hot?HOVER:primary?0xff40583b:SURFACE,
                 action==null?LINE:hot?GOLD:primary?SEA:EDGE);
         mid(g,fit(label,w-8),x+w/2,y+6,action==null?SOFT:primary?SEA:PAPER);
-        if (hot && len(label)>w-8) tip=label;
+        if(len(label)>w-8)tooltip(x,y,label,hot);
     }
     private void number(int x,int y,int w,String label,String value,IntConsumer change) {
         text(g,label,x,y,SOFT);
         button(x,y+12,21,"−",false,()->change.accept(-1));
         panel(g,x+21,y+12,w-42,19,DEEP,LINE);
         mid(g,fit(value,w-48),x+w/2,y+18,PAPER);
-        if (hit(mx,my,x+21,y+12,w-42,19)) tip=label+" · "+value;
+        String detail=label+" · "+value;
+        tooltip(x,y+12,detail,hit(mx,my,x+21,y+12,w-42,19));
+        tooltip(x+w-21,y+12,detail,false);
         button(x+w-21,y+12,21,"+",false,()->change.accept(1));
     }
     private void left(String title,int size) {
@@ -114,14 +138,14 @@ final class LogisticsScreen extends LedgerScreen {
         if (maxScroll>0) box(g,246,92+(scroll*219/maxScroll),2,30,SEA);
     }
     private void row(int n,long id,String label,String detail,boolean chosen,Runnable action) {
-        if (n<scroll || n>=scroll+9) return;
         int y=91+(n-scroll)*28;
-        boolean hot=input.add(tab+"/"+id,18,y,225,27,action) || hit(mx,my,18,y,225,27);
+        if(!controls.row(tab+"/"+id,n,scroll,9,18,y,225,27,action))return;
+        boolean hot=hit(mx,my,18,y,225,27);
         box(g,18,y,225,27,hot?HOVER:chosen?SURFACE:INK);
         if (chosen) box(g,18,y,2,27,GOLD);
         text(g,fit(label,207),26,y+4,chosen?GOLD:PAPER);
         text(g,fit(detail,207),26,y+15,SOFT);
-        if (hot) tip=label+" · "+detail;
+        tooltip(18,y,label+" · "+detail,hot);
     }
     private void heading(String label) {
         bold(g,fit(label,393),270,78,PAPER);
@@ -161,14 +185,15 @@ final class LogisticsScreen extends LedgerScreen {
             if(!showAll && units+incoming+held==0 && k!=item)continue;
             int x=270+nRows/9*201,y=121+nRows%9*17;
             nRows++;
-            boolean hot=input.add(k,x,y,195,16,()->choose(k)) || hit(mx,my,x,y,195,16);
+            controls.add("item/"+store+"/"+k,x,y,195,16,()->choose(k));
+            boolean hot=hit(mx,my,x,y,195,16);
             box(g,x,y,195,16,hot?HOVER:k==item?SURFACE:INK);
             if(k==item)box(g,x,y,2,16,GOLD);
             var amount=String.valueOf(units);
             text(g,fit(name(k),165-len(amount)),x+5,y+4,k==item?GOLD:units>0?PAPER:SOFT);
             end(g,amount,x+174,y+4,units>0?PAPER:SOFT);
             if(incoming>0 || held>0)FieldIcon.CARGO.draw(g,x+180,y+2);
-            if(hot)tip=tr("booked",tr("box",name(k),Logistics.units(k)),incoming,held);
+            tooltip(x,y,tr("booked",tr("box",name(k),Logistics.units(k)),incoming,held),hot);
         }
         int incoming=s.incoming().getOrDefault(item,0),held=s.held().getOrDefault(item,0);
         text(g,fit(tr("booked",name(item),incoming,held),395),270,278,GOLD);
@@ -209,8 +234,8 @@ final class LogisticsScreen extends LedgerScreen {
         var policies=ru.lastbahmut.economy.Freight.Policy.values();
         button(344,72,158,tr("policy",tr("policy."+view.policy().name().toLowerCase(Locale.ROOT))),false,view.manager()?()->
                 send("request policy "+policies[(view.policy().ordinal()+1)%policies.length]):null);
-        if(hit(mx,my,344,72,158,20))tip=view.policy().items.isEmpty()?tr("policy_hint"):
-                tr("restock",String.join(", ",view.policy().items.stream().map(PlanText::name).toList()));
+        tooltip(344,72,view.policy().items.isEmpty()?tr("policy_hint"):
+                tr("restock",String.join(", ",view.policy().items.stream().map(PlanText::name).toList())),hit(mx,my,344,72,158,20));
         if (mode==2) button(509,72,157,tr("interval",interval),false,()->interval=switch(interval) {
             case 15->30; case 30->60; case 60->120; case 120->300; case 300->600; default->15;
         });
@@ -219,7 +244,7 @@ final class LogisticsScreen extends LedgerScreen {
             var next=Logistics.Path.values()[(current+1)%PATHS.length];
             button(509,72,157,"№"+id+" · "+tr(PATHS[current]),false,view.manager()?()->
                     send("request "+next.name().toLowerCase(java.util.Locale.ROOT)+" "+id):null);
-            if(hit(mx,my,509,72,157,20))tip=tr("path_hint",id);
+            tooltip(509,72,tr("path_hint",id),hit(mx,my,509,72,157,20));
         }
         number(270,102,185,tr("mode"),tr(MODES[mode]),d->{
             mode=Math.floorMod(mode+d,4);
@@ -414,7 +439,7 @@ final class LogisticsScreen extends LedgerScreen {
         int tx=d.trip()>0?d.x():step.open()?step.x():step.flagX();
         int tz=d.trip()>0?d.z():step.open()?step.z():step.flagZ();
         button(x+10,209,196,tr("map",position,tx,tz),false,()->focus(tx,tz,position));
-        boolean waiting=System.currentTimeMillis()<pending;
+        boolean waiting=Util.getMillis()<pending;
         boolean canStart=view.manager() && step.lock().isEmpty() && !waiting;
         String action=!view.manager()?tr("manager"):waiting?tr("sending"):
                 !step.lock().isEmpty()?step.lock():tr("order_batch",r.quantity,r.team);
@@ -424,10 +449,7 @@ final class LogisticsScreen extends LedgerScreen {
                 screen.select(7);
                 minecraft.setScreen(screen);
             });
-        } else button(x+10,234,196,action,canStart,canStart?()->{
-            pending=System.currentTimeMillis()+1500;
-            send("store batch "+r+" "+d.made());
-        }:null);
+        } else button(x+10,234,196,action,canStart,canStart?()->send("store batch "+r+" "+d.made()):null);
         if(!enough && alternate!=null && view.manager()) {
             int amount=alternate.available().get(r.product);
             button(x+10,258,196,tr("take",alternate.id(),Math.min(amount,need-count)),false,()->{
@@ -508,29 +530,34 @@ final class LogisticsScreen extends LedgerScreen {
     @Override public void render(GuiGraphics graphics,int x,int y,float delta) {
         g=graphics;
         box(g,0,0,width,height,0xda071014);
-        input.begin(version()); tip="";
-        if (board==null || !campaign.equals(board.campaignId()) || board.logistics()==null || board.logistics().isBlank()) {
+        controls.invalidate();
+        tips.clear();
+        tip="";
+        if(!available()) {
+            cancelInput();
             mid(g,tr("offline"),width/2,height/2,PAPER); return;
         }
+        if(revision!=board.revision() && !snapshot.equals(board.logistics()))pending=0;
+        revision=board.revision();
         if (!snapshot.equals(board.logistics())) {
             snapshot=board.logistics();
             var next=JSON.fromJson(snapshot,SupplyView.class);
             if(view!=null && (view.manager()!=next.manager() || view.commander()!=next.commander()
                     || selected(store)!=null && next.stores().stream().noneMatch(s->s.id()==store))) {
-                input.reset();
+                cancelInput();
                 newDepot=false;
             }
             view=next;
             if(candidate!=null && !view.roster().contains(candidate)) {
                 candidate=null;
                 removedCandidate=true;
-                input.reset();
+                cancelInput();
                 feedback(tr("changed"));
             }
             if (view.orders().size()==1 && order<0) order=view.orders().getFirst().id();
             if (view.trips().size()==1 && trip<0) trip=view.trips().getFirst().id();
         }
-        if(selected(0)==null) {mid(g,tr("offline"),width/2,height/2,PAPER);return;}
+        if(selected(0)==null) {cancelInput();mid(g,tr("offline"),width/2,height/2,PAPER);return;}
         mx=(int)(x/scale)-left; my=(int)(y/scale)-top;
         g.pose().pushPose();
         g.pose().scale(scale,scale,1);
@@ -545,27 +572,52 @@ final class LogisticsScreen extends LedgerScreen {
             int idx=i;
             button(13+i*112,38,106,tr(TABS[i]),i==tab,()->{tab=idx;scroll=0;newDepot=false;});
         }
-        if(tab==MATERIALS)materials();
+        if(tab==MATERIALS) {maxScroll=0;materials();}
         else {
             panel(g,12,64,238,285,DEEP,LINE);
             panel(g,256,64,424,285,PANEL,LINE);
             switch(tab) { case 0->stores(); case 1->orders(); case 2->trips(); case 3->production(); default->rear(); }
         }
-        boolean fresh=System.currentTimeMillis()<until;
+        SupplyInput.outline(g,controls);
+        var focused=controls.current();
+        if(focused!=null)tip=tips.getOrDefault(focused.y()*W+focused.x(),tip);
+        boolean fresh=Util.getMillis()<until;
         String note=fresh?toast:!tip.isBlank()?tip:tab==MATERIALS?tr("estimate"):view.manager()?tr("input"):
             tr("watch");
         text(g,fit(note,655),15,362,fresh?GOLD:SOFT);
-        focusRing(g);
         g.pose().popPose();
     }
-    @Override public boolean mouseClicked(double x,double y,int button) {
-        return click(x/scale-left,y/scale-top,button);
+
+    private void checkFrame() {
+        if(!current())controls.invalidate();
     }
-    @Override protected void page(int direction) {
-        scroll=Math.clamp(scroll+direction*9,0,maxScroll);
+
+    @Override public boolean keyPressed(int key,int scan,int mods) {
+        checkFrame();
+        if(key==GLFW.GLFW_KEY_UP || key==GLFW.GLFW_KEY_DOWN || key==GLFW.GLFW_KEY_LEFT || key==GLFW.GLFW_KEY_RIGHT)
+            return controls.key(DeskFocus.Key.TAB,key==GLFW.GLFW_KEY_UP || key==GLFW.GLFW_KEY_LEFT,
+                    SupplyInput.active(this),n->scroll=n);
+        if(key==GLFW.GLFW_KEY_PAGE_UP || key==GLFW.GLFW_KEY_PAGE_DOWN) {
+            controls.reset();
+            if(SupplyInput.active(this))scroll=Math.clamp(scroll+(key==GLFW.GLFW_KEY_PAGE_UP?-9:9),0,maxScroll);
+            return true;
+        }
+        return SupplyInput.key(this,controls,key,scan,mods,n->scroll=n) || super.keyPressed(key,scan,mods);
+    }
+
+    @Override public boolean keyReleased(int key,int scan,int mods) {
+        controls.release(SupplyInput.local(key));
+        return super.keyReleased(key,scan,mods);
+    }
+
+    @Override public boolean mouseClicked(double x,double y,int button) {
+        if(button!=0 || !SupplyInput.active(this))return false;
+        checkFrame();
+        return controls.click(x/scale-left,y/scale-top);
     }
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double vertical) {
-        input.reset();
+        if(!SupplyInput.active(this))return false;
+        controls.reset();
         scroll=Math.clamp(scroll-(int)Math.signum(vertical),0,maxScroll);
         return true;
     }

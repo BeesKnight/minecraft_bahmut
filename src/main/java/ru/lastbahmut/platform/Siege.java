@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -19,6 +21,8 @@ import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.engineering.Blueprint.Kind;
 import ru.lastbahmut.engineering.Shell;
 import ru.lastbahmut.intelligence.Observation;
+import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.platform.map.MapBuilder;
 import ru.lastbahmut.platform.FieldWorks.Site;
 import ru.lastbahmut.siege.BattleDamage;
 import ru.lastbahmut.siege.FixedFort;
@@ -32,11 +36,12 @@ import ru.lastbahmut.siege.FireControl.Station;
 
 /** FieldWorks owns this persistent state. All commands, crew checks and damage run on the server. */
 final class Siege {
-    private static final String USAGE="fire X Z [he|siege|smoke] [1–6] [0–300 с], cancel [номер], status, clear.";
+    private static final String USAGE="fire X Z [he|siege|smoke] [1–6] [0–300 с], cancel номер, status, clear.";
     private final FireControl control=new FireControl();
     private final BattleDamage terrain=new BattleDamage();
     private final Map<Long,Long> checked=new HashMap<>();
     private final SiegeBunkers bunkers=new SiegeBunkers();
+    private final MapPlan.YardProjection yard=new MapPlan.YardProjection();
     private long enemyReload, lastReport=-1;
     private int enemyHealth=Kind.GUN.maxHealth, enemyAmmo;
     private boolean deployed, captured;
@@ -111,6 +116,8 @@ final class Siege {
         control.validate(m.map.width(),m.map.length(),now);
         terrain.validate(m.map,now);
         bunkers.validate(m,now);
+        yard.validate(m.map,m.campaign.yardGunRemoved());
+        m.campaign.navigation().yardGunRemoved(m.campaign.yardGunRemoved());
         if (enemyAmmo<0 || enemyAmmo>FireControl.MAGAZINE || enemyHealth<0 || enemyHealth>Kind.GUN.maxHealth
                 || enemyReload<0 || enemyReload>now+FireControl.RELOAD || lastReport< -1 || lastReport>now
                 || checked.size()>control.airborne()) throw new IllegalArgumentException("Состояние батареи повреждено.");
@@ -153,9 +160,23 @@ final class Siege {
         if(guns.isEmpty())return new Batteries(List.of(),List.of());
         var units=m.campaign.units();
         var positions=FireSafety.allies(units,m.campaign.convoys());
-        return new Batteries(guns.stream().map(s->new Board.Gun(s.key,s.plan,s.ammunition,s.nextShot,
-                operator(p,m,s.plan) || FireSafety.crew(s.plan,units,new HashSet<>(),m.s.transport::embarked)))
-                .toList(),positions);
+        String id=Match.id(p);
+        var member=m.s.team.get(id);
+        boolean active=member!=null && member.down==0 && member.respawn==0 && p.isAlive()
+                && !p.isSpectator() && !p.isPassenger() && !m.s.transport.aboard(p);
+        boolean remote=active && (m.lead(p) || member.role().equals("officer"));
+        return new Batteries(guns.stream().map(s->{
+            var order=control.at(s.plan);
+            boolean local=operator(p,m,s.plan);
+            boolean crew=local || FireSafety.crew(s.plan,units,new HashSet<>(),m.s.transport::embarked);
+            boolean cancel=order!=null && order.human() && (m.lead(p) || order.owner().equals(id));
+            int supply=m.campaign.logistics().accessibleBatch(s.plan.x(),s.plan.z(),
+                    ru.lastbahmut.economy.Depot.Item.SHELLS,24);
+            int refill=active && member.role().equals("engineer")?m.s.works.refill(p,m,s,supply):0;
+            return new Board.Gun(s.key,s.plan,s.ammunition,s.nextShot,crew,
+                    order==null && crew && (local || remote),order==null?0:order.id(),order==null?0:order.left(),
+                    cancel,supply,refill);
+        }).toList(),positions);
     }
 
     private boolean confirmed(ServerLevel level,ServerPlayer p,Match m,int x,int z) {
@@ -187,9 +208,8 @@ final class Siege {
             return result==null ? SiegeTerrain.assign(p,m,terrain) : result;
         }
         if (args.length>=2 && args[1].equals("cancel")) {
-            if (args.length>3) return USAGE;
-            long order=args.length==3 ? Long.parseLong(args[2]) : control.orders().stream()
-                    .filter(o -> o.owner().equals(id)).mapToLong(Order::id).findFirst().orElse(0);
+            if (args.length!=3) return "Укажите номер огневой задачи · /lb fire cancel номер";
+            long order=Long.parseLong(args[2]);
             if (!control.cancel(order,id,m.lead(p))) return "Нет такой задачи или недостаточно прав.";
             String text="Отменена огневая задача №"+order+". Снаряды в полёте сохраняют курс.";
             m.note(text);
@@ -203,12 +223,14 @@ final class Siege {
         int count=args.length>4 ? Integer.parseInt(args[4]) : 1;
         int delay=args.length>5 ? Integer.parseInt(args[5]) : 0;
         int selected=args.length>6?Integer.parseInt(args[6]):0;
+        if(args.length>6 && selected<=0)return "Укажите номер батареи.";
         boolean commander=m.lead(p) || m.s.team.get(id).role().equals("officer");
         var guns=sites.stream().filter(Siege::viable).sorted(Comparator.comparingDouble(s -> s.distance(p))).toList();
         var units=m.campaign.units();
         Site gun=null;
         for (var s : guns) {
             if(selected!=0 && s.key!=selected)continue;
+            if(selected!=0 && control.at(s.plan)!=null)return "Эта батарея уже выполняет задачу.";
             if (operator(p,m,s.plan)) { gun=s; break; }
             if (!commander || control.at(s.plan)!=null || !FireSafety.crew(s.plan,units,new HashSet<>(),m.s.transport::embarked)) continue;
             try { Shell.fire(s.plan,x,z,m.time()); }
@@ -259,8 +281,23 @@ final class Siege {
         lastReport=target.seen();
     }
 
+    /** The asset can leave while nobody is near the yard. Apply the saved decision on first load. */
+    boolean projectYard(ServerLevel level,Match m) {
+        if(m.campaign==null || !m.campaign.yardGunRemoved())return false;
+        m.campaign.navigation().yardGunRemoved(true);
+        return yard.project(m.map,(x,z)->level.getChunkSource().getChunkNow(x,z)!=null,cell->{
+            var at=new BlockPos(cell.x(),cell.y(),cell.z());
+            var current=level.getBlockState(at);
+            // Preserve unrelated construction, existing damage and any writes already recorded by the ledger.
+            if(current!=MapBuilder.state(cell.before()))return true;
+            return Battlefield.write(level,at,MapBuilder.state(cell.after()),
+                    Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS);
+        });
+    }
+
     void tick(ServerLevel level, Match m, List<Site> sites, List<Shell> legacy) {
         var c=m.campaign;
+        projectYard(level,m);
         if (!attached) attach(c);
         long now=m.time();
         if(m.s.profile.equals("long") && (now+1)%20==0) {

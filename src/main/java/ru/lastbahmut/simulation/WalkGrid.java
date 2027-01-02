@@ -3,6 +3,7 @@ package ru.lastbahmut.simulation;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
@@ -24,6 +25,7 @@ final class WalkGrid {
     private final short[] base;
     private short[] cells;
     private boolean open = true, cityGate;
+    private List<MapPlan.GunChange> yard=List.of();
     private int tick,version,worksVersion;
     private Map<Blueprint,Integer> works = Map.of();
     private Map<Blueprint,java.util.List<Blueprint.Cell>> building=Map.of();
@@ -117,7 +119,7 @@ final class WalkGrid {
 
     private void rebuild() {
         worksVersion++;
-        if (works.isEmpty() && bunkers.isEmpty() && !cityGate) cells=base;
+        if (works.isEmpty() && bunkers.isEmpty() && !cityGate && yard.isEmpty()) cells=base;
         else {
             if (cells==base) cells=base.clone();
             else System.arraycopy(base,0,cells,0,base.length);
@@ -125,6 +127,13 @@ final class WalkGrid {
                 var gate=CityCourtyard.GATE;
                 for(int dz=-CityCourtyard.RADIUS;dz<=CityCourtyard.RADIUS;dz++)
                     cells[(gate.z()+dz)*width+gate.x()]&=~(7<<3);
+            }
+            for(var b:yard) {
+                if(b.y()<64 || b.y()>66)continue;
+                int at=b.z()*width+b.x(),bit=1<<(b.y()-61);
+                if(b.after()==MapPlan.Tile.AIR || b.after()==MapPlan.Tile.BROWN_CARPET)
+                    cells[at]&=~bit;
+                else cells[at]|=bit;
             }
             for (var entry : bunkers.entrySet()) {
                 if (!map.points().containsKey(entry.getKey()) || entry.getValue()>=1000) continue;
@@ -160,6 +169,13 @@ final class WalkGrid {
         version++;
         changes.clear();
         samples.clear();
+    }
+    void yardGunRemoved(boolean removed) {
+        boolean alreadyRemoved=!yard.isEmpty();
+        if(removed==alreadyRemoved)return;
+        if(!map.id().equals("long"))throw new IllegalArgumentException("Нет западной батареи");
+        yard=removed?MapPlan.yardGunChanges(map):List.of();
+        rebuild();
     }
     void cityGate(boolean raised) {
         if(cityGate==raised)return;

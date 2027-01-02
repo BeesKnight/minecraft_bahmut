@@ -25,6 +25,34 @@ final class CampaignMenu {
         };
     }
 
+    static boolean yard(CommandPanel p) {
+        var yard=board.field().yard();
+        if(yard==null)return false;
+        p.key(get("desk.yard.title"));
+        p.wrap(yard.detail(),GOLD);
+        if(yard.offer()>0) {
+            // The server owns the choice and its deadline. Keep Cancel first in the panel's Tab order.
+            p.wrap(yard.hauling()?get("desk.yard.haul_cost",1,20,50):get("desk.yard.disable_cost",12,8),SOFT);
+            p.wrap(get("desk.yard.exclusive",10),GOLD);
+            p.cmd(0,1,get("desk.label.cancel_2"),"yard cancel "+yard.offer());
+            var snapshot=board;
+            p.tile(0,1,get(yard.hauling()?"desk.yard.confirm_haul":"desk.yard.confirm_disable"),
+                    CommandPanel.DANGER,()->{
+                        if(board==null || !snapshot.campaignId().equals(board.campaignId())
+                                || snapshot.revision()!=board.revision() || !yard.equals(board.field().yard())) {
+                            p.screen.feedback(get("desk.label.conditions_changed_select_the_action_aga"));
+                            return;
+                        }
+                        p.send("yard confirm "+yard.offer());
+                    });
+            return true;
+        }
+        if(yard.haul())p.cmd(0,1,get("desk.yard.haul",1),"yard haul");
+        if(yard.disable())p.cmd(0,1,get("desk.yard.disable",12),"yard disable");
+        if(yard.papers())p.cmd(0,1,get("desk.yard.papers"),"documents");
+        return false;
+    }
+
     static void supply(CommandPanel p) {
         p.wrap(board.detail(),PAPER);
         p.tile(0,2,get("desk.label.depots_and_trips"),CommandPanel.PRIMARY,
@@ -58,8 +86,9 @@ final class CampaignMenu {
 
     private static void trophies(CommandPanel p) {
         p.wrap(board.field().trophy(),GOLD);
-        p.cmd(0,2,get("desk.label.inspect"),"inspect");p.cmd(1,2,get("desk.label.recover"),"salvage");
-        p.cmd(0,1,get("desk.label.hand_in_waybills"),"documents");
+        p.cmd(0,2,get("desk.label.inspect"),"inspect");
+        p.cmd(1,2,get("desk.yard.crate"),"salvage");
+        if(board.field().yard()==null)p.cmd(0,1,get("desk.label.hand_in_waybills"),"documents");
         if(board.kit().equals("officer"))p.cmd(0,1,get("desk.label.mark_crate_for_disposal"),"condemn");
         if(board.kit().equals("engineer")) {
             p.cmd(0,1,get("desk.label.discard_hold")+FrontClient.useKey(),"discard");

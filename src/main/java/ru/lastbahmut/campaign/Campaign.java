@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import ru.lastbahmut.economy.Depot;
+import ru.lastbahmut.economy.Trophies;
 import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.EnemyIndustry;
@@ -235,7 +236,13 @@ public final class Campaign {
         return new Campaign(Profile.find(profile), difficulty, players, seed);
     }
 
-    public void pause(boolean paused) { manualPause = paused; }
+    public void pause(boolean paused) {
+        manualPause=paused;
+        if(paused) {
+            withdrawal.invalidatePreviews();
+            yardOffers=null;
+        }
+    }
     public boolean paused() { return manualPause || emptyPause; }
     /** No time limit. Do not offer retirement while either side has a route to recovery. */
     public boolean exhausted(boolean livingPlayer,boolean woundedPlayer) {
@@ -335,7 +342,12 @@ public final class Campaign {
         return true;
     }
     /** A disconnect is a server event, including while a campaign is paused. */
+    public void forgetChoices(String id) {
+        withdrawal.invalidatePreview(id);
+        if(yardOffers!=null)yardOffers.remove(id);
+    }
     public boolean disconnected(String id) {
+        forgetChoices(id);
         if(plan==null || !plan.member(id))return false;
         boolean senior=plan.split() && mayPlan(id);
         plan.absent(id);
@@ -508,9 +520,19 @@ public final class Campaign {
     public ru.lastbahmut.economy.Logistics logistics() { return traffic.logistics(map,depot).repairCrew(rescue,army.veterans()); }
     public String hamletSmith() { return rescue.smithStatus(army,ready("hospital"),map.point("hospital"),logistics()); }
     public Withdrawal withdrawal() { return withdrawal; }
+    public String withdrawalDisplay(String player,boolean canCommand) {
+        return withdrawal.display(logistics(),time,rescue,player,canCommand,map,front);
+    }
     public String withdraw(String player,String[] a) {
+        return withdraw(player,a,false);
+    }
+    /** The platform can also authorize the local owner or a server operator. */
+    public String withdraw(String player,String[] a,boolean operator) {
         if(a.length>1 && a[1].equals("transfer") && (player==null || !headquarters(player)))
             return "Перегрузку назначает ведущий или заместитель";
+        if(a.length>1 && (a[1].equals("base") || a[1].equals("confirm") || a[1].equals("draft"))
+                && (player==null || !operator && !headquarters(player)))
+            return "Приказ об отходе доступен ведущему и заместителю";
         return accepting() ? withdrawal.execute(player,a,time,map,front,army,depot,logistics(),rescue,this::message)
             : "Кампания приостановлена";
     }
@@ -521,7 +543,12 @@ public final class Campaign {
             java.util.function.Function<String,String> name) {
         return CommandPlan.views(army,player,time,staff,name);
     }
-    public void commanders(String chief,String deputy) { this.chief=chief;this.deputy=deputy; }
+    public void commanders(String chief,String deputy) {
+        if(!java.util.Objects.equals(this.chief,chief) || !java.util.Objects.equals(this.deputy,deputy))
+            withdrawal.invalidatePreviews();
+        this.chief=chief;
+        this.deputy=deputy;
+    }
     public String transfer(String actor,long id,String recipient) {
         if (!accepting() || !validPlayer(actor) || !actor.equals(chief)) return "Только командующий меняет подчинение";
         Squad s=army.squad(id);
@@ -744,6 +771,87 @@ public final class Campaign {
             stationCrew(false);
         }
     }
+    private long yardLostAt;
+    private long nextYardOffer;
+    private record Choice(long id,boolean haul,long expires,long captured) {}
+    private transient java.util.Map<String,Choice> yardOffers;
+    public record Yard(String detail,boolean haul,boolean disable,long offer,boolean hauling,
+                       int x,int z,boolean standing,boolean papers) {
+        public boolean aimed(int bx,int by,int bz) {
+            return standing && by>=64 && by<=68 && Math.abs(bx-x)<=3 && Math.abs(bz-z)<=3;
+        }
+    }
+
+    public boolean yardGunRemoved() { return profile==Profile.LONG && spoils().gunRemoved(); }
+    private void loseReserveGun() {
+        if(yardLostAt!=0 || !yardGunRemoved())return;
+        yardLostAt=time;
+        int lost=Math.min(ru.lastbahmut.siege.FireControl.MAGAZINE,enemyShells());
+        if(lost>0)traffic.issueShells(lost);
+        message("Западное орудие "+(spoils().gun()==Trophies.Gun.HAULED?"погружено":"обезврежено")+
+                ". Враг потерял снарядов · "+lost+". Подвоз к цитадели прерван на минуту. Заряженная пушка ещё опасна.");
+    }
+    private boolean atYard(String actor,double x,double z) {
+        return profile==Profile.LONG && accepting() && preparationLeft()==0 && validPlayer(actor)
+                && inside(x,z) && (plan==null || plan.member(actor)) && observers!=null
+                && observers.stream().anyMatch(p->p.active() && actor.equals(p.id()) && Math.hypot(p.x()-x,p.z()-z)<=4);
+    }
+    private Choice pendingYard(String actor) {
+        var offer=yardOffers==null?null:yardOffers.get(actor);
+        return offer!=null && offer.expires>time && offer.captured==front.flag(yardSlot()).capturedAt()?offer:null;
+    }
+    public Yard yard(String actor,double x,double z,boolean engineer) {
+        if(!atYard(actor,x,z))return null;
+        var gun=map.point("gunWest");
+        var flag=front.flag(yardSlot());
+        if(Math.hypot(gun.x()-x,gun.z()-z)>12 && Math.hypot(flag.x-x,flag.z-z)>12)return null;
+        var state=spoils().gun();
+        int seconds=spoils().gunSeconds();
+        String detail=switch(state) {
+            case RESERVED -> seconds==0?"Повозка в пути к орудию":"Погрузка · "+seconds+" с";
+            case DISMANTLING -> "Обезвреживание · "+seconds+" с. Оставайтесь у орудия.";
+            case HAULED -> "Орудие вывезено. Проверьте доставку груза в журнале.";
+            case DISABLED -> "Орудие обезврежено. Груза нет.";
+            case READY -> {
+                if(flag.owner()!=HUMAN || flag.contested() || flag.disputed())
+                    yield "Удержите знамя двора · "+flag.x+" / "+flag.z;
+                if(!spoils().checked(yardSlot()))yield "Инженеру · осмотрите склад у знамени.";
+                if(spoils().documentsRead(yardSlot()))yield "Ведомость изъята. Западное орудие остаётся во дворе.";
+                if(!spoils().hasCargo(yardSlot()))yield "Склад уже пуст.";
+                if(!engineer)yield "Для работы у орудия нужен инженер на земле.";
+                yield "Западное орудие · "+gun.x()+" / "+gun.z()+". Вместо ведомости враг потеряет до 6 снарядов и минуту подвоза."
+                        +(flag.supplied()?"":" Для вывоза восстановите снабжение.");
+            }
+        };
+        boolean haul=engineer && spoils().gunAvailable(front,map,x,z,true);
+        boolean disable=engineer && spoils().gunAvailable(front,map,x,z,false);
+        var choice=pendingYard(actor);
+        boolean confirm=choice!=null && (choice.haul?haul:disable);
+        return new Yard(detail,haul,disable,confirm?choice.id:0,confirm && choice.haul,
+                gun.x(),gun.z(),!yardGunRemoved(),state==Trophies.Gun.READY && flag.owner()==HUMAN && !flag.contested()
+                && Math.hypot(flag.x-x,flag.z-z)<=12 && spoils().checked(yardSlot()) && spoils().hasCargo(yardSlot())
+                && !spoils().documentsRead(yardSlot()));
+    }
+    public String yardOrder(String actor,double x,double z,String action,long offer) {
+        if(!atYard(actor,x,z))return "Недоступно · вернитесь к осадному двору.";
+        if(yardOffers==null)yardOffers=new java.util.HashMap<>();
+        if(action.equals("confirm") || action.equals("cancel")) {
+            var choice=pendingYard(actor);
+            if(choice==null || choice.id!=offer)return "План уже изменён. Выберите действие заново.";
+            yardOffers.remove(actor);
+            if(action.equals("cancel"))return "Выбор орудия отменён.";
+            return spoils().gun(front,map,depot,traffic,actor,x,z,choice.haul);
+        }
+        boolean haul=action.equals("haul");
+        if(!haul && !action.equals("disable") || offer!=0)return "Укажите haul или disable.";
+        if(!spoils().gunAvailable(front,map,x,z,haul))
+            return "Проверьте доступ к орудию, отметку на ящике и контроль двора.";
+        var choice=new Choice(++nextYardOffer,haul,time+10*SECOND,front.flag(yardSlot()).capturedAt());
+        yardOffers.put(actor,choice);
+        return "Выбор орудия · "+(haul?"1 возница, 20 с погрузки, 50 материалов по прибытии":"12 с на месте, без груза")
+                +". Вместо ведомости и ящика. За 10 с подтвердите /lb yard confirm "+choice.id;
+    }
+
     public int enemyShells() { return traffic.shells(); }
     public List<ru.lastbahmut.siege.FireControl.Contact> breachTargets() {
         return command.active() && accepting() && preparationLeft()==0 ? march.support.targets(army,time) : List.of();
@@ -753,7 +861,7 @@ public final class Campaign {
     }
     public boolean enemyFireReady() {
         return accepting() && preparationLeft() == 0 && command.active() && enemyGunners().size() == 2
-            && enemyShells() > 0 && ready("enemyStore",MOB);
+            && (yardLostAt==0 || time-yardLostAt>=MINUTE) && enemyShells() > 0 && ready("enemyStore",MOB);
     }
     public boolean enemyFireMission(int shots) { return enemyFireReady() && traffic.issueShells(shots); }
     private void assignGunners() {
@@ -898,6 +1006,8 @@ public final class Campaign {
         if(!accepting() || !validPlayer(actor) || !inside(x,z) || plan!=null && !plan.member(actor)
                 || observers==null || observers.stream().noneMatch(p->p.active() && actor.equals(p.id())
                         && Math.hypot(p.x()-x,p.z()-z)<=4))return "Недоступно";
+        if(profile==Profile.LONG && front.slot((int)x,(int)z)==yardSlot() && spoils().gun()!=Trophies.Gun.READY)
+            return "Ведомость недоступна · выбрано западное орудие.";
         int i=spoils().recoverDocuments(front,x,z);
         if(i<0)return "Нужен осмотренный склад с оставленными документами";
         var flag=front.flag(i);
@@ -938,7 +1048,8 @@ public final class Campaign {
         if (!inside(x,z)) return "";
         String flag=traffic.trophies().status(front,x,z);
         if(!flag.isEmpty() && profile==Profile.LONG && front.slot((int)x,(int)z)==yardSlot()
-                && spoils().checked(yardSlot()) && spoils().hasCargo(yardSlot()) && !spoils().documentsRead(yardSlot()))
+                && spoils().gun()==Trophies.Gun.READY && spoils().checked(yardSlot())
+                && spoils().hasCargo(yardSlot()) && !spoils().documentsRead(yardSlot()))
             return "Ведомость расчёта · /lb documents"+(observedYardUntil>time?" · позиции разведаны":"")+" · "+flag;
         return flag.isEmpty() ? wreckAt(x,z) : flag;
     }
@@ -1534,8 +1645,9 @@ public final class Campaign {
         }
         spoils().expire(time);
         traffic.trophies().advance(front,map,traffic,army,online,this::message);
+        if (!finished())traffic.tick(time,map,depot,army,players,this::ready,this::message);
+        loseReserveGun();
         if (finished()) return;
-        traffic.tick(time,map,depot,army,players,this::ready,this::message);
         if (!front.bridgeOpen() && general.crossing().advance(army,online,front,map,traffic,time)) {
             bridge(true);
             message("Противник восстановил мост");
@@ -1651,6 +1763,9 @@ public final class Campaign {
         traffic.restore(players);
         logistics(); // Bind the field hospital and veteran roster before validating refit crews.
         traffic.validate(map,depot,front.bridgeOpen());
+        if(nextYardOffer<0 || yardLostAt<0 || yardLostAt>time || yardGunRemoved()!=(yardLostAt>0)
+                || yardLostAt>0 && (yardLostAt<battleAt || crewRecalledAt!=0))
+            throw new IllegalArgumentException("Повреждено состояние западного орудия");
         if(crewRecalledAt<0 || crewRecalledAt>time || crewRecalledAt>0 && crewRecalledAt<battleAt
                 || (profile==Profile.LONG && spoils().documentsRead(yardSlot()))!=(crewRecalledAt>0)
                 || observedYardUntil<0 || observedYardUntil>time+Dispatch.lifetime("Батарея")
