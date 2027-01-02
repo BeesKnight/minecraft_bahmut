@@ -9,11 +9,16 @@ import java.util.Set;
 import java.util.function.Consumer;
 import ru.lastbahmut.strategy.Retreat;
 import ru.lastbahmut.medical.VeteranReserve;
+import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.simulation.Engagement;
+import ru.lastbahmut.simulation.Navigation;
+import java.util.function.LongFunction;
 
 /** Owner of troop identity, squad membership and sergeant succession for both sides. */
 public final class Army {
-    public static final String GUARD = "@guard", ENEMY = "@enemy";
-    public static final Set<String> ORDERS = Set.of("hold", "follow", "assault", "retreat", "patrol", "cover");
+    public static final String GUARD = "@guard", ENEMY = "@enemy", SERGEANT = "@sergeant";
+    public static final Set<String> ORDERS = Set.of("hold", "follow", "assault", "retreat", "patrol", "cover",
+            "shelter", "gather");
     private static final Set<String> ROLES = Set.of("infantry", "archer", "heavy", "vindicator",
         "pillager", "sapper", "spider", "witch", "ravager", "gunner");
 
@@ -21,12 +26,14 @@ public final class Army {
         public final long id, squad;
         public final boolean human;
         public final String role;
-        public double x, z, health = 20;
+        public double x, y, z, health = 20;
+        public double targetY;
+        public final Engagement engagement = new Engagement();
         public int arrows = 24;
         public int remedies;
         public long nextStrike;
         public transient long healedAt;
-        public transient double targetX, targetZ;
+        public double targetX, targetZ;
         public double shelterX, shelterZ;
         public long shelterUntil;
         public transient boolean local, fallenLeader;
@@ -74,7 +81,12 @@ public final class Army {
 
     public static final class Squad {
         public final long id;
-        public final String owner;
+        public String owner;
+        private String name;
+        private int emblem;
+        public String name() { return name == null ? "" : name; }
+        public int emblem() { return emblem; }
+        public boolean autonomous() { return SERGEANT.equals(owner); }
         /** The original recruiting player remains responsible for personnel and demobilisation. */
         public String delegate,standIn;
         public String principal() { return delegate==null?owner:delegate; }
@@ -82,6 +94,9 @@ public final class Army {
         public final boolean human;
         public final List<Long> members = new ArrayList<>();
         public long leader, replaceAt, resumeAt;
+        private long revision = 1;
+        public long revision() { return revision; }
+        public void changed() { revision++; }
         public Approach approach;
         public BreachRequest obstruction;
         public CommandPlan plan;
@@ -99,7 +114,7 @@ public final class Army {
         /** A return accepted from the owner. Any replacement movement order cancels it. */
         public boolean demobilizing;
         public Retreat morale = new Retreat();
-        public boolean pinned() { return action.equals("hold") || action.equals("cover"); }
+        public boolean pinned() { return action.equals("hold") || action.equals("cover") || action.equals("shelter"); }
         public boolean assault() { return action.equals("assault"); }
         public boolean retreating() { return action.equals("retreat"); }
         public boolean guard() { return owner.equals(GUARD) || owner.equals(ENEMY) && pinned(); }
@@ -123,6 +138,8 @@ public final class Army {
         public void rally(Fighter at) { advance("hold",x,z,at); }
 
         void advance(String order,double tx,double tz,Fighter at) {
+            changed();
+            if (plan != null) plan.clearCover();
             demobilizing=false;
             approach=null;
             obstruction=null;
@@ -140,7 +157,105 @@ public final class Army {
 
     private final Map<Long,Fighter> fighters = new LinkedHashMap<>();
     private final Map<Long,Squad> squads = new LinkedHashMap<>();
+    private final Map<Long,ServiceRecord> records = new LinkedHashMap<>();
     private long next = 1;
+    public long nextId() { return next; }
+    private transient LongFunction<Rescue.Patient> medicalTargets;
+    public void medicalTargets(LongFunction<Rescue.Patient> source) { medicalTargets = source; }
+    public Rescue.Patient medicTarget(long id) { return medicalTargets == null ? null : medicalTargets.apply(id); }
+    private transient Navigation.Elevation elevation;
+
+    /** The leader waits for the rear rank. A medic already attending a casualty is detached temporarily. */
+    public boolean formationReady(Squad s) {
+        if (s.leader == 0) return false;
+        if (s.guard() || s.retreating() || s.pinned() || s.action.equals("follow")) return true;
+        var lead = lead(s);
+        double limit = 12 + s.members.size() * 1.2;
+        for (long id : s.members) {
+            var f = fighter(id);
+            if (f.distance2(lead.x, lead.z) > limit * limit && medicTarget(id) == null) return false;
+        }
+        return true;
+    }
+
+    /** Called after tactical offsets, once for each fighter and before either movement executor. */
+    public void adjustTarget(Squad s, Fighter f) {
+        f.targetY = 0;
+        if (s.plan != null && s.action.equals("shelter")) s.plan.takeCover(f);
+        var patient = medicTarget(f.id);
+        if (patient != null) {
+            f.targetX = patient.x();
+            f.targetY = patient.y();
+            f.targetZ = patient.z();
+            if (f.distance2(patient.x(), patient.z()) > 16 || Math.abs(f.y - patient.y()) > 1) return;
+        } else if (f.id != s.leader || formationReady(s)) {
+            return;
+        }
+        f.targetX = f.x;
+        f.targetY = f.y;
+        f.targetZ = f.z;
+    }
+
+    public void bind(Navigation nav) {
+        elevation = new Navigation.Elevation() {
+            public double feet(Fighter f) {
+                if (f.y == 0) {
+                    f.y = nav.floor(f.x, f.z);
+                    if (f.y == 0) f.y = nav.map().feet((int)f.x, (int)f.z);
+                }
+                return f.y;
+            }
+            public double target(Fighter f) { return f.targetY; }
+            public void moved(Fighter f, double feet) { f.y = feet; }
+        };
+        nav.elevation(elevation);
+        for (var fighter : fighters.values()) elevation.feet(fighter);
+    }
+
+    public ServiceRecord.View serviceRecord(long id) {
+        var record = records.get(id);
+        if (record == null) return null;
+        var f = fighter(id);
+        return record.view(f, f != null && squad(f.squad).leader == id);
+    }
+
+    public long issueStaff(String duty) {
+        if (duty == null || duty.isBlank() || duty.length() > 32) throw new IllegalArgumentException("Служба");
+        long id = next++;
+        records.put(id, new ServiceRecord(id, true, duty, duty));
+        return id;
+    }
+
+    public boolean staff(long id, String duty) {
+        var record = records.get(id);
+        return record != null && record.state == ServiceRecord.State.STAFF && record.duty.equals(duty);
+    }
+
+    public boolean releaseStaff(long id) {
+        var record = records.get(id);
+        if (record == null || record.state != ServiceRecord.State.STAFF) return false;
+        record.state = ServiceRecord.State.RELEASED;
+        return true;
+    }
+
+    public boolean assign(long id, String player) {
+        var s = squad(id);
+        if (s == null || !s.autonomous() || player == null || !validDelegate(player)) return false;
+        s.owner = player;
+        s.changed();
+        return true;
+    }
+
+    public boolean badge(long id, String player, String name, int emblem) {
+        var s = squad(id);
+        if (s == null || s.guard() || s.autonomous() || !s.human || !s.controller().equals(player)
+                || name == null || name.isBlank() || name.length() > 24 || emblem < 0 || emblem > 5
+                || !name.matches("[\\p{L}\\p{N} -]+")) return false;
+        s.name = name.strip();
+        s.emblem = emblem;
+        s.changed();
+        return true;
+    }
     private long nextStage;
     private VeteranReserve veterans=new VeteranReserve();
     public VeteranReserve veterans() {
@@ -151,15 +266,29 @@ public final class Army {
     private int humans, humanLosses, enemyLosses;
     private transient Consumer<Fighter> onLoss;
     public void onLoss(Consumer<Fighter> handler) { onLoss = handler; }
-    public boolean wasIssued(long id) { return id > 0 && id < next && fighter(id) == null && squad(id) == null; }
+    public boolean wasIssued(long id) {
+        var record = records.get(id);
+        return id > 0 && id < next && fighter(id) == null && squad(id) == null
+                && (record == null || record.state != ServiceRecord.State.STAFF && record.state != ServiceRecord.State.RELEASED);
+    }
+    public void patientLost(long id) {
+        var record = records.get(id);
+        if (record != null && record.state == ServiceRecord.State.WOUNDED) record.state = ServiceRecord.State.DEAD;
+    }
     /** A validated hospital entry owns the ID until its single discharge. */
     public void recover(long id) {
-        if (!wasIssued(id) || humanLosses == 0) throw new IllegalStateException("Нет раненого " + id);
+        recoverRecord(id, true, humanLosses);
         humanLosses--;
     }
     public void recoverEnemy(long id) {
-        if (!wasIssued(id) || enemyLosses==0) throw new IllegalStateException("Нет потери");
+        recoverRecord(id, false, enemyLosses);
         enemyLosses--;
+    }
+    private void recoverRecord(long id, boolean human, int losses) {
+        var record = records.get(id);
+        if (record == null || record.state != ServiceRecord.State.WOUNDED || record.human != human || losses == 0)
+            throw new IllegalStateException("Нет раненого " + id);
+        record.state = ServiceRecord.State.RESERVE;
     }
     public Collection<Fighter> fighters() { return fighters.values(); }
     public Collection<Squad> squads() { return squads.values(); }
@@ -181,6 +310,16 @@ public final class Army {
     }
 
     public Squad form(String owner, List<String> roles, double x, double z) {
+        return form(owner, roles, x, z, false);
+    }
+
+    public Squad muster(String owner, int count, double x, double z) {
+        if (count < 5 || owner == null || owner.startsWith("@") && !SERGEANT.equals(owner))
+            throw new IllegalArgumentException("Стартовый отряд");
+        return form(owner, formation(count, true), x, z, true);
+    }
+
+    private Squad form(String owner, List<String> roles, double x, double z, boolean opening) {
         int count = roles.size();
         if (count < 1 || count > 16 || owner == null || owner.isBlank() || !ROLES.containsAll(roles))
             throw new IllegalArgumentException("Состав отряда");
@@ -189,12 +328,13 @@ public final class Army {
         for (int i = 0; i < count; i++) {
             String role = roles.get(i);
             boolean personal=s.human && !s.guard();
-            String duty=personal && role.equals("infantry") ? i==1 && count>=6 ? "medic"
+            String duty=personal && role.equals("infantry") ? i==1 && (opening || count>=6) ? "medic"
                     : i==2 && count>=8 ? "engineer" : null : null;
             var veteran=personal?veterans().take(role,duty):null;
             Fighter soldier = new Fighter(veteran==null?next++:veteran.id(), s, role,
                     x + (i % 5 - 2), z + i / 5 * (s.human ? 1 : -1));
             soldier.duty=duty;
+            if (elevation != null) elevation.feet(soldier);
             if("medic".equals(duty)) soldier.dressings=3;
             if(veteran!=null) {
                 veteran.apply(soldier);
@@ -203,6 +343,7 @@ public final class Army {
             if (s.human) humans++;
             s.members.add(soldier.id);
             fighters.put(soldier.id, soldier);
+            records.computeIfAbsent(soldier.id, key -> new ServiceRecord(key, s.human, role, duty)).enlist(soldier);
         }
         s.leader = s.members.getFirst();
         return s;
@@ -217,7 +358,9 @@ public final class Army {
         if (f == null) return;
         if (f.human) { humans--; humanLosses++; } else enemyLosses++;
         Squad s = squads.get(f.squad);
+        s.changed();
         f.fallenLeader=s.leader==id;
+        records.get(id).leave(f, f.fallenLeader, true);
         s.members.remove(id);
         if (s.members.isEmpty()) {
             squads.remove(s.id);
@@ -231,6 +374,7 @@ public final class Army {
 
     public void successors(long time, Consumer<String> message) {
         for (Squad s : squads.values()) if (s.leader == 0 && s.replaceAt <= time) {
+            s.changed();
             s.leader = s.members.getFirst();
             for(long id : s.members) if(fighter(id).service>fighter(s.leader).service) s.leader=id;
             if (s.members.getFirst()!=s.leader) {
@@ -245,7 +389,8 @@ public final class Army {
         if (squads.remove(s.id) == null) return 0;
         for (long id : s.members) {
             var f=fighters.remove(id);
-            if (f.human && (f.served || f.service>0)) veterans().add(VeteranReserve.Record.of(f));
+            records.get(id).leave(f, s.leader == id, false);
+            if (f.human && !s.guard()) veterans().add(VeteranReserve.Record.of(f));
         }
         if (s.human) humans -= s.members.size();
         return s.members.size();
@@ -257,10 +402,18 @@ public final class Army {
         int members = 0, friendly = 0;
         Set<Long> known = new java.util.HashSet<>();
         if (next < 1 || humanLosses < 0 || enemyLosses < 0) throw new IllegalArgumentException("Реестр армии");
+        records.forEach((id, record) -> {
+            if (record == null || id != record.id || id < 1 || id >= next || squads.containsKey(id))
+                throw new IllegalArgumentException("Реестр службы");
+            record.validate(fighter(id), next);
+        });
         for (Squad s : squads.values()) {
             if (s.id < 1 || s.id >= next || s != squads.get(s.id) || !known.add(s.id)
                     || s.members.isEmpty() || s.initial < s.members.size() || s.initial > 16
                     || s.owner.isBlank() || s.owner.length() > 128 || s.human == s.owner.equals(ENEMY)
+                    || s.revision <= 0 || s.emblem < 0 || s.emblem > 5 || s.name != null && (s.name.isBlank() || s.name.length() > 24
+                    || !s.name.matches("[\\p{L}\\p{N} -]+"))
+                    || s.autonomous() && (s.delegate != null || s.standIn != null || s.demobilizing)
                     || s.delegate!=null && (!validDelegate(s.delegate) || s.delegate.equals(s.owner) || s.guard() || !s.human)
                     || s.standIn!=null && (!validDelegate(s.standIn) || s.standIn.equals(s.principal()) || s.guard() || !s.human)
                     || s.demobilizing && (!s.human || s.guard() || s.delegate!=null || s.standIn!=null || !s.retreating())
@@ -273,6 +426,8 @@ public final class Army {
             for (long id : s.members) {
                 Fighter f = fighter(id);
                 if (f == null || f.id != id || id < 1 || id >= next || !known.add(id)
+                        || !records.containsKey(id) || f.engagement == null
+                        || !(f.y >= -64 && f.y < 320 && f.targetY >= -64 && f.targetY < 320)
                         || f.human != s.human || f.squad != s.id || !ROLES.contains(f.role)
                         || f.service<0 || f.dressings<0 || f.dressings>("medic".equals(f.duty)?3:0)
                         || f.duty!=null && (!s.human || s.guard() || !f.role.equals("infantry")
@@ -282,8 +437,8 @@ public final class Army {
                         || f.arrows < 0 || f.arrows > 24 || !(f.health > 0 && f.health <= 20)
                         || !(f.x >= 0 && f.x < width && f.z >= 0 && f.z < length))
                     throw new IllegalArgumentException("Повреждён боец " + id);
-                f.targetX = f.x;
-                f.targetZ = f.z;
+                if (!(f.targetX >= 0 && f.targetX < width && f.targetZ >= 0 && f.targetZ < length))
+                    throw new IllegalArgumentException("Цель бойца " + id);
                 members++;
                 if (f.human) friendly++;
             }

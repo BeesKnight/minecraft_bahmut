@@ -24,11 +24,11 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
         return Math.hypot(p.x()-x,p.z()-z)<=distance;
     }
     List<Need> near(List<Player> online,OperationPlan plan,int group) {
-        var team=online.stream().filter(p->p.active() && plan.member(p.id()) && plan.number(p.id())==group &&
+        var team=online.stream().filter(p->p.active() && plan.connected(p.id()) && plan.number(p.id())==group &&
                 p.x()>=0 && p.x()<map.width() && p.z()>=0 && p.z()<map.length()).toList();
         if(team.isEmpty())return List.of();
         var result=new ArrayList<Need>();
-        boolean command=online.stream().anyMatch(p->p.active() && plan.member(p.id()) && c.headquarters(p.id()));
+        boolean command=online.stream().anyMatch(p->p.active() && plan.connected(p.id()) && c.headquarters(p.id()));
         if(command)for(var cart:c.withdrawal().breakdowns(c.logistics())) {
             var transfer=cart.transfer();
             if(c.reserve()<=0 && transfer==null)continue;

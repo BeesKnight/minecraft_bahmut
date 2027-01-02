@@ -24,9 +24,12 @@ public final class Tactics {
             if(!s.assault())throw new IllegalArgumentException("Поддержка без штурма");
             s.obstruction.validate(map.width(),map.length(),time);
         }
-        for(var f:army.fighters()) if(f.shelterUntil<0 || f.shelterUntil>time+40
-                || !(f.shelterX>=0 && f.shelterX<map.width() && f.shelterZ>=0 && f.shelterZ<map.length()))
-            throw new IllegalArgumentException("Повреждено укрытие бойца");
+        for(var f:army.fighters()) {
+            if(f.shelterUntil<0 || f.shelterUntil>time+40
+                    || !(f.shelterX>=0 && f.shelterX<map.width() && f.shelterZ>=0 && f.shelterZ<map.length()))
+                throw new IllegalArgumentException("Повреждено укрытие бойца");
+            f.engagement.validate(time);
+        }
     }
 
     /** Only the soldier's own sight or a local exchange can release a neighbouring reserve. */
@@ -42,15 +45,16 @@ public final class Tactics {
     private Approach prepare(Army army,Squad s,Fighter lead,long now) {
         Approach p=new Approach(s,lead,now);
         int rank=0,nearby=0;
-        boolean vertical=Math.abs(p.dz)>.7;
-        boolean behind=false;
+        var allies=new java.util.ArrayList<Fighter>();
+        double centerX=lead.x,centerZ=lead.z;
         for(var other:army.squads()) if(together(s,other)) {
             var ally=army.lead(other);
             if(ally.distance2(p.x,p.z)>52*52)continue;
+            allies.add(ally);
             nearby++;
             if(other.id<s.id)rank++;
-            double ahead=vertical?(ally.z-p.z)*Math.signum(p.dz):(ally.x-p.x)*Math.signum(p.dx);
-            if(ahead>6)behind=true;
+            centerX+=ally.x;
+            centerZ+=ally.z;
         }
         // Keep separate positions inside a standard's twelve-block circle. Never spread out at a magnet.
         for(var flag:map.flags()) if(Math.hypot(s.x-flag.x(),s.z-flag.z())<=8) {
@@ -63,8 +67,16 @@ public final class Tactics {
             break;
         }
         if(lead.distance2(s.x,s.z)<18*18)return p;
-        // Outside squads can keep their wing instead of all cutting through the same gap.
-        double side=vertical?(p.x-s.x)*Math.signum(p.dz):(s.z-p.z)*Math.signum(p.dx);
+        // A single front vector prevents a wide formation being mistaken for several rear ranks.
+        centerX/=nearby+1;
+        centerZ/=nearby+1;
+        double dx=s.x-centerX,dz=s.z-centerZ;
+        double length=Math.max(1,Math.hypot(dx,dz));
+        dx/=length;
+        dz/=length;
+        boolean behind=false;
+        for(var ally:allies)if((ally.x-p.x)*dx+(ally.z-p.z)*dz>6)behind=true;
+        double side=(p.x-centerX)*dz-(p.z-centerZ)*dx;
         int wing=0;
         if(nearby>0 && Math.abs(side)>7)wing=side<0?-1:1;
         else if(nearby>0 && nearby<3)wing=switch(rank%4) {
@@ -80,7 +92,7 @@ public final class Tactics {
             double best=Double.NEGATIVE_INFINITY;
             for(int sign:new int[]{wing,-wing}) {
                 for(int gap:new int[]{16,10,21}) {
-                    double x=s.x-p.dx*11+p.dz*sign*gap,z=s.z-p.dz*11-p.dx*sign*gap;
+                    double x=s.x-dx*11+dz*sign*gap,z=s.z-dz*11-dx*sign*gap;
                     if(!nav.free(x,z))continue;
                     double score=(sign==wing?10:0)+(nav.visible(p.x,p.z,x,z)?7:0)
                             +(nav.visible(x,z,s.x,s.z)?4:0)-Math.abs(16-gap)*.4;
@@ -101,9 +113,7 @@ public final class Tactics {
             Fighter f=army.lead(s);
             Approach p=s.approach;
             if(p==null) {
-                // Faraway columns use the economical road march. Keep an existing maneuver
-                // if a player walks out of projection range in the middle of an attack.
-                if(!f.local || f.distance2(s.x,s.z)>64*64)continue;
+                if(f.distance2(s.x,s.z)>64*64)continue;
                 p=prepare(army,s,f,now);
                 s.approach=p;
             }
@@ -133,6 +143,7 @@ public final class Tactics {
             if(f.gunner() || f.siege() || f.distance2(x,z)>radius*radius)continue;
             var squad=army.squad(f.squad);
             if(squad.retreating())continue;
+            f.engagement.lower();
             f.shelterUntil=now+24+f.id%17;
             f.shelterX=f.x;f.shelterZ=f.z;
             double best=-1;
@@ -141,7 +152,7 @@ public final class Tactics {
                 double r=squad.pinned()?2:4;
                 double px=f.x+r*Math.cos(angle),pz=f.z+r*Math.sin(angle);
                 if(!nav.free(px,pz) || !nav.clear(f.x,f.z,px,pz))continue;
-                double score=Math.hypot(px-x,pz-z)+(nav.floor(px,pz)<64?6:0)
+                double score=Math.hypot(px-x,pz-z)+(nav.floor(px,pz)<nav.feet(f)?6:0)
                         +(nav.visible(px,pz,x,z)?0:8);
                 if(score>best) { best=score;f.shelterX=px;f.shelterZ=pz; }
             }
@@ -156,7 +167,7 @@ public final class Tactics {
         var p=s.approach;
         if(p==null)return;
         if(p.task==Task.RESERVE) {
-            f.targetX=p.x+offsetX+2;f.targetZ=p.z+offsetZ;
+            f.targetX=p.x+offsetX-2*p.dx;f.targetZ=p.z+offsetZ-2*p.dz;
         } else if(p.task==Task.LEFT || p.task==Task.RIGHT) {
             f.targetX=p.viaX+offsetX;f.targetZ=p.viaZ+offsetZ;
         } else {

@@ -178,6 +178,7 @@ public final class Convoys {
     int players() { return players; }
     boolean open() { return open; }
     long allocate() { return next++; }
+    long nextTrip() { return next; }
     boolean freeId(long id) { return id<next && !trips.containsKey(id) && !debris.containsKey(id); }
     boolean crater(double x,double z) { return crater!=null && crater.test(x,z); }
     void received() { arrivals++; }
@@ -336,9 +337,9 @@ public final class Convoys {
         if (!network.supplied(store) || !network.canRecover(w.x,w.z) || blocked(network.map(),w))
             return "Для ремонта нужны свой сектор, снабжение и доступный склад.";
         var depot=network.depot();
-        if (!depot.driver()) return "Нет свободного возницы.";
+        if (!depot.driver(next)) return "Нет свободного возницы.";
         if (!network.withdraw(store,Map.of(Item.REPAIR,1))) {
-            depot.releaseDriver(true);
+            depot.releaseDriver(next,true);
             return "На складе №"+store+" нужен ремкомплект.";
         }
         var t=new Trip(allocate(),Route.RECOVERY,network.point(store),true);
@@ -361,7 +362,7 @@ public final class Convoys {
         if (w.goods.isEmpty()) return "Осталась только повозка. Назначьте возницу через /lb route refit 0";
         if (blocked(map,w))
             return "Для вывоза обломков с пролёта восстановите мост";
-        if (!depot.driver()) return "Для вывоза нужен свободный возница";
+        if (!depot.driver(next)) return "Для вывоза нужен свободный возница";
         var trip=new Trip(next++,Route.RECOVERY,map.spawn(true),true);
         trip.loaded=false;
         trip.origin=w.id;
@@ -609,7 +610,7 @@ public final class Convoys {
     }
 
     private long pickup(BattleMap map,Depot depot,Recipe type) {
-        if(!depot.driver())return 0;
+        if(!depot.driver(next))return 0;
         var t = new Trip(next++,Route.COLLECTION,map.spawn(true),true);
         t.type = type;
         t.destination=depot.recipient(type);
@@ -647,8 +648,8 @@ public final class Convoys {
             if (s.human) {
                 var l=logistics(map,depot);
                 origin=l.source(lead.x,lead.z,Item.ARROWS,need,Double.MAX_VALUE,true);
-                if (origin<0 || !depot.driver()) continue;
-                if (!l.withdraw(origin,Map.of(Item.ARROWS,need))) { depot.releaseDriver(true); continue; }
+                if (origin<0 || !depot.driver(next)) continue;
+                if (!l.withdraw(origin,Map.of(Item.ARROWS,need))) { depot.releaseDriver(next,true); continue; }
             } else {
                 if (weapons < 1) continue;
                 weapons--;
@@ -694,7 +695,7 @@ public final class Convoys {
         }
         spill(t);
         if (t.route == Route.SALVAGE) trophies.release(t.id);
-        if (t.hasDriver()) depot.releaseDriver(false);
+        if (t.hasDriver()) depot.releaseDriver(t.id,false);
         if (t.human) { lost++; message.accept("Обоз №" + id + " потерян. Ящиков: " + t.boxes()); }
         else enemyLost++;
     }
@@ -848,7 +849,7 @@ public final class Convoys {
                 case CAMP -> provisions = Math.min(256,provisions + t.quantity);
                 case ORDNANCE -> ordnance = Math.min(256,ordnance + t.quantity);
             }
-            if (t.hasDriver()) depot.releaseDriver(true);
+            if (t.hasDriver()) depot.releaseDriver(t.id,true);
             if (t.human) arrivals++;
             trips.remove(t.id);
         }
@@ -974,6 +975,6 @@ public final class Convoys {
             return t!=null && t.type==type && t.loaded && t.returning;
         });
         for(var type:Recipe.values())depot.verifyLoads(type,loads.getOrDefault(type,0));
-        if (count != depot.drivers()) throw new IllegalArgumentException("Не сходится число возниц");
+        if (count + depot.availableDrivers() != depot.drivers()) throw new IllegalArgumentException("Не сходится число возниц");
     }
 }

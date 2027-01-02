@@ -88,6 +88,11 @@ public final class Withdrawal {
     private long deadline;
     private String outcome="";
     private transient long checkedAt;
+    private transient ru.lastbahmut.campaign.Chronicle chronicle;
+
+    public void chronicle(ru.lastbahmut.campaign.Chronicle value) {
+        chronicle = value;
+    }
     // At most three carts per column. A pair always has exclusive use of both crews.
     private record Pickup(int from,int to,long incident,int work) {}
     private Pickup pickup;
@@ -764,6 +769,7 @@ public final class Withdrawal {
         c.delivered++;
         unloaded.merge(target,1,Integer::sum);
         c.onboard.removeFirst();
+        if (chronicle != null) chronicle.evacuation(w.now, c.id, 1);
         c.stage=Stage.UNLOAD;
         if(c.onboard.isEmpty())finish(c,w);
     }

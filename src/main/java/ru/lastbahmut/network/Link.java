@@ -37,7 +37,7 @@ public final class Link {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         ru.lastbahmut.voice.RadioSwitch.register(event);
-        var channel = event.registrar("10-"+ru.lastbahmut.core.BuildIdentity.ID);
+        var channel = event.registrar("11-"+ru.lastbahmut.core.BuildIdentity.ID);
         FacilityLink.register(channel);
         AudioLink.register(channel);
         SurveyLink.register(channel);

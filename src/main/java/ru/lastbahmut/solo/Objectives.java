@@ -21,7 +21,7 @@ final class Objectives {
         MUSTER("Соберите охранение у казармы"), FORGE("Запустите смену в кузнице"),
         ESCORT("Ведите обоз"), RESCUE("Перевяжите раненого · H"),
         DEFEND("Отбейте знамя"), PUSH("Удержите круг у знамени"), CROSS("Перейдите реку"),
-        ASSAULT("Отключите магнетит");
+        ASSAULT("Отключите магнетит"), YARD("Удержите внешний двор");
         final String text;
         Duty(String text) { this.text=text; }
     }
@@ -244,6 +244,10 @@ final class Objectives {
                 if(x!=target.x)target=null;
                 else if(p.z()>bridge.z()+map.riverRadius() && d<=16)finish(c,log);
             }
+            case YARD -> {
+                var opening = c.openingBattle();
+                if (opening == null || !opening.active()) target = null;
+            }
             case DEFEND -> {
                 var flag=front.flag((int)target.id);
                 if(flag.owner()!=Front.HUMAN || d>320)target=null;
@@ -295,6 +299,12 @@ final class Objectives {
             default->false;
         })target=null;
         if(target!=null)check(c,army,map,front,p,team,now,log);
+        var yard = WinterGoals.opening(c.openingBattle(), front);
+        if (yard != null) {
+            var defend = new Target(Duty.YARD, yard.index(), yard.x(), yard.z());
+            if (target == null && available(defend, now)) begin(defend, now, log);
+            return notice;
+        }
         if(now%40==1 && c.preparationLeft()==0 && (target==null || !chosen && (target.task==Duty.PUSH || target.task==Duty.CROSS)))
             begin(alert(c,front,p,now),now,log);
         if(target==null)begin(select(c,map,front,p,team,now),now,log);
@@ -314,7 +324,7 @@ final class Objectives {
         if(target==null)return;
         if(target.task==null || target.id<0 || target.x<0 || target.z<0 || target.x>=map.width() || target.z>=map.length()
                 || switch(target.task) {
-                    case DEFEND,PUSH -> target.id>=map.flags().size();
+                    case DEFEND,PUSH,YARD -> target.id>=map.flags().size();
                     case ASSAULT -> target.id>=6;
                     case RESCUE,ESCORT -> target.id==0;
                     default -> target.id!=0;

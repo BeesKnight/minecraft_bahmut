@@ -91,7 +91,7 @@ final class SoloFront {
             if(!wait.isEmpty())marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),wait,0xffdae7c8,"soloStatus"));
             return;
         }
-        marks.add(new Board.Mark(goal.x(),goal.z(),goal.caption(),0xffffc96b,"mission"));
+        marks.add(new Board.Mark(goal.x(),goal.z(),goal.caption(),0xffffc96b,"mission",false,false,goal.key(),goal.args()));
         marks.add(new Board.Mark(goal.x(),goal.z(),goal.status(),0xffdae7c8,"soloStatus"));
     }
 

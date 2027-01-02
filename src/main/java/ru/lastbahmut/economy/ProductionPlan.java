@@ -63,12 +63,13 @@ public final class ProductionPlan {
         if(!access.isEmpty())return access;
         if(d.workers()>0)return "Смена уже назначена";
         if(d.trip()!=0)return "Обоз №"+d.trip()+" уже в пути";
-        if(d.waiting()>0)return c.reserve()==0?"Нужен возница из резерва":"Партия ждёт вывоза";
+        if(d.waiting()>0)return l.depot().readyDrivers()==0?"Нужен возница из резерва":"Партия ждёт вывоза";
         if(d.reserved() && (d.destination()!=0 || !l.location(recipe).equals(site)))return "Завершите начатую партию";
         if(!l.open(0))return "Тыловой склад закрыт";
         if(!l.room(0,recipe.product,recipe.quantity,d.reserved()))return "Освободите место в тылу";
         if(!l.depot().canProduce(recipe))return "Месторождение истощено";
-        if(c.reserve()<recipe.team)return "Нужны рабочие · резерв "+c.reserve()+" / "+recipe.team;
+        int free=l.depot().hireable()+l.depot().storekeepers();
+        if(free<recipe.team)return "Нужны рабочие · резерв "+free+" / "+recipe.team;
         return d.reserved()?"":missing(recipe,l.depot());
     }
 
