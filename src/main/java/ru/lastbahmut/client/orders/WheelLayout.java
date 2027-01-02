@@ -8,8 +8,6 @@ public record WheelLayout(float x,float y,float scale) {
     public static final int R=108, HUB=44, CENTER=-1, GAP=-2, RIM=-3, OUT=-4;
     public static final int SIDE=116, CARD=144;
     public static final int CONFIRM_Y=4, CANCEL_Y=31, BUTTON=22;
-    public static final int SECTORS=6;
-    private static final double STEP=2*Math.PI/SECTORS;
 
     public static WheelLayout fit(int width,int height,int percent) {
         // Leave the crosshair in the transparent hub, the danger banner above and vanilla vitals below.
@@ -25,39 +23,73 @@ public record WheelLayout(float x,float y,float scale) {
         return x>=SIDE && x<SIDE+CARD && y>=top && y<top+BUTTON;
     }
 
-    /** First arrow selects Follow from the hub. Further arrows rotate from the last visible selection. */
-    public static int next(int current,boolean left) {
-        return current<0?0:Math.floorMod(current+(left?-1:1),SECTORS);
-    }
-    public static int labelX(int i) {return (int)Math.round(Math.sin(i*STEP)*77);}
-    public static int labelY(int i) {return -(int)Math.round(Math.cos(i*STEP)*77);}
-
-    /** An overshoot is a miss even for a held gesture. Never project the mouse onto a sector. */
-    public static int part(double x,double y) {
-        double r=Math.hypot(x,y);
-        if(!Double.isFinite(r) || r>R)return OUT;
-        if(r>R-2 || Math.abs(r-HUB)<1)return RIM;
-        if(r<HUB)return CENTER;
-        double a=Math.atan2(x,-y)/STEP;
-        int n=(int)Math.round(a);
-        if((.5-Math.abs(a-n))*STEP*r<1.6)return GAP;
-        return Math.floorMod(n,SECTORS);
-    }
-
     public record Run(int x,int y,int width,int part) {}
-    public static final List<Run> SHAPE=shape();
-    private static List<Run> shape() {
-        var runs=new ArrayList<Run>();
-        for(int y=-R;y<=R;y++) {
-            int from=-R,prev=OUT;
-            for(int x=-R;x<=R+1;x++){
-                int next=part(x,y);
-                if(next==prev)continue;
-                if(prev!=OUT && prev!=CENTER)runs.add(new Run(from,y,x-from,prev));
-                prev=next;
-                from=x;
-            }
+
+    /** One immutable geometry serves drawing, hit testing and keyboard traversal. */
+    public static final class Ring {
+        private final int sectors;
+        private final double step;
+        private final List<Run> shape;
+        private final int[] labelWidths;
+
+        public Ring(int sectors) {
+            if(sectors<6 || sectors>8)throw new IllegalArgumentException("sectors");
+            this.sectors=sectors;
+            step=2*Math.PI/sectors;
+            shape=buildShape();
+            labelWidths=new int[sectors];
+            for(int i=0;i<sectors;i++)labelWidths[i]=measureWidth(i);
         }
-        return List.copyOf(runs);
+
+        public List<Run> shape() {return shape;}
+
+        public int next(int current,boolean left) {
+            return current<0?0:Math.floorMod(current+(left?-1:1),sectors);
+        }
+
+        public int labelX(int i) {return (int)Math.round(Math.sin(i*step)*77);}
+        public int labelY(int i) {return -(int)Math.round(Math.cos(i*step)*77);}
+
+        /** Keep the rectangle of the label inside the annulus and clear of sector boundaries. */
+        public int labelWidth(int i) {return labelWidths[i];}
+
+        private int measureWidth(int i) {
+            int x=labelX(i), y=labelY(i);
+            for(int half=34;half>=1;half--) {
+                if(part(x-half,y+2)==i && part(x+half,y+2)==i
+                        && part(x-half,y+12)==i && part(x+half,y+12)==i
+                        && Math.hypot(x-half,y+12)<R-2 && Math.hypot(x+half,y+12)<R-2)
+                    return half*2;
+            }
+            return 0;
+        }
+
+        /** An overshoot is a miss even for a held gesture. Never project the mouse onto a sector. */
+        public int part(double x,double y) {
+            double r=Math.hypot(x,y);
+            if(!Double.isFinite(r) || r>R)return OUT;
+            if(r>R-2 || Math.abs(r-HUB)<1)return RIM;
+            if(r<HUB)return CENTER;
+            double a=Math.atan2(x,-y)/step;
+            int n=(int)Math.round(a);
+            if((.5-Math.abs(a-n))*step*r<1.6)return GAP;
+            return Math.floorMod(n,sectors);
+        }
+
+        private List<Run> buildShape() {
+            var runs=new ArrayList<Run>();
+            for(int y=-R;y<=R;y++) {
+                int from=-R,prev=OUT;
+                for(int x=-R;x<=R+1;x++){
+                    int next=part(x,y);
+                    if(next!=prev) {
+                        if(prev!=OUT && prev!=CENTER)runs.add(new Run(from,y,x-from,prev));
+                        prev=next;
+                        from=x;
+                    }
+                }
+            }
+            return List.copyOf(runs);
+        }
     }
 }

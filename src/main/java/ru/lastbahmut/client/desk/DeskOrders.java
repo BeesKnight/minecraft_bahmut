@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.CommandPlan;
 
 /** Freeze exactly the visible IDs. A group gesture must never release a garrison. */
@@ -32,9 +33,6 @@ public record DeskOrders(List<Long> ids, boolean mobile, int stages) {
     }
 
     public boolean replaces(String op) {
-        return stages>0 && switch(op) {
-            case "follow","hold","assault","cover","patrol","retreat","clear" -> true;
-            default -> false;
-        };
+        return stages>0 && ("clear".equals(op) || Army.ORDERS.contains(op));
     }
 }
