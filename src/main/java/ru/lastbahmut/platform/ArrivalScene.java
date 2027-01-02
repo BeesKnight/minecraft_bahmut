@@ -203,10 +203,11 @@ public final class ArrivalScene implements Convoy.World {
         boolean loaded = true;
         for (int cx = (x-radius)>>4; cx <= (x+radius)>>4; cx++) {
             for (int cz = (z-radius)>>4; cz <= (z+radius)>>4; cz++) {
-                if (source.getChunkNow(cx, cz) != null) continue;
-                var chunk = new ChunkPos(cx,cz);
+                // Renew even loaded chunks while the party is still in the station.
+                // The same key refreshes the ticket. Sections left behind expire after 80 ticks.
+                var chunk = new ChunkPos(cx, cz);
                 source.addRegionTicket(APPROACH, chunk, 1, chunk);
-                loaded = false;
+                if (source.getChunkNow(cx, cz) == null) loaded = false;
             }
         }
         return loaded;
