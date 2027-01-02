@@ -314,10 +314,12 @@ public final class MatchServer {
     private static void welcome(ServerPlayer player,ru.lastbahmut.api.Board board) {
         var summary=Views.arrival(board);
         if(summary.isEmpty())return;
+        Component route = board.field().operation()==null && board.field().council().isEmpty()
+                ? message(board.field().broken()?"arrival.ford":"arrival.bridge") : Component.literal(summary);
         if(board.field().casualty())tell(player,message("arrival.medicine",summary,Component.keybind("key.lastbahmut.hq")));
         else if(board.profile().equals("long") && board.marks().stream().anyMatch(a->a.kind().equals("friend")))
-            tell(player,message("arrival.friend",summary,Component.keybind("key.lastbahmut.hq")));
-        else tell(player,summary);
+            tell(player,message("arrival.friend",route,Component.keybind("key.lastbahmut.hq")));
+        else tell(player,route);
     }
 
     private static Component receiptMessage(Requests.Receipt receipt) {

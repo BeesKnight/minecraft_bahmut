@@ -140,6 +140,7 @@ final class Orders {
             }
             return translated("lobby.stalled","Нет сил для продолжения · /lb recover или /lb close");
         }
+        if (action.equals("pause") && !lead) return translated("lobby.pause_denied","Только ведущий может управлять паузой.");
         if (action.equals("pause") && lead && m.active()) {
             boolean pause=switch(line) {
                 case "pause" -> !s.paused;
