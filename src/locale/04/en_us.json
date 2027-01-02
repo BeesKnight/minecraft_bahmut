@@ -50,6 +50,7 @@
   "lastbahmut.04.signal.cancelled": "Cancelled",
   "lastbahmut.04.signal.completed": "Completed",
   "lastbahmut.04.signal.contact": "Enemy spotted",
+  "lastbahmut.04.signal.done": "Task complete",
   "lastbahmut.04.signal.field": "Field",
   "lastbahmut.04.signal.go": "On my way",
   "lastbahmut.04.signal.help": "Need help",

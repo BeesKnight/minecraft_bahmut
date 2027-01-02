@@ -45,12 +45,18 @@ public final class Logistics {
     private transient BattleMap map;
     private transient Rescue rescue;
     private transient VeteranReserve veterans;
-    public Logistics repairCrew(Rescue rescue,VeteranReserve veterans) {
+    private transient java.util.function.LongPredicate smithReady;
+    public Logistics repairCrew(Rescue rescue,VeteranReserve veterans,java.util.function.LongPredicate available) {
         this.rescue=rescue;
         this.veterans=veterans;
+        this.smithReady=available;
         return this;
     }
-    long availableSmith() { return rescue==null?0:rescue.availableSmith(veterans); }
+    long availableSmith() {
+        long id=rescue==null?0:rescue.availableSmith(veterans);
+        return id!=0 && smithReady.test(id) && !smithBusy(id)?id:0;
+    }
+    public boolean smithBusy(long id) { return id!=0 && traffic.smithBusy(id); }
     boolean dischargedSmith(long id) { return rescue!=null && rescue.dischargedSmith(id); }
     private transient Integer preferredLane;
     /** Headquarters breaks equal-urgency ties by the destination, never by the sender. */
@@ -201,6 +207,8 @@ public final class Logistics {
     }
     public String refit(int store,double x,double z) { return traffic.refit(store,x,z); }
     public int wagons(int store) { return freight.parked(store); }
+    /** The first crew member is the driver. Empty, enemy and external reinforcement crews have no local ID. */
+    public long driverId(long trip) { return depot.driverId(trip); }
     public String vehicleAt(double x,double z) { return traffic.vehicleAt(x,z); }
     /** A withdrawal wagon already applied damage. Do not halve survivors a second time. */
     public void wreck(double x,double z,Map<Item,Integer> goods) {

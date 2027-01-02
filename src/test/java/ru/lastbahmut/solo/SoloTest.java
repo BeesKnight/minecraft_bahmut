@@ -120,6 +120,29 @@ class SoloTest {
         assertEquals(reserve,c.reserve());
     }
 
+    @Test void unattendedOpeningEscortCoversTheYardUnlessThePlayerOrdersOtherwise() {
+        var c=Campaign.reserveWinter(15,List.of(HERO),1,4107,true);
+        assertTrue(c.land(15));
+        var yard=c.openingBattle();
+        var far=at(BattleMap.load("long").flags().get(4),true);
+        c.tick(far,List.of());
+        var assignment=c.assignments(HERO).getFirst();
+        assertEquals(yard.x(),assignment.targetX());
+        assertEquals(yard.z(),assignment.targetZ());
+        assertEquals("follow",assignment.action());
+        c=Campaign.load(c.save());
+        c.tick(far,List.of());
+        assertEquals(yard.x(),c.assignments(HERO).getFirst().targetX());
+        assertEquals(yard.z(),c.assignments(HERO).getFirst().targetZ());
+        c.order(HERO,assignment.id(),"follow",0,0);
+        c.tick(far,List.of());
+        assertEquals((int)far.getFirst().z(),c.assignments(HERO).getFirst().targetZ());
+        c.order(HERO,assignment.id(),"hold",500,100);
+        c.tick(far,List.of());
+        assertEquals("hold",c.assignments(HERO).getFirst().action());
+        assertEquals(100,c.assignments(HERO).getFirst().targetZ());
+    }
+
     @Test void winterPreparationOffersTheFrontWithoutTouringRearFlags() {
         var map=BattleMap.load("long");
         var c=Campaign.start("long",1,1,2);

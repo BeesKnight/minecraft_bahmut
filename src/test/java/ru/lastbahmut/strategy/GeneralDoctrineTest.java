@@ -153,4 +153,47 @@ class GeneralDoctrineTest {
         assertTrue(groups.getFirst().retreating());
         assertTrue(general.pauseLeft(1800)>0);
     }
+
+    @Test void supplyCutsAndRecoveryKeepPaidStrengthAcrossAllWinterPartySizes() {
+        var winter = BattleMap.load("long");
+        var line = new Front(true,winter);
+        for (var post : winter.flags()) line.addFlag(post.x(),post.z(),post.z()<1000 ? Front.HUMAN : Front.MOB);
+        line.supply();
+        for (int players=1; players<=12; players++) {
+            for (int difficulty=0; difficulty<=3; difficulty++) {
+                for (int seed=0; seed<4; seed++) {
+                    var staff = new General(0);
+                    var troops = new Army();
+                    var supply = new Convoys(players);
+                    supply.attach(line,true);
+                    var accounts = new Mobilization(Profile.LONG.potential(players,difficulty));
+                    accounts.deploy(3,true);
+                    troops.form(Army.ENEMY,3,500,4800,true);
+                    var headquarters = new EnemyCommand(troops);
+                    staff.deployment((x,z)->true);
+                    int start = accounts.total();
+                    int stock = supply.available(start);
+                    assertEquals(0,staff.plan(troops,line,winter,Profile.LONG,difficulty,players,
+                            0,supply.weapons(),0,seed,headquarters,supply,true,false));
+                    assertEquals(stock,supply.available(start));
+                    assertEquals(0,staff.operation());
+                    for (int tick=300; tick<=2100; tick+=300) {
+                        boolean cut = tick==600 || tick==900;
+                        int before = supply.available(accounts.available());
+                        int used = staff.plan(troops,line,winter,Profile.LONG,difficulty,players,
+                                cut ? 0 : before,supply.weapons(),tick,seed,headquarters,supply,true,!cut);
+                        assertTrue(used>=0 && used<=before);
+                        if (cut) {
+                            assertEquals(0,used);
+                            assertEquals(before,supply.available(accounts.available()));
+                        }
+                        accounts.deploy(used,false);
+                        assertEquals(start+3,troops.count(false)+accounts.total());
+                        staff.validate(winter,tick);
+                    }
+                    assertTrue(accounts.total()<start);
+                }
+            }
+        }
+    }
 }

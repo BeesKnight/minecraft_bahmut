@@ -37,6 +37,7 @@ class RearPlannerTest {
         var c=Campaign.start("long",1,1,4110);
         var l=c.logistics();
         var p=l.planner();
+        assertTrue(c.spendMaterial(c.materials()));
         assertTrue(p.request(c,new RearPlanner.Request(MATERIALS,0,1,4)));
         var quote=p.quotes(c).getFirst();
         assertEquals(RearPlanner.Status.SUPPLY,quote.status());

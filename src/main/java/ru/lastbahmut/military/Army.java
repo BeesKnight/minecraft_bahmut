@@ -42,7 +42,7 @@ public final class Army {
         public transient int stationary;
         public transient double progressX,progressZ;
         public transient CommandPlan.Post post;
-        public transient int dutyX,dutyZ;
+        public transient int dutyX,dutyZ,postY;
         public String duty;
         public int dressings;
         public long service;
@@ -170,7 +170,8 @@ public final class Army {
         if (s.leader == 0) return false;
         if (s.guard() || s.retreating() || s.pinned() || s.action.equals("follow")) return true;
         var lead = lead(s);
-        double limit = 12 + s.members.size() * 1.2;
+        // Veterans close ranks earlier, without granting additional speed or combat power.
+        double limit = 12 + s.members.size() * 1.2 - Math.min(3, lead.service / 10.0);
         for (long id : s.members) {
             var f = fighter(id);
             if (f.distance2(lead.x, lead.z) > limit * limit && medicTarget(id) == null) return false;
@@ -180,7 +181,7 @@ public final class Army {
 
     /** Called after tactical offsets, once for each fighter and before either movement executor. */
     public void adjustTarget(Squad s, Fighter f) {
-        f.targetY = 0;
+        f.targetY = f.post == null ? 0 : f.postY;
         if (s.plan != null && s.action.equals("shelter")) s.plan.takeCover(f);
         var patient = medicTarget(f.id);
         if (patient != null) {

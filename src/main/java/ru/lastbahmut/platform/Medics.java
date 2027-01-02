@@ -44,6 +44,8 @@ final class Medics {
         int recoveryPercent;
         boolean returnHome;
         long nextCall;
+        long npcMedic;
+        int npcWork;
         private transient long confirmationUntil;
         private transient Triage.Refusal confirmation;
         transient UUID marker;
@@ -72,8 +74,8 @@ final class Medics {
             if(care==null || !care.occupied(id))return;
             if(stranded!=null && id.equals(care.lead())) {
                 x=stranded.safeX();
-                y=navigation.floor(x,z);
                 z=stranded.safeZ();
+                y=navigation.floor(x,z);
             }
             care.release(id);
         }
@@ -157,7 +159,7 @@ final class Medics {
             for(var npc:rescue.patients()) {
                 if(npc.phase()!=Rescue.Phase.BLEEDING || !npcReachable(level,player,npc.x(),npc.y(),npc.z()))continue;
                 targets.add(new Triage.Target("n"+npc.id(),"№"+npc.id(),(int)(npc.deadline()-match.time()),
-                        player.distanceToSqr(npc.x()+.5,npc.y(),npc.z()+.5),aimed(player,npc.x()+.5,npc.y(),npc.z()+.5),true,
+                        player.distanceToSqr(npc.x(),npc.y(),npc.z()),aimed(player,npc.x(),npc.y(),npc.z()),true,
                         active.stream().anyMatch(a->a.id()==npc.id()),false,false));
             }
         }
@@ -207,7 +209,8 @@ final class Medics {
             return new Triage.Prompt(call?"aid request":"",aidHint,
                     match.campaign==null?"":wound.returnHome?"carry front":"carry home",
                     match.campaign==null?"":wound.returnHome?"Вернуться у безопасного знамени":"Вернуться в крепости",
-                    cost==null?"":confirm?"giveup confirm":"giveup",cost==null?"":cost.price());
+                    cost==null?"":confirm?"giveup confirm":"giveup",cost==null?"":cost.price(),
+                    cost,me.down,me.respawn);
         }
         if(player.isSpectator() || match.s.transport.aboard(player))return Triage.Prompt.NONE;
         var current=assignment(match,id);
@@ -495,14 +498,15 @@ final class Medics {
 
     private static boolean npcReachable(ServerLevel level, ServerPlayer player, double x,double y,double z) {
         var target = new Injury();
-        target.x = x+.5;
+        target.x = x;
         target.y = y;
-        target.z = z+.5;
+        target.z = z;
         return reachable(level,player,target);
     }
 
     private static void npcCare(ServerLevel level, Match match, Set<String> beds) {
         var rescue = match.campaign.rescue();
+        rescue.beginPlayerCare();
         long next = match.time()+1;
         rescue.reserveBeds(beds,next);
         for (var action : rescue.dressings()) {
@@ -514,6 +518,42 @@ final class Medics {
                 message(player,"№" + action.id() + " перевязан. Вызовите обоз через /lb rescue " + action.id());
             } else if (bandage < 0) message(player,"Перевязка прервана.");
         }
+    }
+
+    private static boolean respond(Match match,Match.Member member,ServerPlayer player) {
+        var injury=member.injury;
+        if(match.campaign==null || player==null || injury.care.phase()!=FieldCare.Phase.BLEEDING
+                || injury.care.helper()!=null || injury.npcMedic==0 && injury.nextCall<=match.time()) {
+            injury.npcMedic=0;
+            injury.npcWork=0;
+            return false;
+        }
+        var rescue=match.campaign.rescue();
+        long now=match.time();
+        long id=rescue.medicForPlayer(injury.npcMedic,injury.x,injury.y,injury.z,now,now+member.down);
+        if(id==0) {
+            if(injury.npcMedic!=0)player.sendSystemMessage(Component.translatable("lastbahmut.04.care.interrupted"));
+            injury.npcMedic=0;
+            injury.npcWork=0;
+            return false;
+        }
+        if(injury.npcMedic==0) {
+            injury.npcMedic=id;
+            player.sendSystemMessage(Component.translatable("lastbahmut.04.care.responding",match.campaign.serviceRecord(id).name()));
+        }
+        if(!match.actors.canTreat(id,player)) {
+            injury.npcWork=0;
+            return false;
+        }
+        if(++injury.npcWork<60)return false;
+        injury.npcWork=0;
+        injury.npcMedic=0;
+        if(rescue.completePlayerCare(id)) {
+            member.down=injury.care.stabilizeByMedic();
+            message(player,"Стабилизация завершена. До эвакуации восемь минут.");
+            return true;
+        }
+        return false;
     }
 
     static void tick(ServerLevel level, Match match, List<ServerPlayer> players) {
@@ -586,6 +626,11 @@ final class Medics {
             wound.queuePosition=0;
             wound.waitingForBed=false;
             wound.waitingForSupplies=false;
+        }
+        if(respond(match,member,player)) {
+            marker(level,member);
+            if(player!=null)pin(level,player,wound);
+            return;
         }
         if(player!=null && !member.fieldRevived && care.helper()==null && care.phase()==FieldCare.Phase.BLEEDING
                 && SoloFront.aid(match,player,wound)) {
@@ -704,6 +749,11 @@ final class Medics {
         String person=care.helper()!=null?care.helper():care.lead();
         var helper=person==null?null:match.s.team.get(person);
         String label="Ранение · "+status(member);
+        if(wound.npcMedic!=0 && match.campaign!=null) {
+            var medic=match.campaign.serviceRecord(wound.npcMedic);
+            if(medic!=null)return label+" · "+medic.name()+(wound.npcWork==0?" · идёт к вам":
+                    " · "+Math.ceilDiv(60-wound.npcWork,20)+" с");
+        }
         if(helper==null)return label;
         if(care.work()>0)return label+" · "+helper.name+" · "+Math.ceilDiv(care.work(),20)+" с";
         int eta=match.s.transport.rideSeconds(person,match.time());

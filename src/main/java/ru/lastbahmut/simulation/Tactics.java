@@ -164,6 +164,11 @@ public final class Tactics {
             f.targetX=f.shelterX; f.targetZ=f.shelterZ;
             return;
         }
+        if(!f.local && !s.retreating() && !s.action.equals("shelter") && f.engagement.standing(clock)) {
+            f.targetX=f.x;
+            f.targetZ=f.z;
+            return;
+        }
         var p=s.approach;
         if(p==null)return;
         if(p.task==Task.RESERVE) {

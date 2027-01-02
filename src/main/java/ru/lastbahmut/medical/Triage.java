@@ -7,8 +7,13 @@ import java.util.List;
 public final class Triage {
     private Triage() {}
     public record Prompt(String aidCommand, String aidHint, String carryCommand, String carryHint,
-                         String giveUpCommand,String giveUpCost) {
+                         String giveUpCommand,String giveUpCost,Refusal refusal,int downTicks,int respawnTicks) {
         public static final Prompt NONE = new Prompt("", "", "", "", "", "");
+
+        public Prompt(String aidCommand,String aidHint,String carryCommand,String carryHint,
+                      String giveUpCommand,String giveUpCost) {
+            this(aidCommand,aidHint,carryCommand,carryHint,giveUpCommand,giveUpCost,null,0,0);
+        }
     }
 
     /** A confirmation never covers a change in the casualty's condition or the price of a return. */

@@ -464,7 +464,10 @@ public final class Navigation {
             int distance=grid.open()?grid.bank+4:Math.abs(grid.river-grid.map.point(side>0?"westB":"westA").z());
             double entry=grid.river+.5+side*distance;
             double exit=grid.river+.5-side*distance;
-            if (Math.abs(z-grid.river-.5)>grid.bank+1) {
+            // A replan inside the approach must not turn a unit back towards a waypoint
+            // it has already passed, for example on the first tick after a reload.
+            boolean onApproach=side*(z-entry)<=0 && Math.abs(x-gate-lane)<.5;
+            if (!onApproach && Math.abs(z-grid.river-.5)>grid.bank+1) {
                 if (!grid.open() && Math.abs(z-grid.river-.5)>distance+40 && Grid.lane((int)x,grid.width)>0)
                     legs.add(ground(grid.bridge+lane,entry));
                 legs.add(ground(gate+lane,entry));

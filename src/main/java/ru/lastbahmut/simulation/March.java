@@ -98,17 +98,11 @@ public final class March {
             if (s.leader!=0 && s.action.equals("patrol") && army.lead(s).distance2(s.patrolBack ? s.originX : s.x,
                     s.patrolBack ? s.originZ : s.z) < 9) s.patrolBack = !s.patrolBack;
             double tx = s.patrolBack ? s.originX : s.x, tz = s.patrolBack ? s.originZ : s.z;
-            boolean controlled=s.human && !s.guard();
-            if (controlled && s.leader!=0) drill.begin(army,s,tx,tz);
+            boolean controlled=s.leader!=0 && s.human && !s.guard();
+            if (controlled) drill.begin(army,s,tx,tz);
             int slot = 0;
             for (long id : s.members) {
                 Fighter f = army.fighter(id);
-                if (s.leader == 0) {
-                    f.stationary=0;
-                    f.targetX = f.x;
-                    f.targetZ = f.z;
-                    continue;
-                }
                 // Stagger the formation, leaving all assault positions within capture distance.
                 double offsetX = slot % 5 - 2, offsetZ = (slot / 5 - 1) * (s.human ? -1 : 1);
                 if (controlled) {
@@ -133,6 +127,8 @@ public final class March {
                     f.targetX=tx+(slot-1)%4-1.5;
                     f.targetZ=tz+(slot-1)/4-1.5;
                 }
+                // Apply the medic's XYZ destination and formation hold after tactical orders.
+                army.adjustTarget(s,f);
                 f.targetX = Math.clamp(f.targetX, 1, width - 1);
                 f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
                 if(controlled) navigation.observe(f);
@@ -147,7 +143,7 @@ public final class March {
                 f.z=next.z();
                 navigation.moved(f,next.y());
             }
-            if (controlled && s.leader!=0) s.plan.assigned=true;
+            if (controlled) s.plan.assigned=true;
         }
     }
 

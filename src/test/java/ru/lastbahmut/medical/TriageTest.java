@@ -5,6 +5,18 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TriageTest {
+    @Test void refusalQuoteAndCountdownSurviveTheBoardRoundTrip() {
+        var refusal=new Triage.Refusal(15,true,true,FieldCare.Phase.STABLE);
+        var prompt=new Triage.Prompt("aid request","","carry home","","giveup",refusal.price(),refusal,515,0);
+        var gson=new com.google.gson.Gson();
+        var restored=gson.fromJson(gson.toJson(prompt),Triage.Prompt.class);
+        assertEquals(refusal,restored.refusal());
+        assertEquals(515,restored.downTicks());
+        assertEquals(0,restored.respawnTicks());
+        assertNull(Triage.Prompt.NONE.refusal());
+        assertEquals(0,Triage.Prompt.NONE.downTicks());
+        assertEquals(0,Triage.Prompt.NONE.respawnTicks());
+    }
     private static final Triage.Target NPC=new Triage.Target("n6","№6",80,9,false,true,false,false,false);
     private static final Triage.Target PLAYER=new Triage.Target("p1","Илья",600,1,false,false,false,true,false);
 

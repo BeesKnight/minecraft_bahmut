@@ -16,6 +16,7 @@ public final class Solo {
     public static final int TREATMENT=120;
     private String owner;
     private long escort;
+    private long yardOrderRevision;
     private int size;
     private Objectives objectives=new Objectives();
     private long orderly,treatedAt;
@@ -48,12 +49,19 @@ public final class Solo {
         return mode;
     }
 
+    /** The default escort covers the yard if its commander leaves before giving an order. */
+    public void defendUntilOrdered(long revision) {
+        if (escort <= 0 || revision <= 0) throw new IllegalArgumentException("Неверный приказ охранению");
+        yardOrderRevision = revision;
+    }
+
     public boolean treating(long id) { return work > 0 && orderly == id; }
     public boolean owns(String id) { return owner.equals(id); }
     public long escort() { return escort; }
     public int work() { return work; }
     public boolean medic() { return medic; }
     public int completed() { return objectives.completed(); }
+    public boolean defendingYard() { return objectives.defendingYard(); }
     public record Order(int x, int z, String caption, String status, String key, List<String> args) {
         public Order { args = List.copyOf(args); }
     }
@@ -76,6 +84,7 @@ public final class Solo {
         String result=c.recruit(owner,size);
         for(long id:c.squads(owner))if(!before.contains(id)) {
             escort=id;
+            yardOrderRevision=0;
             return "Охранение №"+id+" · "+size+" бойцов из резерва. Идут от казармы.";
         }
         return result;
@@ -109,7 +118,14 @@ public final class Solo {
         if(now-treatedAt>1 || p.active())interrupt();
         if(s!=null && owns(s.controller()) && s.action.equals("follow")) {
             following=true;
-            if(!p.active()) { s.x=p.x();s.z=p.z(); }
+            var battle = c.openingBattle();
+            if (yardOrderRevision != 0 && (s.revision() != yardOrderRevision || battle == null || !battle.active()))
+                yardOrderRevision = 0;
+            if (yardOrderRevision != 0 && Math.hypot(p.x()-battle.x(),p.z()-battle.z()) > 64) {
+                s.x = battle.x();
+                s.z = battle.z();
+                following = false;
+            } else if(!p.active()) { s.x=p.x();s.z=p.z(); }
             else if(c.preparationLeft()==0) {
                 var point=objectives.cover(front,p);
                 if(point!=null) {
@@ -167,8 +183,8 @@ public final class Solo {
         }
         for(long id:s.members) {
             var f=army.fighter(id);
-            if(c.rescue().medicTarget(id)!=null || !"medic".equals(f.duty) || f.dressings==0 || f.distance2(x,z)>16 || f.shelterUntil>now
-                    || !c.visible(f.x,f.z,x,z) || !reachable.test(id))continue;
+            if(!"medic".equals(f.duty) || f.dressings==0 || f.distance2(x,z)>16 || f.shelterUntil>now
+                    || c.rescue().medicTarget(id)!=null || !c.visible(f.x,f.z,x,z) || !reachable.test(id))continue;
             if(id!=orderly || treatedAt!=now-1)work=0;
             treatedAt=now;orderly=id;
             if(++work<TREATMENT)return false;
@@ -186,6 +202,7 @@ public final class Solo {
         if(owner==null || owner.isBlank() || owner.length()>128 || owner.startsWith("@")
                 || escort<0 || escort!=0 && s==null && !army.wasIssued(escort)
                 || s!=null && (!s.human || !owner.equals(s.owner) || s.guard()) || size!=(map.sectors()==3?3:6)
+                || yardOrderRevision < 0 || yardOrderRevision > 0 && (escort == 0 || s != null && yardOrderRevision > s.revision())
                 || work<0 || work>=TREATMENT || orderly<0 || (work==0)!=(orderly==0)
                 || status==null || status.length()>256 || update==null || update.length()>256
                 || until<0 || until>time+160 || treatedAt<0 || treatedAt>time || objectives==null)

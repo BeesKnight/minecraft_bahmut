@@ -10,6 +10,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FieldCareTest {
+    @Test void aSoldierCannotCompleteAPlayersDressingOrRestartEvacuationTime() {
+        var care=new FieldCare();
+        assertTrue(care.begin("player",true,false));
+        assertThrows(IllegalStateException.class,care::stabilizeByMedic);
+        care.release("player");
+        assertEquals(MedicalStation.EVACUATION_TICKS,care.stabilizeByMedic());
+        assertThrows(IllegalStateException.class,care::stabilizeByMedic);
+        assertEquals(FieldCare.Phase.STABLE,care.phase());
+    }
     private static FieldCare stabilized() {
         var care = new FieldCare();
         assertTrue(care.begin("medic", true, false));
