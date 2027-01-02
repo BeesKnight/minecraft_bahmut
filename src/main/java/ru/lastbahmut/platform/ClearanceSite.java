@@ -52,21 +52,27 @@ final class ClearanceSite implements Clearance.Site {
             if(campaign.withdrawal().closed(c.x(),c.z()))blocked=true;
         }
         if(blocked)return Status.BLOCKED;
-        if(units==null)units=campaign.units();
+        // The navigation overlay includes remote siege cuts as well as construction.
+        // Confirm the entire remaining object before counting work on just one block.
+        if(!d.intact(campaign.navigation()::tileAt))return Status.CHANGED;
+        for(var c:d.blocks()) {
+            if(match.s.works.occupied(c.x(),c.z()) || !Battlefield.matches(level,pos(c),MapBuilder.state(c.tile())))
+                return Status.CHANGED;
+        }
         var target=d.blocks().getFirst();
+        if(!Battlefield.matches(level,pos(target).above(),Blocks.AIR.defaultBlockState()))return Status.CHANGED;
+        if(units==null)units=campaign.units();
         for(var u:units) {
             double dx=u.x()-target.x()-.5,dz=u.z()-target.z()-.5;
-            if(!u.human() && dx*dx+dz*dz<18*18)return Status.FIRE;
-            if(Math.abs(dx)<.8 && Math.abs(dz)<.8)return Status.BLOCKED;
+            if(u.health()<=0)continue;
+            double dy=u.y()-target.y();
+            if(!u.human() && dx*dx+dy*dy+dz*dz<18*18)return Status.FIRE;
+            if(Math.abs(dx)<.8 && Math.abs(dz)<.8 && dy>=-2 && dy<=1)return Status.BLOCKED;
         }
         if(level.getChunkSource().getChunkNow(target.x()>>4,target.z()>>4)!=null) {
             var top=new AABB(pos(target)).deflate(.1,0,.1).expandTowards(0,.1,0);
             if(!level.getEntitiesOfClass(LivingEntity.class,top,e->e.isAlive() && !e.isSpectator()).isEmpty())
                 return Status.BLOCKED;
-        }
-        for(var c:d.blocks()) {
-            if(match.s.works.occupied(c.x(),c.z()) || !Battlefield.matches(level,pos(c),MapBuilder.state(c.tile())))
-                return Status.CHANGED;
         }
         return Status.READY;
     }

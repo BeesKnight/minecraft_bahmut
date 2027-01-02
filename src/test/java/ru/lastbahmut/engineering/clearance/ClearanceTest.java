@@ -177,6 +177,45 @@ final class ClearanceTest {
         assertEquals(d.kind().materials,site.received.get("winter/"+d.id()));
     }
 
+    @Test void partialLowCoverRetainsTheSameSurveyIdAndTopAfterCancellationAndReload() {
+        var p=map.point("hollowLog");
+        var area=Area.object(log.id());
+        assertEquals(p.y()+1,clearance.topAt(p.x(),p.z()).y());
+        int order=clearance.order("a",true,0,"a",area,1,site).order();
+        tick(20);
+        assertEquals(p.y(),clearance.topAt(p.x(),p.z()).y());
+        assertEquals(CANCELLED,clearance.cancel("a",true,clearance.revision(),"b",order).status());
+        restart();
+        assertEquals(p.y(),clearance.topAt(p.x(),p.z()).y());
+        assertEquals(log.id(),clearance.preview(area,site).entries().getFirst().debris().id());
+        assertEquals(ACCEPTED,clearance.order("a",true,clearance.revision(),"c",area,1,site).status());
+        tick(80);
+        assertNull(clearance.topAt(p.x(),p.z()));
+        assertNull(clearance.topAt(-1,p.z()));
+        assertNull(clearance.topAt(p.x(),Integer.MAX_VALUE));
+        restart();
+        assertNull(clearance.topAt(p.x(),p.z()));
+        assertEquals(1,site.payments);
+    }
+
+    @Test void alteredObjectDefersWithoutFundingItsRemovalOrBlockingTheOtherJob() {
+        int order=clearance.order("a",true,0,"a",hollow,1,site).order();
+        tick(30);
+        site.denied.put(log.id(),CHANGED);
+        tick(81);
+        assertEquals(CHANGED,clearance.orders().getFirst().status());
+        assertEquals(fence.kind().materials,clearance.credited(order));
+        restart();
+        tick(50);
+        assertEquals(70,clearance.orders().getFirst().remaining());
+        assertTrue(clearance.tasks(site).isEmpty());
+        site.denied.clear();
+        tick(70);
+        assertTrue(clearance.orders().isEmpty());
+        assertEquals(new Debris.Yield(10,0,0),clearance.credited(order));
+        assertEquals(2,site.payments);
+    }
+
     @Test void loadingUnregisteredWorkDoesNotCreateSalvage() {
         clearance.order("a",true,0,"req",hollow,2,site);
         tick(1);

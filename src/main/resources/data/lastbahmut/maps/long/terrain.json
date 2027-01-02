@@ -16,7 +16,21 @@
     {"shape":"dome","x":222,"z":2520,"rx":57,"rz":20,"rise":-2},
     {"shape":"dome","x":787,"z":2583,"rx":63,"rz":22,"rise":-2},
     {"shape":"bench","x":610,"z":3530,"rx":44,"rz":80,"rise":7},
-    {"shape":"dome","x":590,"z":3530,"rx":13,"rz":16,"rise":15}
+    {"shape":"dome","x":590,"z":3530,"rx":13,"rz":16,"rise":15},
+    {"shape":"ridge","x":436,"z":1091,"rx":14,"rz":74,"rise":-4},
+    {"shape":"ridge","x":459,"z":1087,"rx":15,"rz":57,"rise":6},
+    {"shape":"shelf","x":233,"z":1798,"rx":16,"rz":39,"rise":8},
+    {"shape":"shelf","x":188,"z":1853,"rx":31,"rz":15,"rise":6},
+    {"shape":"ridge","x":694,"z":2140,"rx":22,"rz":77,"rise":10},
+    {"shape":"oxbow","x":332,"z":2513,"rx":68,"rz":17,"rise":-3},
+    {"shape":"oxbow","x":662,"z":2593,"rx":76,"rz":18,"rise":-3},
+    {"shape":"ridge","x":431,"z":2922,"rx":18,"rz":75,"rise":-5},
+    {"shape":"ridge","x":405,"z":2939,"rx":15,"rz":65,"rise":6},
+    {"shape":"ridge","x":600,"z":3410,"rx":75,"rz":19,"rise":8},
+    {"shape":"ridge","x":457,"z":4132,"rx":42,"rz":14,"rise":7},
+    {"shape":"ridge","x":552,"z":4385,"rx":49,"rz":18,"rise":-4},
+    {"shape":"ridge","x":537,"z":4804,"rx":16,"rz":53,"rise":-4},
+    {"shape":"ridge","x":562,"z":4812,"rx":18,"rz":59,"rise":8}
   ],
   "terraces": [
     {"left":332,"north":2980,"right":675,"south":3372},
@@ -55,6 +69,14 @@
     {"id":"passEnd","x":500,"z":3610},
     {"id":"passSaddle","x":590,"z":3530},
     {"id":"westFloodplain","x":222,"z":2520},
-    {"id":"quarryLip","x":837,"z":1189}
+    {"id":"quarryLip","x":837,"z":1189},
+    {"id":"millRace","x":436,"z":1091},
+    {"id":"coalSteps","x":233,"z":1798},
+    {"id":"ironSpur","x":694,"z":2140},
+    {"id":"westOxbow","x":332,"z":2513},
+    {"id":"eastOxbow","x":662,"z":2593},
+    {"id":"cityCut","x":431,"z":2922},
+    {"id":"siegeRise","x":457,"z":4132},
+    {"id":"citadelFold","x":537,"z":4804}
   ]
 }

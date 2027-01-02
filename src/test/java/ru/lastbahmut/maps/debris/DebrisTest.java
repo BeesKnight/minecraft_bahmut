@@ -19,6 +19,10 @@ final class DebrisTest {
             assertEquals(map.sectors()==0,plan.debris().isEmpty());
             for(var d:plan.debris()) {
                 assertTrue(ids.add(d.id()));
+                assertTrue(d.intact(plan::tileAt),d::id);
+                assertEquals(map.id()+"/"+map.version()+"/"+map.seed()+"/"+d.kind().name()+"/"
+                        +d.at().x()+"/"+d.at().z(),d.id());
+                assertTrue(d.id().length()<=96);
                 assertEquals(Grid.sector(d.at().z(),map.length()),d.sector());
                 int previous=Integer.MAX_VALUE;
                 for(var c:d.blocks()) {
@@ -29,13 +33,26 @@ final class DebrisTest {
                     assertNotEquals(MapPlan.Tile.AIR,plan.tileAt(c.x(),c.y()-1,c.z()),d::id);
                     assertTrue(c.y()>=map.feet(c.x(),c.z()));
                     assertFalse(Set.of(MapPlan.Tile.BARREL,MapPlan.Tile.LODESTONE,MapPlan.Tile.CRAFTING_TABLE,
-                            MapPlan.Tile.AIR,MapPlan.Tile.FURNACE,MapPlan.Tile.SPRUCE_LEAVES).contains(c.tile()));
+                            MapPlan.Tile.AIR,MapPlan.Tile.FURNACE,MapPlan.Tile.SPRUCE_LEAVES,
+                            MapPlan.Tile.WEATHERED_COPPER,MapPlan.Tile.COPPER_GRATE).contains(c.tile()));
                 }
                 for(var c:d.scars()) {
                     assertEquals(map.feet(c.x(),c.z())-1,c.y());
                     assertEquals(c.tile(),plan.tileAt(c.x(),c.y(),c.z()));
                 }
             }
+        }
+    }
+
+    @Test void evenReservedLandmarksCannotOverwriteForeignBlocksOrSpanAir() {
+        var map=BattleMap.load("long");
+        var at=map.point("hollowLog");
+        for(var conflict:List.of(MapPlan.Tile.BARREL,MapPlan.Tile.AIR)) {
+            int y=conflict==MapPlan.Tile.AIR?at.y()-1:at.y();
+            assertThrows(IllegalArgumentException.class,()->Debris.generate(map,(x,z,r)->false,(x,h,z)->{
+                if(x==at.x() && z==at.z() && h==y)return conflict;
+                return h<map.feet(x,z)?MapPlan.Tile.SNOW_BLOCK:MapPlan.Tile.AIR;
+            }));
         }
     }
 

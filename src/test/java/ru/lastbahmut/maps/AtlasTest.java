@@ -47,6 +47,14 @@ final class AtlasTest {
         assertTrue(green(pixel(page, x - 30, z + map.riverRadius())) > green(deep), "shallows");
         assertWarm(pixel(page, x, z), "timber deck");
         assertWarm(pixel(page, map.point("westA").x(), z), "western crossing");
+        if(profile.equals("long"))for(String id:java.util.List.of("westOxbow","eastOxbow")) {
+            var p=map.point(id);
+            assertFalse(mask.clear(p.x(),p.z()));
+            assertFalse(mask.road(p.x(),p.z()));
+            assertEquals(p.y(),mask.feet(p.x(),p.z()));
+            int bed=pixel(page,p.x(),p.z());
+            assertTrue(blue(bed)>red(bed)+35,id);
+        }
         BattleMap.Point hospital = map.point("hospital");
         assertWarm(pixel(page, hospital.x(), hospital.z()), "hospital roof");
         int light = pixel(page, hospital.x(), hospital.z() - 10);
