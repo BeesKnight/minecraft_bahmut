@@ -225,8 +225,8 @@ final class FieldWorks {
         return report+(quote.reason().isBlank()?"":" "+quote.reason());
     }
 
-    void marks(List<ru.lastbahmut.api.Board.Mark> out,int x,int z) {
-        siege.marks(out);
+    void marks(List<ru.lastbahmut.api.Board.Mark> out,int x,int z,ru.lastbahmut.campaign.Campaign campaign) {
+        siege.marks(out,x,z,campaign);
         for(var cargo:stock.returns().stream().limit(12).toList())out.add(new Board.Mark((int)cargo.x(),(int)cargo.z(),
                 cargo.title(),0xffe6b874,"work"));
         if(crew.wagon.running())out.add(new ru.lastbahmut.api.Board.Mark((int)crew.wagon.x(),(int)crew.wagon.z(),
@@ -289,6 +289,16 @@ final class FieldWorks {
     List<String> queue(int count) {
         prepareQueue();
         return jobs.stream().limit(count).map(this::line).toList();
+    }
+
+    int freeableCrew(Match m,ServerPlayer p) {
+        if(!designer(p,m) || crew.size()==1 && crew.wagon.load()>0)return 0;
+        return crew.size();
+    }
+
+    String releaseBuilder(ServerLevel level,ServerPlayer p,Match m,int next) {
+        if(next<0 || next+1!=freeableCrew(m,p))return "Бригада уже изменилась.";
+        return manage(level,p,m,new String[]{"works","crew",Integer.toString(next)});
     }
 
     private String manage(ServerLevel level,ServerPlayer p,Match m,String[] args) {

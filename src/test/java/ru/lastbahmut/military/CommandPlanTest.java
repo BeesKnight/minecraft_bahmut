@@ -174,6 +174,22 @@ class CommandPlanTest {
         assertEquals(159,a.z);
     }
 
+    @Test void aGarrisonReleasesAndReoccupiesThePortWhenArrowsRunOutAndReturn() {
+        var squad=team(4);
+        var fort=new Blueprint(Blueprint.Kind.BUNKER,250,176,0,1);
+        march.navigation().works(List.of(fort));
+        cmd(""+squad.id,"hold",250,176);
+        run(500);
+        var archer=army.fighter(view(squad.id).posts().stream().filter(p->p.role().equals("Бойница"))
+                .findFirst().orElseThrow().fighter());
+        archer.arrows=0;
+        run(1);
+        assertNotEquals("Бойница",archer.post.role());
+        archer.arrows=12;
+        run(1);
+        assertEquals("Бойница",archer.post.role());
+    }
+
     @Test void garrisonStaysAfterAllFollowAndReassignsDamagedPositions() {
         long a=team(8).id,b=team(4).id;
         Blueprint fort=new Blueprint(Blueprint.Kind.BUNKER,250,176,0,1);

@@ -153,7 +153,7 @@ final class Views {
                 }
             }
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
-            s.works.marks(marks,p.getBlockX(),p.getBlockZ());
+            s.works.marks(marks,p.getBlockX(),p.getBlockZ(),m.campaign);
             var plotted = new HashSet<Long>();
             for (var unit : c.units()) if (unit.human() && plotted.size()<40 && plotted.add(unit.squad()))
                 marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff68cdec,"squad"));
@@ -194,7 +194,7 @@ final class Views {
         var operation=plan==null?null:new Board.Operation(plan.target(),plan.summary(),plan.duties(),
                 plan.owners().stream().map(owner->owner.isEmpty()?"":name(m,owner)).toList(),
                 plan.duty(),plan.ready(),plan.readyCount(),plan.total(),plan.countdown(),
-                enabled && m.campaign.mayPlan(id),m.campaign.defence(),m.campaign.wing(id));
+                enabled && m.campaign.mayPlan(id),m.campaign.defence(),m.campaign.wing(id),m.campaign.request(id));
         if(enabled && !solo && operation!=null) {
             var target=operation.target();
             String task=plan.duty()==0?"Свободно":plan.duties().get(plan.duty()-1);
@@ -231,7 +231,10 @@ final class Views {
                         Medics.prompt(p.serverLevel(),p,m),operation,h,
                         member && m.campaign!=null && m.campaign.respite(),
                         member && s.paused && !s.stalled && m.campaign!=null?briefing(m,id,post,h):List.of(),
-                        member?me.number:0,member && (me.down>0 || me.respawn>0)),
+                        member?me.number:0,member && (me.down>0 || me.respawn>0),
+                        member && s.phase==Match.Phase.LOBBY?ru.lastbahmut.campaign.KitChoice.suggest(s.team.entrySet()
+                                .stream().filter(e->!e.getKey().equals(id)).map(e->e.getValue().kit).toList()):"",
+                        s.stalled,member?Quartermaster.relief(m,p):List.of()),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",

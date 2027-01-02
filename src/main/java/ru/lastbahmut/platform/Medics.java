@@ -139,6 +139,10 @@ final class Medics {
                 .findFirst().orElse(null);
     }
 
+    static boolean busy(Match match,String id) {
+        return assignment(match,id)!=null || match.campaign!=null && match.campaign.rescue().busy(id);
+    }
+
     static Triage.Prompt prompt(ServerLevel level,ServerPlayer player,Match match) {
         String id=Match.id(player);
         var me=match.s.team.get(id);
@@ -310,8 +314,8 @@ final class Medics {
         return new Ambulance(target.getKey(),member.name,member.down,result);
     }
 
-    /** Keep the stretcher on the same bank as the bearer after a bridge collapse or dismount. */
-    static void alight(Match match,ServerPlayer bearer) {
+    /** A boarding or dismount can move the bearer further than the on-foot reach in one tick. */
+    static void anchorStretcher(Match match,ServerPlayer bearer) {
         String id=Match.id(bearer);
         roster(match).map(e->e.getValue().injury).filter(w->w!=null && w.care!=null && id.equals(w.care.lead()))
                 .forEach(w->w.anchor(bearer));
@@ -485,7 +489,8 @@ final class Medics {
         if (!admit(level,match,member,player,beds)) {
             var helper = online(level, match, care.helper());
             boolean revive = care.phase() == FieldCare.Phase.STABLE;
-            int item = reachable(level, helper, wound) ? slot(helper, revive ? Items.HONEY_BOTTLE : Items.PAPER) : -1;
+            boolean ready = reachable(level, helper, wound) && (!revive || medic(match.s.team.get(care.helper())));
+            int item = ready ? slot(helper, revive ? Items.HONEY_BOTTLE : Items.PAPER) : -1;
             var progress = care.tick(member.down, item >= 0);
             member.down = progress.remaining();
             switch (progress.event()) {

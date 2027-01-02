@@ -32,6 +32,8 @@ import ru.lastbahmut.strategy.EnemyWithdrawal;
 import ru.lastbahmut.strategy.Mobilization;
 import ru.lastbahmut.strategy.Recon;
 import ru.lastbahmut.solo.WinterGoals;
+import ru.lastbahmut.siege.BattleDamage;
+import ru.lastbahmut.intelligence.Dispatch;
 
 import static ru.lastbahmut.campaign.Profile.MINUTE;
 import static ru.lastbahmut.campaign.Profile.SECOND;
@@ -90,6 +92,28 @@ public final class Campaign {
     }
     private ru.lastbahmut.solo.Solo solo;
     private OperationPlan plan;
+    private final FieldRequests requests=new FieldRequests();
+    private transient Dispatch mail;
+    private transient BattleDamage fieldDamage;
+    private transient List<Player> observers;
+    private transient Set<String> bandages,repairers;
+    public void evidence(Dispatch dispatch,BattleDamage damage,
+                         Set<String> equipped,Set<String> staff) {
+        mail=dispatch;
+        fieldDamage=damage;
+        bandages=Set.copyOf(equipped);
+        repairers=Set.copyOf(staff);
+    }
+    public FieldRequests.View request(String id) {
+        if(plan==null || !plan.member(id) || finished())return null;
+        var view=requests.view(plan.number(id),id,time,mail);
+        if(view!=null && view.kind()==FieldRequests.Kind.BREACH) {
+            var d=fieldDamage==null?null:fieldDamage.damage(view.source());
+            if(d==null || d.x()!=view.x() || d.z()!=view.z() || observers==null ||
+                    observers.stream().noneMatch(p->p.active() && id.equals(p.id()) && showDamage(d,p.x(),p.z())))return null;
+        }
+        return view;
+    }
     private long[] patrols;
     public ru.lastbahmut.solo.Solo solo() { return solo; }
     public void solo(String player) {
@@ -229,6 +253,7 @@ public final class Campaign {
     public void roster(Collection<String> team) {
         if(plan!=null) {
             plan.roster(team,front);
+            if(!plan.split())requests.merge();
             logistics().preferredLane(plan.supplyLane());
         }
     }
@@ -602,13 +627,36 @@ public final class Campaign {
                 .map(r -> new Report(r.x(),r.z(),r.seen(),r.expires(),r.label(),r.count()>0)).toList();
     }
     public String forecast() { return general.friendly().forecast(time); }
+    /** An enemy gate is observable terrain, never a remote report of the garrison's repairs. */
+    public boolean showDamage(BattleDamage.Damage d,double x,double z) {
+        return !d.gate() || Math.abs(d.z()-map.spawn(true).z())<=38 ||
+                inside(x,z) && Math.hypot(x-d.x(),z-d.z())<=48 && visible(x,z,d.x(),d.z());
+    }
+
+    /** Check both virtual units and the loaded blocks/entities supplied by the siege adapter. */
+    public boolean mendGate(BattleDamage damage,long id,boolean clear) {
+        var d=damage.damage(id);
+        if(profile!=Profile.LONG || !accepting() || time<battleAt || d==null || !d.gate()
+                || Math.abs(d.z()-map.spawn(false).z())>38)return false;
+        boolean garrison=false;
+        if(clear && ready("enemyStore",MOB) && traffic.bridgeKitsReady())for(var f:army.fighters()) {
+            double dist=f.distance2(d.x(),d.z());
+            if(dist<=16 || f.human && dist<=144) {garrison=false;break;}
+            if(!f.human && dist<=128*128 && army.squad(f.squad).guard())garrison=true;
+        }
+        return damage.mend(id,time,garrison,traffic::spendBridgeKits);
+    }
+
+    boolean evacuating() {
+        return withdrawal.active() || rescue.wagons().stream().anyMatch(w->w.aboard()>0 || w.reserved()>0);
+    }
     public boolean respite() {return !finished() && time>=battleAt && general.pauseLeft(time)>0;}
     public List<String> council() {
         var rows=new ArrayList<String>();
         if(!finished() && time>=battleAt) {
             long rest=general.pauseLeft(time);
             if(rest>0)rows.add("Передышка · без новых волн ещё "+Math.ceilDiv(rest,SECOND)+" с");
-            else if(withdrawal.movingCasualties())rows.add("Идёт эвакуация раненых · новые волны отложены");
+            else if(evacuating())rows.add("Идёт эвакуация · новые волны отложены");
             if(reserve()<6) {
                 if(depot.workers()>0)rows.add("Резерв · освободите смену в тылу. Занято "+depot.workers());
                 if(workersHired()>0)rows.add("Резерв · верните строителей. В бригаде "+workersHired());
@@ -1198,6 +1246,7 @@ public final class Campaign {
     }
 
     public void tick(List<Player> online, List<Presence> visible) {
+        observers=List.copyOf(online);
         emptyPause = online.isEmpty();
         if (!accepting()) return;
         time++;
@@ -1278,6 +1327,10 @@ public final class Campaign {
             general.observe(army, witnesses, map, time, front, this::message);
             brief();
         }
+        if(plan!=null && time%SECOND==0) {
+            var signals=new FieldSignals(this,map,army,front,mail,fieldDamage,bandages,repairers,general);
+            requests.update(time,signals.near(online,plan,1),plan.split()?signals.near(online,plan,2):List.of());
+        }
         if (time % 300 == 0) {
             if(strength!=null && time%(3*MINUTE)==0 && ready("enemyBarracks",MOB)
                     && strength.available()<Profile.scale(1000,players))strength.muster(Profile.scale(180,players));
@@ -1285,7 +1338,7 @@ public final class Campaign {
             boolean depotOpen = ready("enemyStore",MOB);
             boolean workshop = ready(map.points().containsKey("siege") ? "siege" : "foundry",MOB);
             general.deployment((x,z)->clearMuster(online,x,z));
-            int allocated = withdrawal.movingCasualties()?0:general.plan(army, front, map, profile, difficulty, players,
+            int allocated = evacuating()?0:general.plan(army, front, map, profile, difficulty, players,
                 depotOpen ? traffic.available(strength==null?potential:strength.available()) : 0, traffic.weapons(), time, seed,
                 command,traffic,workshop,ready("crossingTower2",MOB));
             potential -= allocated;
@@ -1343,6 +1396,7 @@ public final class Campaign {
             throw new IllegalArgumentException("Неверный профиль операции");
         if(plan!=null) {
             plan.validate(map,army,time,battleAt);
+            requests.validate(map,time,plan.split());
             var ids=new HashSet<Long>();
             if(patrols.length!=3)throw new IllegalArgumentException("Повреждены дозоры");
             for(long id:patrols)if(id!=0 && (!ids.add(id) ||

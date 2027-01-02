@@ -60,6 +60,10 @@ public final class MatchServer {
         });
         bus.addListener(MatchServer::stop);
         bus.addListener(MatchServer::joinWorld);
+        bus.addListener((net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent.Start event)->{
+            if(event.getEntity() instanceof ServerPlayer p && p.serverLevel().dimension().equals(FRONT)
+                    && blockedUse(Match.of(p.serverLevel()),p,event.getItem()))event.setCanceled(true);
+        });
         bus.addListener(MatchServer::damage);
         bus.addListener(Classes::loose);
         bus.addListener(Classes::charge);
@@ -156,7 +160,10 @@ public final class MatchServer {
             return 0;
         }
         var m = Match.of(level);
-        if(p.serverLevel()==level) TruceLine.check(level,m,p);
+        if(p.serverLevel()==level) {
+            TruceLine.check(level,m,p);
+            if(m.s.paused)holdPosition(m,p);
+        }
         if (line.equals("menu") || line.equals("view")) {
             Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
             return 1;
@@ -247,7 +254,10 @@ public final class MatchServer {
         var member=m.s.team.get(Match.id(p));
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,"У вас есть сохранённая позиция на фронте. Введите /lb join для возврата.");
-        if(p.serverLevel()==level) TruceLine.check(level,m,p);
+        if(p.serverLevel()==level) {
+            TruceLine.check(level,m,p);
+            if(m.s.paused)holdPosition(m,p);
+        }
         if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tellMap(p,""," или /lb — открыть штаб. /lb leave — вернуться.");
         Link.send(p,Views.forPlayer(p,m),member!=null && m.s.paused);
     }
@@ -319,6 +329,7 @@ public final class MatchServer {
             List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();
             if(now%20==0 && !players.isEmpty()) succession(m,players);
             if (players.isEmpty() || m.s.paused) {
+                if(m.s.paused)players.forEach(p->holdPosition(m,p));
                 Medics.hold(level,m);
                 m.actors.freeze();
                 m.rescue.clear();
@@ -345,6 +356,18 @@ public final class MatchServer {
         }
     }
 
+    /** The server holds participants in place even if their client closes the break screen. */
+    static void holdPosition(Match m,ServerPlayer p) {
+        var member=m.s.team.get(Match.id(p));
+        if(member==null || member.needsRestore || member.down>0 || member.respawn>0 || p.isPassenger())return;
+        if(member.breakPosition==null)member.breakPosition=p.position();
+        var pos=member.breakPosition;
+        if(p.position().distanceToSqr(pos)>.0025)p.teleportTo(pos.x,pos.y,pos.z);
+        p.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        p.fallDistance=0;
+        if(p.isUsingItem())p.stopUsingItem();
+    }
+
     static void succession(Match m,List<ServerPlayer> players) {
         var effective=new HashMap<String,ServerPlayer>();
         for(var player:players) {
@@ -353,14 +376,26 @@ public final class MatchServer {
             effective.put(Match.id(player),player);
         }
         var s=m.s;
+        boolean absent=players.stream().noneMatch(p->Match.id(p).equals(s.leader));
+        boolean immobilized=s.paused || effective.isEmpty() && m.campaign!=null && m.campaign.reserve()==0;
+        if(!absent || !immobilized)m.absentLeaderSeconds=0;
+        else m.absentLeaderSeconds++;
+        // On a break nobody can walk to HQ. If everyone is out, a replacement may require a shift release.
+        boolean remote=absent && immobilized && m.absentLeaderSeconds>=60;
+        if(remote && effective.isEmpty())for(var player:players) {
+            var member=s.team.get(Match.id(player));
+            if(member!=null && (s.paused || member.respawn>0))effective.put(Match.id(player),player);
+        }
         if(effective.isEmpty() || effective.containsKey(s.leader))return;
         var spawn=m.map.spawn(true);
         String candidate=effective.containsKey(s.deputy)?s.deputy:effective.containsKey(s.founder)?s.founder:
                 s.team.keySet().stream().filter(id->effective.containsKey(id)
-                && effective.get(id).distanceToSqr(spawn.x(),spawn.y(),spawn.z())<=256).findFirst().orElse("");
+                && (remote || effective.get(id).distanceToSqr(spawn.x(),spawn.y(),spawn.z())<=256)).findFirst().orElse("");
         if(candidate.isEmpty()) return;
         s.leader=candidate;
+        m.absentLeaderSeconds=0;
         if(candidate.equals(s.deputy))s.deputy="";
+        if(m.campaign!=null)m.campaign.commanders(s.leader,s.deputy);
         String text="Командование принял "+s.team.get(candidate).name+". Действующие приказы сохранены.";
         m.note(text);
         s.revision++;
@@ -444,8 +479,25 @@ public final class MatchServer {
             m.commit(new UUID(0,m.time()));
     }
 
+    static boolean blockedUse(Match m,ServerPlayer player,net.minecraft.world.item.ItemStack stack) {
+        if(m.s.paused && m.s.team.containsKey(Match.id(player)))return true;
+        return m.s.transport.aboard(player) && (stack.is(net.minecraft.world.item.Items.BOW)
+                || stack.is(net.minecraft.world.item.Items.CROSSBOW) || stack.is(net.minecraft.world.item.Items.SPYGLASS)
+                || stack.is(net.minecraft.world.item.Items.FIRE_CHARGE));
+    }
+
+    static boolean blockedShot(Match m,net.minecraft.world.entity.projectile.Projectile shot) {
+        return shot.getOwner() instanceof ServerPlayer p && (m.s.transport.aboard(p)
+                || m.s.paused && m.s.team.containsKey(Match.id(p)));
+    }
+
     private static void joinWorld(EntityJoinLevelEvent e) {
         if (!(e.getLevel() instanceof ServerLevel level) || !level.dimension().equals(FRONT)) return;
+        if(!e.loadedFromDisk() && e.getEntity() instanceof net.minecraft.world.entity.projectile.Projectile shot
+                && blockedShot(Match.of(level),shot)) {
+            e.setCanceled(true);
+            return;
+        }
         if (!e.loadedFromDisk() && e.getEntity() instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow
                 && arrow.getOwner() instanceof ServerPlayer) Classes.shot(arrow,Match.of(level));
         if (e.getEntity() instanceof Mob && !e.getEntity().getTags().contains(Actors.ACTOR) ||

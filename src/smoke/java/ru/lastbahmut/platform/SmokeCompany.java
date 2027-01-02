@@ -131,6 +131,7 @@ public final class SmokeCompany {
                 restarted=true;
                 populate(level,m);
                 issue(level,m,0,"pause off");
+                check(!m.s.paused,"resume rejected");
                 begin=m.time();
                 MatchServer.metrics=new ru.lastbahmut.core.Timings();
             }
@@ -141,18 +142,22 @@ public final class SmokeCompany {
             int stuck=0;
             for(var p:players) {
                 var snapshot=Views.forPlayer(p,m);
-                check(snapshot.member() && snapshot.players()==12,"bad view");
+                check(snapshot.member() && snapshot.players()==12 && snapshot.field().operation()!=null
+                        && snapshot.field().operation().wing()!=null,"missing wing in participant view");
                 stuck+=m.campaign.stragglers(Match.id(p)).size();
             }
             highWater=Math.max(stuck,highWater);
             var ids=m.campaign.squads(id(0));
-            if(!ids.isEmpty())issue(level,m,0,"command "+ids.getFirst()+" follow");
+            check(!ids.isEmpty(),"no squad for follow");
+            String order=issue(level,m,0,"command "+ids.getFirst()+" follow");
+            check(order.startsWith("Приказ принят"),"follow rejected "+order);
         }
         if(activeTicks<(restarted?1200:140))return;
         check(m.time()==begin+activeTicks,"missing ticks: "+(m.time()-begin));
         if(!restarted)verify(m);
         else check(!m.s.paused && m.s.team.size()==12,"could not resume");
         issue(level,m,0,"pause on");
+        check(m.s.paused,"checkpoint pause rejected");
         m.checkpoint();
         System.out.println("LB-COMPANY "+(restarted?"RESUMED":"CHECKPOINT")+" tick="+m.time()+" reserve="+m.campaign.reserve()+
                 " trips="+m.campaign.logistics().trips().size()+" jobs="+m.s.works.queue(8).size()+

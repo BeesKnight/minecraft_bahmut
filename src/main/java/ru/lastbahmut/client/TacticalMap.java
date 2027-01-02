@@ -150,6 +150,16 @@ final class TacticalMap {
         if(!mini && grid) grid(g,l,t,r,d);
         if(!mini && lens.overview())directory(g,b,mx,my,l,t,r);
         if(!mini && routes) roads(g,b);
+        var route=SoloHud.route(b);
+        if(route!=null) {
+            var points=route.path();
+            if(mini || routes)for(int i=1;i<points.size();i++) {
+                var a=points.get(i-1);
+                var c=points.get(i);
+                dotted(g,sx(a.x()),sy(a.z()),sx(c.x()),sy(c.z()),GOLD);
+            }
+            SoloHud.marker(g,sx(route.next().x()),sy(route.next().z()),mini);
+        }
         var ride=b.field().transport();
         if(ride.aboard()) dotted(g,sx(ride.x()),sy(ride.z()),sx(ride.destinationX()),sy(ride.destinationZ()),GOLD);
         else if(!mini && panel!=null && panel.screen.tab==8) {
@@ -196,7 +206,10 @@ final class TacticalMap {
             };
             if(draft.active && m.kind().equals("work") && lens.scale()>2)continue;
             if(m.kind().equals("soloStatus"))continue;
-            if(m.kind().equals("mission")) { SoloHud.marker(g,sx(m.x()),sy(m.z()),mini); continue; }
+            if(m.kind().equals("mission")) {
+                if(route==null)SoloHud.marker(g,sx(m.x()),sy(m.z()),mini);
+                continue;
+            }
             if(on)shown.add(m);
         }
         if(b.member())shown.addAll(pins);

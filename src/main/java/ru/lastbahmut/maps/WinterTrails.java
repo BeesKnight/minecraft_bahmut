@@ -7,12 +7,14 @@ import static ru.lastbahmut.maps.MapPlan.Tile.*;
  * never create another river crossing or change the two convoy itineraries. */
 final class WinterTrails {
     private final MapPlan plan;
+    private static final int[] FARM_TRAIL=FarmTrail.coordinates();
     private static final int[][] PATHS={
         // Farm, windmill and timber cut.
         {140,250, 280,340, 342,480, 342,603, 322,746, 396,901, 340,1045,
                 373,1140, 398,1140, 398,1129},
         {373,1140, 275,1380, 353,1540, 322,1689, 355,1689},
         {322,1689, 292,1736, 262,1819, 272,2025, 335,2206, 245,2351, 140,2450},
+        FARM_TRAIL,
         // East grain route, quarry, ore tramway and riverbank.
         {860,250, 764,432, 702,520, 690,635, 650,698, 754,846, 714,983, 792,1102, 792,1201},
         {792,2191, 693,2289, 748,2396, 619,2481, 545,2529, 535,2529},
@@ -81,9 +83,10 @@ final class WinterTrails {
         memorial(742,4826);
         int i=0;
         for(int[] path:PATHS) {
-            var paint=i++<5?BLUE_WOOL:RED_WOOL;
+            var paint=i++<6?BLUE_WOOL:RED_WOOL;
             for(int j=0;j<path.length;j+=2) {
-                int x=path[j]+8,z=path[j+1];
+                // Clear the diagonal verge and light both sides of the preparation boundary.
+                int x=path[j]+(path==FARM_TRAIL?12:8),z=path[j+1];
                 if(!plan.free(x,z,3)) continue;
                 plan.reserve(x,z,3);
                 plan.box(STRIPPED_SPRUCE_LOG,x,64,z,x,67,z);

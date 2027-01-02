@@ -90,6 +90,10 @@ neoForge {
     runs {
         client {
             client()
+            // Isolate automated clients from all physical audio outputs, even during startup.
+            if (smokeProfile != null || testId != null || project.hasProperty('lbSilent')) {
+                environment 'ALSOFT_DRIVERS', 'null'
+            }
             gameDirectory = file(smokeProfile == null ? 'run/client' : smokeDirectory)
             if (smokeProfile != null) systemProperty 'lastbahmut.smoke', smokeProfile
             if (project.hasProperty('fastCheck')) systemProperty 'lastbahmut.fastCheck', 'true'
@@ -136,7 +140,10 @@ if (smokeProfile != null) {
     tasks.named('runClient') {
         doFirst {
             if (!(smokeProfile in ['blitz','mill','assault','normal','long'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz, -Psmoke=normal, -Psmoke=long or -Psmoke=assault')
+            // Never rewrite options in an existing profile. The null driver also protects those runs.
             marker.asFile.parentFile.mkdirs()
+            def options = new File(marker.asFile.parentFile,'options.txt')
+            if (options.createNewFile()) options.setText('soundCategory_master:0.0\nnarrator:0\n','UTF-8')
             marker.asFile.text = 'RUNNING'
         }
         doLast {

@@ -177,11 +177,26 @@ final class SiegeTerrain {
             }
             if (!damage.finish(task,m.time())) throw new IllegalStateException("Двойное завершение расчистки.");
             if(task.duty())m.campaign.releaseWorkers(1);
-            for (var c : d.cells())
-                Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),original(c.original()).defaultBlockState(),WRITE);
+            restore(level,d);
             m.note((d.gate()?"Ворота восстановлены ":"Дорога расчищена ")+d.x()+" "+d.z());
             m.s.revision++;
         }
+        if(m.time()%20!=0 || !m.s.profile.equals("long") || m.campaign.paused())return;
+        for(var d:damage.damage()) {
+            if(!d.gate() || Math.abs(d.z()-m.map.spawn(false).z())>38)continue;
+            boolean clear=level.players().stream().noneMatch(p->p.isAlive() && !p.isSpectator()
+                    && p.distanceToSqr(d.x()+.5,64,d.z()+.5)<=144)
+                    && ready(level,d.x(),d.z(),8) && !occupied(level,d);
+            if(m.campaign.mendGate(damage,d.id(),clear)) {
+                restore(level,d);
+                m.s.revision++;
+            }
+        }
+    }
+
+    private static void restore(ServerLevel level,Damage d) {
+        for(var c:d.cells())
+            Battlefield.write(level,new BlockPos(c.x(),c.y(),c.z()),original(c.original()).defaultBlockState(),WRITE);
     }
 
     private static boolean occupied(ServerLevel level, Damage d) {

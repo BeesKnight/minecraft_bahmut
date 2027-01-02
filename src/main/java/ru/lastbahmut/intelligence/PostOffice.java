@@ -84,6 +84,8 @@ public final class PostOffice {
 
     private final List<Loft> posts = new ArrayList<>();
     private final Map<String,Integer> attached = new HashMap<>();
+    private final Set<Integer> damaged=new HashSet<>();
+    public boolean damaged(int id) {return damaged.contains(id);}
     private final Map<Integer,Long> overrun = new HashMap<>();
     private final List<Trip> routes = new ArrayList<>();
     private long serial = 1;
@@ -119,6 +121,7 @@ public final class PostOffice {
                 "Голубятня уже работает." : "Голубятня уже закрыта.");
         posts.set(id - 1,new Loft(id,old.at,enabled));
         overrun.remove(id);
+        damaged.remove(id);
     }
 
     /** A passing patrol cannot knock out a post. The attackers must hold it for ten seconds. */
@@ -132,6 +135,7 @@ public final class PostOffice {
             long since = overrun.computeIfAbsent(site.id,key -> now);
             if (now - since >= 200) {
                 active(site.id,false);
+                damaged.add(site.id);
                 lost.add(site.id);
             }
         }
@@ -146,6 +150,7 @@ public final class PostOffice {
             double dx = x - site.at.x, dz = z - site.at.z, standX = x - site.stand().x;
             if (site.active && Math.min(dx*dx,standX*standX) + dz*dz <= 16) {
                 active(site.id,false);
+                damaged.add(site.id);
                 return site.id;
             }
         }

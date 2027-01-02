@@ -84,7 +84,21 @@ final class FieldGuide {
         if(wagon!=null && wagon.near())HamletPanel.draw(p,wagon);
         if(!field.solo())shared(plan,preparing);
         var alarm=plan.defence();
+        var request=plan.request();
         if(alarm!=null)p.tile(0,1,alarm.benefit()+" · "+alarm.title(),DANGER,()->p.focus(alarm.x(),alarm.z()));
+        else if(request!=null) {
+            p.key("Рядом · просьба №"+request.id());
+            p.tile(0,1,request.title(),ACTIVE,()->p.focus(request.x(),request.z()));
+            p.wrap(request.action(),PAPER);
+            p.wrap(request.ignored(),SOFT);
+            switch(request.kind()) {
+                case CART -> p.tile(0,1,"Помощь обозу",DEFAULT,()->Minecraft.getInstance().setScreen(new WithdrawalScreen(p.screen)));
+                case LOFT,CONVOY,PATROL -> p.tile(0,1,"Разведка",DEFAULT,()->p.screen.select(3));
+                case SERGEANT -> p.tile(0,1,"Медицина",DEFAULT,()->p.screen.select(4));
+                case ARROWS -> p.tile(0,1,"Снабжение",DEFAULT,()->p.logistics(1));
+                default -> {}
+            }
+        }
         if(wagon!=null && !wagon.near())HamletPanel.draw(p,wagon);
         if(preparing) {
             p.wrap("До сигнала открыт первый сектор. Граница на Z 500.",SOFT);

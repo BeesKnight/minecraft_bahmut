@@ -3,9 +3,32 @@ package ru.lastbahmut.solo;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.front.Front;
+import ru.lastbahmut.maps.BattleMap.Point;
+import ru.lastbahmut.military.Army;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RelayTest {
+    @Test void aBesiegedPostOrBrokenSupplyLineFallsBackToTheNextConnectedFlag() {
+        var front=new Front(true,400);
+        for(int i=0;i<9;i++)front.addFlag(80+160*(i%3),100+200*(i/3),i%3==1?Front.HUMAN:Front.NEUTRAL);
+        front.supply();
+        var army=new Army();
+        var rear=new Point(240,64,40);
+        var fallback=new Point(240,64,268);
+        assertEquals(new Point(240,64,468),Relay.select(front,army,600,240,575,rear,p->true));
+        assertEquals(fallback,Relay.select(front,army,600,240,575,rear,p->p.z()<400));
+        front.bridge(false);
+        assertFalse(front.flag(7).supplied());
+        assertEquals(fallback,Relay.select(front,army,600,240,575,rear,p->true));
+        front.bridge(true);
+        assertTrue(front.flag(7).supplied());
+        army.form(Army.ENEMY,1,242,500,true);
+        assertEquals(fallback,Relay.select(front,army,600,240,575,rear,p->true));
+        army.form(Army.ENEMY,1,242,300,true);
+        assertEquals(rear,Relay.select(front,army,600,240,575,rear,p->true));
+    }
+
     @Test void cooperativePostWaitsForDeploymentAndNeedsAFreeSpotAndOnePaidReplacement() {
         var c=Campaign.start("long",1,2,4107);
         c.roster(List.of("a","b"));

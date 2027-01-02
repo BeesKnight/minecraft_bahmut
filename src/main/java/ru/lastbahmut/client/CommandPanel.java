@@ -27,6 +27,8 @@ final class CommandPanel {
     int squad,limit;
     private int scenario,difficulty=1,job,size=3;
     private boolean mobs;
+    private String decision="";
+    private long decisionRevision=-1;
     private int x,y,w,start,bottom;
     private GuiGraphics g;
     static final int DEFAULT=0, ACTIVE=1, PRIMARY=2, DANGER=3, LOCKED=4;
@@ -133,7 +135,8 @@ final class CommandPanel {
         } else if(!board.member() || lobby)lobby(ended);
         else if(title.equals("Журнал")) journal();
         else if(ended) results(mill);
-        else if(board.paused() && !board.field().briefing().isEmpty()) intermission();
+        else if(board.field().stalled()) deadlock();
+        else if(board.paused()) intermission();
         else switch(title) {
             case "Штаб"->headquarters();
             case "Дорога"->guide.road();
@@ -196,6 +199,40 @@ final class CommandPanel {
         }
     }
 
+    private void decision(String command,String offer,String warning) {
+        boolean confirm=decision.equals(command) && decisionRevision==board.revision();
+        tile(0,1,confirm?warning:offer,confirm?DANGER:DEFAULT,()->{
+            if(confirm) {
+                decision="";
+                send(command);
+            } else {
+                decision=command;
+                decisionRevision=board.revision();
+            }
+        });
+    }
+
+    private void deadlock() {
+        key("Нет сил для продолжения");
+        wrap("У сторон не осталось бойцов, раненых, смен или доступного пополнения. Победителя нет.",PAPER);
+        if(!board.leader()) {
+            wrap("Выбор за ведущим · "+board.field().leader(),SEA);
+            return;
+        }
+        wrap("Возврат отменит события после последней играбельной точки. Потребуется тот же состав.",GOLD);
+        decision("recover","Восстановить партию…","Подтвердить возврат");
+        decision("close","Завершить без победителя…","Подтвердить завершение");
+        if(!decision.isEmpty())tile(0,1,"Отмена",DEFAULT,()->decision="");
+    }
+
+    private void relief() {
+        if(board.field().relief().isEmpty())return;
+        key("Пополнение · резерв пуст");
+        wrap("Освободите одного человека для возвращения бойца. На выбранной работе станет на одного меньше.",GOLD);
+        for(var slot:board.field().relief())
+            tile(0,1,slot.source()+" · "+slot.workers()+" → "+(slot.workers()-1),DEFAULT,()->send(slot.command()));
+    }
+
     private void intermission() {
         key("Перерыв · время остановлено");
         if(board.leader())tile(0,1,"Продолжить операцию",PRIMARY,()->send("pause off"));
@@ -212,6 +249,7 @@ final class CommandPanel {
     }
 
     private void headquarters() {
+        relief();
         var d=board.desk();
         var desk=Grid.desk(screen.map.chart.map);
         int depth=Grid.depth(board.length());
@@ -224,6 +262,8 @@ final class CommandPanel {
         bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
         text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    "+desk.x()+" / "+desk.z(),x+9,y+21,color);
         y+=40;
+        if(d.here() && board.field().workshop().preparation() && board.field().hamlet()!=null)
+            HamletPanel.report(this);
         if(board.field().respite() && board.leader()) {
             key("Затишье · время для перерыва");
             tile(0,1,"Сохранить и поставить на паузу",PRIMARY,()->send("pause on"));
@@ -330,10 +370,19 @@ final class CommandPanel {
     private void lobby(boolean ended){
         label(board.detail(),PAPER);progress(board.readyCount(),Math.max(1,board.players()),SEA);
         if(!board.rows().isEmpty())wrap(board.rows().getFirst(),SOFT);
+        // Keep the party in view while choosing gear. Long rosters follow the ready button.
+        boolean party=board.profile().equals("long") && board.players()>=2 && board.players()<=4;
+        if(party)participants();
         if(!board.member()){
             if(!ended)primary("Вступить в отряд","join");
             else label("Партия завершена",GOLD);
         } else {
+            var suggested=board.field().recommendation();
+            if(board.profile().equals("long") && Board.KITS.contains(suggested)) {
+                String role=Board.ROLES.get(Board.KITS.indexOf(suggested));
+                if(suggested.equals(board.kit()))label("Рекомендуем · "+role+" · уже надет",SEA);
+                else tile(0,1,"Взять рекомендуемый · "+role,PRIMARY,()->send("kit "+suggested));
+            }
             key("Снаряжение");
             for(int i=0;i<9;i++){
                 String kit=Board.KITS.get(i);
@@ -345,6 +394,9 @@ final class CommandPanel {
             if(!board.profile().equals("mill"))wrap(CampaignMenu.role(board.kit()),GOLD);
         }
         FieldBindings.warning(this);
+        if(!party)participants();
+    }
+    private void participants() {
         key("Участники");
         for(int i=1;i<board.rows().size();i++) label(board.rows().get(i),board.rows().get(i).startsWith("✓")?SEA:SOFT);
     }
@@ -802,6 +854,7 @@ final class CommandPanel {
         }
     }
     private void supply(){
+        relief();
         CampaignMenu.supply(this);
         String shift=JOBS[job]+" ";
         key("Производство");
@@ -899,6 +952,7 @@ final class CommandPanel {
         wrap("Отметьте письма и опубликуйте их у действующего штаба. Без выбора публикуется вся свежая почта.",SOFT);
     }
     private void medics(){
+        relief();
         key("Помощь рядом");
         var care=board.field().care();
         if(!care.aidHint().isEmpty())tile(0,1,FrontClient.AID.getTranslatedKeyMessage().getString()+" · "+care.aidHint(),care.aidCommand().isEmpty()?LOCKED:PRIMARY,

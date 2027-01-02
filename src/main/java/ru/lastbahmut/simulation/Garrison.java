@@ -64,9 +64,12 @@ final class Garrison {
             signature=signature*31+s.members.size();
             signature=signature*31+(int)s.x;
             signature=signature*31+(int)s.z;
-            if (grid.tick()%20==0) for(long id:s.members) {
-                var old=army.fighter(id).post;
-                if(old!=null && !nav.free(old.x()+.5,old.z()+.5)) changed=true;
+            for(long id:s.members) {
+                var f=army.fighter(id);
+                // Only an empty or refilled quiver changes the assignment, never an ordinary shot.
+                if(f.archer() && f.arrows==0)signature=signature*31+id;
+                var old=f.post;
+                if(grid.tick()%20==0 && old!=null && !nav.free(old.x()+.5,old.z()+.5)) changed=true;
             }
         }
         if (!changed && previous==signature && revision==nav.workVersion()) return;

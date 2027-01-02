@@ -276,6 +276,18 @@ final class Siege {
         var c=m.campaign;
         if (!attached) attach(c);
         long now=m.time();
+        if(m.s.profile.equals("long") && (now+1)%20==0) {
+            var equipped=new HashSet<String>();
+            var staff=new HashSet<String>();
+            for(var p:level.players()) {
+                var id=Match.id(p);
+                var member=m.s.team.get(id);
+                if(member==null)continue;
+                if(p.getInventory().countItem(net.minecraft.world.item.Items.PAPER)>0)equipped.add(id);
+                if(m.lead(p) || member.role().equals("officer") || member.role().equals("engineer"))staff.add(id);
+            }
+            c.evidence(m.s.intel,terrain,equipped,staff);
+        }
         if (legacy!=null && !legacy.isEmpty()) {
             // Version 0.2 has already checked every segment up to the preceding campaign tick.
             long first=control.airborne();
@@ -389,10 +401,10 @@ final class Siege {
         return lines;
     }
 
-    void marks(List<Board.Mark> marks) {
+    void marks(List<Board.Mark> marks,int x,int z,Campaign campaign) {
         for (var o : control.orders()) if (o.human() && marks.size()<180)
             marks.add(new Board.Mark(o.x(),o.z(),"Огонь №"+o.id(),0xffff9740,"work"));
-        for (var d : terrain.damage()) if (marks.size()<180)
+        for (var d : terrain.damage()) if (marks.size()<180 && campaign!=null && campaign.showDamage(d,x,z))
             marks.add(new Board.Mark(d.x(),d.z(),d.title(),0xffd6924e,"work"));
         bunkers.marks(marks);
     }

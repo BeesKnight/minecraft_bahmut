@@ -12,7 +12,7 @@ public final class Playtest {
     private static final Set<String> ACTIONS=Set.of("join","leave","kit","ready","start","advance","muster","objective",
             "duty","wing","wingpriority","hamlet","pause","recruit","disband","command","order","queue","delegate",
             "ride","aid","carry","giveup","rescue","signal","reportmark","dispatch","publish","clerk","support",
-            "firstshift","repair","works","build","plan","facility","interact","request","route","store","withdraw","fire");
+            "firstshift","relief","repair","works","build","plan","facility","interact","request","route","store","withdraw","fire");
     private static final Set<String> TARGETS=Set.of("front","squad","board","return","home","leave","bandage","revive",
             "card","work","arrows","lift","join","drop","request","confirm","go","help","hold","back","follow","assault","retreat","patrol",
             "cover","cancel","send","mark","clear","yes","no","on","off","FIRST","SECOND","GRAIN","TOOLS");
@@ -63,13 +63,15 @@ public final class Playtest {
 
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String reply) {
-        if(starts(reply,"План уже изменён","Кампания сменилась","Запрос с таким номером"))return "denied reason=stale";
+        if(starts(reply,"План уже изменён","Кампания сменилась","Запрос с таким номером",
+                "Обоз изменился","Метка изменилась","Рейс изменился","Адресат изменился","Рубеж изменился"))return "denied reason=stale";
         if(starts(reply,"Не удалось выполнить","Укажите","Неверн"))return "denied reason=arguments";
         if(starts(reply,"Приказ принят","Приказ получен","Этап добавлен","В пути","Вы вышли","Вы готовы",
                 "Готовность","Добро пожаловать","Выбран класс","Операция началась","Перевязка","Полевой подъём",
                 "Дело принято","Свободные действия","Перерыв ·","Кампания продолжается","Голубь отправлен",
+                "У руин · занято ","Сержант грузит · ","Едем в госпиталь","Едем на склад","За оставшимся грузом",
                 "Цель отмечена","Рубеж предложен","Подготовка завершена","Первая партия заказана",
-                "Вывоз №","Общий отход №","Строители в бригаде","Заявка на минуту","Принято секций","Передано ·","Группа изменена","Группа снабжается","Огневая задача"))return "accepted reason=-";
+                "Вывоз №","Общий отход №","Строители в бригаде","Освобождён один человек","Заявка на минуту","Принято секций","Передано ·","Группа изменена","Группа снабжается","Огневая задача"))return "accepted reason=-";
         var s=reply.toLowerCase(Locale.ROOT);
         if(s.contains("полномочи") || s.contains("доступен команд") || s.contains("ведущ") || s.contains("нет прав"))
             return "denied reason=authority";

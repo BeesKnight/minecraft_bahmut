@@ -174,8 +174,15 @@ public final class FrontClient {
         NeoForge.EVENT_BUS.addListener(OrderWheel::screen);
         NeoForge.EVENT_BUS.addListener(RadioKey::screen);
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.MovementInputUpdateEvent event)->{
+            if(board==null || !board.member() || !board.paused()
+                    || !event.getEntity().level().dimension().equals(ru.lastbahmut.platform.MatchServer.FRONT))return;
+            var input=event.getInput();
+            input.forwardImpulse=input.leftImpulse=0;
+            input.up=input.down=input.left=input.right=input.jumping=input.shiftKeyDown=false;
+        });
         NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered event)->{
-            if(OrderWheel.showing()) {
+            if(OrderWheel.showing() || board!=null && board.member() && board.paused()) {
                 event.setSwingHand(false);
                 event.setCanceled(true);
                 return;

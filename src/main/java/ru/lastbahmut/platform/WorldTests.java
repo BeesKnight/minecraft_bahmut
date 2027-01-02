@@ -47,7 +47,7 @@ public final class WorldTests {
         raw.add("control",gson.toJsonTree(control));
         var restored=gson.fromJson(raw,Siege.class);
         var marks=new java.util.ArrayList<Board.Mark>();
-        restored.marks(marks);
+        restored.marks(marks,250,100,null);
         test.assertTrue(marks.size()==1,"Siege report mixed up allied and enemy orders");
         test.assertTrue(marks.getFirst().x()==250,"Siege report mixed up allied and enemy orders");
         test.assertTrue(marks.getFirst().z()==200,"Siege report mixed up allied and enemy orders");
@@ -363,6 +363,13 @@ public final class WorldTests {
         test.assertTrue(m.campaign.operation(id).countdown()==10,"No shared countdown");
         Orders.execute(world,b,m,"muster no");
         test.assertTrue(m.campaign.operation(id).countdown()==0,"Countdown not cancelled");
+        Orders.execute(world,a,m,"pause on");
+        MatchServer.holdPosition(m,b);
+        b.setPos(501,64,419);
+        MatchServer.holdPosition(m,b);
+        test.assertTrue(b.getZ()==100.5 && MatchServer.blockedUse(m,b,new ItemStack(Items.BOW)),
+                "Walking or shooting during a break");
+        Orders.execute(world,a,m,"pause off");
         a.setPos(500.5,64,500);
         TruceLine.check(world,m,a);
         test.assertTrue(a.getZ()<500,"Walked into disputed ground");
@@ -408,6 +415,18 @@ public final class WorldTests {
         test.assertTrue(!Actors.inChamber(world,point,a),"Captured through a wall");
         for(var block:java.util.List.of(at,at.north(),at.north().above()))
             world.setBlock(block,Blocks.AIR.defaultBlockState(),2);
+        b.setPos(500.5,64,412.5);
+        Orders.execute(world,a,m,"pause on");
+        for(int i=1;i<60;i++)MatchServer.succession(m,java.util.List.of(b));
+        test.assertTrue(m.s.leader.equals(id),"Break transferred command without grace period");
+        MatchServer.succession(m,java.util.List.of(b));
+        Orders.execute(world,b,m,"pause off");
+        test.assertTrue(m.s.leader.equals(other) && !m.s.paused,"Frozen after the leader logged off away from HQ");
+        Orders.execute(world,b,m,"pause on");
+        m.s.stalled=true;
+        test.assertTrue(Views.forPlayer(b,m).field().stalled(),"No recovery controls in deadlock");
+        Orders.execute(world,b,m,"close");
+        test.assertTrue(m.s.phase==Match.Phase.FINISHED && m.s.stopped && !m.campaign.finished(),"Deadlock awarded victory");
         System.out.println("LB-TRUCE PASS shared plan + countdown + travel + re-entry + chamber");
     }
 
@@ -421,7 +440,31 @@ public final class WorldTests {
         int reserve=m.campaign.reserve();
         world.getChunk(447>>4,419>>4);
         world.getChunk(450>>4,419>>4);
-        m.s.hamlet.project(world,java.util.List.of(loader));
+        var nearGate=java.util.List.of(chief,loader);
+        m.s.hamlet.project(world,nearGate,true);
+        m.s.hamlet.project(world,nearGate,true);
+        for(String tag:java.util.List.of("lb.hamlet.duty","lb.hamlet.report")) {
+            int found=0;
+            for(var entity:world.getAllEntities())if(entity.isAlive() && entity.getTags().contains(tag)) {
+                if(tag.endsWith("duty"))test.assertTrue(entity.getX()<497 && entity.getPose()==net.minecraft.world.entity.Pose.STANDING,
+                        "Greeter obstructed the carriageway");
+                else test.assertTrue(entity instanceof net.minecraft.world.entity.Display.ItemDisplay
+                        && entity.getY()>CommandDesk.TABLE.getY()+1,"Missing report above the table");
+                found++;
+            }
+            test.assertTrue(found==1,"Missing or duplicated "+tag+" at the fort");
+        }
+        var cab=Views.forPlayer(chief,m).field().transport().options().stream()
+                .filter(o->o.action().equals("ride front -1")).findFirst().orElseThrow();
+        test.assertTrue(cab.enabled() && cab.destinationX()==500 && cab.destinationZ()==410,"No ride to the turn");
+        String boarded=Orders.execute(world,chief,m,cab.action());
+        test.assertTrue(TransportService.mounted(chief),"Could not board the preparation wagon: "+boarded);
+        Orders.execute(world,chief,m,"ride leave");
+        test.assertTrue(!TransportService.mounted(chief),"No safe exit before departure");
+        m.s.hamlet.project(world,nearGate,false);
+        for(var entity:world.getAllEntities())if(entity.isAlive())
+            test.assertTrue(!entity.getTags().contains("lb.hamlet.duty") && !entity.getTags().contains("lb.hamlet.report"),
+                    "Opening staff remained after the signal");
         Orders.execute(world,chief,m,"hamlet 0 FIRST");
         test.assertTrue(m.s.hamlet.view(m,chief).aboard()==0,"Loaded from headquarters");
         Orders.execute(world,loader,m,"hamlet 0 GRAIN");
@@ -430,11 +473,11 @@ public final class WorldTests {
         test.assertTrue(board.field().hamlet().aboard()==8 && board.field().hamlet().version()==1,
                 "Crew choice lost or replayed");
         Orders.execute(world,loader,m,"hamlet 1 help");
-        m.s.hamlet.project(world,java.util.List.of(loader));
+        m.s.hamlet.project(world,java.util.List.of(loader),true);
         m.restore(m.bytes());
         test.assertTrue(m.s.hamlet.view(m,loader).aboard()==8 && m.campaign.reserve()==reserve-1,
                 "Hamlet reloaded with duplicated cargo or a missing driver");
-        m.s.hamlet.project(world,java.util.List.of(loader));
+        m.s.hamlet.project(world,java.util.List.of(loader),true);
         Orders.execute(world,loader,m,"hamlet 2 cancel");
         test.assertTrue(m.s.hamlet.view(m,chief).waiting()==15 && m.campaign.reserve()==reserve,
                 "Sergeant retained the driver or cargo");
@@ -550,6 +593,213 @@ public final class WorldTests {
         test.assertTrue(l.available(1).getOrDefault(arrows,0)==before+128,"Delivery changed while carrying passenger");
         m.s.transport.clear();
         System.out.println("LB-LIFT PASS moving wagon + exclusive seat + early exit + 128 arrows delivered");
+    }
+
+    private static void protectedSeat(GameTestHelper test) {
+        var world=test.getLevel();
+        var rider=passenger(test,"GuardedRider");
+        var m=winterParty(rider);
+        rider.setPos(500.5,64,100.5);
+        var shot=net.minecraft.world.entity.EntityType.ARROW.create(world);
+        shot.setOwner(rider);
+        var bow=new ItemStack(Items.BOW);
+        var glass=new ItemStack(Items.SPYGLASS);
+        String action=Orders.execute(world,rider,m,"ride front");
+        test.assertTrue(TransportService.mounted(rider),"No protected seat: "+action);
+        for(int i=0;i<2;i++) {
+            Stations.set(m,rider,"talk");
+            test.assertTrue(m.s.receivers.isEmpty(),"HQ receiver seized from passenger seat");
+            test.assertTrue(MatchServer.blockedShot(m,shot) && MatchServer.blockedUse(m,rider,bow)
+                    && MatchServer.blockedUse(m,rider,glass)
+                    && Orders.execute(world,rider,m,"spot").contains("недоступна"),"Fired or scouted from a seat");
+            if(i==0) {
+                m.s.transport.suspend(rider);
+                m.restore(m.bytes());
+                test.assertTrue(!rider.isPassenger() && m.s.transport.aboard(rider),"Lost unprojected seat");
+            }
+        }
+        m.s.transport.disconnect(world,rider,m);
+        test.assertTrue(!m.s.transport.aboard(rider) && !MatchServer.blockedShot(m,shot)
+                && !MatchServer.blockedUse(m,rider,bow) && !MatchServer.blockedUse(m,rider,glass),
+                "Combat unavailable after dismount");
+        m.s.transport.clear();
+        System.out.println("LB-SEAT PASS protected seat + reload + dismount");
+    }
+
+    private static void woundedEscort(GameTestHelper test) {
+        var world=test.getLevel();
+        var rider=passenger(test,"SquadRider");
+        var m=winterParty(rider,passenger(test,"SecondRider"));
+        rider.setPos(500.5,64,100.5);
+        Orders.execute(world,rider,m,"recruit 8");
+        long squad=m.campaign.squads(Match.id(rider)).getFirst();
+        var squadIds=m.campaign.units().stream().filter(u->u.squad()==squad).map(Campaign.Unit::id).toList();
+        squadIds.stream().skip(6).forEach(m.campaign::killed);
+        var offer=TransportService.view(m,rider).options().stream()
+                .filter(o->o.action().startsWith("ride squad "+squad+" ")).findFirst().orElseThrow();
+        test.assertTrue(offer.enabled() && offer.detail().contains("6 едут · 2 ранены"),"Escort: "+offer.detail());
+        Orders.execute(world,rider,m,offer.action());
+        test.assertTrue(m.s.transport.aboard(rider) && squadIds.stream().filter(m.s.transport::embarked).count()==6,
+                "Incorrect group on board");
+        m.s.transport.suspend(rider);
+        m.restore(m.bytes());
+        test.assertTrue(squadIds.stream().filter(m.s.transport::embarked).count()==6,"Lost escort on reload");
+        m.s.transport.disconnect(world,rider,m);
+        test.assertTrue(squadIds.stream().noneMatch(m.s.transport::embarked)
+                && squadIds.stream().filter(m.campaign.rescue()::wounded).count()==2
+                && m.campaign.units().stream().filter(u->u.squad()==squad).count()==6,"Duplicated or lost escort");
+        m.s.transport.clear();
+        System.out.println("LB-ESCORT PASS six passengers + two wounded + reload + disconnect");
+    }
+
+    private static void relief(GameTestHelper test) {
+        var world=test.getLevel();
+        var first=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"LeadMedic"));
+        var second=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"OtherMedic"));
+        var patient=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"Wounded"));
+        var players=java.util.List.<net.minecraft.server.level.ServerPlayer>of(first,second,patient);
+        var m=winterParty(first,second,patient);
+        for(var player:players) {
+            var member=m.s.team.get(Match.id(player));
+            if(player!=patient)member.kit="medic";
+            world.addNewPlayer(player);
+            Participants.enter(world,player,m,member);
+            player.setPos(500.5,64,player==patient?101.5:100.5);
+        }
+        var wounded=m.s.team.get(Match.id(patient));
+        Medics.wound(world,patient,m,wounded);
+        var offer=Medics.prompt(world,first,m);
+        var competing=Medics.prompt(world,second,m);
+        test.assertTrue(offer.aidCommand().equals("aid bandage p"+Match.id(patient))
+                && offer.aidCommand().equals(competing.aidCommand()),"No shared dressing target");
+        int a=first.getInventory().countItem(Items.PAPER),b=second.getInventory().countItem(Items.PAPER);
+        Orders.execute(world,first,m,offer.aidCommand());
+        test.assertTrue(Medics.status(m,wounded).contains("Commander") && Medics.status(m,wounded).contains("3 с"),
+                "No helper or ETA");
+        Orders.execute(world,second,m,competing.aidCommand());
+        for(int i=0;i<60;i++)Medics.tick(world,m,players);
+        test.assertTrue(first.getInventory().countItem(Items.PAPER)==a-1 && second.getInventory().countItem(Items.PAPER)==b
+                && wounded.down==ru.lastbahmut.medical.MedicalStation.EVACUATION_TICKS,"Two dressings billed");
+        var npc=m.campaign.units().stream().filter(Campaign.Unit::human).findFirst().orElseThrow().id();
+        m.campaign.seated(npc,500.5,103.5,-1);
+        m.campaign.killed(npc);
+        String soldier=Medics.prompt(world,second,m).aidCommand();
+        test.assertTrue(soldier.equals("aid bandage n"+npc),"Stable player intercepted a bleeding soldier: "+soldier);
+        Orders.execute(world,first,m,soldier);
+        Orders.execute(world,second,m,soldier);
+        test.assertTrue(m.campaign.rescue().busy(Match.id(first)) && !m.campaign.rescue().busy(Match.id(second))
+                && wounded.injury.care.helper()==null,"Stale soldier ID silently changed patients");
+        var carry=Medics.prompt(world,second,m).carryCommand();
+        Orders.execute(world,second,m,carry);
+        var ward=TransportService.view(m,second).options().stream()
+                .filter(o->o.action().equals("ride aid hospital "+Match.id(patient))).findFirst().orElseThrow();
+        test.assertTrue(ward.enabled() && ward.detail().contains("койки 6"),"Missing ambulance capacity: "+ward.detail());
+        // A ward can fill after the route was shown, before the carrier confirms the ride.
+        var admissions=m.campaign.units().stream().filter(Campaign.Unit::human).limit(6).map(Campaign.Unit::id).toList();
+        for(long id:admissions) {
+            m.campaign.killed(id);
+            m.campaign.rescue().queueHamlet(id,m.time());
+        }
+        m.campaign.tick(java.util.List.of(new Campaign.Player(Match.id(first),500,100,true)),java.util.List.of());
+        var full=TransportService.view(m,second).options().stream()
+                .filter(o->o.action().equals(ward.action())).findFirst().orElseThrow();
+        test.assertTrue(!full.enabled() && full.detail().contains("Все койки заняты")
+                && Orders.execute(world,second,m,ward.action()).contains("Все койки заняты"),
+                "Stale ambulance admitted to a full ward: "+full.detail());
+        var hospital=m.map.point("hospital");
+        second.setPos(hospital.x()+.5,64,hospital.z()+.5);
+        Medics.anchorStretcher(m,second);
+        int before=wounded.down;
+        Medics.tick(world,m,players);
+        test.assertTrue(wounded.injury.waitingForBed && wounded.injury.care.bed()==null && wounded.down==before-1,
+                "Evacuation clock paused in a queue");
+        Medics.clear(world,m);
+        for(var player:players)Participants.leave(player);
+        replacement(test,first,second);
+        forwardPost(test,second);
+        for(var player:players)world.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        System.out.println("LB-RELIEF PASS contested dressing + soldier priority + ambulance + one replacement");
+    }
+
+    private static void forwardPost(GameTestHelper test,FakePlayer second) {
+        var world=test.getLevel();
+        // FakePlayer's packet connection ignores the teleport used for respawns.
+        var first=passenger(test,"ForwardRider");
+        world.addNewPlayer(first);
+        var m=winterParty(first,second);
+        var c=m.campaign;
+        var players=java.util.List.<net.minecraft.server.level.ServerPlayer>of(first,second);
+        for(var p:players) {
+            Participants.enter(world,p,m,m.s.team.get(Match.id(p)));
+            p.setPos(160.5,64,750.5);
+        }
+        test.assertTrue(c.skipPreparation(),"No battlefield for the post");
+        var assault=players.stream().map(p->new Campaign.Player(Match.id(p),160,750,true)).toList();
+        for(int i=0;i<1900;i++) {
+            if(i%20==0)for(var u:c.units())if(!u.human() && Math.hypot(u.x()-160,u.z()-750)<270)c.killed(u.id());
+            c.tick(assault,java.util.List.of());
+        }
+        var site=c.reinforcementPost(160.5,970.5,p->true);
+        test.assertTrue(site.z()==718,"Forward post never deployed");
+        var feet=new BlockPos(site.x(),site.y(),site.z());
+        world.setBlock(feet.below(),Blocks.SNOW_BLOCK.defaultBlockState(),2);
+        world.setBlock(feet,Blocks.AIR.defaultBlockState(),2);
+        world.setBlock(feet.above(),Blocks.AIR.defaultBlockState(),2);
+        var patient=m.s.team.get(Match.id(first));
+        first.setPos(160.5,64,970.5);
+        Medics.wound(world,first,m,patient);
+        int ticks=0;
+        var holding=java.util.List.of(new Campaign.Player(Match.id(first),160,970,false),assault.getLast());
+        while(first.isSpectator() && ticks<90*20) {
+            Medics.tick(world,m,players);
+            if(first.isSpectator())c.tick(holding,java.util.List.of());
+            ticks++;
+        }
+        test.assertTrue(ticks>0 && ticks<=90*20 && !first.isSpectator() && patient.down==0 && patient.respawn==0
+                && first.blockPosition().equals(feet),"Expected "+feet+" at "+first.position()+" after "+ticks);
+        Medics.clear(world,m);
+        for(var p:players)Participants.leave(p);
+        world.removePlayerImmediately(first,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        System.out.println("LB-POST PASS wound to forward post in "+ticks+" ticks");
+    }
+
+    private static void replacement(GameTestHelper test,FakePlayer first,FakePlayer second) {
+        var world=test.getLevel();
+        var m=winterParty(first,second);
+        var players=java.util.List.<net.minecraft.server.level.ServerPlayer>of(first,second);
+        Orders.execute(world,first,m,"work BANDAGE 1");
+        while(m.campaign.reserve()>0)test.assertTrue(m.campaign.respawn(),"No reserve spending");
+        for(var p:players) {
+            var member=m.s.team.get(Match.id(p));
+            Participants.enter(world,p,m,member);
+            Medics.wound(world,p,m,member);
+            Orders.execute(world,p,m,"giveup");
+            test.assertTrue(member.down>0 && Medics.prompt(world,p,m).giveUpCommand().equals("giveup confirm"),
+                    "Single click cost a life");
+            Orders.execute(world,p,m,"giveup confirm");
+            Orders.execute(world,p,m,"carry home");
+            test.assertTrue(member.injury.returnHome && Medics.prompt(world,p,m).aidCommand().equals("aid request")
+                    && Medics.status(m,member).contains("нет резерва"),"No relief instructions");
+            Orders.execute(world,p,m,"aid request");
+            test.assertTrue(Medics.prompt(world,p,m).aidCommand().isEmpty(),"No call cooldown");
+        }
+        for(int i=0;i<320;i++)Medics.tick(world,m,players);
+        test.assertTrue(players.stream().allMatch(p->p.isSpectator()),"Free replacement");
+        var opts=Views.forPlayer(first,m).field().relief();
+        String action=opts.stream().filter(r->r.source().equals("бинты")).findFirst().orElseThrow().command();
+        test.assertTrue(Views.forPlayer(second,m).field().relief().isEmpty(),"Ordinary soldier can release a shift");
+        Orders.execute(world,second,m,action);
+        Orders.execute(world,first,m,"relief BANDAGE 2");
+        test.assertTrue(m.campaign.reserve()==0,"No authority or wrong shift size accepted");
+        String released=Orders.execute(world,first,m,action);
+        Orders.execute(world,first,m,action);
+        test.assertTrue(Views.forPlayer(first,m).field().relief().isEmpty(),"Shift offered twice");
+        test.assertTrue(m.campaign.reserve()==1,"Cannot release a worker: "+released);
+        for(int i=0;i<50;i++)Medics.tick(world,m,players);
+        test.assertTrue(m.campaign.reserve()==0 && players.stream().filter(p->!p.isSpectator()).count()==1
+                && m.s.team.values().stream().filter(me->me.respawn>0).count()==1,"One worker returned two players");
+        Medics.clear(world,m);
+        for(var p:players)Participants.leave(p);
     }
 
     private static void winterOpening(GameTestHelper test,FakePlayer player) {
@@ -694,7 +944,12 @@ public final class WorldTests {
             Orders.execute(world,player,m,"join");
             test.assertTrue(Participants.enrolled(player),"Failed to enter match");
         }
-        Orders.execute(world,medic,m,"kit medic");
+        String suggested=Views.forPlayer(medic,m).field().recommendation();
+        test.assertTrue(suggested.equals("medic"),"Missing second player's kit recommendation");
+        Orders.execute(world,medic,m,"kit "+suggested);
+        var lobby=Views.forPlayer(ally,m);
+        test.assertTrue(lobby.rows().stream().anyMatch(row->row.endsWith("Медик"))
+                && !m.s.team.get(Match.id(medic)).ready,"Role missing or automatically readied");
         if(m.s.profile.equals("blitz"))Orders.execute(world,ally,m,"kit scout");
         Orders.execute(world,medic,m,"ready");
         Orders.execute(world,medic,m,"start");
@@ -768,6 +1023,9 @@ public final class WorldTests {
             trophyBattery(test,m,medic);
             winterOpening(test,medic);
             winterTrip(test);
+            protectedSeat(test);
+            woundedEscort(test);
+            relief(test);
         }
         for (var player:players) {
             Orders.execute(world,player,m,"leave");

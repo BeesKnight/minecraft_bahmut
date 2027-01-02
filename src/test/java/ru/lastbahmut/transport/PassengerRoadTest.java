@@ -31,6 +31,15 @@ class PassengerRoadTest {
         assertEquals(28,secured.front(new Campaign.Assignment(10,500,4750,500,90,"follow"),4));
     }
 
+    @Test void aLostOperationLaneFallsBackToTheNearestConnectedPostRatherThanTheOtherEndOfTheFront() {
+        var roads=new PassengerRoad(MAP,X,Z,false,false,i->i<5 || i%3==0 && i<=21,i->false);
+        var east=new Campaign.Assignment(29,500,110,840,750,"patrol");
+        assertEquals(4,roads.front(east,5));
+        assertEquals(4,roads.front(east,-1));
+        assertEquals(4,roads.front(null,5));
+        drive(roads.route(roads.stop(4)),false);
+    }
+
     @Test void truceAllowsTheFarmsteadButAnEnemyOrIsolatedSectorStopsTheService() {
         var truce=new PassengerRoad(MAP,X,Z,true,true,i->i<3,i->i<6);
         assertEquals(-1,truce.front(null,4));
@@ -90,7 +99,21 @@ class PassengerRoadTest {
         }
         assertEquals(Result.THREAT,result);
         assertTrue(ride.z()<500);
-        assertTrue(ride.exits(MAP,nav,(x,z)->z<500).stream().allMatch(stop->stop.z()<500));
+        assertTrue(ride.bench().z()<500);
+        assertTrue(ride.bench().z()+PassengerTrip.SPEED>=500);
+        var stops=ride.exits(MAP,nav,(x,z)->true,(x,z)->z<500 && x<=ride.x());
+        assertEquals(2,stops.size());
+        assertTrue(stops.stream().allMatch(stop->stop.z()<500 && stop.x()<=ride.x()));
+    }
+
+    @Test void aSurroundedWagonLosesItsProtectionWithoutSkippingTheCordon() {
+        var nav=new Navigation(MAP);
+        var ride=PassengerTrip.board(new PassengerTrip.Vehicle(88,"Попутка","",X,Z,X,695.5,0,1,.6),List.of(4L),-15);
+        var live=new PassengerTrip.Vehicle(88,"Попутка","",X,Z+.6,X,695.5,0,1,.6);
+        assertEquals(Result.THREAT,ride.advance(MAP,nav,true,live,(x,z)->true,(x,z)->z>Z));
+        assertEquals(Result.THREAT,ride.advance(MAP,nav,true,live,(x,z)->true,(x,z)->false));
+        var stops=ride.exits(MAP,nav,(x,z)->true,(x,z)->false);
+        assertEquals(List.of(new Stop(X,Z)),stops);
     }
 
     private static void drive(PassengerRoad.Route route,boolean intact) {

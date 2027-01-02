@@ -27,6 +27,8 @@ public final class BattleDamage {
     private final List<Cloud> clouds = new ArrayList<>();
     private final List<Damage> breaches = new ArrayList<>();
     private final List<Repair> repairs = new ArrayList<>();
+    private record Watch(long since,long last) {}
+    private final java.util.Map<Long,Watch> watches=new java.util.LinkedHashMap<>();
     private long next = 1;
 
     public List<Cloud> clouds() { return List.copyOf(clouds); }
@@ -107,6 +109,7 @@ public final class BattleDamage {
             if (id==r.damage) throw new IllegalArgumentException("На этом участке уже идёт ремонт.");
         }
         var task=new Repair(id,worker,now+(duty?DUTY_TICKS:REPAIR_TICKS),duty);
+        watches.remove(id);
         repairs.add(task);
         return task;
     }
@@ -114,6 +117,24 @@ public final class BattleDamage {
     public boolean finish(Repair repair,long now) {
         if (now<repair.due || !repairs.remove(repair)) return false;
         return breaches.removeIf(d -> d.id==repair.damage);
+    }
+
+    /** The garrison needs 45 clear seconds. Booking the same tick twice cannot speed up the job. */
+    public boolean mend(long id,long now,boolean clear,Runnable pay) {
+        var site=damage(id);
+        if(site==null || !site.gate || !clear || repairs.stream().anyMatch(r->r.damage==id)) {
+            watches.remove(id);
+            return false;
+        }
+        var watch=watches.get(id);
+        long start=watch==null || now-watch.last()>20?now:watch.since();
+        if(now-start<45*20) {
+            watches.put(id,new Watch(start,now));
+            return false;
+        }
+        pay.run();
+        watches.remove(id);
+        return breaches.remove(site);
     }
 
     public void validate(BattleMap map,long now) {
@@ -141,6 +162,11 @@ public final class BattleDamage {
         for (var r : repairs)
             require(ids.remove(r.damage) && r.worker!=null && !r.worker.isBlank() && workers.add(r.worker)
                     && (!r.duty || !damage(r.damage).gate) && r.due>=0 && r.due<=now+(r.duty?DUTY_TICKS:REPAIR_TICKS));
+        for(var e:watches.entrySet()) {
+            var w=e.getValue();
+            require(ids.remove(e.getKey()) && damage(e.getKey()).gate && w.since>=0 && w.since<=w.last
+                    && w.last<=now && w.last-w.since<45*20);
+        }
         for (var c : clouds) require(c.x>=0 && c.x<map.width() && c.z>=0 && c.z<map.length()
                 && c.y>=63 && c.y<=104 && c.until>=now && c.until<=now+SMOKE_TICKS);
     }

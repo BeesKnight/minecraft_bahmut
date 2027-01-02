@@ -23,6 +23,12 @@ final class PlaytestTest {
         assertTrue(Playtest.action(actor,20,"command 47 follow","План уже изменён.",false,1).contains("denied reason=stale"));
         assertTrue(Playtest.action(actor,21,"command 47 follow","Приказ принят",true,1).contains("replayed reason=duplicate"));
     }
+    @Test void aLoadedCartIsNotABusyResource() {
+        for(String reply:java.util.List.of("У руин · занято 2/4","У руин · занято 4/4","Едем в госпиталь","Едем на склад"))
+            assertTrue(Playtest.action(actor,10,"hamlet 1 FIRST",reply,false,1).contains("answer=accepted"),reply);
+        assertTrue(Playtest.action(actor,11,"hamlet 1 FIRST","Обоз изменился. Проверьте груз.",false,1).contains("denied reason=stale"));
+        assertTrue(Playtest.action(actor,12,"build","Место занято бойцом.",false,1).contains("denied reason=unavailable"));
+    }
     @Test void excludesPauseAndCountsEachMillisecondOnce() {
         var events=new ArrayList<String>();
         var timer=new Playtest.Clock(events::add);

@@ -58,18 +58,24 @@ final class HamletScene {
     void tick(ServerLevel level,Match m) {
         if(!available(m) || m.s.paused || m.campaign.paused() || m.campaign.finished())return;
         if(!event.finished())event.tick(m.time(),route(level,m),m::note);
-        if((m.time()&1)==0)project(level,level.players());
+        if((m.time()&1)==0)project(level,level.players(),m.campaign.preparationLeft()>0);
     }
 
-    void project(ServerLevel level,Iterable<ServerPlayer> players) {
-        if(event.finished()){clear();return;}
+    void project(ServerLevel level,Iterable<ServerPlayer> players,boolean preparing) {
         double nearest=Double.MAX_VALUE;
-        boolean atFarm=false;
+        boolean atFarm=false,atGate=false,atDesk=false;
         for(var player:players) {
             nearest=Math.min(nearest,player.distanceToSqr(event.x(),64,event.z()));
             if(player.distanceToSqr(450,64,419)<=80*80)atFarm=true;
+            if(preparing && player.distanceToSqr(496.5,64,128.5)<=64*64)atGate=true;
+            if(preparing && player.distanceToSqr(CommandDesk.TABLE.getCenter())<=48*48)atDesk=true;
         }
-        if(nearest<=80*80 && loaded(level,event.x(),event.z()))
+        // Keep the carriageway and the clickable surface of the table clear.
+        prop(level,"duty",496.5,64,128.5,atGate && !event.finished(),4,"§6Дежурный · хутор за воротами");
+        var desk=CommandDesk.TABLE;
+        boolean report=atDesk && level.hasChunkAt(desk) && level.getBlockState(desk).is(Blocks.CARTOGRAPHY_TABLE);
+        prop(level,"report",desk.getX()+.5,desk.getY()+1.04,desk.getZ()+.5,report,5,"§6Донесение · дозоры");
+        if(!event.finished() && nearest<=80*80 && loaded(level,event.x(),event.z()))
             wagon.hamlet(level,event,nearest);
         else wagon.clear();
         int waiting=atFarm?event.waiting():0;
@@ -95,13 +101,26 @@ final class HamletScene {
         if(old!=null && old.isAlive())return;
         Entity entity=switch(kind) {
             case 0 -> WagonModels.stretcher(level);
-            case 1 -> EntityType.VILLAGER.create(level);
+            case 1,4 -> EntityType.VILLAGER.create(level);
             case 2 -> WagonModels.crate(level,Blocks.BARREL);
-            default -> WagonModels.crate(level,Blocks.HAY_BLOCK);
+            case 3 -> WagonModels.crate(level,Blocks.HAY_BLOCK);
+            case 5 -> {
+                var paper=EntityType.ITEM_DISPLAY.create(level);
+                if(paper!=null) {
+                    var tag=paper.saveWithoutId(new net.minecraft.nbt.CompoundTag());
+                    var stack=new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PAPER);
+                    tag.put("item",stack.save(level.registryAccess()));
+                    tag.putString("item_display","fixed");
+                    paper.load(tag);
+                }
+                yield paper;
+            }
+            default -> throw new IllegalArgumentException(key);
         };
         if(entity==null)return;
         entity.addTag(Actors.ACTOR);
         entity.addTag("lb.hamlet");
+        if(kind==4 || kind==5)entity.addTag("lb.hamlet."+key);
         entity.setInvulnerable(true);
         entity.setNoGravity(true);
         entity.noPhysics=true;
@@ -110,13 +129,17 @@ final class HamletScene {
             mob.setPersistenceRequired();
             mob.setSilent(true);
             mob.setCanPickUpLoot(false);
-            mob.setPose(Pose.SLEEPING);
+            if(kind==1)mob.setPose(Pose.SLEEPING);
+            else {
+                mob.setYHeadRot(180);
+                mob.setYBodyRot(180);
+            }
         }
         if(!label.isEmpty()) {
             entity.setCustomName(Component.literal(label));
             entity.setCustomNameVisible(true);
         }
-        entity.moveTo(x,y,z,0,0);
+        entity.moveTo(x,y,z,kind==4?180:0,kind==5?90:0);
         if(level.addFreshEntity(entity))props.put(key,entity);
     }
     void clear() {

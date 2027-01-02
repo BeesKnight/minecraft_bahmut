@@ -33,6 +33,32 @@ final class Quartermaster {
         return m.campaign!=null && m.s.team.containsKey(id)
                 && (m.lead(p) || id.equals(m.s.deputy) || id.equals(m.campaign.logistics().officer()));
     }
+    /** Offer the exact shift to reduce. A second request after the first slot opens must not release another worker. */
+    static List<Board.Relief> relief(Match m,ServerPlayer p) {
+        var c=m.campaign;
+        if(c==null || !m.active() || m.s.paused || c.reserve()!=0 || !canManage(m,p)
+                || m.s.team.values().stream().noneMatch(v->v.respawn>0))return List.of();
+        var me=m.s.team.get(Match.id(p));
+        if(me.down>0 || me.respawn>0 && !Orders.lastReserve(m,p))return List.of();
+        var choices=new java.util.ArrayList<Board.Relief>();
+        for(var shift:c.logistics().shifts(c::ready))if(shift.workers()>0)
+            choices.add(new Board.Relief(Logistics.name(shift.recipe().product),shift.workers(),
+                    "relief "+shift.recipe().name()+" "+shift.workers()));
+        int builders=m.s.works.freeableCrew(m,p);
+        if(builders>0)choices.add(new Board.Relief("стройка",builders,"relief crew "+builders));
+        return List.copyOf(choices);
+    }
+
+    static String release(ServerLevel level,ServerPlayer p,Match m,String command) {
+        for(var choice:relief(m,p))if(choice.command().equals(command)) {
+            String id=command.split(" ")[1];
+            int next=choice.workers()-1;
+            if(id.equals("crew"))return m.s.works.releaseBuilder(level,p,m,next);
+            String reply=m.campaign.workforce(id,next);
+            return m.campaign.reserve()==1?"Освобождён один человек · "+choice.source():reply;
+        }
+        return "Смена недоступна. Проверьте полномочия и резерв.";
+    }
     private static String officer(Match m) {
         var member=m.s.team.get(m.campaign.logistics().officer());
         return member==null?"Не назначен":member.name;

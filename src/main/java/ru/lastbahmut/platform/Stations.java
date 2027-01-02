@@ -16,7 +16,7 @@ final class Stations {
     private static volatile Map<UUID,Set<String>> speakers=Map.of();
     static void clear() { speakers=Map.of(); }
     private static PostOffice.Loft local(Match m,ServerPlayer p) {
-        if(m.campaign==null || !m.active() || p.isSpectator())return null;
+        if(m.campaign==null || !m.active() || p.isSpectator() || m.s.transport.aboard(p))return null;
         return Recon.office(m).lofts().stream().filter(site->site.active()
                 && p.distanceToSqr(site.at().x(),site.at().y(),site.at().z())<=100).findFirst().orElse(null);
     }
@@ -55,7 +55,7 @@ final class Stations {
             boolean present=false;
             for(var p:level.players()) {
                 var member=m.s.team.get(Match.id(p));
-                if(member==null || p.isSpectator() || member.respawn>0 || p.hasDisconnected()
+                if(member==null || p.isSpectator() || member.respawn>0 || m.s.transport.aboard(p) || p.hasDisconnected()
                         || p.distanceToSqr(loft.at().x(),loft.at().y(),loft.at().z())>100)continue;
                 if(Match.id(p).equals(radio.operator) && radio.channel.equals(member.channel))present=true;
                 result.computeIfAbsent(p.getUUID(),x->new HashSet<>()).add(radio.channel);

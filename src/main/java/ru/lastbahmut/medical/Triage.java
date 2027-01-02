@@ -24,11 +24,17 @@ public final class Triage {
         return along>0 && x*x+y*y+z*z-along*along<=.48*.48;
     }
 
-    private static Target choose(List<Target> patients,boolean carry,boolean medic) {
+    private static int priority(Target t,boolean carry,boolean medic,boolean bandage,boolean honey) {
+        // Keep an explicitly occupied patient visible. A stale key must not move to someone else.
+        if(t.occupied || !carry && t.carrying)return t.aimed?0:4;
+        boolean ready=carry || (t.bleeding?bandage:medic && t.canRevive && honey);
+        return ready?(t.aimed?0:1):(t.aimed?2:3);
+    }
+
+    private static Target choose(List<Target> patients,boolean carry,boolean medic,boolean bandage,boolean honey) {
         return patients.stream().filter(t -> carry ? !t.bleeding :
                         t.bleeding || t.aimed || medic && t.canRevive && !t.carrying)
-                .min(Comparator.comparing((Target t)->!t.aimed)
-                        .thenComparing(t->t.occupied || !carry && t.carrying)
+                .min(Comparator.comparingInt((Target t)->priority(t,carry,medic,bandage,honey))
                         .thenComparing(t->!t.bleeding)
                         .thenComparingInt(Target::remaining)
                         .thenComparingDouble(Target::distance2)
@@ -36,7 +42,8 @@ public final class Triage {
     }
 
     public static Prompt suggest(List<Target> patients,boolean medic,boolean bandage,boolean honey) {
-        Target aid=choose(patients,false,medic), carry=choose(patients,true,medic);
+        Target aid=choose(patients,false,medic,bandage,honey);
+        Target carry=choose(patients,true,medic,bandage,honey);
         String action="", hint="", lift="", transport="";
         if(aid!=null) {
             if(aid.occupied || aid.carrying)hint=aid.name+" · уже помогают";

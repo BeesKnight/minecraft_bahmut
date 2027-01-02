@@ -29,7 +29,7 @@ public final class Army {
         public transient double targetX, targetZ;
         public double shelterX, shelterZ;
         public long shelterUntil;
-        public transient boolean local;
+        public transient boolean local, fallenLeader;
         // Observe actual poses, including the ones reported by projected entities.
         // A loaded game starts a fresh observation window, just as it replans paths.
         public transient int stationary;
@@ -213,6 +213,7 @@ public final class Army {
         if (f == null) return;
         if (f.human) { humans--; humanLosses++; } else enemyLosses++;
         Squad s = squads.get(f.squad);
+        f.fallenLeader=s.leader==id;
         s.members.remove(id);
         if (s.members.isEmpty()) {
             squads.remove(s.id);

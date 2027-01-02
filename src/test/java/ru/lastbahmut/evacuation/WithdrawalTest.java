@@ -146,6 +146,34 @@ class WithdrawalTest {
         assertEquals(food-60,quantity(0,Item.FOOD));
     }
 
+    @Test void unattendedWagonCallsOneTowTeamAfterOneMinuteAndKeepsItsManifest() {
+        int staff=depot.reserve(),kits=quantity(0,Item.REPAIR),iron=quantity(0,Item.IRON);
+        assertTrue(stock.deposit(1,Map.of(Item.IRON,32)));
+        cmd("move 1 0");
+        run(320);
+        order.impact(278,106,5,time,events::add);
+        long source=order.breakdowns(stock).getFirst().incident();
+        run(1199);
+        restore();
+        assertEquals(source,order.breakdowns(stock).getFirst().incident());
+        assertEquals(staff-2,depot.reserve());
+        assertEquals(1,first().boxes());
+        run(1);
+        assertEquals(staff-3,depot.reserve());
+        assertTrue(order.breakdowns(stock).isEmpty());
+        restore();
+        cmd("tow 1");
+        run(320);
+        assertEquals("на буксире",first().phase());
+        restore();
+        run(1200);
+        assertFalse(order.active());
+        assertEquals(iron+32,quantity(0,Item.IRON));
+        assertEquals(staff,depot.reserve());
+        assertEquals(kits,quantity(0,Item.REPAIR));
+        assertEquals(1,events.stream().filter(s->s.contains("Штатная буксировка")).count());
+    }
+
     @Test void disabledCartNeedsOneRealKitOrOneEmptyTowTeam(){
         int staff=depot.reserve(),kits=quantity(0,Item.REPAIR);
         assertTrue(stock.deposit(1,Map.of(Item.IRON,32)));

@@ -75,6 +75,8 @@ public final class SmokeClient {
         }
         if (ticks<wait || mc.getOverlay()!=null) return;
         if (stage==0 && mc.screen instanceof TitleScreen) {
+            if(!"null".equals(System.getenv("ALSOFT_DRIVERS")))throw new IllegalStateException("Expected silent OpenAL driver");
+            System.out.println("LB-AUDIO null driver, master="+mc.options.getSoundSourceVolume(net.minecraft.sounds.SoundSource.MASTER));
             world="lb-test-"+UUID.randomUUID();
             step(1);
             mc.createWorldOpenFlows().createFreshLevel(world,new LevelSettings(world,GameType.CREATIVE,
@@ -270,6 +272,46 @@ public final class SmokeClient {
             case 69 -> {
                 shot(mc,"road");
                 System.out.println("LB-WINTER PASS snow + desk + shared objective + smithy + field");
+                visit(mc,450.5,64,428.5,180,9);
+                step(100);return;
+            }
+            case 100 -> {
+                var cart=board.field().hamlet();
+                if(cart==null || !cart.near() || !mc.player.onGround()) {
+                    if(ticks>wait+120)throw new IllegalStateException("Cannot reach hamlet "+mc.player.position()+" "+cart);
+                    return;
+                }
+                shot(mc,"hamlet");
+                Link.command(board.revision(),"menu");
+                step(101);return;
+            }
+            case 101 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=7)
+                    throw new IllegalStateException("Hamlet panel unavailable");
+                var cart=board.field().hamlet();
+                if(cart.waiting()!=15 || cart.aboard()!=0)throw new IllegalStateException("Initial wagon state "+cart);
+                s.send("hamlet "+cart.version()+" FIRST");
+                step(102);return;
+            }
+            case 102 -> {
+                var cart=board.field().hamlet();
+                if(cart.aboard()!=1)throw new IllegalStateException("Could not load wounded villager "+cart);
+                Link.command(board.revision(),"hamlet "+cart.version()+" GRAIN");
+                step(103);return;
+            }
+            case 103 -> {
+                var cart=board.field().hamlet();
+                if(cart.aboard()!=9 || cart.waiting()!=6)throw new IllegalStateException("Cargo differs from selection "+cart);
+                shot(mc,"hamlet-load");
+                Link.command(board.revision(),"hamlet "+cart.version()+" send");
+                step(104);return;
+            }
+            case 104 -> {
+                var cart=board.field().hamlet();
+                if(cart.phase()!=ru.lastbahmut.evacuation.Hamlet.Phase.OUT)
+                    throw new IllegalStateException("Wagon did not leave "+cart);
+                mc.setScreen(null);
+                System.out.println("LB-HAMLET-CLIENT PASS wounded + grain departed, tools + second villager remain");
                 var server=mc.getSingleplayerServer();
                 if(Boolean.getBoolean("lastbahmut.fastCheck")) {
                     int advance=(int)(6610-board.ticks());
@@ -282,6 +324,12 @@ public final class SmokeClient {
             case 80 -> {
                 if(!board.field().canOpenFront() || board.field().directions().size()!=3)
                     throw new IllegalStateException("Missing first solo choice");
+                // The scripted visit to the hamlet moves only the player. Let the escort get back on foot.
+                if(board.field().transport().guards()!=6) {
+                    if(ticks>wait+1200)throw new IllegalStateException("Guard did not regroup "+board.field().transport());
+                    return;
+                }
+                System.out.println("LB-REGROUP PASS six guards ready after "+(ticks-wait)+" ticks");
                 Link.command(board.revision(),"menu");
                 step(81);return;
             }
@@ -307,7 +355,8 @@ public final class SmokeClient {
             }
             case 84 -> {
                 if(!(mc.screen instanceof RideScreen s) || board.field().transport().aboard())
-                    throw new IllegalStateException("No passenger panel on V");
+                    throw new IllegalStateException("No passenger panel on V, focus="+mc.isWindowActive()
+                            +" screen="+mc.screen+" routes="+board.field().transport());
                 shot(mc,"depart");
                 var trip=board.field().transport().options().stream().filter(o->o.action().startsWith("ride front ") && o.enabled())
                         .findFirst().orElseThrow();
@@ -384,6 +433,10 @@ public final class SmokeClient {
             case 74 -> {
                 if(board.ticks()<6550)return;
                 if(mc.level.getRainLevel(1)<.95)throw new IllegalStateException("Snowstorm did not start");
+                var cart=board.field().hamlet();
+                if(cart.delivered()!=9 || cart.waiting()!=6)
+                    throw new IllegalStateException("Wagon did not unload both cargoes "+cart);
+                System.out.println("LB-HAMLET-CLIENT PASS hospital + warehouse delivery");
                 shot(mc,"blizzard");
                 System.out.println("LB-STORM PASS weather cycle");
                 step(8);return;
@@ -496,6 +549,34 @@ public final class SmokeClient {
                 shot(mc,"signals");
                 s.onClose();
                 System.out.println("LB-RADIO PASS R opened signals without voice or a match command");
+                ru.lastbahmut.platform.SmokeServer.observation(mc.getSingleplayerServer(),mc.player.getUUID());
+                step(95);return;
+            }
+            case 95 -> {
+                var mail=board.field().mail();
+                if(mail.latest()<=0 || mail.destination()<=0 || !mail.hint().contains("Батарея")) {
+                    if(ticks>wait+60)throw new IllegalStateException("No mark or addressee after identification: "+mail);
+                    return;
+                }
+                shot(mc,"report");
+                radioRevision=board.revision();
+                FrontClient.SPOT.setDown(true);
+                net.minecraft.client.KeyMapping.click(FrontClient.SPOT.getKey());
+                step(96);return;
+            }
+            case 96 -> {
+                FrontClient.SPOT.setDown(false);
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=3 || board.revision()!=radioRevision)
+                    throw new IllegalStateException("Holding J did not preview the report safely");
+                s.onClose();
+                net.minecraft.client.KeyMapping.click(FrontClient.SPOT.getKey());
+                step(97);return;
+            }
+            case 97 -> {
+                if(board.revision()==radioRevision && ticks<=wait+60)return;
+                if(board.revision()!=radioRevision+1 || board.field().mail().latest()!=0 || mc.screen!=null)
+                    throw new IllegalStateException("J failed to send exactly one report: "+board.field().mail());
+                System.out.println("LB-REPORT PASS J hold preview + tap sent selected mark");
                 step(30);return;
             }
             case 30 -> {

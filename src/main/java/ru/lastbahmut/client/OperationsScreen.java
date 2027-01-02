@@ -247,7 +247,7 @@ final class OperationsScreen extends Screen {
         if(board.member()){
             boolean out=area(w-111,h-19,104,19,"Вернуться с исходными вещами",()->send("leave"));
             end(g,"Покинуть отряд",w-12,h-13,out?RED:SOFT);
-            if(board.leader() && board.phase().equals("ACTIVE")) {
+            if(board.leader() && board.phase().equals("ACTIVE") && !board.field().stalled()) {
                 boolean pause=area(w-190,h-19,73,19,"Пауза всей операции",()->send(board.paused()?"pause off":"pause on"));
                 end(g,board.paused()?"Продолжить":"Пауза",w-122,h-13,pause?PAPER:GOLD);
             }

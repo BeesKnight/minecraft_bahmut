@@ -77,20 +77,37 @@ public final class PassengerRoad {
         return -1;
     }
 
-    /** An explicit squad assignment takes priority. A following squad with no front yet
-     * adopts the operation. Without either, retain the furthest reachable supplied flag. */
+    private int nearest(int slot) {
+        int best=-1;
+        double distance=Double.POSITIVE_INFINITY;
+        for(int i=3;i<previous.length;i++)if(previous[i]>=0 && own[i]) {
+            double d=Math.hypot(road(i)-road(slot),row(i)-row(slot));
+            if(d<distance) {distance=d;best=i;}
+        }
+        return best;
+    }
+
+    /** Prefer the squad lane, then the operation. If that lane has fallen, stop near
+     * its objective. With no orders or after securing the map, use the furthest supplied line. */
     public int front(Campaign.Assignment squad,int operation) {
         if(preparing)return -1;
+        int requested=-1;
         if(squad!=null) {
             boolean follow=squad.action().equals("follow");
             int px=follow?squad.x():squad.targetX(),pz=follow?squad.z():squad.targetZ();
             int target=rear(Grid.lane(px,map.width()),Grid.sector(pz,map.length()));
             if(target>=0)return target;
+            if(inside(px,pz))requested=Grid.slot(px,pz,map);
         }
         boolean complete=true;
         for(boolean supplied:own)if(!supplied){complete=false;break;}
         if(operation>=3 && operation<own.length && !complete) {
             int target=rear(operation%3,operation/3);
+            if(target>=0)return target;
+            requested=operation;
+        }
+        if(requested>=3 && !complete) {
+            int target=nearest(requested);
             if(target>=0)return target;
         }
         int best=-1;

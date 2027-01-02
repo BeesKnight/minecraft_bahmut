@@ -10,6 +10,15 @@ import java.util.List;
 /** Only the dedicated test profile can open this disposable save. Launch twice to test restart. */
 @EventBusSubscriber(modid="lastbahmut",value=Dist.DEDICATED_SERVER)
 public final class SmokeServer {
+    /** Set up the state after identification. The actual send still goes through the client key mapping. */
+    public static void observation(net.minecraft.server.MinecraftServer server,java.util.UUID scout) {
+        server.execute(()->{
+            var match=Match.of(server.getLevel(MatchServer.FRONT));
+            if(match.active() && match.s.team.containsKey(scout.toString()))
+                match.s.intel.record(scout.toString(),"exercise","Батарея",230,166,match.time());
+        });
+    }
+
     @SubscribeEvent
     public static void verify(ServerTickEvent.Post event) {
         if (!Boolean.getBoolean("lastbahmut.serverCheck") || event.getServer().getTickCount()!=10) return;

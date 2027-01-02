@@ -11,7 +11,25 @@ import static ru.lastbahmut.client.Ink.*;
 final class SoloHud {
     private SoloHud() {}
     private static String friend="",match="";
+    private static final HamletGuide guide=new HamletGuide();
+
+    static void route(HamletGuide.Choice choice) {
+        friend="";
+        guide.choose(FrontClient.board.campaignId(),choice);
+    }
+
+    static HamletGuide.Guide route(Board b) {
+        var player=Minecraft.getInstance().player;
+        var field=b.field();
+        if(player==null || !b.member() || field.hamlet()==null || field.casualty()
+                || field.transport().aboard() || b.paused() || !b.phase().equals("ACTIVE"))return null;
+        boolean assigned=field.operation()!=null && (field.operation().duty()!=0 || field.operation().ready())
+                || b.desk().until()>b.ticks();
+        return guide.current(b.campaignId(),field.hamlet(),field.workshop().preparation(),b.ticks(),assigned,
+                player.getBlockX(),player.getBlockZ());
+    }
     static void track(String name) {
+        route(HamletGuide.Choice.OFF);
         friend=name;
         match=FrontClient.board.campaignId();
     }
@@ -119,6 +137,19 @@ final class SoloHud {
                 note="К товарищу · "+FrontClient.OPEN.getTranslatedKeyMessage().getString()+" · снять маршрут";
             }
         }
+        var path=route(board);
+        if(path!=null) {
+            mission=new Board.Mark(path.next().x(),path.next().z(),path.title(),GOLD,"mission");
+            note=path.action();
+            if(path.choice()==HamletGuide.Choice.CART && !FrontClient.ROAD.isUnbound()) {
+                var cab=HamletGuide.carriage(ride);
+                if(cab!=null && cab.enabled())note=key+" · Повозка   "+note;
+            }
+        }
+        if(path==null && friend.isEmpty() && board.desk().until()>board.ticks()) {
+            var desk=board.desk();
+            FieldBearing.draw(g,new Board.Mark(desk.x(),desk.z(),"Цель штаба",GOLD,"priority"));
+        } else if(mission!=null)FieldBearing.draw(g,mission);
         if(mission==null && note.isEmpty())return;
         if(mission==null) {
             int w=Math.min(max,len(note)+18);
@@ -128,7 +159,7 @@ final class SoloHud {
         }
         int dx=mission.x()-player.getBlockX(), dz=mission.z()-player.getBlockZ();
         String range=Math.round(Math.hypot(dx,dz))+" м";
-        if(ride.available() && dx*dx+dz*dz>140*140 && !note.startsWith("Выполнено") && !note.startsWith("В тылу"))
+        if(path==null && ride.available() && dx*dx+dz*dz>140*140 && !note.startsWith("Выполнено") && !note.startsWith("В тылу"))
             note=key+" · Повозки     "+note;
         int w=Math.min(max,Math.max(len(mission.label())+len(range)+50,len(note)+28));
         box(g,7,y,w,31,0xec17251d);

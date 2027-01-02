@@ -148,8 +148,7 @@ final class TransportService {
         if(p.hurtTime>0 || p.getLastHurtByMob()!=null && p.tickCount-p.getLastHurtByMobTimestamp()<100)
             return "Выйдите из боя · 5 с без ударов";
         String id=Match.id(p);
-        if(ambulance==null && (m.campaign.rescue().busy(id) || m.s.team.values().stream().anyMatch(me->me.injury!=null
-                && me.injury.care!=null && me.injury.care.occupied(id))))return "Сначала освободите носилки";
+        if(ambulance==null && Medics.busy(m,id))return "Сначала завершите помощь";
         if(!safeRoad(m,p.getX(),p.getZ()))return "Нужна открытая дорога без угрозы";
         if(Math.abs(p.getY()-64)>.8 || PassengerTrip.crossing(m.map,p.getX(),p.getZ())
                 || p.isInWater() || !m.campaign.navigation().free(p.getX(),p.getZ()))
@@ -235,10 +234,14 @@ final class TransportService {
             r=PassengerTrip.scheduled(m.map,m.campaign.navigation(),p.getX(),p.getZ(),d.route,d.title,d.guards,key);
         }
         if(r==null)return "Не хватает места для повозки. Выйдите на широкую дорогу.";
-        if(!safeRoad(m,r.x(),r.z()) || !clear(level,r.x(),r.z()))return "Посадка перекрыта. Нужен ровный участок со свободным проходом.";
+        var bench=r.bench();
+        if(!safeRoad(m,r.x(),r.z()) || !safeRoad(m,bench.x(),bench.z()) || !clear(level,r.x(),r.z()))
+            return "Посадка перекрыта. Нужен ровный участок со свободным проходом.";
         if(!s.mount(level,p,r))return "Сиденье недоступно. Дождитесь остановки или выберите другой рейс.";
+        p.stopUsingItem();
         s.serial++;
         s.rides.put(id,r);
+        if(ambulance!=null)Medics.anchorStretcher(m,p);
         for(long guard:r.guards())m.campaign.seated(guard,r.x(),r.z(),m.actors.suspend(guard));
         return "В пути · "+r.title()+" · охранение "+r.guards().size();
     }
@@ -313,9 +316,8 @@ final class TransportService {
             stand.addTag("lb.passenger");
             seat=stand;
         }
-        double yaw=Math.toRadians(r.yaw());
-        // Front bench, ahead of the passengers and the cargo.
-        seat.moveTo(r.x()-Math.sin(yaw)*1.24,65.4,r.z()+Math.cos(yaw)*1.24,r.yaw(),0);
+        var bench=r.bench();
+        seat.moveTo(bench.x(),65.4,bench.z(),r.yaw(),0);
         if(fresh && !level.addFreshEntity(seat))return false;
         if(p.getVehicle()!=seat && !p.startRiding(seat,true)){seat.discard();return false;}
         seat.positionRider(p);
@@ -341,7 +343,7 @@ final class TransportService {
         if(r==null)return;
         var nav=m.campaign.navigation();
         var spots=r.exits(m.map,nav,(x,z)->(m.campaign.preparationLeft()<=0 || z+1<Grid.depth(m.map.length()))
-                && clear(level,x,z));
+                && clear(level,x,z),(x,z)->safeRoad(m,x,z));
         if(spots.isEmpty()) {
             // A temporarily unloaded or obstructed bank is not a valid place to teleport to.
             r.leave();
@@ -353,7 +355,7 @@ final class TransportService {
         var first=spots.getFirst();
         p.teleportTo(first.x(),64,first.z());
         p.fallDistance=0;
-        Medics.alight(m,p);
+        Medics.anchorStretcher(m,p);
         int n=1;
         for(var guard:r.guards()) {
             var point=spots.get(n++%spots.size());
@@ -372,7 +374,7 @@ final class TransportService {
         if(seat!=null){if(p.getVehicle()==seat)p.stopRiding();seat.discard();}
         for(var guard:r.guards())m.campaign.seated(guard,r.safeX(),r.safeZ(),-1);
         if(clear(level,r.safeX(),r.safeZ()))p.teleportTo(r.safeX(),64,r.safeZ());
-        Medics.alight(m,p);
+        Medics.anchorStretcher(m,p);
     }
 
     /** A planned break discards only the projected seat, including when a player logs out. */

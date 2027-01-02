@@ -13,6 +13,16 @@ final class Orders {
     private static final Set<String> VARIANTS = Set.of("normal","close-entry","break-bridge","raid");
     static final List<String> CHANNELS = List.of("all","hq","intel","supply","engineer","guns","west","center","east","sos");
 
+    static boolean lastReserve(Match m,ServerPlayer player) {
+        var me=m.s.team.get(Match.id(player));
+        if(m.campaign==null || m.campaign.reserve()!=0 || me==null || me.respawn<=0)return false;
+        for(var p:player.serverLevel().players()) {
+            var v=m.s.team.get(Match.id(p));
+            if(v!=null && v.down==0 && v.respawn==0 && p.isAlive() && !p.isSpectator())return false;
+        }
+        return true;
+    }
+
     static String execute(ServerLevel level, ServerPlayer player, Match m, String line) {
         String[] a = line.trim().split("\\s+");
         String action = a[0];
@@ -37,6 +47,7 @@ final class Orders {
                 if (m.active() && Participants.enrolled(player)) Participants.stash(player,me);
                 if(m.campaign!=null) m.campaign.logistics().dismiss(key);
                 me.field=null;
+                me.breakPosition=null;
                 me.needsRestore=false;
                 s.team.remove(key);
                 if(m.campaign!=null)m.campaign.roster(s.team.keySet());
@@ -109,6 +120,8 @@ final class Orders {
             };
             if(s.paused==pause)return pause?"Перерыв уже начался.":"Матч уже идёт.";
             s.paused=pause;
+            s.team.values().forEach(member->member.breakPosition=null);
+            if(pause)level.players().forEach(p->MatchServer.holdPosition(m,p));
             if(m.campaign!=null) {
                 m.campaign.pause(pause);
                 s.checkAttendance=!pause;
@@ -223,9 +236,9 @@ final class Orders {
         if (action.equals("giveup")) return Medics.giveUp(level,player,m,me,a);
         if (action.equals("carry")) return Medics.carry(level,player,m,me,a);
         if (action.equals("aid")) return Medics.help(level,player,m,me,a);
-        boolean lastReserve=m.campaign!=null && m.campaign.reserve()==0 && me.respawn>0
-                && s.team.values().stream().noneMatch(v->v.down==0 && v.respawn==0);
-        if ((me.down>0 || me.respawn>0) && !(lastReserve && (action.equals("order") || action.equals("disband"))))
+        if (action.equals("relief"))return Quartermaster.release(level,player,m,line);
+        if ((me.down>0 || me.respawn>0) && !(lastReserve(m,player) &&
+                (action.equals("order") || action.equals("disband") || action.equals("work"))))
             return "Вы временно выбыли из боя.";
         if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish")
                 || action.equals("reportmark") || action.equals("clerk") || action.equals("support"))

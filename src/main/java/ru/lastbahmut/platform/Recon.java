@@ -51,9 +51,10 @@ final class Recon {
         return me.role().equals("scout") || me.role().equals("sniper");
     }
 
-    private static boolean fit(ServerLevel level, ServerPlayer player, Match.Member me) {
+    private static boolean fit(ServerLevel level, ServerPlayer player, Match m) {
+        var me=m.s.team.get(Match.id(player));
         return me != null && player.serverLevel() == level && player.isAlive() && !player.isSpectator()
-                && me.down == 0 && me.respawn == 0;
+                && me.down == 0 && me.respawn == 0 && !m.s.transport.aboard(player);
     }
 
     private static Point here(ServerPlayer p) { return new Point(p.getX(),p.getY(),p.getZ()); }
@@ -147,7 +148,7 @@ final class Recon {
     }
     private static int destination(ServerLevel level,Match m,ServerPlayer sender) {
         var staff=new ArrayList<Point>();
-        for(var p:level.players())if(fit(level,p,m.s.team.get(Match.id(p))))staff.add(here(p));
+        for(var p:level.players())if(fit(level,p,m))staff.add(here(p));
         if(onDuty(m))staff.add(office(m).get(PostOffice.BASE).at());
         return office(m).destination(here(sender),staff);
     }
@@ -161,7 +162,7 @@ final class Recon {
         for (var p : players) {
             String id = Match.id(p);
             var me = m.s.team.get(id);
-            if (!fit(level,p,me)) continue;
+            if (!fit(level,p,m)) continue;
             online.put(id,here(p));
             if (!scout(me) || !optics(p)) continue;
             Target target = aim(level,p,m);
@@ -248,7 +249,7 @@ final class Recon {
     static String execute(ServerLevel level, ServerPlayer player, Match m, String[] a) {
         String id = Match.id(player);
         var me = m.s.team.get(id);
-        if (!m.active() || m.s.paused || !fit(level,player,me)) return "Разведка сейчас недоступна.";
+        if (!m.active() || m.s.paused || !fit(level,player,m)) return "Разведка сейчас недоступна.";
         Dispatch post = m.s.intel;
         long now = m.time();
         PostOffice office = office(m);
@@ -431,7 +432,7 @@ final class Recon {
         Dispatch post = m.s.intel;
         List<Board.Letter> entries=new ArrayList<>();
         PostOffice office = office(m);
-        Loft site = fit(front,player,me) ? office.local(here(player),true) : null;
+        Loft site = fit(front,player,m) ? office.local(here(player),true) : null;
         Loft bound = office.get(office.address(id));
         String where = site == null ? "до своего " + (int)here(player).distance(bound.at()) + " м" :
                 "стол №" + site.id() + (site.active() ? "" : " закрыт");
@@ -450,7 +451,7 @@ final class Recon {
             for(var s:post.published(site.id(),now).reversed())
                 entries.add(letter(s,now,"Карта №"+site.id(),m.map,"",2));
         }
-        var latest=scout(me) && fit(front,player,me)?post.latest(id,now):null;
+        var latest=scout(me) && fit(front,player,m)?post.latest(id,now):null;
         int to=latest==null?0:destination(front,m,player);
         int birds=post.available(id,now);
         String hint=latest==null?"":latest.label()+" "+latest.x()+" / "+latest.z()+

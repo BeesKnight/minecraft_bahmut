@@ -95,7 +95,7 @@ public final class Rescue {
         VeteranReserve.Record veteran;
         long id, squad, deadline, helper, ready;
         int bed = -1, cart, arrows;
-        boolean atField;
+        boolean atField,leader;
         double x,z;
         Phase phase = Phase.BLEEDING;
         String player,dressedBy;
@@ -123,6 +123,10 @@ public final class Rescue {
     public int saved() { return saved; }
     public int lost() { return lost; }
     public int wounded() { return roster.size(); }
+    public boolean veteranLeader(long id) {
+        var w=roster.get(id);
+        return w!=null && w.leader && w.available() && w.player==null;
+    }
     public boolean wounded(long id) { return roster.containsKey(id); }
     public boolean busy(String player) {
         return roster.values().stream().anyMatch(w -> player.equals(w.player));
@@ -223,6 +227,7 @@ public final class Rescue {
         var w = new Wound();
         w.id = f.id;
         w.veteran = VeteranReserve.Record.of(f);
+        w.leader=f.fallenLeader && (f.service>0 || f.served);
         w.squad = f.squad;
         w.x = f.x;
         w.z = f.z;

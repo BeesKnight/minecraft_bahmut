@@ -22,6 +22,19 @@ class TriageTest {
         assertTrue(Triage.suggest(List.of(look),true,true,false).aidCommand().isEmpty());
     }
 
+    @Test void anIneligibleReviveCannotHideAReachableBleedingSoldier() {
+        var aimed=new Triage.Target("p1","Илья",600,1,true,false,false,true,false);
+        var pair=List.of(aimed,NPC);
+        assertEquals("aid bandage n6",Triage.suggest(pair,false,true,true).aidCommand());
+        assertEquals("aid bandage n6",Triage.suggest(pair,true,true,false).aidCommand());
+        var repeat=new Triage.Target("p1","Илья",600,1,true,false,false,false,false);
+        var prompt=Triage.suggest(List.of(repeat,NPC),true,true,true);
+        assertEquals("aid bandage n6",prompt.aidCommand());
+        assertEquals("carry lift p1",prompt.carryCommand());
+        assertFalse(Triage.matches(aimed.aid().split(" "),prompt.aidCommand()));
+        assertEquals("aid revive p1",Triage.suggest(List.of(PLAYER,NPC),true,false,true).aidCommand());
+    }
+
     @Test void sameKeyCannotSubstituteTheNextWoundOrSpendTwice() {
         var original=Triage.suggest(List.of(NPC,PLAYER),true,true,true);
         var busy=new Triage.Target("n6","№6",78,9,true,true,true,false,false);

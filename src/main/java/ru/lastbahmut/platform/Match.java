@@ -41,7 +41,7 @@ final class Match extends SavedData {
         String pausedKit;
         Participants.FieldState field;
         transient boolean needsRestore;
-        transient net.minecraft.world.phys.Vec3 trucePosition;
+        transient net.minecraft.world.phys.Vec3 trucePosition,breakPosition;
         float pausedHealth;
         int pausedFood;
         String role() { return basicKit ? "reserve" : kit; }
@@ -76,6 +76,7 @@ final class Match extends SavedData {
     }
 
     State s = new State();
+    int absentLeaderSeconds;
     BattleMap map;
     MapBuilder builder;
     MillSession mill;

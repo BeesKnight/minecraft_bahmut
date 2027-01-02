@@ -98,6 +98,15 @@ public final class Withdrawal {
         for(var c:carts)if(c.active() && !c.riders.isEmpty())return true;
         return false;
     }
+    public record Breakdown(long incident,int wagon,int store,int x,int z,boolean kit) {}
+    public List<Breakdown> breakdowns(Logistics stock) {
+        if(!active() || !stock.supplied(target))return List.of();
+        var result=new ArrayList<Breakdown>();
+        for(var c:carts)if(c.active() && c.disabled && !c.destroy && c.help==Help.NONE)
+            result.add(new Breakdown(c.secondHit*4+c.id,c.id,target,(int)c.route.x,(int)c.route.z,
+                    stock.available(target).getOrDefault(Item.REPAIR,0)>0));
+        return result;
+    }
     public String recovery() {
         if(deadline==0)return "";
         var result=new StringBuilder();
@@ -583,7 +592,17 @@ public final class Withdrawal {
     private void advance(Cart c,World w) {
         updatePatients(c,w);
         if(c.destroy){wreck(c,w);return;}
-        if(c.disabled){recover(c,w);return;}
+        if(c.disabled){
+            // After one minute try the same dispatch as a manual tow, with the same crew and route.
+            if(c.help==Help.NONE && w.now>=c.secondHit+1180 && (w.now-c.secondHit)%20==0
+                    && w.stocks.supplied(target) && w.own((int)c.route.x,(int)c.route.z)
+                    && w.flag((int)c.route.x,(int)c.route.z).ready(w.now) && w.depot.reserve()>0) {
+                String result=help(c,true,w);
+                if(c.help==Help.TUG)w.event.accept("Штатная буксировка · "+result);
+            }
+            recover(c,w);
+            return;
+        }
         if((c.stage==Stage.WARD && w.now%20==0 || c.stage==Stage.HANDOVER && c.work==0)
                 && chooseField(w)!=c.toField){
             c.stage=Stage.WARD;
@@ -743,6 +762,7 @@ public final class Withdrawal {
             Cart c=carts.get(i);
             int min=transport==Transport.WAGON?2:3;
             require(c.id==i+1 && c.stage!=null && c.help!=null && c.route.valid(map) && c.crew>=min && c.crew<=min+1
+                    && c.secondHit>=0 && c.secondHit<=now+20 && (!c.disabled || c.secondHit>0)
                     && c.repairs>=0 && c.repairs<REPAIR && c.work>=0 && c.work<1200 && c.loaded>=0
                     && c.loaded==c.onboard.size()+c.delivered+c.lost && c.lost>=0 && c.delivered>=0
                     && c.fieldAdmissions>=0 && c.fieldAdmissions<=c.evacuated && c.expired>=0

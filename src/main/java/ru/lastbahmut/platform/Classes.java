@@ -38,6 +38,7 @@ final class Classes {
         if(kit.equals(me.kit) && !me.basicKit)return "Этот набор уже выдан.";
         if(p.isSpectator() || !p.isAlive() || p.containerMenu!=p.inventoryMenu
                 || !p.inventoryMenu.getCarried().isEmpty())return "Закройте инвентарь.";
+        if(Medics.busy(m,Match.id(p)) || m.s.transport.aboard(p))return "Сначала завершите помощь или поездку.";
         var at=m.map.point("barracks");
         var c=m.campaign;
         if(!near(p,m))
@@ -106,7 +107,8 @@ final class Classes {
     static Match.Member active(ServerPlayer p, Match m, String kit) {
         Match.Member me=m.s.team.get(Match.id(p));
         return me!=null && me.kit.equals(kit) && !me.basicKit && !p.isSpectator() && m.campaign!=null
-            && m.active() && !m.s.paused && m.campaign.preparationLeft()==0 ? me : null;
+            && m.active() && !m.s.paused && !m.s.transport.aboard(p)
+            && m.campaign.preparationLeft()==0 ? me : null;
     }
     static void draw(ServerPlayer player,Match match) {
         if(player.isUsingItem() && player.getUseItem().is(Items.BOW) && player.getTicksUsingItem()==35

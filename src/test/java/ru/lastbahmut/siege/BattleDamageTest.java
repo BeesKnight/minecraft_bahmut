@@ -15,6 +15,29 @@ class BattleDamageTest {
     private final BattleMap map=BattleMap.load("blitz");
     private final BattleDamage damage=new BattleDamage();
 
+    @Test void garrisonNeedsFortyFiveClearSecondsAndCannotDisplaceAnEngineer() {
+        var cells=List.of(new Cell(256,64,84,Surface.COBBLESTONE));
+        assertTrue(damage.mark(257,84,true,cells));
+        int[] paid={0};
+        Runnable charge=()->paid[0]++;
+        for(int t=0;t<900;t+=20)assertFalse(damage.mend(1,t,true,charge));
+        assertFalse(damage.mend(1,900,false,charge));
+        for(int t=920;t<1820;t+=20)assertFalse(damage.mend(1,t,true,charge));
+        var order=damage.assign(1,"engineer",1820,false);
+        assertFalse(damage.mend(1,1820,true,charge));
+        damage.validate(map,1820);
+        damage.interrupt(order);
+        for(int t=1840;t<2740;t+=20) {
+            assertFalse(damage.mend(1,t,true,charge));
+            assertFalse(damage.mend(1,t,true,charge));
+        }
+        assertEquals(0,paid[0]);
+        assertTrue(damage.mend(1,2740,true,charge));
+        assertFalse(damage.mend(1,2740,true,charge));
+        assertEquals(1,paid[0]);
+        damage.validate(map,2740);
+    }
+
     @Test void allThreeCampaignMapsLeaveTheEnemyGunAndCrewSpaceClear() {
         for (String id : List.of("blitz","normal","long")) {
             var m=BattleMap.load(id);
