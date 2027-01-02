@@ -353,16 +353,18 @@ final class SoloHud {
 
     private static int wound(GuiGraphics g,Board board,int y,int max,int limit) {
         if(y+17>limit)return y;
-        var lines=FONT.split(Component.literal(board.headline()),max-26);
+        String title=board.headline();
+        var lines=FONT.split(Component.literal(title),max-26);
         int room=(limit-y-6)/11;
         int headline=Math.min(room,lines.size());
         String note=status(board);
-        if(note.equals(board.headline()))note="";
+        if(note.equals(title))note="";
         String menu=get("hud.aid",FieldBindings.keyName(FrontClient.OPEN));
         String support=note.isBlank()?menu:note+"  ·  "+menu;
-        String place=board.returnPoint()==null?"":board.detail();
+        var post=board.returnPoint();
+        String place=post==null?"":get("care.return",markLabel(post));
         int n=Math.min(room,headline+1+(place.isBlank()?0:1));
-        int w=Math.min(max,26+Math.max(len(board.headline()),Math.max(len(support),len(place))));
+        int w=Math.min(max,26+Math.max(len(title),Math.max(len(support),len(place))));
         box(g,LEFT,y,w,6+11*n,PAPER_BACK);
         FieldIcon.WOUNDED.draw(g,LEFT+4,y+2);
         for(int i=0;i<headline;i++)g.drawString(FONT,lines.get(i),LEFT+20,y+4+11*i,PAPER,false);
@@ -385,7 +387,7 @@ final class SoloHud {
     }
 
     private static String status(Board board) {
-        for(var mark:board.marks())if(mark.kind().equals("soloStatus"))return mark.label();
+        for(var mark:board.marks())if(mark.kind().equals("soloStatus"))return markLabel(mark);
         return "";
     }
 
