@@ -137,7 +137,7 @@ final class TransportService {
                 options.add(new Trip("ride aid "+ward.id()+" "+ambulance.patient()+method,name,stop,route,List.of(),
                         text(player,"beds",ward.free(),ambulance.name(),Board.time(ambulance.remaining()))+
                                 (risk?" · "+text(player,"risk"):""),
-                        ward.blocked().isEmpty() && route==null && road.calculating()
+                        ward.blocked().isEmpty() && route==null && road.pending()
                                 ?text(player,"calculating"):ward.blocked(),ward.free()+"/"+(risk?"late":"ok")));
             }
             options.sort(Comparator.comparingInt(t->t.route==null || !t.blocked.isEmpty()?Integer.MAX_VALUE:t.route.seconds()));
@@ -155,31 +155,29 @@ final class TransportService {
             long wounded=c.rescue().patients().stream().filter(t->t.squad()==squad.id()).count();
             String seats=follows?text(player,"squad",guards.size(),wounded):text(player,"squad_alone");
             String reason=follows && guards.isEmpty()?text(player,"gather"):"";
-            if(index>=0 || preparing(c)) {
+            if(index>=0 || preparing(c) || road.pending()) {
                 var stop=road.stop(index);
-                options.add(new Trip("ride squad "+squad.id()+" "+index,"№"+squad.id()+" · "+title(player,index),
-                        stop,road.route(stop),guards,seats,reason));
+                var route = road.pending() ? null : road.route(stop);
+                String name = index < 0 && !preparing(c) ? text(player,"coach") : title(player,index);
+                options.add(new Trip("ride squad "+squad.id()+" "+index,"№"+squad.id()+" · "+name,
+                        stop,route,guards,seats,reason.isEmpty() && road.pending() ? text(player,"calculating") : reason));
             }
             if(follows && !guards.isEmpty())options.add(new Trip("ride return "+squad.id(),
-                    text(player,"return",squad.id()),home,road.route(home),guards,seats,reason));
+                    text(player,"return",squad.id()),home,road.route(home),guards,seats,
+                    road.pending() ? text(player,"calculating") : reason));
         }
         var escort=c.solo()==null?List.<Long>of():guards(m,player,units,c.solo().escort());
         int index=road.front(null,target);
-        if(index>=0 || preparing(c)) {
+        if (index < 0 && road.pending()) {
+            options.add(new Trip("ride front",text(player,"coach"),home,null,List.of(),"",text(player,"calculating")));
+        } else if(index>=0 || preparing(c)) {
             var stop=road.stop(index);
             options.add(new Trip("ride front "+index,title(player,index),stop,road.route(stop),escort,
-                    escort.isEmpty()?text(player,"alone"):text(player,"escort",escort.size()),""));
+                    escort.isEmpty()?text(player,"alone"):text(player,"escort",escort.size()),
+                    road.pending() ? text(player,"calculating") : ""));
         }
-        options.add(new Trip("ride home",text(player,"home"),home,road.route(home),escort,"",""));
-        if (road.calculating()) {
-            var pending = text(player, "calculating");
-            // A partial graph can hide the intended stop or select a different one.
-            // Keep the list visible and let the next board refresh poll the provider.
-            options.replaceAll(trip -> new Trip(trip.action, trip.title, trip.stop, null, trip.guards,
-                    trip.note, trip.blocked.isEmpty() ? pending : trip.blocked, trip.condition));
-            if (index < 0 && !preparing(c))
-                options.addFirst(new Trip("ride front",text(player,"coach"),home,null,List.of(),"",pending));
-        }
+        options.add(new Trip("ride home",text(player,"home"),home,road.route(home),escort,"",
+                road.pending() ? text(player,"calculating") : ""));
         return options;
     }
 

@@ -3,7 +3,9 @@ package ru.lastbahmut.transport;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiPredicate;
 import java.util.function.IntPredicate;
 import ru.lastbahmut.campaign.Campaign;
@@ -24,14 +26,19 @@ public final class PassengerRoad {
     private final BattleMap map;
     private final WagonRoute terrain;
     private boolean calculating;
-    private boolean graphPending;
+    private boolean pending;
+    private record Preview(Route route, boolean pending) {}
+    private final Map<Stop, Preview> previews = new HashMap<>();
+
+    /** The last requested destination can still be searching while another is ready. */
+    public boolean pending() { return pending; }
 
     /** A search may span several board refreshes. Do not select a different stop while it runs. */
     public boolean calculating() { return calculating; }
 
     private WagonRoute.Plan poll(Stop origin, List<Stop> path, long tick) {
         var plan = terrain.plan(origin, path, tick, clear);
-        if (plan == null && terrain.calculating()) calculating = true;
+        if (plan == null && terrain.calculating()) pending = calculating = true;
         return plan;
     }
     private final long departure;
@@ -85,6 +92,12 @@ public final class PassengerRoad {
             for (int i = 0; i < 3; i++) if (own[i]) previous[i] = origin;
             return;
         }
+        // Find potential connections without starting searches for unrelated destinations.
+        // On a live surface the actual journey is checked when the stop is requested.
+        network(previous, -1);
+    }
+
+    private void network(int[] links, int goal) {
         // A closed central crossing costs two extra turns of 360 m each. Count actual
         // metres, otherwise a western destination can cross the same bank three times.
         double[] distance=new double[own.length];
@@ -93,9 +106,9 @@ public final class PassengerRoad {
         var settled=new boolean[own.length];
         while(true) {
             int current=-1;
-            for(int i=0;i<distance.length;i++)if(!settled[i] && previous[i]>=0 && (own[i] || i==origin)
+            for(int i=0;i<distance.length;i++)if(!settled[i] && links[i]>=0 && (own[i] || i==origin)
                     && (current<0 || distance[i]<distance[current]))current=i;
-            if(current<0)break;
+            if(current<0 || current==goal)break;
             settled[current]=true;
             for(int next:new int[]{current+3,current-3,current-1,current+1}) {
                 if(next<0 || next>=previous.length || settled[next] || !edge(current,next))continue;
@@ -104,12 +117,9 @@ public final class PassengerRoad {
                 var path=new ArrayList<Stop>();
                 connect(path,from,current,next,own[next]?row(next):stop(next).z());
                 double candidate;
-                if(terrain!=null) {
+                if(goal>=0) {
                     var plan = poll(from, path, departure + (long)distance[current]);
-                    if (calculating) {
-                        graphPending = true;
-                        return;
-                    }
+                    if (pending) return;
                     if(plan==null)continue;
                     candidate=distance[current]+plan.ticks();
                 } else {
@@ -119,7 +129,7 @@ public final class PassengerRoad {
                 }
                 if(candidate>=distance[next])continue;
                 distance[next]=candidate;
-                previous[next]=current;
+                links[next]=current;
             }
         }
     }
@@ -175,7 +185,8 @@ public final class PassengerRoad {
     }
 
     private boolean reachable(int i) {
-        return previous[i]>=0 && route(stop(i))!=null;
+        // A pending preferred stop must not be silently replaced by another destination.
+        return previous[i]>=0 && (route(stop(i))!=null || pending);
     }
 
     private int rear(int lane,int sector) {
@@ -191,6 +202,7 @@ public final class PassengerRoad {
         for(int i=3;i<previous.length;i++)if(previous[i]>=0 && own[i]) {
             double d=Math.hypot(road(i)-road(slot),row(i)-row(slot));
             if(d<distance && reachable(i)) {distance=d;best=i;}
+            if (pending) break;
         }
         return best;
     }
@@ -198,7 +210,13 @@ public final class PassengerRoad {
     /** Prefer the squad lane, then the operation. If that lane has fallen, stop near
      * its objective. With no orders or after securing the map, use the furthest supplied line. */
     public int front(Campaign.Assignment squad,int operation) {
-        if(preparing || graphPending)return -1;
+        pending = false;
+        int target = preferred(squad, operation);
+        return pending ? -1 : target;
+    }
+
+    private int preferred(Campaign.Assignment squad, int operation) {
+        if(preparing)return -1;
         int requested=-1;
         if(squad!=null && (!squad.action().equals("follow") || Math.hypot(squad.x()-x,squad.z()-z)>24)) {
             boolean follow=squad.action().equals("follow");
@@ -220,7 +238,10 @@ public final class PassengerRoad {
         }
         int best=-1;
         for(int i=previous.length-1;i>=3;i--)if(own[i] && (best<0 || i/3==best/3
-                && Math.abs(road(i)-x)<Math.abs(road(best)-x)) && reachable(i))best=i;
+                && Math.abs(road(i)-x)<Math.abs(road(best)-x)) && reachable(i)) {
+            best=i;
+            if (pending) return -1;
+        }
         if(best<0)for(int lane:new int[]{1,0,2})if(reachable(lane+3))return lane+3;
         return best;
     }
@@ -248,7 +269,7 @@ public final class PassengerRoad {
      * The short route only becomes available when the grille has actually moved. */
     public Route hospitalRoute(boolean raised) {
         var end=hospitalStop(raised);
-        if (graphPending) return null;
+        pending = false;
         if(x<CityCourtyard.GATE.x() && z>=CityCourtyard.NORTH && z<=CityCourtyard.SOUTH) {
             if(previous[Grid.slot((int)end.x(),(int)end.z(),map)]<0)return null;
             return itinerary(List.of(new Stop(end.x(),z),end),false);
@@ -264,14 +285,43 @@ public final class PassengerRoad {
     }
 
     public Route route(Stop end) {
-        if(graphPending || !inside(end.x(),end.z()))return null;
+        var preview = previews.get(end);
+        if (preview == null) {
+            pending = false;
+            preview = new Preview(find(end), pending);
+            previews.put(end, preview);
+        }
+        pending = preview.pending();
+        return preview.route();
+    }
+
+    private Route find(Stop end) {
+        if(!inside(end.x(),end.z()))return null;
         int goal=junction(end.x(),end.z());
         if(!access(Grid.slot((int)end.x(),(int)end.z(),map)) || previous[goal]<0
                 || !own[goal] && end.z()>row(goal)-55)return null;
         if (terrain != null && (goal == origin && own[origin] || preparing && goal/3 == 0 && own[goal]))
             return itinerary(List.of(end),false);
+        var candidate = through(end, goal, previous);
+        if (terrain == null || pending) return candidate;
+        // An adjacent section is already a minimum-time search on its own surface.
+        // Avoid expanding the rest of the front just to cross a single boundary.
+        boolean adjacent = Math.abs(goal-origin)==3 && edge(origin,goal);
+        double minimum = Math.hypot(end.x()-x, end.z()-z) / PassengerTrip.SPEED;
+        if (candidate != null && (adjacent || candidate.ticks() <= Math.ceil(minimum))) return candidate;
+
+        // Only a slower or obstructed itinerary can benefit from an alternate lane.
+        var links = new int[previous.length];
+        Arrays.fill(links,-1);
+        links[origin] = origin;
+        network(links, goal);
+        if (pending || links[goal] < 0) return null;
+        return through(end, goal, links);
+    }
+
+    private Route through(Stop end, int goal, int[] links) {
         var slots=new ArrayDeque<Integer>();
-        for(int i=goal;i!=origin;i=previous[i])slots.addFirst(i);
+        for(int i=goal;i!=origin;i=links[i])slots.addFirst(i);
         int current=origin;
         boolean ford=false;
         var path=new ArrayList<Stop>();
