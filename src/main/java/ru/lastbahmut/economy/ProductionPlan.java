@@ -44,6 +44,7 @@ public final class ProductionPlan {
     }
 
     public static String time(int seconds) {
+        if (seconds<0) return "—";
         return seconds/60+":"+(seconds%60<10?"0":"")+seconds%60;
     }
 

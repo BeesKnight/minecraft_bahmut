@@ -541,6 +541,9 @@ final class Actors {
         for (var convoy : campaign.convoys()) {
             double x=convoy.x(), z=convoy.z();
             if (!near(players,x,z,96) || !loaded(level,x,z)) continue;
+            var route=campaign.logistics().timberRoute(convoy.id());
+            double y=route!=null?route.position().y():campaign.navigation().floor(x,z);
+            if(y<=0)continue;
             String key="cargo-"+convoy.id();
             seen.add(key);
             Entity pack=props.get(key);
@@ -555,12 +558,16 @@ final class Actors {
                 mule.setChest(true);
                 mule.setCustomNameVisible(true);
                 mule.setCustomName(Component.literal((convoy.human()?"§b":"§c")+"Обоз · "+convoy.boxes()+" ящ."));
-                mule.moveTo(x,64,z);
+                mule.moveTo(x,y,z);
                 if (!level.addFreshEntity(mule)) continue;
                 pack=mule;
                 props.put(key,pack);
             }
-            pack.moveTo(x,64,z);
+            pack.moveTo(x,y,z);
+            if(route!=null) {
+                pack.setYRot(route.yaw());
+                pack.setYHeadRot(route.yaw());
+            }
         }
         props.entrySet().removeIf(entry -> {
             if (seen.contains(entry.getKey())) return false;

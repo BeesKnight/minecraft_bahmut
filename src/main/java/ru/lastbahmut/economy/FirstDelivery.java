@@ -51,7 +51,9 @@ public final class FirstDelivery {
                     || p.made()==0 && p.workers()==0 && !p.reserved()))continue;
             var cart=depot.network.traffic().collection(type,load==null?0:load.trip);
             if(cart!=null) {
-                String status=cart.loaded() && cart.eta()==0?"Ждёт приёмки на складе":
+                var timber=depot.network.traffic().timber(cart.id());
+                String status=timber!=null && timber.status()==ru.lastbahmut.maps.routing.Routing.Status.NO_PATH
+                        ?"Путь перекрыт":cart.eta()<0?"Прокладывает путь":cart.loaded() && cart.eta()==0?"Ждёт приёмки на складе":
                         !cart.loaded() && !ready.test(site)?"Погрузка под угрозой · нет доступа":"";
                 result.add(new View(site,type,cart.loaded()?Phase.HAUL:Phase.PICKUP,cart.x(),cart.z(),cart.id(),
                         cart.destination(),cart.eta(),0,status));

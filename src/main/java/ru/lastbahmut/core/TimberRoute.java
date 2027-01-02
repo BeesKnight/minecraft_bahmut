@@ -8,12 +8,16 @@ import ru.lastbahmut.maps.routing.Routing;
  * Only the physical position and the remaining travel estimate survive a reload.
  * Never persist a search frontier or a terrain revision from the previous world. */
 public final class TimberRoute {
-    public static final Routing.Profile CART = Routing.Profile.wagon(.4, .2);
+    public static final Routing.Profile CART = Routing.Profile.wagon(.3, .15);
     private double y, remaining = -1;
     private float yaw;
     private Routing.Status state = Routing.Status.CALCULATING;
 
-    public TimberRoute(BattleMap map) { y = gate(map).y(); }
+    public TimberRoute(BattleMap map) { y = store(map).y(); }
+
+    public static Routing.Position store(BattleMap map) {
+        return Routing.Position.centre(map.spawn(true));
+    }
 
     public static Routing.Position gate(BattleMap map) {
         return Routing.Position.centre(SiteAccess.entrances(map,"fort").getFirst());
@@ -25,8 +29,11 @@ public final class TimberRoute {
 
     private static long key(long id) { return Long.MIN_VALUE / 2 + id; }
 
-    public void release(Routing routes,long id) {
-        if (routes != null) routes.forget(key(id));
+    public void forget(Routing routes,long id) {
+        routes.forget(key(id));
+    }
+
+    public void turnaround() {
         remaining = -1;
         state = Routing.Status.CALCULATING;
     }
