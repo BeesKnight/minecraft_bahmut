@@ -1,21 +1,17 @@
 package ru.lastbahmut.maps;
 
-import ru.lastbahmut.maps.BattleMap.Point;
 import ru.lastbahmut.maps.BattleMap.Site;
 import ru.lastbahmut.maps.MapPlan.Tile;
 
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
 /** Fort, arsenal and citadel share one continuous walk at Y + 7. Coordinates are local. */
-final class Fortress {
+final class Fortress extends SiteTemplate {
     private static final int[] SIDES={-1,1};
-    private final MapPlan plan;
-    private final Site site;
     private final Tile wall,accent,cap,bunting,lamp,pendant;
 
     Fortress(MapPlan plan,Site site) {
-        this.plan=plan;
-        this.site=site;
+        super(plan,site);
         boolean home=site.id().equals("fort");
         wall=home?STONE_BRICKS:DEEPSLATE_BRICKS;
         accent=home?CHISELED_STONE_BRICKS:CHISELED_DEEPSLATE;
@@ -24,25 +20,6 @@ final class Fortress {
         lamp=home?LANTERN:SOUL_LANTERN;
         pendant=home?HANGING_LIGHT:HANGING_SOUL;
     }
-
-    private Point world(int x,int y,int z) {
-        return switch(site.rotation()) {
-            case 0 -> site.at().offset(x,y,z);
-            case 1 -> site.at().offset(-z,y,x);
-            case 2 -> site.at().offset(-x,y,-z);
-            case 3 -> site.at().offset(z,y,-x);
-            default -> throw BattleMap.error(site.id(),site.at(),"invalid rotation");
-        };
-    }
-
-    private void box(Tile tile,int x,int y,int z,int u,int v,int w) {
-        var a=world(x,y,z);
-        var b=world(u,v,w);
-        plan.box(tile.rotated(site.rotation()),Math.min(a.x(),b.x()),Math.min(a.y(),b.y()),Math.min(a.z(),b.z()),
-                Math.max(a.x(),b.x()),Math.max(a.y(),b.y()),Math.max(a.z(),b.z()));
-    }
-
-    private void p(Tile tile,int x,int y,int z) { box(tile,x,y,z,x,y,z); }
 
     void build() {
         for (int s : SIDES) {
@@ -61,6 +38,7 @@ final class Fortress {
     /** Two protected cells between a continuous waist-high sill and the inner railing. */
     private void flank(int s) {
         int x=40*s;
+        box(COBBLESTONE,39*s,-2,-30,x,-1,30);
         box(wall,x,0,-30,x,7,30);
         box(COBBLED_DEEPSLATE,x,0,-30,x,1,30);
         box(POLISHED_TUFF,x,2,-30,x,2,30);
@@ -94,6 +72,7 @@ final class Fortress {
 
     private void curtain(int sx,int sz) {
         int z=34*sz;
+        box(COBBLESTONE,13*sx,-2,z-sz,36*sx,-1,z);
         box(wall,13*sx,0,z,36*sx,7,z);
         box(COBBLED_DEEPSLATE,13*sx,0,z,36*sx,1,z);
         box(POLISHED_TUFF,13*sx,2,z,36*sx,2,z);
@@ -213,6 +192,7 @@ final class Fortress {
                 }
             }
         }
+        box(COBBLESTONE,x-3,-2,z-3,x+3,-1,z+3);
         box(POLISHED_ANDESITE,x-2,-1,z-2,x+2,-1,z+2);
         box(SPRUCE_PLANKS,x-2,6,z-2,x+2,6,z+2);
         box(wall,x-2,roof,z-2,x+2,roof,z+2);

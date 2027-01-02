@@ -19,5 +19,36 @@
       "ward",
       "enemySpawn"
     ]
+  },
+  {
+    "id": "hollowBypass",
+    "via": [
+      "hollowWest",
+      "bendWest",
+      "bendEast",
+      "hollowEast"
+    ]
+  },
+  {
+    "id": "timberLink",
+    "via": [
+      "hollowEast",
+      "millTurn",
+      "millKnee",
+      "millLane"
+    ]
+  },
+  {
+    "id": "switchbacks",
+    "via": [
+      "passStart",
+      "passFoot",
+      "passKnee",
+      "passElbow",
+      "passShoulder",
+      "passBend",
+      "passRunout",
+      "passEnd"
+    ]
   }
 ]

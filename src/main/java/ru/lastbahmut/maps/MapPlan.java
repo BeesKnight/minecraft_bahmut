@@ -10,6 +10,7 @@ import java.util.Random;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
+import ru.lastbahmut.maps.debris.Debris;
 import ru.lastbahmut.maps.BattleMap.Point;
 import ru.lastbahmut.maps.BattleMap.Site;
 import ru.lastbahmut.siege.FixedFort;
@@ -78,6 +79,8 @@ public final class MapPlan {
     private final BattleMap map;
     private final TreeMap<Integer,List<Fill>> chunks = new TreeMap<>();
     private final BitSet reserved = new BitSet();
+    private final BitSet roads = new BitSet();
+    private List<Debris> debris=List.of();
     private final Random random;
     private int total;
     private List<Fill> program;
@@ -107,28 +110,33 @@ public final class MapPlan {
         return map==other || (map.id().equals(other.id()) && map.version()==other.version()
                 && map.seed()==other.seed() && map.width()==other.width() && map.length()==other.length()
                 && map.rules().equals(other.rules()) && map.terrain().equals(other.terrain())
-                && map.sites().equals(other.sites()) && map.route("main").equals(other.route("main"))
-                && map.route("detour").equals(other.route("detour")));
+                && map.sites().equals(other.sites()) && map.routes().equals(other.routes()));
     }
 
     public MapPlan(BattleMap map) {
         this.map = map;
         this.random = new Random(map.seed());
         WinterTerrain winter = winter() ? new WinterTerrain(this,map) : null;
+        if(map.sectors()>0) ground();
         if (winter != null) winter.ground();
+        for(var entry:map.points().entrySet())if(map.landmark(entry.getKey())) {
+            var p=entry.getValue();
+            reserve(p.x(),p.z(),4);
+        }
         outline();
         river();
         roads();
         crossing();
         for (Site site : map.sites()) {
             Point p = site.at();
-            reserve(p.x(),p.z(),switch (site.kind()) {
-                case "fort" -> 45;
-                case "mill","hospital","farm","quarry" -> 18;
-                case "flag","mob","human","pad","junction" -> 4;
-                default -> 12;
-            });
+            reserve(p.x(),p.z(),site.radius());
             new Structures(this,site).build();
+        }
+        debris=List.copyOf(Debris.generate(map,this::free));
+        for(var d:debris) {
+            reserve(d.at().x(),d.at().z(),4);
+            for(var c:d.scars())set(c.tile(),c.x(),c.y(),c.z());
+            for(var c:d.blocks())set(c.tile(),c.x(),c.y(),c.z());
         }
         if (winter != null) winter.populate();
         else scenery();
@@ -251,8 +259,8 @@ public final class MapPlan {
         result.replaceAll((point,tile) -> {
             int side = (point.x()-site.at().x()) * orient;
             int front = (point.z()-site.at().z()) * orient;
-            if (hp == 0 && point.y()>64) return AIR;
-            if (hp <= 500 && side>0 && point.y()>=67) return AIR;
+            if (hp == 0 && point.y()>site.at().y()) return AIR;
+            if (hp <= 500 && side>0 && point.y()>=site.at().y()+3) return AIR;
             if (hp <= 250 && side>=2 && side<=4 && front>=5) return AIR;
             return tile;
         });
@@ -273,6 +281,67 @@ public final class MapPlan {
         return contents==null?List.of():List.copyOf(contents);
     }
     public int total() { return total; }
+    public List<Debris> debris() { return debris; }
+    public int feet(int x,int z) { return map.feet(x,z); }
+
+    /** Static carriageway under the decorative wheel ruts. Damage and completed works
+     * are separate, per-campaign changes. */
+    public boolean road(int x,int z) {
+        return x>=0 && x<map.width() && z>=0 && z<map.length() && roads.get(z*map.width()+x);
+    }
+
+    boolean level(int x,int z,int r) {
+        if(x-r<0 || z-r<0 || x+r>=map.width() || z+r>=map.length())return false;
+        for(int j=z-r;j<=z+r;j++)for(int i=x-r;i<=x+r;i++)if(feet(i,j)!=64)return false;
+        return true;
+    }
+
+    /** Coalesce adjacent runs into rectangles before chunk clipping. The flat arena
+     * already contains soil up to Y=63, so only cuts, fills and snow require writes. */
+    private void ground() {
+        int w=map.width(),h=map.length();
+        if(winter())box(SNOW_BLOCK,0,63,0,w-1,63,h-1);
+        var used=new BitSet(w*h);
+        int river=map.point("bridge").z(),r=map.riverRadius();
+        for(int z=1;z<h-1;z++) {
+            if(Math.abs(z-river)<=r)continue;
+            for(int x=1;x<w-1;x++) {
+                int y=feet(x,z);
+                if(y==64 || used.get(z*w+x))continue;
+                int right=x,bottom=z;
+                while(right+1<w-1 && !used.get(z*w+right+1) && feet(right+1,z)==y)right++;
+                next:while(bottom+1<h-1 && Math.abs(bottom+1-river)>r) {
+                    for(int i=x;i<=right;i++)if(used.get((bottom+1)*w+i) || feet(i,bottom+1)!=y)break next;
+                    bottom++;
+                    used.set(bottom*w+x,bottom*w+right+1);
+                }
+                if(y<64) {
+                    box(AIR,x,y,z,right,63,bottom);
+                    box(winter()?SNOW_BLOCK:DIRT,x,y-1,z,right,y-1,bottom);
+                } else {
+                    if(y>=70)box(ANDESITE,x,64,z,right,y-3,bottom);
+                    box(winter()?SNOW_BLOCK:DIRT,x,y>=70?y-2:64,z,right,y-1,bottom);
+                }
+                x=right;
+            }
+        }
+    }
+
+    /** A surface material follows the support instead of floating above a cut. */
+    void cover(Tile tile,int x1,int z1,int x2,int z2) {
+        if(program!=null)throw new IllegalStateException("Shared map plan is immutable");
+        if(tile==PACKED_MUD)for(int z=z1;z<=z2;z++)roads.set(z*map.width()+x1,z*map.width()+x2+1);
+        int y=feet(x1,z1)-1;
+        for(int z=z1;z<=z2;z++)for(int x=x1;x<=x2;x++)if(feet(x,z)!=y+1) {
+            for(int row=z1;row<=z2;row++)for(int col=x1;col<=x2;) {
+                int start=col,top=feet(col,row)-1;
+                while(++col<=x2 && feet(col,row)==top+1) {}
+                box(tile,start,top,row,col-1,top,row);
+            }
+            return;
+        }
+        box(tile,x1,y,z1,x2,y,z2);
+    }
 
     void set(Tile tile, int x,int y,int z) { box(tile,x,y,z,x,y,z); }
 
@@ -383,7 +452,7 @@ public final class MapPlan {
         // A stone foundation keeps the gravel carriageway stable on a river crossing.
         if (z1<=map.point("bridge").z() && z2>=map.point("bridge").z() && a.x()!=map.point("bridge").x())
             box(COBBLESTONE,x1,62,map.point("bridge").z()-map.riverRadius(),x2,62,map.point("bridge").z()+map.riverRadius());
-        box(PACKED_MUD,x1,63,z1,x2,63,z2);
+        cover(PACKED_MUD,x1,z1,x2,z2);
         for (int sign : new int[]{-1,1}) {
             if (a.x()==b.x()) {
                 int x=a.x()+sign*(r-1);
@@ -471,7 +540,7 @@ public final class MapPlan {
         // Reserve footprints before decoration to preserve every exit, even with a new seed.
         for(int i=0;i<map.terrain().fieldCount();i++) {
             int x=random.nextInt(map.width()),z=random.nextInt(map.length());
-            if (!free(x,z,12)) continue;
+            if (!free(x,z,12) || !level(x,z,12)) continue;
             reserve(x,z,12);
             for (int lane=-10;lane<=10;lane+=2) {
                 int dz=random.nextInt(6);
@@ -481,7 +550,7 @@ public final class MapPlan {
         }
         for(int i=0;i<map.terrain().trees();i++) {
             int x=random.nextInt(map.width()),z=random.nextInt(map.length());
-            if (!free(x,z,4)) continue;
+            if (!free(x,z,4) || !level(x,z,4)) continue;
             reserve(x,z,2);
             int h = random.nextInt(4,9);
             boolean burned = map.sectors()>0 && z>380 && z<600;
@@ -496,7 +565,7 @@ public final class MapPlan {
         }
     }
 
-    Tile tileAt(int x,int y,int z) {
+    public Tile tileAt(int x,int y,int z) {
         var list=chunks.get((z>>4)*1024+(x>>4));
         if (list!=null) for(int i=list.size()-1;i>=0;i--) {
             Fill f=list.get(i);
@@ -506,7 +575,7 @@ public final class MapPlan {
     }
 
     private void validate() {
-        for (String id : List.of("main","detour")) {
+        for (String id : map.routes().keySet()) {
             List<Point> path=map.route(id);
             for(int i=1;i<path.size();i++) {
                 Point a=path.get(i-1),b=path.get(i);
@@ -517,10 +586,11 @@ public final class MapPlan {
                         throw BattleMap.error(site.id(),site.at(),"field crosses a transport corridor");
                 }
                 int dx=Integer.signum(b.x()-a.x()),dz=Integer.signum(b.z()-a.z());
-                for(int s=0;s<=a.distance(b);s++) for (int lane=-2;lane<=2;lane++) {
-                    int x=a.x()+s*dx+lane*dz,z=a.z()+s*dz+lane*dx;
-                    if (tileAt(x,63,z)==AIR || tileAt(x,64,z)!=AIR || tileAt(x,65,z)!=AIR || tileAt(x,66,z)!=AIR)
-                        throw new IllegalArgumentException("routes.json: blocked " + id + " at " + new Point(x,64,z));
+                for(int s=0;s<=Math.max(Math.abs(a.x()-b.x()),Math.abs(a.z()-b.z()));s++) for (int lane=-2;lane<=2;lane++) {
+                    int x=a.x()+s*dx+lane*dz,z=a.z()+s*dz-lane*dx;
+                    int y=feet(x,z);
+                    if (tileAt(x,y-1,z)==AIR || tileAt(x,y,z)!=AIR || tileAt(x,y+1,z)!=AIR || tileAt(x,y+2,z)!=AIR)
+                        throw new IllegalArgumentException("routes.json: blocked " + id + " at " + new Point(x,y,z));
                 }
             }
         }
@@ -532,7 +602,7 @@ public final class MapPlan {
                 case "spawn","loading","unloading","junction","pad","bunker","hospital" -> AIR;
                 default -> null;
             };
-            if(expected!=null && (tileAt(p.x(),64,p.z())!=expected || tileAt(p.x(),65,p.z())!=AIR))
+            if(expected!=null && (tileAt(p.x(),p.y(),p.z())!=expected || tileAt(p.x(),p.y()+1,p.z())!=AIR))
                 throw BattleMap.error(site.id(),p,"obstructed position");
         }
     }

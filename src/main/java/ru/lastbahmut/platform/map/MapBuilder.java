@@ -27,7 +27,7 @@ import ru.lastbahmut.maps.MapPlan.Tile;
 /** Server-thread adapter for the dedicated flat arena. Never invoke against a player's overworld. */
 public final class MapBuilder {
     public static final int VERSION = 3;
-    public static final int STREAMED=6;
+    public static final int STREAMED=7;
     public static int version(BattleMap map) { return map.sectors()>0 ? STREAMED : VERSION; }
     private final BattleMap map;
     private final boolean streamed;
@@ -98,7 +98,9 @@ public final class MapBuilder {
             nextChunk++;
         }
         for(var pos:window)source.addRegionTicket(BUILD_TICKET,pos,0,pos);
-        while(!window.isEmpty()) {
+        long start=System.nanoTime();
+        int count=0;
+        while(!window.isEmpty() && count++<CHUNKS_PER_TICK) {
             var pos=window.getFirst();
             var chunk=source.getChunkNow(pos.x,pos.z);
             if(chunk==null)return false;
@@ -106,6 +108,7 @@ public final class MapBuilder {
             source.removeRegionTicket(BUILD_TICKET,pos,0,pos);
             window.removeFirst();
             cursor++;
+            if(System.nanoTime()-start>8_000_000L)break;
         }
         if(cursor<total)return false;
         com.mojang.logging.LogUtils.getLogger().info("{} fortress ready · {} chunks in {} ms",

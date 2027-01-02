@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.MapPlan;
+import static ru.lastbahmut.maps.MapPlan.Tile.*;
 import ru.lastbahmut.military.Army;
 import static org.junit.jupiter.api.Assertions.*;
 import static ru.lastbahmut.engineering.Blueprint.Kind.*;
@@ -236,5 +238,193 @@ class NavigationTest {
         nav.bridge(true);
         var deck=walk(-5,250.5,395,250.5,265);
         assertTrue(deck.stream().allMatch(p -> Math.abs(p.x()-250)<4));
+    }
+    private static Navigation.Step reach(Navigation nav,Navigation.Step at,double x,int y,double z) {
+        for(int tick=0;tick<600;tick++) {
+            nav.advance();
+            var step=nav.step(711,at.x(),at.y(),at.z(),x,y,z,.17,"archer");
+            assertTrue(Math.hypot(step.x()-at.x(),step.z()-at.z())<=.17001);
+            assertTrue(Math.abs(step.y()-at.y())<=1);
+            if(step.arrived()) {
+                assertEquals(x,step.x(),1e-6);
+                assertEquals(y,step.y(),1e-6);
+                assertEquals(z,step.z(),1e-6);
+                return step;
+            }
+            at=step;
+        }
+        throw new AssertionError("Stopped at "+at+" towards "+x+", "+y+", "+z);
+    }
+
+    @Test void stairsReachTheGalleryAndReturnFromTheCorrectLevel() {
+        var winter=new Navigation(BattleMap.load("long"));
+        var start=new Navigation.Step(534.5,64,119.5,false);
+        var landing=reach(winter,start,534.5,71,127.5);
+        var corner=reach(winter,landing,538.5,71,127.5);
+        var gallery=reach(winter,corner,538.5,71,115.5);
+        assertEquals(71,winter.floor(gallery.x(),gallery.y(),gallery.z()));
+        assertEquals(64,winter.floor(gallery.x(),gallery.z()));
+        assertFalse(winter.visible(538.5,65.5,115.5,538.5,72.5,115.5));
+        assertFalse(winter.clear(538.5,64,115.5,538.5,71,115.5,.3,2));
+        reach(winter,gallery,534.5,64,119.5);
+    }
+
+    @Test void aLadderAddsOnlyTheVerticalEdgesItSpans() {
+        var platform=new MapPlan.Change(251,68,176,SPRUCE_PLANKS);
+        nav.changes("platform",List.of(platform));
+        var blocked=nav.step(711,250.5,64,176.5,251.5,69,176.5,.17,"archer");
+        assertFalse(blocked.arrived());
+        var ladder=new ArrayList<MapPlan.Change>();
+        for(int y=64;y<69;y++)ladder.add(new MapPlan.Change(250,y,176,LADDER_EAST));
+        nav.changes("ladder",ladder);
+        var up=reach(nav,new Navigation.Step(250.5,64,176.5,false),251.5,69,176.5);
+        reach(nav,up,250.5,64,176.5);
+        nav.changes("ladder",List.of());
+        assertTrue(nav.canProject("worker",251.5,69,176.5));
+        assertFalse(nav.canProject("ravager",251.5,69,176.5));
+        assertEquals(64,nav.floor(251.5,176.5));
+    }
+
+    @Test void aHighProbeBlocksTheActualFloorOnlyUntilChunkUnload() {
+        var floor=new MapPlan.Change(250,72,176,SPRUCE_PLANKS);
+        nav.changes("deck",List.of(floor));
+        var loaded=new java.util.concurrent.atomic.AtomicBoolean(true);
+        nav.probe3d((x,y,z)->loaded.get() && x==250 && z==176 && y==74?1:-1);
+        assertFalse(nav.canProject("worker",250.5,73,176.5));
+        loaded.set(false);
+        for(int i=0;i<20;i++)nav.advance();
+        assertTrue(nav.canProject("worker",250.5,73,176.5));
+        assertTrue(nav.canProject("worker",250.5,64,176.5));
+    }
+
+    @Test void terrainChangesInvalidateFootingAndReturnTheFirstRayContact() {
+        int initial=nav.revision();
+        var changes=List.of(new MapPlan.Change(250,63,176,AIR),new MapPlan.Change(250,65,177,COBBLESTONE));
+        nav.changes("craters",changes);
+        int changed=nav.revision();
+        assertTrue(changed>initial);
+        assertEquals(63,nav.floor(250.5,176.5));
+        var hit=nav.hit(250.5,65.5,175.5,250.5,65.5,178.5);
+        assertEquals(177,hit.z(),1e-6);
+        assertEquals(.5,hit.fraction(),1e-6);
+        nav.changes("craters",changes);
+        assertEquals(changed,nav.revision());
+        nav.changes("craters",List.of());
+        assertEquals(64,nav.floor(250.5,176.5));
+        assertNull(nav.hit(250.5,65.5,175.5,250.5,65.5,178.5));
+    }
+
+    @Test void sightUsesTheFiniteSmokeVolumeAndStopsBeforeAVisibleWallFace() {
+        var march=new March(map);
+        nav.works(List.of(new Blueprint(WALL,250,176,0,1)));
+        assertTrue(nav.visible(250.5,65.5,181.5,250.5,65.5,177));
+        assertFalse(nav.visible(250.5,65.5,181.5,250.5,65.5,176.9));
+        march.navigation().clouds(List.of(new ru.lastbahmut.siege.BattleDamage.Cloud(250,65,176,300)));
+        assertFalse(march.visible(250.5,65.5,169.5,250.5,65.5,182.5));
+        assertTrue(march.visible(250.5,75.5,169.5,250.5,75.5,182.5));
+        assertTrue(march.clearAir(250,65,155,250,65,166));
+    }
+
+    @Test void aGarrisonDirectlyAboveCannotBeHitThroughTheFloor() {
+        var march=new March(map);
+        var army=new Army();
+        var archer=army.lead(army.form("a",List.of("archer"),250.5,176.5));
+        var target=army.lead(army.form(Army.ENEMY,List.of("infantry"),250.5,176.5));
+        archer.x=target.x=250.5;
+        archer.z=target.z=176.5;
+        march.navigation().changes("deck",List.of(new MapPlan.Change(250,68,176,SPRUCE_PLANKS)));
+        march.navigation().elevation(new Navigation.Elevation() {
+            public double feet(Army.Fighter f){return f==archer?64:69;}
+            public double target(Army.Fighter f){return feet(f);}
+            public void moved(Army.Fighter f,double feet){fail("Stationary targets");}
+        });
+        March.combat(army,100,false,s->{},march);
+        assertEquals(20,target.health);
+        assertEquals(24,archer.arrows);
+    }
+
+    @Test void overlappingTrenchesLoseTheParapetAtTheJunction() {
+        var a=new Blueprint(DITCH,250,176,0,1,4);
+        var b=new Blueprint(DITCH,250,177,1,0,4);
+        for(var plans:List.of(List.of(a,b),List.of(b,a))) {
+            nav.works(plans);
+            assertEquals(62,nav.floor(250.5,177.5));
+            assertEquals(AIR,nav.tileAt(250,64,177));
+            assertTrue(nav.clear(250.5,176.5,250.5,178.5));
+        }
+    }
+
+    @Test void everyDistantMarchGetsATurnEvenWithContinuousInvalidation() {
+        var moved=new java.util.HashSet<Long>();
+        for(int tick=0;tick<8;tick++) {
+            nav.advance();
+            nav.bridge(tick%2==0);
+            for(long id=1;id<=100;id++) {
+                var step=nav.step(id,250.5,163.5,250.5,211.5,.1);
+                if(step.z()>163.5)moved.add(id);
+            }
+        }
+        assertEquals(100,moved.size());
+    }
+
+    @Test void twoHundredAndFiftyFightersKeepTheFrameBudgetWhileWorksChange() {
+        var march=new March(BattleMap.load("long"));
+        var route=march.navigation();
+        var army=new Army();
+        for(int i=0;i<50;i++) {
+            var s=army.form("s"+i,5,500,165+i*4,true);
+            s.issue("follow",500,490,army.lead(s));
+        }
+        int ticks=800;
+        long[] ns=new long[ticks];
+        long searches=0,searchNanos=0,expanded=0;
+        int queue=0;
+        for(int t=0;t<ticks;t++) {
+            long start=System.nanoTime();
+            if(t%100==50)route.works(List.of(new Blueprint(WALL,500,385,0,1)));
+            if(t%100==0)route.works(List.of());
+            march.move(army,true,false);
+            ns[t]=System.nanoTime()-start;
+            var stats=route.stats();
+            assertTrue(stats.expanded()<=18000);
+            searches+=stats.plans();
+            searchNanos+=stats.searchNanos();
+            expanded+=stats.expanded();
+            queue=Math.max(queue,stats.deferred());
+        }
+        assertEquals(250,army.fighters().size());
+        assertTrue(searches>0 && expanded>0);
+        java.util.Arrays.sort(ns);
+        var vm=Runtime.getRuntime();
+        System.out.printf(java.util.Locale.ROOT,
+                "March 250 NPC %d ticks, p50 %.2f p95 %.2f p99 %.2f max %.2f ms, %d plans, %.4f ms/plan, %d nodes, peak deferred %d, heap end %.2f MiB%n",
+                ticks,ns[ticks/2]/1e6,ns[ticks*95/100]/1e6,ns[ticks*99/100]/1e6,ns[ticks-1]/1e6,
+                searches,searchNanos/1e6/searches,expanded,queue,(vm.totalMemory()-vm.freeMemory())/1048576.);
+    }
+
+    @Test void theEasternRidgeHidesTheRavineUntilTheObserverReachesItsLip() {
+        var winter=new Navigation(BattleMap.load("long"));
+        var hill=winter.map().point("eastLookout");
+        var ravine=winter.map().point("ravine");
+        double tx=ravine.x()+.5,tz=ravine.z()+.5;
+        assertTrue(hill.y()>ravine.y());
+        assertFalse(winter.visible(hill.x()+.5,hill.z()+.5,tx,tz));
+        assertTrue(winter.visible(hill.x()+7.5,tz,tx,tz));
+    }
+
+    @Test void explainAClosedCrossingWithoutOpeningItWithAPatchOfRoad() {
+        var profile=ru.lastbahmut.maps.routing.Routing.Profile.wagon(.4,.2);
+        for(String id:List.of("mill","long")) {
+            var route=new Navigation(BattleMap.load(id));
+            var p=route.map().point("bridge");
+            double x=p.x()+.5,z=p.z()+.5;
+            assertTrue(route.support(x,p.y(),z,x,z+1,profile).passable());
+            var bank=route.support(x+20,p.y(),z,x+20,z+1,profile);
+            assertEquals(id.equals("long")?Navigation.Blockage.ICE:Navigation.Blockage.WATER,bank.blockage());
+            route.bridge(false);
+            route.changes("roads",List.of(new MapPlan.Change(p.x(),p.y()-1,p.z(),POLISHED_ANDESITE)));
+            assertEquals(AIR,route.tileAt(p.x(),p.y()-1,p.z()));
+            assertEquals(Navigation.Blockage.MISSING_BRIDGE,route.support(x,p.y(),z,x,z,profile).blockage());
+        }
     }
 }
