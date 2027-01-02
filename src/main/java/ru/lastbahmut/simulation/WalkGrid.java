@@ -65,7 +65,8 @@ final class WalkGrid {
     private Map<Blueprint,List<Blueprint.Cell>> building=Map.of();
     private Map<String,Integer> bunkers = Map.of();
     private final Map<String,List<MapPlan.Change>> layers=new LinkedHashMap<>();
-    private final Map<Integer,Column> edits=new HashMap<>();
+    private Map<Integer,Column> edits=new HashMap<>();
+    private final java.util.BitSet changedColumns=new java.util.BitSet();
     private final Map<Integer,MapPlan.Tile> tiles=new HashMap<>();
     private Navigation.Probe probe;
     private Navigation.Probe3D volume;
@@ -185,7 +186,8 @@ final class WalkGrid {
 
     private void rebuild() {
         worksVersion++;
-        edits.clear();
+        var old=edits;
+        edits=new HashMap<>();
         tiles.clear();
         if(cityGate) {
             var gate=CityCourtyard.GATE;
@@ -212,7 +214,22 @@ final class WalkGrid {
             for(int z=f.z();z<f.z()+f.dz();z++)for(int x=f.x();x<f.x()+f.dx();x++)
                 for(int y=f.y();y<f.y()+f.dy();y++)paint(x,y,z,f.tile(),action(f.tile()));
         }
+        if(map.id().equals("long")) {
+            // Only persistent geometry affects supply. A transient entity probe never cuts a link.
+            old.forEach((key,column)->{
+                if(!column.equals(fixed(key)))changedColumns.set(key);
+            });
+            edits.forEach((key,column)->{
+                if(!column.equals(old.getOrDefault(key,base.get(key))))changedColumns.set(key);
+            });
+        }
         invalidate();
+    }
+
+    java.util.BitSet takeChangedColumns() {
+        var changed=(java.util.BitSet)changedColumns.clone();
+        changedColumns.clear();
+        return changed;
     }
 
     private Column fixed(int n) { return edits.isEmpty()?base.get(n):edits.getOrDefault(n,base.get(n)); }
