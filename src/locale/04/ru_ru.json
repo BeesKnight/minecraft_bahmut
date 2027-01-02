@@ -166,6 +166,7 @@
   "lastbahmut.04.withdraw.handover": "Отход №%1$s · носилки",
   "lastbahmut.04.withdraw.load": "Отход №%1$s · погрузка",
   "lastbahmut.04.withdraw.mechanic": "Отход №%1$s · к месту поломки",
+  "lastbahmut.04.withdraw.no_path": "Отход №%1$s · путь перекрыт",
   "lastbahmut.04.withdraw.pickup": "Отход №%1$s · к №%2$s",
   "lastbahmut.04.withdraw.repair": "Отход №%1$s · ремонт %2$s с",
   "lastbahmut.04.withdraw.repair_cart": "Помощь №%1$s · мастер",
