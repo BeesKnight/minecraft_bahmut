@@ -45,7 +45,7 @@ final class TripBriefing {
             lines.add(locale.text("brief.ambulance",t.id())+" · "+stage(locale,t.leg())+at(t.x(),t.z())
                     +" · "+locale.text("brief.casualties",t.aboard(),t.reserved()));
         for(var t:campaign.withdrawal().wagons())
-            lines.add(locale.text(t.relief()?"brief.relief":"brief.withdraw",t.id()%100)+" · "+t.phase()+at(t.x(),t.z())
+            lines.add(locale.withdrawal(t.labelKey(),t.labelArgs())+(t.staging()?"":at(t.x(),t.z()))
                     +(t.relief()?"":" · "+locale.text("brief.load",t.boxes(),t.passengers())));
         if(works!=null)lines.add(works.title()+" · "+works.status()+at(works.x(),works.z())
                 +" → "+(int)works.endX()+" / "+(int)works.endZ()+passenger(locale,riders,works.id()));

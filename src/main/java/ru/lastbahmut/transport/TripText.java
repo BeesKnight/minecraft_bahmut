@@ -6,12 +6,14 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /** Resolve only known keys for the receiving player while the existing field DTO carries strings. */
 public final class TripText {
     private static final String PREFIX = "lastbahmut.02.transport.";
+    private static final String WITHDRAWAL = "lastbahmut.04.withdraw.";
     private static final TripText RU = new TripText("ru_ru"), EN = new TripText("en_us");
     private final Map<String,String> words;
 
@@ -22,6 +24,7 @@ public final class TripText {
             var json = JsonParser.parseReader(new InputStreamReader(source, StandardCharsets.UTF_8)).getAsJsonObject();
             json.entrySet().forEach(e -> {
                 if (e.getKey().startsWith(PREFIX)) entries.put(e.getKey().substring(PREFIX.length()), e.getValue().getAsString());
+                else if (e.getKey().startsWith(WITHDRAWAL)) entries.put(e.getKey(), e.getValue().getAsString());
             });
         } catch (IOException ex) {
             throw new IllegalStateException(ex);
@@ -35,6 +38,10 @@ public final class TripText {
 
     public String text(String key, Object... values) {
         return String.format(Locale.ROOT, words.getOrDefault(key, PREFIX + key), values);
+    }
+
+    public String withdrawal(String key, List<String> arguments) {
+        return String.format(Locale.ROOT, words.getOrDefault(key, key), arguments.toArray());
     }
 
     public String destination(int index) {
