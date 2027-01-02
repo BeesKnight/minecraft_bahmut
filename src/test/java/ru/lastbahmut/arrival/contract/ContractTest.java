@@ -350,4 +350,108 @@ class ContractTest {
             assertFalse(book.markSeen(HOST));
         }
     }
+
+    @Test void losingTheLeaderOnTheLastTickRequiresFreshSeatsAndUpdatedPapers() {
+        enlist(HOST, "sniper");
+        enlist(GUEST, "engineer");
+        enlist(LATE, "medic");
+        bell();
+        waitTicks(199);
+        Request oldCommand = request(GUEST, CONFIGURE, "", Rules.defaults().command(LATE, null));
+        Request oldCopy = request(LATE, REVOKE, "medic", null);
+        assertTrue(book.leave(HOST));
+        reload();
+        var view = book.view(GUEST);
+        assertEquals(GUEST, view.leader());
+        assertTrue(view.members().stream().allMatch(Member::signed));
+        assertFalse(view.ready().seats());
+        assertEquals(0, view.remaining());
+        assertEquals(STALE, book.apply(GUEST, oldCommand, true).result());
+        assertEquals(STALE, book.apply(LATE, oldCopy, true).result());
+        waitTicks(250);
+        assertEquals(0, book.view(GUEST).remaining());
+        assertEquals(JOINED, book.join(HOST, "Returned"));
+        assertEquals(GUEST, book.view(HOST).leader());
+        assertEquals(LEADER_ONLY, select(HOST, Rules.defaults()));
+        assertFalse(book.view(HOST).member(HOST).orElseThrow().signed());
+        assertTrue(book.leave(HOST));
+        Departure departure = depart();
+        assertEquals(GUEST, departure.leader());
+        assertEquals(List.of(GUEST, LATE), departure.members().stream().map(Member::id).toList());
+    }
+
+    @Test void aFormerLeadersReceiptCannotConfirmTheNewEnlistment() {
+        book.join(HOST, "First");
+        use(HOST, KIT, "medic");
+        Request first = request(HOST, SIGN, "medic", null);
+        assertEquals(SIGNED, book.apply(HOST, first, true).result());
+        assertTrue(book.leave(HOST));
+        reload();
+        assertEquals(JOINED, book.join(HOST, "Again"));
+        use(HOST, KIT, "medic");
+        assertEquals(STALE, book.apply(HOST, first, true).result());
+        assertFalse(book.view(HOST).member(HOST).orElseThrow().signed());
+        assertEquals(SIGNED, use(HOST, SIGN, "medic"));
+    }
+
+    @Test void reconnectingBeforeTheGracePeriodClosesKeepsTheSignedSeatByUuid() {
+        enlist(HOST, "medic");
+        enlist(GUEST, "engineer");
+        bell();
+        waitTicks(51);
+        reload();
+        assertEquals(UNCHANGED, book.join(GUEST, "NewCallsign"));
+        View view = book.view(GUEST);
+        assertEquals(2, view.members().size());
+        assertEquals(149, view.remaining());
+        assertEquals(new Member(GUEST, "NewCallsign", "engineer", true), view.members().getLast());
+        waitTicks(148);
+        assertEquals(view.members(), book.tick().orElseThrow().members());
+    }
+
+    @Test void anotherPlayersTrafficCannotExpireARefusalOrASeal() {
+        enlist(HOST, "engineer");
+        book.join(GUEST, "Guest");
+        use(GUEST, KIT, "sniper");
+        Request far = request(GUEST, SIGN, "sniper", null);
+        assertEquals(TOO_FAR, book.apply(GUEST, far, false).result());
+        for (int i = 0; i < 260; i++) assertEquals(UNCHANGED, use(HOST, KIT, "engineer"));
+        reload();
+        assertEquals(new Receipt(TOO_FAR, true), book.apply(GUEST, far, true));
+        assertFalse(book.view(GUEST).member(GUEST).orElseThrow().signed());
+        Request signed = request(GUEST, SIGN, "sniper", null);
+        assertTrue(book.apply(GUEST, signed, true).changed());
+        for (int i = 0; i < 260; i++) assertEquals(UNCHANGED, use(HOST, KIT, "engineer"));
+        reload();
+        assertEquals(new Receipt(SIGNED, true), book.apply(GUEST, signed, true));
+    }
+
+    @Test void anOldSignatureInARestoredCountdownCannotAuthorizeDeparture() {
+        enlist(HOST, "engineer");
+        enlist(GUEST, "scout");
+        bell();
+        waitTicks(199);
+        var json = new Gson();
+        var saved = json.toJsonTree(book).getAsJsonObject();
+        saved.getAsJsonObject("roster").getAsJsonObject(GUEST.toString()).addProperty("signedPlan", 0);
+        book = json.fromJson(saved, Contract.class);
+        assertTrue(book.tick().isEmpty());
+        assertEquals(0, book.view(HOST).remaining());
+        assertTrue(book.view(HOST).member(HOST).orElseThrow().signed());
+        assertEquals(SIGNED, use(GUEST, SIGN, "scout"));
+        assertTrue(depart().fullIntro());
+    }
+
+    @Test void loadingTwoDifferentCopiesOfTheFrozenRosterFailsBeforeIssuingAnything() {
+        enlist(HOST, "engineer");
+        depart();
+        var json = new Gson();
+        var saved = json.toJsonTree(book).getAsJsonObject();
+        saved.getAsJsonObject("departure").getAsJsonArray("members").get(0)
+                .getAsJsonObject().addProperty("kit", "officer");
+        book = json.fromJson(saved, Contract.class);
+        assertThrows(IllegalStateException.class, book::departure);
+        assertThrows(IllegalStateException.class, () -> book.reinforcement(42));
+        assertThrows(IllegalStateException.class, () -> book.markSeen(HOST));
+    }
 }

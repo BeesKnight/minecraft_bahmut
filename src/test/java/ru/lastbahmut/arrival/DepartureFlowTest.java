@@ -157,6 +157,38 @@ class DepartureFlowTest {
         assertEquals(1, front.handovers);
     }
 
+    @Test void aFrozenDepartureNeedsAFreshQuoteAfterReload() {
+        var front = new Front();
+        var flow = countdown(front, 1);
+        front.available = false;
+        assertEquals(DepartureFlow.Event.BLOCKED, flow.tick(front));
+        var departure = flow.station().departure().orElseThrow();
+        var online = Set.of(FIRST);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            flow = reload(flow);
+            var frame = flow.frame(FIRST, false, online);
+            var retry = new Request(UUID.randomUUID(), frame.departure(), frame.version(), Action.RECOVER, "", null);
+            assertEquals(Result.RESUMED, flow.recover(FIRST, retry, online));
+            front = new Front() {
+                boolean quoted;
+                @Override public DepartureFlow.Preparation prepare(View view) {
+                    quoted = true;
+                    return super.prepare(view);
+                }
+                @Override public Optional<Convoy.Manifest> reserve(Departure selected) {
+                    assertTrue(quoted);
+                    assertEquals(departure, selected);
+                    return super.reserve(selected);
+                }
+            };
+            front.stale = attempt == 0;
+            assertEquals(front.stale ? DepartureFlow.Event.BLOCKED : DepartureFlow.Event.DEPARTURE, flow.tick(front));
+            assertEquals(front.stale ? 0 : 1, front.charges);
+        }
+        assertEquals(DepartureFlow.Event.NONE, flow.tick(front));
+        assertEquals(1, front.charges);
+    }
+
     @Test void recoveryCannotAuthorizeTheNextStopOrSpendTwice() {
         var front = new Front();
         var f = countdown(front, 2);

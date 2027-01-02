@@ -27,7 +27,8 @@ public final class ArrivalContractCommands {
 
     /** The supplied view must be the one for the requesting connection, never another member's. */
     public static Optional<Request> parse(String line, UUID id, View view, UUID actor) {
-        if (line == null || line.length() > 160 || id == null || view == null || actor == null
+        if (line == null || line.length() > 160 || id == null || id.equals(new UUID(0, 0))
+                || view == null || actor == null
                 || view.departed() || line.chars().anyMatch(Character::isISOControl)) return Optional.empty();
         Member self = view.member(actor).orElse(null);
         if (self == null) return Optional.empty();
@@ -42,6 +43,9 @@ public final class ArrivalContractCommands {
                 kit = words[1];
             }
             case "ready" -> {
+                // A late recruit must explicitly choose a server-issued destination. A legacy
+                // ready toggle carries no route and cannot be translated into that consent.
+                if (view.leader() == null) return Optional.empty();
                 if (words.length == 1) action = self.signed() ? Action.REVOKE : Action.SIGN;
                 else if (words.length == 2 && words[1].equals("yes")) action = Action.SIGN;
                 else if (words.length == 2 && words[1].equals("no")) action = Action.REVOKE;
@@ -71,9 +75,12 @@ public final class ArrivalContractCommands {
                 if (match.size() != 1) return Optional.empty();
                 UUID target = match.getFirst().id();
                 Rules old = view.rules();
-                selected = words[0].equals("lead")
-                        ? old.command(target, target.equals(old.deputy()) ? null : old.deputy())
-                        : old.command(old.commander(), target);
+                if (words[0].equals("lead")) {
+                    // The desk represents "the station leader" by a null override. Using their
+                    // name here must not invalidate everyone's signatures on identical terms.
+                    UUID commander = target.equals(view.leader()) ? null : target;
+                    selected = old.command(commander, target.equals(old.deputy()) ? null : old.deputy());
+                } else selected = old.command(old.commander(), target);
                 if (!selected.valid()) return Optional.empty();
                 action = Action.CONFIGURE;
             }
