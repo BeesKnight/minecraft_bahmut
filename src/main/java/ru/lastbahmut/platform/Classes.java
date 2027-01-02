@@ -99,7 +99,7 @@ final class Classes {
                 p.getInventory().add(new ItemStack(item));
             p.getInventory().add(new ItemStack(Items.BREAD,2));
             p.inventoryMenu.broadcastChanges();
-            p.sendSystemMessage(Component.literal("Арсенал истощён. Выдан запасной меч и инструмент. Получите набор в казарме."));
+            p.sendSystemMessage(Component.translatable("lastbahmut.04.kit.reserve"));
         } else recordIssue(me);
         m.campaign.setOfficer(Match.id(p),!me.basicKit && me.kit.equals("officer"));
     }
