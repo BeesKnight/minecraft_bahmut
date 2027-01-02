@@ -64,7 +64,7 @@ class CommandPlanTest {
         assertEquals("Ожидает сигнала",view(id).waiting());
         reload();
         army.kill(army.squad(id).leader,time,log::add);
-        cmd("0","signal",0,0);
+        cmd(""+id,"signal",0,0);
         run(99);
         assertEquals(170,army.squad(id).z);
         run(1);
@@ -135,6 +135,53 @@ class CommandPlanTest {
         cmd(""+fort.id,"assault",250,203);
         assertEquals("assault",fort.action);
         assertTrue(view(fort.id).queue().isEmpty());
+    }
+
+    @Test void groupSignalReleasesOnlyTheMovingSquadEvenAfterReload() {
+        long fort=team(3).id,cover=team(3).id,runner=team(3).id;
+        cmd(""+fort,"hold",250,159);
+        cmd(""+cover,"cover",250,159);
+        cmd(""+runner,"follow",250,159);
+        cmd(fort+","+cover+","+runner,"add_SIGNAL_assault",250,191);
+        run(10);
+        reload();
+        assertTrue(cmd("0","signal",0,0).contains("отрядов 1"));
+        assertFalse(view(fort).released());
+        assertFalse(view(cover).released());
+        assertTrue(view(runner).released());
+        run(5);
+        assertEquals("assault",view(runner).action());
+        assertEquals("hold",view(fort).action());
+        assertEquals("cover",view(cover).action());
+        assertEquals(1,view(fort).queue().size());
+        assertEquals(1,view(cover).queue().size());
+        assertTrue(cmd(""+cover,"signal",0,0).contains("отрядов 1"));
+        run(5);
+        assertEquals("assault",view(cover).action());
+        assertEquals("hold",view(fort).action());
+    }
+
+    @Test void commonUndoAndClearNeverEditAGarrisonsSavedRoute() {
+        long fort=team(3).id,runner=team(3).id;
+        cmd(""+fort,"cover",250,159);
+        cmd(""+runner,"follow",250,159);
+        for(int i=0;i<3;i++)cmd(fort+","+runner,"add_SIGNAL_assault",250,180+i);
+        var saved=view(fort).queue();
+        assertEquals(3,saved.size());
+        assertTrue(cmd("0","undo",0,0).contains("отрядов 1"));
+        assertEquals(2,view(runner).queue().size());
+        assertEquals(saved,view(fort).queue());
+        assertTrue(cmd("0","clear",0,0).contains("отрядов 1"));
+        assertTrue(view(runner).queue().isEmpty());
+        assertEquals(saved,view(fort).queue());
+        cmd(""+runner,"hold",250,159);
+        for(var instruction:List.of("signal","undo","clear"))
+            assertTrue(cmd("0",instruction,0,0).contains("Гарнизоны"));
+        assertEquals(saved,view(fort).queue());
+        cmd(""+fort,"undo",0,0);
+        assertEquals(2,view(fort).queue().size());
+        cmd(""+fort,"clear",0,0);
+        assertTrue(view(fort).queue().isEmpty());
     }
 
     @Test void mobileChecksTheDisplayedRosterAgainBeforeIssuingAnyOrder() {

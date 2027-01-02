@@ -17,6 +17,7 @@ import ru.lastbahmut.simulation.March;
 
 /** Headquarters acts on delivered contact reports and its own supply, casualties and orders. */
 public final class General {
+    public static final int MIN_WAVE=3;
     public record Scout(double x, double z) {}
     public record Witness(String id, double x, double z) {}
     private long nextOperation, nextWave, cutSince = -1;
@@ -246,7 +247,7 @@ public final class General {
         if (starting) {
             if (size == 0) {
                 var target=objective(front,preferred,profile.sectors);
-                if(reserve<3 || target==null)return 0;
+                if(reserve<MIN_WAVE || target==null)return 0;
                 staging=muster(front,map,target,time,true,preferred);
                 if(staging==null)return 0;
             }
@@ -276,14 +277,14 @@ public final class General {
             int cap = starting ? Math.clamp(goal/4,3,8) : Math.clamp(goal*(5+temperament)/10,4,32);
             int wanted = Math.min(Math.min(reserve,goal-committed),cap);
             // Do not strand the last one or two soldiers in an unusable fragment.
-            if (goal-committed-wanted < 3 && reserve >= goal-committed) wanted = goal-committed;
+            if (goal-committed-wanted < MIN_WAVE && reserve >= goal-committed) wanted = goal-committed;
             var rear=staging!=null?staging:muster(front,map,target,time,starting,lane);
-            while (rear!=null && wanted >= 3) {
+            while (rear!=null && wanted >= MIN_WAVE) {
                 // Earlier squads may already have issued the last spare kits to skeleton archers.
                 if (supplies != null) wanted = supplies.available(wanted);
-                if (wanted < 3) break;
+                if (wanted < MIN_WAVE) break;
                 int count = Math.min(wanted,16);
-                if (wanted > 16 && wanted-count < 3) count = wanted-3;
+                if (wanted > 16 && wanted-count < MIN_WAVE) count = wanted-MIN_WAVE;
                 Squad formed = supplies == null
                     ? army.form(Army.ENEMY,count,rear.x(),rear.z(),spent+count <= equipment)
                     : supplies.muster(army,count,rear.x(),rear.z(),starting,siege);

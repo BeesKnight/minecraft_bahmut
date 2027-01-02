@@ -23,7 +23,18 @@ public final class SmokeClient {
     private static String world;
     private static boolean sprint;
     private static int beforeCrew;
-    private static long wheelVersion;
+    private static long wheelVersion,guard,mobile;
+    private static java.util.List<ru.lastbahmut.military.CommandPlan.Stage> queue;
+
+    private static void wheelKey(int number) {
+        OrderWheel.key(new net.neoforged.neoforge.client.event.InputEvent.Key('0'+number,0,org.lwjgl.glfw.GLFW.GLFW_PRESS,0));
+    }
+    private static void verifyGuard() {
+        var card=FrontClient.board.field().commands().get(guard);
+        if(card==null || !card.action().equals("hold") || card.mobile() || card.released() || !card.queue().equals(queue))
+            throw new IllegalStateException("Orders or garrison changed unexpectedly: "+card);
+    }
+
     private static OperationsScreen.Control refusal;
     private static long requested,orderedStart,radioRevision;
     private static int beforeDeparture;
@@ -155,8 +166,8 @@ public final class SmokeClient {
                 }
                 if(board.ticks()<115)return;
                 if(PROFILE.equals("normal")) {
-                    Link.command(board.revision(),"skip");
-                    step(91);return;
+                    mc.setScreen(null);
+                    step(27);return;
                 }
                 if(PROFILE.equals("long")) {
                     visit(mc,505.5,64,100.5,-90,18);
@@ -803,7 +814,119 @@ public final class SmokeClient {
                 mc.setScreen(null);
                 mc.player.setYRot(PROFILE.equals("mill") ? -37 : 0);
                 mc.player.setXRot(5);
+                if(PROFILE.equals("normal")) {
+                    if(board.squads().size()!=1)throw new IllegalStateException("Expected one solo escort");
+                    guard=board.squads().getFirst();
+                    Link.command(board.revision(),"recruit 3");
+                    step(121);return;
+                }
                 step(8);return;
+            }
+            case 121 -> {
+                if(board.squads().size()!=2)throw new IllegalStateException("Second squad missing: "+board.field().recruitment());
+                mobile=board.squads().getLast();
+                Link.command(board.revision(),"command "+mobile+" retreat 262 108");
+                step(130);return;
+            }
+            case 130 -> {
+                var other=board.field().commands().get(mobile);
+                if(!other.action().equals("retreat") || !other.mobile())throw new IllegalStateException("No mobile squad: "+other);
+                Link.command(board.revision(),"command "+guard+" hold 258 170");
+                step(122);return;
+            }
+            case 122,123,124 -> {
+                var plan=board.field().commands().get(guard);
+                if(!plan.action().equals("hold") || plan.queue().size()!=stage-122)
+                    throw new IllegalStateException("Cannot create three-stage route: "+plan);
+                cmd="command "+guard+" add_SIGNAL_hold 258 "+(175+(stage-122)*5);
+            }
+            case 125 -> {
+                wheelVersion=board.revision();
+                queue=board.field().commands().get(guard).queue();
+                if(queue.size()!=3)throw new IllegalStateException("Incomplete route: "+queue);
+                verifyGuard();
+                for(int i=0;i<20;i++) {
+                    int n=2-i%2;
+                    OrderWheel.open(mc);
+                    if(!OrderWheel.showing())throw new IllegalStateException("No wheel on switch "+i);
+                    wheelKey(n);
+                    OrderWheel.click(mc,1,77,0);
+                    if(OrderWheel.selected()!=board.squads().get(n-1))throw new IllegalStateException("Lost selection on switch "+i);
+                }
+                mc.player.setXRot(-90);
+                step(126);return;
+            }
+            case 126 -> {
+                OrderWheel.open(mc);
+                OrderWheel.click(mc,0,0,76);
+                if(!OrderWheel.showing())throw new IllegalStateException("Sky accepted as assault target");
+                OrderWheel.click(mc,0,0,-76);
+                if(!OrderWheel.showing())throw new IllegalStateException("No confirmation for queued route");
+                step(127);return;
+            }
+            case 127 -> {
+                shot(mc,"queue");
+                mc.pauseGame(false);
+                step(128);return;
+            }
+            case 128 -> {
+                if(mc.screen!=null || OrderWheel.showing() || !mc.mouseHandler.isMouseGrabbed() || board.revision()!=wheelVersion)
+                    throw new IllegalStateException("Esc changed the route or left the pointer ungrabbed");
+                verifyGuard();
+                OrderWheel.open(mc);
+                wheelKey(0);
+                OrderWheel.click(mc,0,0,-75);
+                // Large-map filters should not hide the selected squad and the route in the HUD.
+                TacticalMap.sites=TacticalMap.forces=TacticalMap.routes=TacticalMap.intel=false;
+                step(129);return;
+            }
+            case 129 -> {
+                if(board.revision()!=wheelVersion+1 || OrderWheel.selected()!=guard ||
+                        !board.field().commands().get(mobile).action().equals("follow"))
+                    throw new IllegalStateException("Mobile command did not leave the selected squad intact");
+                verifyGuard();
+                mc.player.setXRot(5);
+                shot(mc,"minimap");
+                Link.command(board.revision(),"command "+mobile+" add_SIGNAL_retreat 262 108");
+                step(131);return;
+            }
+            case 131 -> {
+                if(board.field().commands().get(mobile).queue().size()!=1)
+                    throw new IllegalStateException("Missing signal stage on second squad");
+                Link.command(board.revision(),"command 0 signal 0 0");
+                step(132);return;
+            }
+            case 132 -> {
+                verifyGuard();
+                var second=board.field().commands().get(mobile);
+                if(!second.released() && !second.action().equals("retreat"))
+                    throw new IllegalStateException("Signal missed the mobile squad: "+second);
+                OrderWheel.open(mc);
+                wheelKey(2);
+                OrderWheel.click(mc,1,77,0);
+                if(OrderWheel.selected()!=mobile)throw new IllegalStateException("Wrong squad before disband");
+                Link.command(board.revision(),"disband "+mobile);
+                step(133);return;
+            }
+            case 133 -> {
+                if(board.squads().contains(mobile)) {
+                    if(ticks>wait+600)throw new IllegalStateException("Squad did not disband: "+board.field().commands().get(mobile));
+                    return;
+                }
+                wheelVersion=board.revision();
+                OrderWheel.open(mc);
+                OrderWheel.click(mc,0,0,-75);
+                if(!OrderWheel.showing() || OrderWheel.selected()!=QuickOrders.NONE)
+                    throw new IllegalStateException("Command redirected to remaining garrison");
+                OrderWheel.click(mc,1,77,0);
+                step(134);return;
+            }
+            case 134 -> {
+                verifyGuard();
+                if(board.revision()!=wheelVersion)throw new IllegalStateException("Sent order after disband");
+                System.out.println("LB-QUEUE PASS 20 switches, sky, Esc, mobile order, signal and disband preserved three steps for "+guard);
+                Link.command(board.revision(),"skip");
+                step(91);return;
             }
             case 8 -> {
                 if (board.ticks()<208) return;

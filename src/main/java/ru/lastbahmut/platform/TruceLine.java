@@ -28,7 +28,8 @@ final class TruceLine {
                 player.displayClientMessage(Component.literal("Перемирие · граница по Z "+line+" до сигнала"),true);
             return;
         }
-        m.s.transport.disconnect(level,player,m);
+        // Walking back across the line is not a logout. Keep a carried casualty with its bearer.
+        if(m.s.transport.aboard(player))m.s.transport.disconnect(level,player,m);
         player.stopRiding();
         Vec3 at=member.trucePosition;
         if(at==null || !level.noCollision(player,player.getBoundingBox().move(at.subtract(player.position())))
@@ -39,6 +40,7 @@ final class TruceLine {
         player.teleportTo(at.x,at.y,at.z);
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance=0;
+        Medics.anchorStretcher(m,player);
         var wound=member.injury;
         if(wound!=null && wound.z>=line)wound.anchor(player);
         player.displayClientMessage(Component.literal("До сигнала оставайтесь в первом секторе · Z < "+line),true);

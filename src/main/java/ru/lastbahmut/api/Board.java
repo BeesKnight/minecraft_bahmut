@@ -16,7 +16,10 @@ public record Board(String phase, String profile, String variant, int difficulty
         for(var mark:marks)if(mark.kind.equals("return"))return mark;
         return null;
     }
-    public record Mark(int x, int z, String label, int color, String kind) {
+    public record Mark(int x, int z, String label, int color, String kind, boolean published, boolean medic) {
+        public Mark(int x,int z,String label,int color,String kind) {
+            this(x,z,label,color,kind,false,false);
+        }
         public static final int ALLY=0xff63c5ef;
         public boolean friendlyFlag() {return kind.equals("flag") && color==ALLY;}
         public Mark(int x, int z, String label, int color) {
@@ -31,14 +34,14 @@ public record Board(String phase, String profile, String variant, int difficulty
     public record Letter(long id,String title,String comment,int action) {}
     public record Post(String status,boolean atDesk,List<Integer> addresses,List<Letter> entries,
                        long latest,int destination,String hint,boolean clerk,boolean canManage,
-                       List<ru.lastbahmut.intelligence.Dispatch.Call> contacts,List<ru.lastbahmut.intelligence.Dispatch.Call> requests) {
-        public static final Post EMPTY=new Post("",false,List.of(),List.of(),0,0,"",false,false,List.of(),List.of());
+                       List<ru.lastbahmut.intelligence.Dispatch.Call> contacts,List<ru.lastbahmut.intelligence.Dispatch.Call> requests,int handDesk) {
+        public static final Post EMPTY=new Post("",false,List.of(),List.of(),0,0,"",false,false,List.of(),List.of(),0);
     }
     public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed) {}
     public record Workshop(List<ru.lastbahmut.engineering.Planner.Plot> plots, List<Storage> stores,
                            int crew, int reserve, int control, boolean canPlan, boolean preparation,List<String> battery,
-                           List<Gun> guns,FieldActions nearby,ru.lastbahmut.engineering.Planner.Stake stake) {
-        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE,null);
+                           List<Gun> guns,FieldActions nearby,ru.lastbahmut.engineering.Planner.Stake stake,List<Integer> allies) {
+        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE,null,List.of());
     }
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
                            Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
@@ -51,7 +54,8 @@ public record Board(String phase, String profile, String variant, int difficulty
                            String industry,ru.lastbahmut.medical.Triage.Prompt care,Operation operation,
                            ru.lastbahmut.evacuation.Hamlet.View hamlet,boolean respite,List<String> briefing,int number,
                            boolean casualty,String recommendation,boolean stalled,List<Relief> relief,
-                           ru.lastbahmut.campaign.Campaign.MillRepair millRepair,boolean canManage) {}
+                           ru.lastbahmut.campaign.Campaign.MillRepair millRepair,boolean canManage,
+                           List<String> council,String trophy) {}
     public record Relief(String source,int workers,String command) {}
     public record Operation(ru.lastbahmut.solo.WinterGoals.Route target,String summary,List<String> duties,
                             List<String> owners,int duty,boolean ready,int readyCount,int total,int countdown,

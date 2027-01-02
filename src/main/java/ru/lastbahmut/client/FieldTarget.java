@@ -1,9 +1,12 @@
 package ru.lastbahmut.client;
 
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.Workstations;
 import ru.lastbahmut.network.Link;
 import ru.lastbahmut.platform.FieldUse;
@@ -34,6 +37,20 @@ record FieldTarget(String hint,String quick,String card,long revision) {
         Link.command(target.revision,target.quick);
         sent=true;
         return true;
+    }
+
+    /** B and use-item must both select the physical gun under the crosshair. */
+    record GunHit(int x,int y,int z,Blueprint.Material part) {
+        Board.Gun find(List<Board.Gun> guns) {
+            if(part==null || y<64 || y>65)return null;
+            for(var gun:guns) {
+                var plan=gun.plan();
+                if(plan.kind()!=Blueprint.Kind.GUN || !plan.covers(x,z))continue;
+                for(var cell:plan.cells(plan.kind().maxHealth))
+                    if(cell.x()==x && cell.y()==y && cell.z()==z && cell.tile()==part)return gun;
+            }
+            return null;
+        }
     }
 
     static FieldTarget aimed(Minecraft mc) {

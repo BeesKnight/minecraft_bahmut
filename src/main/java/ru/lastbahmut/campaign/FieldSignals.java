@@ -118,11 +118,12 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
         var post=mail.office();
         for(var loft:post.lofts()) {
             var at=loft.at();
+            var desk=Dispatch.table(loft);
             if(post.damaged(loft.id()) && repairers!=null
                     && army.fighters().stream().noneMatch(f->!f.human && f.distance2(at.x(),at.z())<=36)
                     && team.stream().anyMatch(p->repairers.contains(p.id()) && near(p,at.x(),at.z(),96)))
-                result.add(new Need(LOFT,loft.id(),(int)at.x(),(int)at.z(),"Потеряна голубятня №"+loft.id(),
-                        "Подойдите к штабу и восстановите голубятню в разделе разведки.",
+                result.add(new Need(LOFT,loft.id(),(int)desk.x(),(int)desk.z(),"Потеряна голубятня №"+loft.id(),
+                        "Сдайте личное донесение за почтовым столом или восстановите голубятню в разделе разведки.",
                         "Почта ищет другой адрес. После истечения срока остаётся лишь примерное место."));
         }
         for(var p:team)for(var spot:mail.published(post.address(p.id()),c.ticks())) {

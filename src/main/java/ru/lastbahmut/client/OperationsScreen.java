@@ -69,6 +69,11 @@ final class OperationsScreen extends Screen {
         top=77;bottom=h-40;
     }
     void update(Board previous) {
+        // Do not run a callback from an older frame against the new revision or a changed roster.
+        if(previous==null || previous.revision()!=board.revision() || !previous.squads().equals(board.squads())) {
+            areas.clear();
+            focus=-1;
+        }
         if(previous!=null && previous.field().limit()!=board.field().limit()) panel.limit=board.field().limit();
         if(previous==null || !previous.phase().equals(board.phase()) || previous.member()!=board.member()
                 || !previous.campaignId().equals(board.campaignId())) {
@@ -257,7 +262,7 @@ final class OperationsScreen extends Screen {
         if(w>=825 && !board.squads().isEmpty())help+="     "+FrontClient.WHEEL.getTranslatedKeyMessage().getString()+"  приказ";
         if(map.draft.active && map.draft.tool!=null)help="ЛКМ  чертёж     ПКМ  секция     R  поворот     СКМ  сдвиг     Del  сброс";
         help=fit(help,w-(board.member()?205:24));
-        text(g,help,12,h-13,SOFT);
+        if(!FieldReport.preview(this,g,w-205,h-13))text(g,help,12,h-13,SOFT);
         if(board.member()){
             boolean out=area(w-111,h-19,104,19,"Вернуться с исходными вещами",()->send("leave"));
             end(g,"Покинуть отряд",w-12,h-13,out?RED:SOFT);
@@ -351,8 +356,8 @@ final class OperationsScreen extends Screen {
             return true;
         }
         if(key==GLFW.GLFW_KEY_ESCAPE&&layers){layers=false;return true;}
-        if(FrontClient.OPEN.matches(key,scan)){onClose();return true;}
-        if(FrontClient.MAP.matches(key,scan)){FrontClient.toggle();return true;}
+        if(FrontClient.OPEN.matches(key,scan)){if(!FieldBindings.blocked(FrontClient.OPEN))onClose();return true;}
+        if(FrontClient.MAP.matches(key,scan)){if(!FieldBindings.blocked(FrontClient.MAP))FrontClient.toggle();return true;}
         if(map.lens==null)return super.keyPressed(key,scan,mods);
         if(key==GLFW.GLFW_KEY_TAB && !areas.isEmpty()){
             focus=Math.floorMod(focus+(hasShiftDown()?-1:1),areas.size());return true;

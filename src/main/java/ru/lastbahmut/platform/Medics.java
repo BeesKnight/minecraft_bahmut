@@ -58,6 +58,14 @@ final class Medics {
             return now<confirmationUntil && cost.equals(confirmation);
         }
 
+        static boolean carrying(Match.Member patient,Map<String,Match.Member> team) {
+            if(patient.down<=0 || patient.down>MedicalStation.EVACUATION_TICKS || patient.injury==null)return false;
+            var care=patient.injury.care;
+            if(care==null || care.phase()!=FieldCare.Phase.STABLE || care.lead()==null)return false;
+            var lead=team.get(care.lead());
+            return lead!=null && lead.down==0 && lead.respawn==0;
+        }
+
         void release(String id,PassengerTrip stranded) {
             if(care==null || !care.occupied(id))return;
             if(stranded!=null && id.equals(care.lead())) {
@@ -81,6 +89,12 @@ final class Medics {
 
     private static Stream<Map.Entry<String, Match.Member>> roster(Match match) {
         return Stream.concat(match.s.team.entrySet().stream(), match.s.departed.entrySet().stream());
+    }
+
+    /** After tick(), both a walking litter and an ambulance still have a validated lead.
+     * The same patient clock runs through handoffs, joining a wagon and reloading the match. */
+    static boolean evacuating(Match match) {
+        return roster(match).anyMatch(entry->Injury.carrying(entry.getValue(),match.s.team));
     }
 
     private static Injury injury(Match.Member member) {

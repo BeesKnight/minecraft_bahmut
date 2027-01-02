@@ -13,7 +13,7 @@ import static ru.lastbahmut.client.Ink.*;
 final class FieldGuide {
     private final CommandPanel p;
     private int selected=-1;
-    private String trip="";
+    private Option trip;
     FieldGuide(CommandPanel panel){p=panel;}
 
     private void route(WinterGoals.Route option) {
@@ -135,7 +135,11 @@ final class FieldGuide {
             switch(request.kind()) {
                 case CART -> p.tile(0,1,"Помощь обозу",DEFAULT,()->Minecraft.getInstance().setScreen(new WithdrawalScreen(p.screen)));
                 case LOFT,CONVOY,PATROL -> p.tile(0,1,"Разведка",DEFAULT,()->p.screen.select(3));
-                case SERGEANT -> p.tile(0,1,"Медицина",DEFAULT,()->p.screen.select(4));
+                case SERGEANT -> {
+                    p.wrap("Санитарная повозка · 3 человека из резерва",GOLD);
+                    p.primary("За сержантом №"+request.source(),"rescue "+request.source());
+                    p.tile(0,1,"Медицина",DEFAULT,()->p.screen.select(4));
+                }
                 case ARROWS -> p.tile(0,1,"Снабжение",DEFAULT,()->p.logistics(1));
                 default -> {}
             }
@@ -215,12 +219,12 @@ final class FieldGuide {
     }
 
     Option preview() {
-        for(var o:board.field().transport().options())if(o.action().equals(trip))return o;
+        for(var o:board.field().transport().options())if(o.sameTrip(trip))return o;
         return null;
     }
 
     private void showRoute(Option ride) {
-        trip=ride.action();
+        trip=ride;
         var map=p.screen.map;
         double width=Math.abs(ride.destinationX()-ride.x())+120;
         double depth=Math.abs(ride.destinationZ()-ride.z())+120;
@@ -248,15 +252,18 @@ final class FieldGuide {
                 p.wrap(option.detail(),SOFT);
                 continue;
             }
-            boolean active=option.action().equals(trip);
+            boolean active=option.sameTrip(trip);
             p.tile(0,1,option.title(),active?ACTIVE:DEFAULT,()->showRoute(option));
             p.wrap(option.detail(),active?PAPER:SOFT);
             if(active) {
                 p.line("От "+option.x()+" / "+option.z(),"До "+option.destinationX()+" / "+option.destinationZ(),GOLD);
-                if(option.enabled())p.primary(option.action().startsWith("ride board ")?"Подсесть":"В путь",option.action());
+                if(option.enabled())p.primary(option.action().startsWith("ride board ")?"Подсесть":"В путь",option.booking());
             }
         }
-        if(!view.aboard() && preview()==null)p.wrap("Выберите рейс для просмотра пути.",SOFT);
+        if(!view.aboard() && preview()==null) {
+            p.wrap(trip==null?"Выберите рейс для просмотра пути.":"Рейс изменился. Выберите его заново.",GOLD);
+            trip=null;
+        }
         p.tile(0,1,"Вернуться в штаб",DEFAULT,()->p.screen.select(7));
     }
 }

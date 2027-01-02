@@ -49,7 +49,7 @@ final class Recon {
             new Landmark("camp","Лагерь",4,4,6),
             new Landmark("citadel","Штаб",43,37,18));
 
-    private static boolean scout(Match.Member me) {
+    static boolean scout(Match.Member me) {
         return me.role().equals("scout") || me.role().equals("sniper");
     }
 
@@ -249,6 +249,15 @@ final class Recon {
         return result;
     }
 
+    private static boolean atTable(ServerLevel level,ServerPlayer player,Dispatch post,Loft site) {
+        if(site==null || player.isPassenger() || !post.atTable(site.id(),here(player)))return false;
+        var table=Dispatch.table(site);
+        var hit=level.clip(new ClipContext(player.getEyePosition(),
+                new net.minecraft.world.phys.Vec3(table.x(),table.y(),table.z()),ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE,player));
+        return hit.getType()==HitResult.Type.MISS;
+    }
+
     static String execute(ServerLevel level, ServerPlayer player, Match m, String[] a) {
         String id = Match.id(player);
         var me = m.s.team.get(id);
@@ -270,8 +279,9 @@ final class Recon {
                         "Нужна свежая опубликованная метка без активной заявки.";
             }
             if (a[0].equals("publish")) {
-                var table = office.local(here(player),false);
+                var table = office.local(here(player),true);
                 if (table == null) return "Подойдите к действующему штабу на 16 блоков.";
+                if (!table.active() && !atTable(level,player,post,table))return "Подойдите к доступному почтовому столу.";
                 Set<Integer> addresses = new LinkedHashSet<>();
                 int first = 1;
                 if (a.length > 1 && a[1].equals("all")) {
@@ -283,7 +293,7 @@ final class Recon {
                     first = 3;
                 } else addresses.add(table.id());
                 if (a.length > first + 1) return "Укажите номера меток через запятую.";
-                var result = post.publishAt(table.id(),addresses,now,selection(a,first));
+                var result = post.publishAt(table.id(),addresses,now,selection(a,first),here(player));
                 informCommand(m,result.added());
                 if (result.added().isEmpty() && result.relays() == 0) return "Нет новых сведений для этих адресов.";
                 return "Штаб №" + table.id() + " · новых меток " + result.added().size()
@@ -308,6 +318,14 @@ final class Recon {
                 return "Голубь отправлен · "+latest.label()+" → штаб №"+target+" · свободно "+post.available(id,now)+"/4";
             }
             if (a[0].equals("dispatch")) {
+                if(a.length>=2 && a[1].equals("hand")) {
+                    var table=office.local(here(player),true);
+                    if(a.length!=4 || !atTable(level,player,post,table) || table.id()!=Integer.parseInt(a[2]))
+                        return "Подойдите на 4 блока к выбранному почтовому столу без преград.";
+                    int delivered=post.hand(id,selection(a,3),table.id(),here(player),now);
+                    for(int i=0;i<delivered;i++)m.s.chronicle.received(id);
+                    return "Передано лично · штаб №"+table.id()+" · меток "+delivered+". Осталось опубликовать.";
+                }
                 String note = a.length > 2 ? String.join(" ",Arrays.copyOfRange(a,2,a.length)) : "";
                 int n = post.dispatch(id,selection(a,1),note,now,here(player));
                 return "Голубь отправлен · меток " + n + " · свободно " + post.available(id,now) + "/4.";
@@ -444,7 +462,12 @@ final class Recon {
             var state=post.status(s,now);
             entries.add(letter(s,now,state,m.map,"",state.equals("Личная")?1:0));
         }
-        boolean here=site!=null && site.active();
+        boolean hand=atTable(front,player,post,site);
+        boolean here=site!=null && (site.active() || hand);
+        if(site!=null && !site.active() && office.damaged(site.id())) {
+            var desk=Dispatch.table(site);
+            status+=hand?" · только местная карта":" · почтовый стол "+(int)desk.x()+" / "+(int)desk.z();
+        }
         if(here) {
             for(var s:post.inbox(site.id(),now).reversed()) {
                 var author=m.s.team.get(s.author());
@@ -463,9 +486,9 @@ final class Recon {
         return new Board.Post(status,here,office.lofts().stream().filter(Loft::active).map(Loft::id).toList(),
                 entries.stream().limit(120).toList(),latest==null || birds==0?0:latest.id(),to,hint,clerk(m),
                 m.active() && m.campaign!=null && m.campaign.solo()==null && m.lead(player),
-                post.published(bound.id(),now).reversed().stream().filter(s->s.expires()>now)
+                post.published(bound.id(),now).reversed().stream().filter(s->s.confirmed(now))
                         .map(s->new Dispatch.Call(s.id(),s.x(),s.z(),s.seen(),s.expires(),s.label())).toList(),
-                post.requests(id,now));
+                post.requests(id,now),hand && scout(me)?site.id():0);
     }
 
     private static Board.Letter letter(Dispatch.Spot s,long now,String state,BattleMap map,String author,int action) {

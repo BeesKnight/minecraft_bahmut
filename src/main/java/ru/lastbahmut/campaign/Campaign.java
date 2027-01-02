@@ -94,6 +94,7 @@ public final class Campaign {
     }
     private ru.lastbahmut.solo.Solo solo;
     private OperationPlan plan;
+    private PostWatch postWatch;
     private final FieldRequests requests=new FieldRequests();
     private transient Dispatch mail;
     private transient BattleDamage fieldDamage;
@@ -214,15 +215,19 @@ public final class Campaign {
     private void guards(int count, boolean human) {
         var rear = map.spawn(human);
         int groups = Math.min(3, Math.max((count + 15) / 16, count / 4));
+        boolean watch=human && profile==Profile.LONG && count>=12;
         for (int i = 0; i < groups; i++) {
             var post = map.magnets(human).get(groups == 1 ? 1 : groups == 2 ? 2*i : i);
             int size = count / (groups - i);
             if (human && size >= 4 && !depot.spend(Item.ARROWS, (size / 4) * 24))
                 throw new IllegalStateException("Нет начального боезапаса");
-            var s = army.form(human ? Army.GUARD : Army.ENEMY, size, rear.x(), rear.z(), true);
+            var roles=Army.formation(size,true);
+            if(watch)roles.remove("infantry"); // One paid infantryman per magnet. All archers stay.
+            var s = army.form(human ? Army.GUARD : Army.ENEMY, roles, rear.x(), rear.z());
             s.issue("hold", post.x(), post.z() + (human ? 8 : -8), army.lead(s));
             count -= size;
         }
+        if(watch)postWatch=new PostWatch(army,map);
     }
 
     public static Campaign start(String profile, int difficulty, int players, long seed) {
@@ -234,14 +239,29 @@ public final class Campaign {
     public boolean paused() { return manualPause || emptyPause; }
     /** No time limit. Do not offer retirement while either side has a route to recovery. */
     public boolean exhausted(boolean livingPlayer,boolean woundedPlayer) {
-        if(finished() || preparationLeft()>0 || livingPlayer || woundedPlayer)return false;
-        boolean incoming=traffic.view().stream().anyMatch(t->t.human() && t.boxes()>0);
-        return stalled(army.count(true)+army.count(false),rescue.wounded()+guardsOnRoad.active(),reserve(),potential,
-                depot.workers()+depot.drivers()+workersHired()+withdrawal.staff()+rescue.staff()+hamletStaff()+millCrew(),
-                incoming || ready("store") || withdrawal.active());
+        if(finished() || preparationLeft()>0 || livingPlayer || woundedPlayer || reserve()>0
+                || rescue.wounded()>0 || guardsOnRoad.active()>0 || evacuating()
+                || depot.workers()+depot.drivers()+workersHired()+withdrawal.staff()+rescue.staff()+millCrew()>0)
+            return false;
+        // Let contested points settle, including the 30 seconds before a recovered store reopens.
+        for(var f:front.flags())if(f.challenger()!=NEUTRAL || f.disputed()
+                || f.capturedAt()>0 && time-f.capturedAt()<600)return false;
+        for(var m:front.magnets())if(!m.disabled() && (m.challenger()!=NEUTRAL || m.disputed()))return false;
+        for(var s:army.squads())if(!fortressWatch(s))return false;
+        // A successor is appointed from surviving officers, never from unissued potential.
+        if(potential>=General.MIN_WAVE && (command.active()
+                || army.fighters().stream().anyMatch(f->command.officer(f.id))))return false;
+        return !traffic.recruitsPossible(ready("store"),army.count(true)>0);
     }
-    static boolean stalled(int fighters,int patients,int reserve,int potential,int staff,boolean relief) {
-        return fighters==0 && patients==0 && reserve==0 && potential==0 && staff==0 && !relief;
+
+    /** Only the fixed magnet watches are neither orderable nor eligible for demobilisation. */
+    private boolean fortressWatch(Squad s) {
+        if(!s.guard() || !s.action.equals("hold") || s.leader==0 || s.demobilizing)return false;
+        if(map.magnets(s.human).stream().noneMatch(p->s.x==p.x() && s.z==p.z()+(s.human?8:-8)))return false;
+        int first=s.human?0:map.flags().size()-3;
+        for(int i=first;i<first+3;i++)if(front.flag(i).owner()!=(s.human?HUMAN:MOB))return false;
+        for(long id:s.members)if(army.fighter(id).distance2(s.x,s.z)>16*16)return false;
+        return true;
     }
     public boolean finished() { return front.winner() != NEUTRAL; }
     public long ticks() { return time; }
@@ -258,6 +278,7 @@ public final class Campaign {
     public void roster(Collection<String> team) {
         if(plan!=null) {
             plan.roster(team,front);
+            if(postWatch!=null && plan.watchPost()<3)postWatch.recall(army,map);
             if(!plan.split())requests.merge();
             logistics().preferredLane(plan.supplyLane());
         }
@@ -288,7 +309,7 @@ public final class Campaign {
     public Operation operation(String id) {
         if(plan==null || !plan.member(id))return null;
         return plan.view(id,front,time,time<battleAt,army,
-                solo!=null && army.squad(solo.escort())!=null?solo.escort():0);
+                solo!=null && army.squad(solo.escort())!=null?solo.escort():0,postWatch);
     }
     public boolean mayPlan(String id) {
         if(plan==null || !plan.member(id))return false;
@@ -309,7 +330,9 @@ public final class Campaign {
     public boolean duty(String id,int task,double x,double z) {
         if(!accepting() || plan==null || !plan.member(id))return false;
         if(plan.split() && plan.assigned(id) && !safePost(x,z))return false;
-        return plan.duty(id,task);
+        if(!plan.duty(id,task))return false;
+        if(task==1 && postWatch!=null)postWatch.recall(army,map);
+        return true;
     }
     /** A disconnect is a server event, including while a campaign is paused. */
     public boolean disconnected(String id) {
@@ -366,6 +389,7 @@ public final class Campaign {
     }
 
     private void setObjective(String player,int index) {
+        if(postWatch!=null && plan.watchPost()!=index)postWatch.recall(army,map);
         plan.propose(player,index);
         logistics().preferredLane(plan.supplyLane());
         if(solo!=null)solo.openFront(index,front.flag(index),time,this::message);
@@ -745,8 +769,13 @@ public final class Campaign {
     }
 
     boolean arrowDelivery(long squad) { return traffic.arrowDelivery(squad); }
+    // The patient and countdown live on the player roster. Renew this observation before
+    // each tick so a disconnection, a completed admission or a stale save cannot freeze the front.
+    private transient long stretcherFrame;
+    public void stretcher(boolean carrying) { stretcherFrame=carrying?time+1:0; }
     boolean evacuating() {
-        return hamletDriver || withdrawal.active() || rescue.wagons().stream().anyMatch(w->w.aboard()>0 || w.reserved()>0);
+        return stretcherFrame>0 && stretcherFrame>=time || hamletDriver || withdrawal.active()
+                || rescue.wagons().stream().anyMatch(w->w.aboard()>0 || w.reserved()>0);
     }
     public boolean respite() {return !finished() && time>=battleAt && general.pauseLeft(time)>0;}
     public List<String> council() {
@@ -758,8 +787,11 @@ public final class Campaign {
             if(reserve()<6) {
                 if(depot.workers()>0)rows.add("Резерв · освободите смену в тылу. Занято "+depot.workers());
                 if(workersHired()>0)rows.add("Резерв · верните строителей. В бригаде "+workersHired());
-                rows.add("Пополнение · распустите отряд или дождитесь обоза. Отправка через "+
-                        Math.ceilDiv(30*MINUTE-time%(30*MINUTE),SECOND)+" с");
+                if(army.squads().stream().anyMatch(s->s.human && !s.guard() && !s.demobilizing))
+                    rows.add("Резерв · владелец может распустить полевой отряд у казармы");
+                if(traffic.recruitsPossible(ready("store"),army.count(true)>0))
+                    rows.add("Пополнение · отправка обоза через "+Math.ceilDiv(30*MINUTE-time%(30*MINUTE),SECOND)+" с");
+                else rows.add("Пополнение · склад закрыт или нет места для всего груза. Освободите склад или смените получателя");
             }
         }
         var recovered=withdrawal.recovery();
@@ -1456,9 +1488,12 @@ public final class Campaign {
             front.present(f.x, f.z, f.human, army.squad(f.squad).assault(),null,f.id);
         int previous=front.gains(true);
         front.advance(time, this::message);
+        if(postWatch!=null && time%SECOND==0)
+            postWatch.update(army,map,front,time,withdrawal.active()?-1:plan.watchPost());
         if(plan!=null)for(int i=3;i<map.flags().size();i++) {
             var f=front.flag(i);
-            if(f.owner()==HUMAN && f.capturedAt()>0 && time-f.capturedAt()==600 && f.ready(time) && secured.add(i/3)) {
+            if(f.owner()==HUMAN && f.capturedAt()>0 && f.ready(time) && !f.disputed()
+                    && f.challenger()==NEUTRAL && secured.add(i/3)) {
                 if(general.pauseLeft(time)==0)message("Рубеж закреплён · "+profile.minPause/MINUTE+" мин без новых волн");
                 general.regroup(time,profile);
             }
@@ -1554,6 +1589,9 @@ public final class Campaign {
         front.validate(buildFront(), time);
         navigation().bridge(front.bridgeOpen());
         army.validate(map.width(), map.length());
+        if((postWatch!=null)!=(profile==Profile.LONG && players>=3))
+            throw new IllegalArgumentException("Неверный состав гарнизона");
+        if(postWatch!=null)postWatch.validate(army,map);
         if((profile==Profile.LONG)!=(plan!=null) || (plan!=null)!=(patrols!=null))
             throw new IllegalArgumentException("Неверный профиль операции");
         if(plan!=null) {

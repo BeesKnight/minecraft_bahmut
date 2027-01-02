@@ -239,7 +239,10 @@ public final class MatchServer {
             notice="Не удалось выполнить приказ. Проверьте аргументы команды.";
             tell(p,notice);
         }
-        Link.send(p,Views.forPlayer(p,m),false,notice);
+        var updated=Views.forPlayer(p,m);
+        Link.send(p,updated,false,notice);
+        if(!replayed && line.strip().equals("join") && (notice.startsWith("Добро пожаловать")
+                || notice.startsWith("Позиция в матче восстановлена")))welcome(p,updated);
         if(line.startsWith("interact card "))Facilities.refresh(p,m);
         long elapsed=System.nanoTime()-start;
         metrics.order(elapsed);
@@ -249,6 +252,15 @@ public final class MatchServer {
                     m.time(),line,notice,replayed,elapsed/1_000_000));
         }
         return 1;
+    }
+
+    private static void welcome(ServerPlayer player,ru.lastbahmut.api.Board board) {
+        var summary=Views.arrival(board);
+        if(summary.isEmpty())return;
+        if(board.field().casualty())tellMap(player,summary+". "," → Медицина");
+        else if(board.profile().equals("long") && board.marks().stream().anyMatch(a->a.kind().equals("friend")))
+            tellMap(player,summary+". "," → Штаб → К товарищу");
+        else tell(player,summary);
     }
 
     private static void tellMap(ServerPlayer p,String start,String end) {
@@ -272,7 +284,9 @@ public final class MatchServer {
             if(m.s.paused)holdPosition(m,p);
         }
         if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tellMap(p,""," или /lb — открыть штаб. /lb leave — вернуться.");
-        Link.send(p,Views.forPlayer(p,m),member!=null && m.s.paused);
+        var live=Views.forPlayer(p,m);
+        Link.send(p,live,member!=null && m.s.paused);
+        if(member!=null && !member.needsRestore && p.serverLevel()==level)welcome(p,live);
     }
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
@@ -416,6 +430,16 @@ public final class MatchServer {
         for(var player:players)tell(player,text);
     }
 
+    static void checkExhaustion(Match m,List<ServerPlayer> players) {
+        if(!m.active() || m.s.paused || m.campaign==null || !m.campaign.exhausted(m.roster().hasFighter()
+                || players.stream().anyMatch(p->!p.isSpectator() && p.isAlive()),m.roster().hasPatient()))return;
+        m.s.stalled=m.s.paused=true;
+        m.campaign.pause(true);
+        m.s.revision++;
+        players.forEach(p->tell(p,"Нет сил для продолжения. Ведущий · /lb recover или /lb close"));
+        m.checkpoint();
+    }
+
     static void advance(ServerLevel level,Match m,List<ServerPlayer> players) {
         if(m.s.checkAttendance && m.campaign!=null) {
             m.s.checkAttendance=false;
@@ -437,6 +461,7 @@ public final class MatchServer {
             done = m.mill.view().finished();
         } else {
             var c = m.campaign;
+            c.stretcher(Medics.evacuating(m));
             c.breach((x,z)->m.s.works.impact(level,m,new ru.lastbahmut.engineering.Shell.Position(x+.5,65,z+.5),200)
                     || m.s.works.siege.breach(level,m,x,z));
             c.sight(m.actors::canSee,m.actors::canSeePlayer);
@@ -455,13 +480,7 @@ public final class MatchServer {
                 if (text.contains("магнетит") || text.contains("штурм")) players.forEach(p -> tell(p,text));
             }
             done = c.finished();
-            if(!done && m.time()%100==0 && c.exhausted(players.stream().anyMatch(p->!p.isSpectator() && p.isAlive()),
-                    m.s.team.values().stream().anyMatch(v->v.down>0))) {
-                m.s.stalled=m.s.paused=true;
-                c.pause(true);
-                players.forEach(p->tell(p,"Обе стороны исчерпали силы. Ведущий · /lb recover или /lb close"));
-                m.checkpoint();
-            }
+            if(!done && m.time()%100==0)checkExhaustion(m,players);
         }
         m.actors.update(level,m,players);
         if(m.campaign!=null && !done)m.s.transport.project(level,m,players);

@@ -147,26 +147,27 @@ final class TacticalMap {
         }
         chart.draw(g,l,t,r-l,d-t);
         box(g,l,t,r-l,d-t,0x15111e22);
-        if(!mini && grid) grid(g,l,t,r,d);
-        if(!mini && lens.overview())directory(g,b,mx,my,l,t,r);
-        if(!mini && routes) roads(g,b);
+        if(mini) {
+            miniature(g,b);
+            unclip(g);
+            frame(g,x,y,w,h,EDGE);
+            return;
+        }
+        if(grid)grid(g,l,t,r,d);
+        if(lens.overview())directory(g,b,mx,my,l,t,r);
+        if(routes)roads(g,b);
         var route=SoloHud.route(b);
         if(route!=null) {
-            var points=route.path();
-            if(mini || routes)for(int i=1;i<points.size();i++) {
-                var a=points.get(i-1);
-                var c=points.get(i);
-                dotted(g,sx(a.x()),sy(a.z()),sx(c.x()),sy(c.z()),GOLD);
-            }
-            SoloHud.marker(g,sx(route.next().x()),sy(route.next().z()),mini);
+            if(routes)trail(g,route);
+            SoloHud.marker(g,sx(route.next().x()),sy(route.next().z()),false);
         }
         var ride=b.field().transport();
         if(ride.aboard()) dotted(g,sx(ride.x()),sy(ride.z()),sx(ride.destinationX()),sy(ride.destinationZ()),GOLD);
-        else if(!mini && panel!=null && panel.screen.tab==8) {
+        else if(panel!=null && panel.screen.tab==8) {
             var trip=panel.tripPreview();
             if(trip!=null)dotted(g,sx(trip.x()),sy(trip.z()),sx(trip.destinationX()),sy(trip.destinationZ()),GOLD);
         }
-        if(!mini && routes && forces) for(var a:b.field().arrows()) if(chosen(a.id())) {
+        if(routes && forces) for(var a:b.field().arrows()) if(chosen(a.id())) {
             if(!a.task().equals("follow"))order(g,a);
             var detail=b.field().commands().get(a.id());
             if(detail==null) continue;
@@ -178,26 +179,23 @@ final class TacticalMap {
         }
         if(b.field().broken()){
             var p=map.point("bridge");
-            badge(g,sx(p.x()),sy(p.z()),mini?4:8,0xff842d28,RED);
+            badge(g,sx(p.x()),sy(p.z()),8,0xff842d28,RED);
             icon(g,"close",sx(p.x()),sy(p.z()),PAPER);
         }
-        if(!mini)draft.paint(g,mx,my);
-        if(!mini && tx>=0) {
+        draft.paint(g,mx,my);
+        if(tx>=0) {
             int a=sx(tx),c=sy(tz);
             frame(g,a-7,c-7,15,15,DEEP);frame(g,a-8,c-8,17,17,GOLD);
             box(g,a-12,c,25,1,GOLD);box(g,a,c-12,1,25,GOLD);
         }
-        if(!mini) {
-            hud(g);
-            if(!lens.overview()) overview(g); else ow=0;
-        }
+        hud(g);
+        if(!lens.overview()) overview(g); else ow=0;
         if(sites) for(var m:chart.sites) {
             if(m.kind().equals("bridge")&&b.field().broken())continue;
-            if(mini && !m.kind().equals("hospital") && !m.kind().equals("bridge")) continue;
             shown.add(m);
         }
         for(var m:b.marks()) {
-            if(m.kind().startsWith("straggler/") && (!forces || !mini && panel!=null && panel.commanding()
+            if(m.kind().startsWith("straggler/") && (!forces || panel!=null && panel.commanding()
                     && b.squads().stream().noneMatch(k->chosen(k) && m.kind().equals("straggler/"+k))))continue;
             boolean on=switch(m.kind()){
                 case "intel","stale","loft","pigeon" -> intel;
@@ -207,7 +205,7 @@ final class TacticalMap {
             if(draft.active && m.kind().equals("work") && lens.scale()>2)continue;
             if(m.kind().equals("soloStatus"))continue;
             if(m.kind().equals("mission")) {
-                if(route==null)SoloHud.marker(g,sx(m.x()),sy(m.z()),mini);
+                if(route==null)SoloHud.marker(g,sx(m.x()),sy(m.z()),false);
                 continue;
             }
             if(on)shown.add(m);
@@ -228,26 +226,19 @@ final class TacticalMap {
         for(var m:shown) {
             int a=sx(m.x()), c=sy(m.z());
             if(!hit(a,c,x,y,w,h))continue;
-            if(!mini && overOverview(a,c))continue;
+            if(overOverview(a,c))continue;
             double distance=Math.pow(mx-a,2)+Math.pow(my-c,2);
             if(distance<best) {best=distance;hint=m.label()+"   X "+m.x()+"   Z "+m.z();}
             if(m.kind().equals("player")) {
-                if(!mini) labels.add(new int[]{a-9,c-9,19,19});
+                labels.add(new int[]{a-9,c-9,19,19});
                 continue;
             }
             int ink=m.color();
             boolean late=m.kind().startsWith("straggler/");
             if(m.kind().equals("priority") || m.kind().equals("return")) {
-                int halo=mini?5:12;
+                int halo=12;
                 frame(g,a-halo,c-halo,2*halo+1,2*halo+1,INK);
                 corners(g,a-halo,c-halo,2*halo+1,2*halo+1);
-            }
-            if(mini) {
-                int radius=late||m.kind().equals("flag")||m.kind().equals("magnet")?3:2;
-                box(g,a-radius-1,c-radius-1,radius*2+3,radius*2+3,INK);
-                box(g,a-radius,c-radius,radius*2+1,radius*2+1,ink);
-                if(late){box(g,a,c-2,1,3,INK);box(g,a,c+2,1,1,INK);}
-                continue;
             }
             int radius=7;
             boolean compact=!late && lens.scale()<.62 && !m.kind().equals("priority") && !m.kind().equals("return") && !m.kind().equals("desk") && !m.kind().equals("intel") && !m.kind().equals("pin")
@@ -275,7 +266,7 @@ final class TacticalMap {
             else icon(g,m.kind().equals("return")?"flag":m.kind(),a,c,ink);
             labels.add(new int[]{a-7,c-7,15,15});large.add(new Symbol(m,a,c));
         }
-        if(!mini) for(var symbol:large) {
+        for(var symbol:large) {
             var m=symbol.mark();
             String name=m.label();
             int dot=name.indexOf(" · ");
@@ -283,16 +274,89 @@ final class TacticalMap {
             if(lens.scale()<1 && m.kind().equals("point"))continue;
             tag(g,name,symbol.x(),symbol.y(),m.color());
         }
-        if(!mini && forces && panel!=null && panel.commanding())commandMarks(g,b,mx,my);
+        if(forces && panel!=null && panel.commanding())commandMarks(g,b,mx,my);
         if(b.member() && Minecraft.getInstance().player!=null) {
             var p=Minecraft.getInstance().player;
             int a=sx(p.getX()-.5), c=sy(p.getZ()-.5);
-            if(mini||!overOverview(a,c)) heading(g,a,c,p.getYRot(),mini?5:7);
+            if(!overOverview(a,c)) heading(g,a,c,p.getYRot(),7);
         }
 
         unclip(g);
         frame(g,x,y,w,h,EDGE);
     }
+    private void trail(GuiGraphics g,HamletGuide.Guide route) {
+        var points=route.path();
+        for(int i=1;i<points.size();i++) {
+            var a=points.get(i-1);
+            var c=points.get(i);
+            dotted(g,sx(a.x()),sy(a.z()),sx(c.x()),sy(c.z()),GOLD);
+        }
+    }
+
+    /** HUD signs are derived afresh from this recipient's board, before any large-map filtering. */
+    private void miniature(GuiGraphics g,Board b) {
+        var player=Minecraft.getInstance().player;
+        if(!b.member() || player==null)return;
+        int px=Math.clamp(sx(player.getX()-.5)-x,7,w-8);
+        int py=Math.clamp(sy(player.getZ()-.5)-y,7,h-8);
+        var signs=new ArrayList<MiniMap.Pin>();
+        var route=SoloHud.route(b);
+        var ride=b.field().transport();
+        if(route!=null) {
+            trail(g,route);
+            waypoint(signs,px,py,route.next().x(),route.next().z());
+        } else if(ride.aboard()) {
+            dotted(g,sx(ride.x()),sy(ride.z()),sx(ride.destinationX()),sy(ride.destinationZ()),GOLD);
+            waypoint(signs,px,py,ride.destinationX(),ride.destinationZ());
+        } else {
+            var goal=MiniMap.goal(b.marks(),SoloHud::tracking,b.field().casualty());
+            if(goal!=null)waypoint(signs,px,py,goal.x(),goal.z());
+            else roads(g,b);
+        }
+        if(b.field().broken()) {
+            var bridge=chart.map.point("bridge");
+            badge(g,sx(bridge.x()),sy(bridge.z()),5,0xff842d28,RED);
+            icon(g,"close",sx(bridge.x()),sy(bridge.z()),PAPER);
+        }
+        for(var site:chart.sites)if(site.kind().equals("hospital"))plot(signs,site);
+        for(var mark:b.marks())plot(signs,mark);
+        var layout=MiniMap.layout(signs,px,py,w,h);
+        for(var placed:layout) {
+            var pin=placed.pin();
+            if(placed.x()==pin.x() && placed.y()==pin.y())continue;
+            box(g,x+Math.min(pin.x(),placed.x()),y+pin.y(),Math.abs(pin.x()-placed.x())+1,1,DEEP);
+            box(g,x+placed.x(),y+Math.min(pin.y(),placed.y()),1,Math.abs(pin.y()-placed.y())+1,DEEP);
+            box(g,x+pin.x()-1,y+pin.y()-1,3,3,DEEP);
+            box(g,x+pin.x(),y+pin.y(),1,1,pin.sign().color);
+        }
+        for(var placed:layout)symbol(g,x+placed.x(),y+placed.y(),placed.pin().sign());
+        heading(g,x+px,y+py,player.getYRot(),5);
+    }
+
+    private void waypoint(List<MiniMap.Pin> signs,int px,int py,int tx,int tz) {
+        var point=MiniMap.destination(px,py,sx(tx)-x,sy(tz)-y,w,h);
+        signs.add(new MiniMap.Pin(MiniMap.Sign.GOAL,point.x(),point.y()));
+    }
+
+    private void plot(List<MiniMap.Pin> signs,Mark m) {
+        var sign=MiniMap.sign(m);
+        if(sign==null)return;
+        int u=sx(m.x()),v=sy(m.z());
+        if(hit(u,v,x,y,w,h))signs.add(new MiniMap.Pin(sign,u-x,v-y));
+    }
+
+    private static void symbol(GuiGraphics g,int x,int y,MiniMap.Sign sign) {
+        for(int stroke=1;stroke>=0;stroke--)for(int row=0;row<7;row++) {
+            int bits=sign.row(row);
+            for(int col=0;col<7;) {
+                if((bits & (64>>col))==0){col++;continue;}
+                int first=col++;
+                while(col<7 && (bits & (64>>col))!=0)col++;
+                box(g,x+first-3-stroke,y+row-3-stroke,col-first+2*stroke,1+2*stroke,stroke==1?DEEP:sign.color);
+            }
+        }
+    }
+
     private boolean chosen(long id) {
         return panel!=null && panel.commanding()?panel.chosen(id):selected==0||selected==id;
     }
@@ -378,16 +442,17 @@ final class TacticalMap {
     }
     private void dotted(GuiGraphics g,int x0,int y0,int x1,int y1,int tint) {
         double dist=Math.hypot(x1-x0,y1-y0);
-        if(dist<15)return;
+        if(dist<(mini?2:15))return;
         double vx=(x1-x0)/dist,vy=(y1-y0)/dist;
         // Skip the invisible prefixes of long arrows at high zoom.
-        double start=Math.max(6,Math.hypot(x0-Math.clamp(x0,x,x+w),y0-Math.clamp(y0,y,y+h)));
-        double stop=Math.min(dist-9,start+Math.hypot(w,h)+8);
+        double start=Math.max(mini?0:6,Math.hypot(x0-Math.clamp(x0,x,x+w),y0-Math.clamp(y0,y,y+h)));
+        double stop=Math.min(dist-(mini?0:9),start+Math.hypot(w,h)+8);
         for(double k=start;k<stop;k+=7) {
             int u=(int)Math.round(x0+vx*k),v=(int)Math.round(y0+vy*k);
             if(!hit(u,v,x,y,w,h))continue;
             box(g,u-2,v-2,4,4,0xc4123339);box(g,u-1,v-1,2,2,tint);
         }
+        if(mini)return;
         frame(g,x1-10,y1-10,21,21,INK);
         frame(g,x1-9,y1-9,19,19,tint);
     }
@@ -445,6 +510,7 @@ final class TacticalMap {
         boolean bad=b.field().broken()||b.field().closed();
         for(String route:List.of("detour","main")){
             boolean primary=route.equals("main");
+            if(mini && primary==bad)continue;
             var list=chart.map.route(route);
             for(int i=1;i<list.size();i++){
                 var a=list.get(i-1);var c=list.get(i);

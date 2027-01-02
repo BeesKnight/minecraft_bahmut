@@ -72,7 +72,8 @@ final class OrderWheel {
     }
     static void open(Minecraft mc) {
         if(active!=null) {cancel(mc);return;}
-        if(mc.screen!=null || mc.player==null || board==null || !board.member())return;
+        if(mc.screen!=null || mc.player==null || board==null || !board.member()
+                || FieldBindings.blocked(FrontClient.WHEEL))return;
         if(!available(mc)) {
             if(board.squads().isEmpty())mc.player.displayClientMessage(
                     Component.literal("Для быстрых приказов нужен свой отряд в кампании"), true);
@@ -98,9 +99,12 @@ final class OrderWheel {
     static void check(Minecraft mc) {
         if(resumePointer)grab(mc);
         if(board!=null)selected();
-        if(active!=null && (!available(mc) || mc.level!=active.level || board.leader()!=active.leader ||
-                !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands()))) {
+        if(active==null)return;
+        if(!available(mc) || mc.level!=active.level)cancel(mc);
+        else if(board.leader()!=active.leader ||
+                !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands())) {
             cancel(mc);
+            Link.notice.accept("Приказ отменён · обстановка изменилась. Выберите отряд ещё раз.");
         }
     }
 

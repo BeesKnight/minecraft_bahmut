@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FieldInterfaceTest {
     private static Option option(String action,int z,boolean available) {
-        return new Option(action,action,"",available,500,130,500,z);
+        return new Option(action,action,"",available,500,130,500,z,"");
     }
 
     @Test void allCampaignPagesRemainReachableFromThreeSectionsOrTheGlobalJournal() {
@@ -61,6 +61,22 @@ class FieldInterfaceTest {
         assertEquals(17,menu.revision());
         assertEquals("ride squad 2 17",menu.confirm());
         assertEquals("",menu.confirm());
+    }
+
+    @Test void sameStopButNewRiskOrDetourRequiresASeparateChoice() {
+        var menu=new RideChoices();
+        String action="ride aid hospital patient";
+        var safe=new Option(action,"Госпиталь","2:00",true,500,130,462,186,"road/120/ok");
+        var ticking=new Option(action,"Госпиталь","1:59",true,500,130,462,186,"road/120/ok");
+        var late=new Option(action,"Госпиталь","срок под угрозой",true,500,130,462,186,"ford/166/late");
+        menu.update(List.of(safe),2,7);
+        menu.choose(0);
+        menu.update(List.of(ticking),2,7);
+        assertTrue(menu.ready());
+        menu.update(List.of(late),2,7);
+        assertEquals("",menu.confirm());
+        menu.choose(0);
+        assertEquals(action+" @ford/166/late",menu.confirm());
     }
 
     @Test void unavailableOrChangedStopsCannotRedirectThePlayer() {

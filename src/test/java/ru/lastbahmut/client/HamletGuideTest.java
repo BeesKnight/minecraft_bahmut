@@ -32,8 +32,8 @@ class HamletGuideTest {
     }
 
     @Test void onlyTheServerOfferedHamletRideIsShownInPreparation() {
-        var home=new TransportView.Option("ride home","Домой","",true,0,0,500,100);
-        var stop=new TransportView.Option("ride front -1","К хутору","",true,500,100,500,410);
+        var home=new TransportView.Option("ride home","Домой","",true,0,0,500,100,"");
+        var stop=new TransportView.Option("ride front -1","К хутору","",true,500,100,500,410,"");
         var travel=new TransportView(true,false,"","",500,100,0,0,0,0,0,List.of(home,stop));
         assertSame(stop,HamletGuide.carriage(travel));
         assertNull(HamletGuide.carriage(TransportView.NONE));

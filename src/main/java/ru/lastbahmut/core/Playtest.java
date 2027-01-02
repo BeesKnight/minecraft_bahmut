@@ -15,7 +15,7 @@ public final class Playtest {
             "firstshift","sawmill","relief","repair","works","build","plan","facility","interact","request","route","store","withdraw","fire");
     private static final Set<String> TARGETS=Set.of("front","squad","board","return","home","leave","bandage","revive",
             "card","work","arrows","lift","join","drop","request","confirm","go","help","hold","back","done","follow","assault","retreat","patrol",
-            "cover","cancel","send","mark","clear","yes","no","on","off","unmark","dig","manual","mark-FIRST","mark-GRAIN","mark-TOOLS","mark-SECOND","FIRST","SECOND","GRAIN","TOOLS");
+            "cover","cancel","send","mark","clear","signal","undo","yes","no","on","off","unmark","dig","manual","mark-FIRST","mark-GRAIN","mark-TOOLS","mark-SECOND","FIRST","SECOND","GRAIN","TOOLS");
     private static final Set<String> WORKS=Set.of("mark","unmark","dig","load","cancel","join","crew","priority");
     private static final Set<String> MOVES=Set.of("move","base","rush","cancel","priority","route","send","tow","repair");
     private static final Set<String> SUPPLY=Set.of("refit","once","regular","lead","pause","resume","recall",
@@ -67,6 +67,16 @@ public final class Playtest {
 
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String action,String reply) {
+        if(action.equals("dispatch") && reply.startsWith("Передано лично · штаб №"))return "accepted reason=-";
+        if(action.equals("rescue") && reply.startsWith("Санитарная повозка "))return "accepted reason=-";
+        if(action.equals("disband") && (reply.matches("Отряд №[0-9]+ идёт к казарме и распустится по прибытии")
+                || reply.matches("В резерв вернулись [0-9]+")))return "accepted reason=-";
+        if(action.equals("command")) {
+            if(starts(reply,"Сигнал принят • отрядов ","Очередь обновлена • отрядов "))return "accepted reason=-";
+            if(starts(reply,"Гарнизоны остаются на позициях","Сигнала никто не ждёт","Очередь уже пуста"))
+                return "denied reason=unavailable";
+        }
+        if(action.equals("recruit") && reply.matches("Отряд №[0-9]+ сформирован, бойцов [0-9]+"))return "accepted reason=-";
         if(action.equals("giveup") && reply.startsWith("На подтверждение есть 10 с."))return "preview reason=confirmation";
         if(starts(reply,"Цель или действие изменились","Запросите отказ заново"))return "denied reason=stale";
         if(starts(reply,"Запрос передан в штаб.","Пополнение в крепости.","Пополнение у безопасного знамени",
@@ -129,12 +139,15 @@ public final class Playtest {
                 if(arg.equals("once") || arg.equals("regular") || arg.equals("add") || arg.equals("lead"))
                     return p.length>3 && number(p[3])?arg+"/"+p[3]:arg;
                 return arg+id;
+            case "dispatch": return arg.equals("hand")?"hand"+id:number(arg)?arg:"-";
             case "reportmark": return number(arg)?arg+id:"-";
             case "signal": return TARGETS.contains(arg)?arg:"-";
             case "delegate","revoke": return number(arg)?arg:"-";
             case "command","order","queue":
                 if(arg.matches("mobile:[0-9]{1,9}(,[0-9]{1,9}){0,11}"))arg="mobile";
                 else if(!number(arg) && !arg.equals("all"))return "-";
+                if(next.matches("add_(ARRIVAL|SIGNAL|GROUP|QUIET)_(hold|patrol|follow|retreat|cover|assault)"))
+                    return arg+"/"+next;
                 return TARGETS.contains(next)?arg+"/"+next:arg;
             default:
                 String value=TARGETS.contains(arg) || number(arg)?arg:"-";

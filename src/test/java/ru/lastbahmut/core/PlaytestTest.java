@@ -25,6 +25,24 @@ final class PlaytestTest {
         assertTrue(Playtest.action(actor,12,"hamlet 6 mark-Alice","Обоз изменился",false,1)
                 .contains("target=6 answer=denied reason=stale"));
     }
+    @Test void aGroupSignalAndADisbandRequestDescribeDifferentActions() {
+        assertTrue(Playtest.action(actor,10,"command 0 signal 0 0","Сигнал принят • отрядов 1",false,1)
+                .contains("target=0/signal answer=accepted"));
+        assertTrue(Playtest.action(actor,11,"command 0 undo 0 0","Гарнизоны остаются на позициях",false,1)
+                .contains("target=0/undo answer=denied reason=unavailable"));
+        for(var reply:java.util.List.of("Отряд №13 идёт к казарме и распустится по прибытии","В резерв вернулись 3"))
+            assertTrue(Playtest.action(actor,12,"disband 13",reply,false,1).contains("target=13 answer=accepted"));
+        assertFalse(Playtest.action(actor,13,"disband 13","Отряд №13 занят",false,1).contains("answer=accepted"));
+    }
+    @Test void theTimelineDistinguishesAddingAStageFromReplacingTheQueue() {
+        assertTrue(Playtest.action(actor,10,"recruit 3","Отряд №2 сформирован, бойцов 3",false,1)
+                .contains("target=3 answer=accepted"));
+        assertTrue(Playtest.action(actor,11,"command 2 add_SIGNAL_hold 12 13","Этап добавлен",false,1)
+                .contains("target=2/add_SIGNAL_hold answer=accepted"));
+        assertTrue(Playtest.action(actor,12,"command 2 add_SECRET_hold 12 13","Неизвестный этап",false,1)
+                .contains("target=2 answer="));
+    }
+
     @Test void acceptedRejectedAndReplayedAreSeparate() {
         var ok=Playtest.action(actor,5,"command 47 follow","Приказ принят",false,7);
         assertTrue(ok.contains("event=command target=47/follow answer=accepted reason=- ms=7"));

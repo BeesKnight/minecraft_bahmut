@@ -109,7 +109,11 @@ public final class CommandPlan {
             }
             return "Предел преследования • "+radius+" бл.";
         }
+        // A signal can leave the bunker just as surely as a new movement order.
+        // Changing or releasing a garrison's route requires its explicit ID.
+        if (all) selected.removeIf(Squad::pinned);
         if (op.equals("signal") || op.equals("clear") || op.equals("undo")) {
+            if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
             int changed=0;
             for (Squad s:selected) {
                 var p=s.plan;
@@ -142,10 +146,7 @@ public final class CommandPlan {
         }
         if (!Army.ORDERS.contains(action)) return "Неизвестный приказ";
         if (preparation && (action.equals("assault") || z>=Grid.depth(map.length()))) return "Идёт подготовка";
-        if (all) {
-            selected.removeIf(Squad::pinned);
-            if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
-        }
+        if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
         for (Squad s:selected) {
             if (append && s.demobilizing) return "Сначала отмените роспуск отряда №"+s.id;
             if (append && s.plan!=null && s.plan.queue.size()>=LIMIT) return "У отряда №"+s.id+" уже "+LIMIT+" этапов";

@@ -87,11 +87,13 @@ class TrophyTest {
     }
 
     @Test void emptyReservesAloneDoNotStopTheWar() {
-        assertFalse(Campaign.stalled(1,0,0,0,0,false));
-        assertFalse(Campaign.stalled(0,0,0,0,0,true));
-        assertFalse(Campaign.stalled(0,1,0,0,0,false));
-        assertFalse(Campaign.stalled(0,0,0,0,1,false));
-        assertTrue(Campaign.stalled(0,0,0,0,0,false));
+        var c=Campaign.start("blitz",0,1,0);
+        assertTrue(c.skipPreparation());
+        c.tick(List.of(new Campaign.Player("waiting",250,50,false)),List.of());
+        while(c.respawn()) {}
+        assertEquals(0,c.reserve());
+        assertFalse(c.exhausted(false,false));
+        assertFalse(c.finished());
     }
 
     @Test void inspectionNeedsAnActiveEngineerForFifteenSecondsAndRestoresMidway() {

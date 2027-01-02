@@ -107,6 +107,11 @@ final class Drafting {
         var guns=board.field().workshop().guns();
         if(guns.isEmpty())return null;
         for(var gun:guns)if(gun.id()==gunId)return gun;
+        // A vanished explicit choice cannot transfer its target to the next cannon.
+        if(gunId!=0) {
+            map.tx=map.tz=-1;
+            return null;
+        }
         gunId=guns.getFirst().id();
         return guns.getFirst();
     }
@@ -119,7 +124,8 @@ final class Drafting {
     void nextGun() {
         var guns=board.field().workshop().guns();
         if(guns.isEmpty())return;
-        focusGun(guns.get((guns.indexOf(gun())+1)%guns.size()));
+        var current=gun();
+        focusGun(guns.get(current==null?0:(guns.indexOf(current)+1)%guns.size()));
     }
     String range(Board.Gun gun,int x,int z) {
         try {

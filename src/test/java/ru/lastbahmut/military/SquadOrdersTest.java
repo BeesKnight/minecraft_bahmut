@@ -146,6 +146,8 @@ class SquadOrdersTest {
         c.command("b",""+id,"signal",0,0);
         assertFalse(c.commands("a").get(id).released());
         c.command("a","0","signal",0,0);
+        assertFalse(c.commands("a").get(id).released());
+        c.command("a",""+id,"signal",0,0);
         c.pause(true);
         var copy=Campaign.load(c.save());
         ticks(copy,100);

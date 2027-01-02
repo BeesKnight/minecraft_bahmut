@@ -49,6 +49,7 @@ final class CampaignMenu {
             p.cmd(1,2,"Воронка","fire clear");
         }
         p.key("Трофеи у флага");
+        p.wrap(board.field().trophy(),GOLD);
         p.cmd(0,2,"Осмотреть","inspect");p.cmd(1,2,"Вывезти","salvage");
         p.cmd(0,1,"Передать путевые листы","documents");
         if(board.kit().equals("officer"))p.cmd(0,1,"Отметить ящик для списания","condemn");

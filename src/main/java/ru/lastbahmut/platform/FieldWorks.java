@@ -190,8 +190,9 @@ final class FieldWorks {
             }
             defenders=new FortGarrison(c.guardsAtWorks(),allies);
         }
+        var batteries=siege.batteries(p,m,sites);
         return new Board.Workshop(plots(defenders),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
-                siege.report(m.time()),siege.batteries(p,m,sites),nearby(p,m),stake);
+                siege.report(m.time()),batteries.guns(),nearby(p,m),stake,batteries.allies());
     }
     private String stock(ServerPlayer p,Match m,String[] args) {
         if(args.length!=4 || !designer(p,m))return "Пополнение склада доступно командиру или инженеру.";

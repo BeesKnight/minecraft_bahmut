@@ -311,15 +311,21 @@ public final class Logistics {
     }
     public boolean deposit(int id,Map<Item,Integer> goods) {
         var s=sites.get(id);
-        if (s==null || !valid(goods) || !fits(s,goods)) return false;
+        if (s==null || !valid(goods) || !fits(s,goods,false)) return false;
         goods.forEach((item,n)->stock(s).merge(item,n,Integer::sum));
         return true;
     }
     boolean deliver(int id,Map<Item,Integer> goods) { return open(id) && deposit(id,goods); }
-    private boolean fits(Location s,Map<Item,Integer> goods) {
+    boolean canReceiveRecruits(int id,Map<Item,Integer> goods,boolean guards) {
+        return open(id) && fits(sites.get(id),goods,id==0 && guards);
+    }
+    private boolean fits(Location s,Map<Item,Integer> goods,boolean consumeRations) {
         int used=slots(stock(s));
+        // A watch can eventually empty the fortress pantry even with no free workers.
+        if(consumeRations)used-=Math.ceilDiv(stock(s).getOrDefault(Item.FOOD,0),units(Item.FOOD));
         for (var e:goods.entrySet()) {
-            int before=stock(s).getOrDefault(e.getKey(),0),unit=units(e.getKey());
+            int before=consumeRations && e.getKey()==Item.FOOD ? 0 : stock(s).getOrDefault(e.getKey(),0);
+            int unit=units(e.getKey());
             used+=Math.ceilDiv(before+e.getValue(),unit)-Math.ceilDiv(before,unit);
         }
         return used<=s.slots;

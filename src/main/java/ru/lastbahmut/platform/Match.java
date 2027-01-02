@@ -48,6 +48,17 @@ final class Match extends SavedData {
         String role() { return basicKit ? "reserve" : kit; }
         Member(String name) { this.name = name; }
     }
+    // A disconnected fighter keeps their life. Rejoining the team does not cost another recruit.
+    record Roster(Map<String,Member> team,Map<String,Member> departed) {
+        private java.util.stream.Stream<Member> members() {
+            return java.util.stream.Stream.concat(team.values().stream(),departed.values().stream());
+        }
+        boolean hasFighter() { return members().anyMatch(v->v.respawn==0 && v.down==0); }
+        boolean hasPatient() { return members().anyMatch(v->v.down>0); }
+    }
+
+    Roster roster() { return new Roster(s.team,s.departed); }
+
     static final class State {
         String campaignId = UUID.randomUUID().toString();
         int priorityX,priorityZ, nextMember;
@@ -100,24 +111,26 @@ final class Match extends SavedData {
     }
     static Match of(ServerLevel level) {
         Match found = level.getDataStorage().computeIfAbsent(FACTORY, "lastbahmut_match");
-        if (found.disk == null) {
-            var storage = new Checkpoint(level.getServer().getWorldPath(LevelResource.ROOT).resolve("lastbahmut"));
-            try {
-                var snapshot=storage.read();
-                found.snapshotIndex=snapshot==null?0:snapshot.sequence();
-                found.journal=new CommandLog(level.getServer().getWorldPath(LevelResource.ROOT).resolve("lastbahmut"));
-                var copy=found.journal.replay(snapshot);
-                if (copy != null && copy.sequence() > found.s.generation) found.restore(copy.payload());
-                found.world=level;
-                // Fully built legacy worlds have no chunk stamps. Never repaint their construction.
-                if(found.s.buildVersion==MapBuilder.STREAMED)
-                    ru.lastbahmut.platform.map.CampaignChunks.bind(level,found.map);
-                found.disk = storage;
-                found.fallback=new Checkpoint(level.getServer().getWorldPath(LevelResource.ROOT)
-                        .resolve("lastbahmut").resolve("rally"));
-            } catch (IOException ex) { throw new UncheckedIOException(ex); }
-        }
+        if(found.disk==null)found.attach(level,level.getServer().getWorldPath(LevelResource.ROOT).resolve("lastbahmut"));
         return found;
+    }
+
+    /** Reconcile a level's saved data with its checkpoint and any later commands. */
+    void attach(ServerLevel level,java.nio.file.Path directory) {
+        if(disk!=null)throw new IllegalStateException("Match storage already attached");
+        var storage=new Checkpoint(directory);
+        try {
+            var snapshot=storage.read();
+            snapshotIndex=snapshot==null?0:snapshot.sequence();
+            journal=new CommandLog(directory);
+            var copy=journal.replay(snapshot);
+            if(copy!=null && copy.sequence()>s.generation)restore(copy.payload());
+            world=level;
+            if(s.buildVersion==MapBuilder.STREAMED)
+                ru.lastbahmut.platform.map.CampaignChunks.bind(level,map);
+            disk=storage;
+            fallback=new Checkpoint(directory.resolve("rally"));
+        } catch(IOException ex) { throw new UncheckedIOException(ex); }
     }
     static String id(ServerPlayer player) { return player.getUUID().toString(); }
     boolean lead(ServerPlayer player) {
@@ -262,7 +275,7 @@ final class Match extends SavedData {
             var image=bytes();
             disk.write(s.generation,image);
             if(campaign!=null && active() && !s.stalled && !s.paused && time()%1200==0
-                    && (campaign.reserve()>0 || s.team.values().stream().anyMatch(me->me.respawn==0)))
+                    && (campaign.reserve()>0 || roster().hasFighter()))
                 fallback.write(s.generation,image);
             snapshotIndex=s.generation;
             journal.compact(s.generation);

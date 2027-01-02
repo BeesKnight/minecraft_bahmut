@@ -55,14 +55,20 @@ final class TransportService {
         return result;
     }
     private record Trip(String action,String title,Stop stop,PassengerRoad.Route route,List<Long> guards,
-                        String note,String blocked) {
+                        String note,String blocked,String condition) {
+        Trip(String action,String title,Stop stop,PassengerRoad.Route route,List<Long> guards,String note,String blocked) {
+            this(action,title,stop,route,guards,note,blocked,"-");
+        }
         Option option(ServerPlayer p,String block) {
             String reason=!blocked.isEmpty()?blocked:route==null?"Дорога отрезана":
                     route.metres()<12?"Вы уже на месте":"";
             String detail=reason.isEmpty()?route.metres()+" м · ≈ "+Board.time(route.seconds()*20L)
                     +(route.ford()?" · брод":"")+(route.delay()>0?" · метель +"+Math.ceilDiv(route.delay(),20)+" с":""):reason;
+            // The casualty countdown ticks every second. Only a change of risk, beds or route needs a new choice.
+            String terms=route==null?"":i(stop.x())+"/"+i(stop.z())+"/"+route.seconds()+"/"+
+                    (route.ford()?"ford":"road")+"/"+(route.delay()>0?"snow":"clear")+"/"+guards.size()+"/"+condition;
             return new Option(action,title,note.isEmpty()?detail:detail+" · "+note,block.isEmpty() && reason.isEmpty(),
-                    i(p.getX()),i(p.getZ()),i(stop.x()),i(stop.z()));
+                    i(p.getX()),i(p.getZ()),i(stop.x()),i(stop.z()),terms);
         }
     }
 
@@ -103,9 +109,10 @@ final class TransportService {
                 var route=city?road.hospitalRoute(raised):road.route(stop);
                 String method=city?(raised?" gate":" court"):"";
                 String name=city?(raised?"Городской · ворота":"Городской · дворы"):ward.title();
+                boolean risk=route!=null && route.seconds()*20L>=ambulance.remaining();
                 options.add(new Trip("ride aid "+ward.id()+" "+ambulance.patient()+method,name,stop,route,List.of(),
                         "койки "+ward.free()+" · "+ambulance.name()+" "+Board.time(ambulance.remaining())+
-                                (route!=null && route.seconds()*20L>=ambulance.remaining()?" · срок под угрозой":""),ward.blocked()));
+                                (risk?" · срок под угрозой":""),ward.blocked(),ward.free()+"/"+(risk?"late":"ok")));
             }
             options.sort(Comparator.comparingInt(t->t.route==null || !t.blocked.isEmpty()?Integer.MAX_VALUE:t.route.seconds()));
             return options;
@@ -182,7 +189,7 @@ final class TransportService {
         if(r!=null) {
             var end=r.destination();
             var exit=new Option("ride leave","Сойти",r.leaving()?r.status(m.map,m.campaign.bridgeOpen()):"У ближайшей обочины",
-                    !r.leaving() && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()));
+                    !r.leaving() && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()),"");
             String status=r.slowed(m.time()) && !r.leaving()?"Перевал · метель · скорость 50%":
                     r.status(m.map,m.campaign.bridgeOpen());
             return new TransportView(true,true,r.title(),status,
@@ -200,7 +207,7 @@ final class TransportService {
                     options.add(new Option("ride board "+v.id(),v.title()+" · "+d+" м",
                             v.status()+" → "+i(v.endX())+" "+i(v.endZ())+" · 1 место"+(reason.isEmpty()?"":" · "+reason),
                             block.isEmpty() && reason.isEmpty(),
-                            i(v.x()),i(v.z()),i(v.endX()),i(v.endZ())));
+                            i(v.x()),i(v.z()),i(v.endX()),i(v.endZ()),i(v.endX())+"/"+i(v.endZ())));
                 });
         String hint=ambulance==null?"Вызов отсюда · попутки до 9 м":"Санитарный рейс · койка оплачивается по прибытии";
         return new TransportView(true,false,"Повозки",block.isEmpty()?hint:block,
@@ -221,6 +228,14 @@ final class TransportService {
             return s.aboard(p)?"Нет безопасного выхода. Ожидаем свободную обочину.":"Высадились.";
         }
         if(current!=null)return "Сначала сойдите с повозки.";
+        // UI bookings carry the displayed terms. Chat users may also name a route directly.
+        if(args[args.length-1].startsWith("@")) {
+            String booking=String.join(" ",args);
+            var offer=view(m,p).options().stream().filter(o->o.booking().equals(booking)).findFirst().orElse(null);
+            if(offer==null)return "Рейс изменился. Проверьте путь, срок и места.";
+            if(!offer.enabled())return offer.detail();
+            args=java.util.Arrays.copyOf(args,args.length-1);
+        }
         var ambulance=Medics.ambulance(m,p);
         var restriction=restriction(m,p,ambulance);
         if(!restriction.isEmpty())return restriction;
@@ -431,11 +446,7 @@ final class TransportService {
     }
 
     void briefing(Match m,List<String> lines) {
-        for(var entry:rides.entrySet()) {
-            var r=entry.getValue();
-            lines.add(m.s.team.get(entry.getKey()).name+" → "+r.title()+" · "+r.seconds(m.time())+" с");
-        }
-        for(var v:vehicles(m))lines.add(v.title()+" · "+v.status()+" → "+(int)v.endX()+" / "+(int)v.endZ());
+        lines.addAll(TripBriefing.lines(m.campaign,rides,id->m.s.team.get(id).name,m.s.works.passengerVehicle()));
     }
 
     void project(ServerLevel level,Match m,List<ServerPlayer> players) {

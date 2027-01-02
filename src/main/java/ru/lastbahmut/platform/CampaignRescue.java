@@ -1,5 +1,7 @@
 package ru.lastbahmut.platform;
 
+import static ru.lastbahmut.platform.TripBriefing.stage;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -74,17 +76,6 @@ final class CampaignRescue {
         };
         return "№" + p.id() + " • " + what + " " + Board.time(p.deadline()-tick+19)
                 + (Rescue.withdrawalCart(p.cart())?" • отход №"+(p.cart()-100):"");
-    }
-
-    private static String stage(Leg stage) {
-        return switch (stage) {
-            case OUT -> "на вызов";
-            case FETCH -> "поиск";
-            case CARRY -> "носилки";
-            case LOAD -> "погрузка";
-            case RETURN -> "в госпиталь";
-            case UNLOAD -> "приёмка";
-        };
     }
 
     void clear() {

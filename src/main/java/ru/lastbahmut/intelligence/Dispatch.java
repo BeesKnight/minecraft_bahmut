@@ -18,6 +18,10 @@ public final class Dispatch {
         private Spot copy(long number, long when, String text) {
             return new Spot(author,label,x,z,seen,expires,when,number,target,text);
         }
+        public boolean observed() { return !label.startsWith("Со слов"); }
+        public boolean confirmed(long now) {
+            return seen<=now && now<expires && observed();
+        }
         private boolean faded(long now) { return now >= expires && now - expires >= FADE; }
     }
 
@@ -36,7 +40,7 @@ public final class Dispatch {
 
     /** A request cites an already published observation. It is never a firing order. */
     public boolean request(String player,long mark,long now) {
-        for(var s:published(office.address(player),now))if(s.id==mark && s.expires>now) {
+        for(var s:published(office.address(player),now))if(s.id==mark && s.confirmed(now)) {
             if(support.values().stream().anyMatch(c->c.mark==mark && c.until>now))return false;
             support.put(player,new Call(mark,s.x,s.z,s.seen,Math.min(s.expires,now+1200),s.label));
             return true;
@@ -47,7 +51,7 @@ public final class Dispatch {
     public List<Call> requests(String player,long now) {
         var visible=published(office.address(player),now);
         return support.values().stream().filter(c->c.until>now &&
-                visible.stream().anyMatch(s->s.id==c.mark && s.expires>now)).toList();
+                visible.stream().anyMatch(s->s.id==c.mark && s.confirmed(now))).toList();
     }
 
     public void tasked(int x,int z) {
@@ -147,25 +151,47 @@ public final class Dispatch {
     /** Compatibility entry point for fixed-duration, single-address flights. */
     public int dispatch(String author, Set<Long> selected, String note, long now, double distance, boolean storm) {
         long duration = journey(distance,storm);
-        var copies = pack(author,selected,note,now,now + duration);
+        var copies = pack(author,selected,note,now,now + duration,true);
         flights.add(new Flight(author,copies,now + duration,duration,0));
         return copies.size();
     }
 
     public int dispatch(String author, Set<Long> selected, String note, long now, PostOffice.Point at) {
-        var copies = pack(author,selected,note,now,now);
+        var copies = pack(author,selected,note,now,now,true);
         office.release(author,at,copies,now);
         return copies.size();
     }
 
-    /** Either every requested personal mark goes on one bird or none is consumed. */
-    private List<Spot> pack(String author, Set<Long> selected, String note, long now, long arrival) {
+    /** Centre of the writing table next to the roost, including when the roost is damaged. */
+    public static PostOffice.Point table(PostOffice.Loft loft) {
+        var stand=loft.stand();
+        return new PostOffice.Point(stand.x()-.812,stand.y()+.95,stand.z()-.961);
+    }
+
+    public boolean atTable(int address, PostOffice.Point writer) {
+        var loft=office.get(address);
+        return (loft.active() || office.damaged(address)) && writer!=null
+                && Math.abs(writer.y()-loft.stand().y())<=1 && writer.distance(table(loft))<=4;
+    }
+
+    /** Hand delivery still needs fresh, individually selected notes and a separate publication. */
+    public int hand(String author, Set<Long> selected, int address, PostOffice.Point writer, long now) {
+        if(!atTable(address,writer))throw new IllegalArgumentException("Подойдите к почтовому столу на 4 блока.");
+        if(selected.isEmpty() || selected.size()>8)throw new IllegalArgumentException("Отметьте от 1 до 8 донесений.");
+        var copies=pack(author,selected,"",now,now,false);
+        letters(address).addAll(copies);
+        return copies.size();
+    }
+
+    /** Either every requested personal mark leaves the journal or none is consumed. */
+    private List<Spot> pack(String author, Set<Long> selected, String note, long now, long arrival, boolean pigeon) {
         if (note.length() > 80 || note.indexOf('§') >= 0 || note.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Комментарий до 80 символов без кодов цвета.");
-        if (available(author,now) <= 0) throw new IllegalArgumentException("Все четыре голубя в пути.");
+        if (pigeon && available(author,now) <= 0) throw new IllegalArgumentException("Все четыре голубя в пути.");
         List<Spot> copies = new ArrayList<>();
         for (Spot s : journal.reversed()) {
-            if (!s.author.equals(author) || s.arrival >= 0 || s.expires <= now) continue;
+            if (!s.author.equals(author) || s.arrival >= 0 || s.expires<=now || s.seen>now) continue;
+            if (!pigeon && !s.confirmed(now)) continue;
             if (selected.isEmpty() || selected.contains(s.id)) copies.add(s.copy(s.id,arrival,note));
             if (selected.isEmpty()) break;
         }
@@ -207,8 +233,11 @@ public final class Dispatch {
         if (flying != null) return flying;
         for (Flight f : flights) for (Spot pending : f.copies) if (s.id == pending.id)
             return now < f.arrival ? "В пути " + ((f.arrival - now + 19) / 20) + " с" : "Ждёт штаб";
-        return board(office.address(s.author)).stream().anyMatch(p -> same(s,p) && p.seen >= s.seen)
-                ? "Опубликована" : "В штабе";
+        // A scout can deliver to a different post while remaining attached to their own map.
+        // Confirm only that exact personal letter, never a newer observation by another scout.
+        boolean copied=shared.stream().anyMatch(p->p.id==s.id)
+                || fieldMaps.values().stream().anyMatch(map->map.stream().anyMatch(p->p.id==s.id));
+        return copied ? "Опубликована" : "В штабе";
     }
 
     public List<Spot> inbox(long now) { return inbox(PostOffice.BASE,now); }
@@ -234,9 +263,17 @@ public final class Dispatch {
 
     /** Local publication and approved outbound copies are one atomic decision by the reader. */
     public Publication publishAt(int source, Set<Integer> addresses, long now, Set<Long> selected) {
+        return publishAt(source,addresses,now,selected,null);
+    }
+
+    public Publication publishAt(int source, Set<Integer> addresses, long now, Set<Long> selected,
+                                 PostOffice.Point writer) {
         if (!office.lofts().isEmpty()) {
-            if (!office.get(source).active()) throw new IllegalArgumentException("Штаб закрыт.");
-            for (int id : addresses) if (!office.get(id).active())
+            boolean manual=!office.get(source).active() && atTable(source,writer);
+            if(manual && !addresses.equals(Set.of(source)))
+                throw new IllegalArgumentException("Голубятня разрушена. Доступна только карта этого штаба.");
+            if (!manual && !office.get(source).active()) throw new IllegalArgumentException("Штаб закрыт.");
+            for (int id : addresses) if (!manual && !office.get(id).active())
                 throw new IllegalArgumentException("Голубятня №" + id + " закрыта.");
         } else if (source != PostOffice.BASE || !addresses.equals(Set.of(PostOffice.BASE)))
             throw new IllegalArgumentException("Адрес недоступен.");

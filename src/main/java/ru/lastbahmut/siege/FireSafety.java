@@ -1,0 +1,66 @@
+package ru.lastbahmut.siege;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.LongPredicate;
+import java.util.function.Predicate;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.engineering.Blueprint;
+import ru.lastbahmut.intelligence.Dispatch;
+
+/** A fire mission needs its own ground crew. The map only receives occupied friendly cells. */
+public final class FireSafety {
+    private FireSafety() {}
+
+    public static boolean crew(Blueprint gun,List<Campaign.Unit> units,Set<Long> taken,LongPredicate aboard) {
+        return pair(gun,units,taken,u->u.human() && !aboard.test(u.id()));
+    }
+
+    public static boolean gunners(Blueprint gun,List<Campaign.Unit> units,Set<Long> taken,List<Long> assigned) {
+        return pair(gun,units,taken,u->!u.human() && assigned.contains(u.id()));
+    }
+
+    private static boolean pair(Blueprint gun,List<Campaign.Unit> units,Set<Long> taken,Predicate<Campaign.Unit> eligible) {
+        long first=0;
+        for(var u:units) {
+            if(u.health()<=0 || taken.contains(u.id()) || u.id()==first)continue;
+            double dx=u.x()-gun.x()-.5,dz=u.z()-gun.z()-.5;
+            if(dx*dx+dz*dz>36 || !eligible.test(u))continue;
+            if(first==0)first=u.id();
+            else {
+                taken.add(first);
+                taken.add(u.id());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** One packed X/Z per cell. Do not lose stragglers when squad icons are reduced to one per squad. */
+    public static List<Integer> allies(List<Campaign.Unit> units,List<Campaign.Convoy> convoys) {
+        var cells=new LinkedHashSet<Integer>();
+        for(var u:units)if(u.human() && u.health()>0)add(cells,u.x(),u.z());
+        for(var c:convoys)if(c.human())add(cells,c.x(),c.z());
+        return List.copyOf(cells);
+    }
+
+    private static void add(Set<Integer> cells,double x,double z) {
+        if(x>=0 && x<65536 && z>=0 && z<65536)cells.add(((int)x<<16)|(int)z);
+    }
+
+    public static boolean near(List<Integer> cells,int x,int z,int radius) {
+        for(int cell:cells)if(Math.hypot((cell>>>16)-x,(cell&65535)-z)<=radius+5)return true;
+        return false;
+    }
+
+    /** Only the caller's own observations, publications at their post, and delivered patrol reports. */
+    public static boolean reported(List<Dispatch.Spot> visible,List<Campaign.Report> patrols,long now,int x,int z) {
+        return visible.stream().anyMatch(s->s.confirmed(now) && matches(x,z,s.x(),s.z()))
+                || patrols.stream().anyMatch(r->r.patrol() && r.seen()<=now && r.expires()>now && matches(x,z,r.x(),r.z()));
+    }
+
+    private static boolean matches(int x,int z,int seenX,int seenZ) {
+        return Math.abs(x-seenX)<=5 && Math.abs(z-seenZ)<=5;
+    }
+}

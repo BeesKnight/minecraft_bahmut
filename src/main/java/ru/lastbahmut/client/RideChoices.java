@@ -40,8 +40,7 @@ final class RideChoices {
     }
 
     private static boolean same(Option a,Option b) {
-        return a.enabled() && a.action().equals(b.action()) && a.destinationX()==b.destinationX()
-                && a.destinationZ()==b.destinationZ();
+        return a.enabled() && a.sameTrip(b);
     }
 
     List<Option> shown() {return shown;}
@@ -63,7 +62,7 @@ final class RideChoices {
     String confirm() {
         if(!ready())return "";
         sent=true;
-        return selected.action();
+        return selected.booking();
     }
     void rejected() {sent=false;selected=null;}
 }

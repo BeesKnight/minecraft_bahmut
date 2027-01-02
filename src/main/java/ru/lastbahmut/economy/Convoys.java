@@ -216,6 +216,18 @@ public final class Convoys {
         if (network!=null) return network.deliver(t.destination,goods);
         throw new IllegalStateException("Не подключён реестр складов");
     }
+    /** A rear convoy needs no driver. Its recruits arrive only with the complete cargo. */
+    public boolean recruitsPossible(boolean rearOpen,boolean guards) {
+        for(var t:trips.values())if(t.route==Route.REINFORCEMENTS && (t.destination!=0 || rearOpen)
+                && network.canReceiveRecruits(t.destination,t.manifest==null?Depot.supplies(players):t.manifest,guards))
+            return true;
+        int target=network.destination(0);
+        if(target==0 && !rearOpen)return false;
+        // The next dispatch consumes the selected manifest and bonus, then defaults to mixed.
+        // Even a missing bonus must not turn a potentially deliverable load into a deadlock.
+        return network.canReceiveRecruits(target,Logistics.supplies(network.shipment(),players),guards)
+                || network.canReceiveRecruits(target,Depot.supplies(players),guards);
+    }
     public void restore(int players) {
         this.players = players;
         if (debris == null) debris = new LinkedHashMap<>();

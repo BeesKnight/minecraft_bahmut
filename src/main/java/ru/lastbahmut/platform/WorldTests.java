@@ -417,6 +417,70 @@ public final class WorldTests {
         return player;
     }
 
+    private static void rally(GameTestHelper test) {
+        var world=test.getLevel();
+        var directory=world.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                .resolve("lb-rally-"+UUID.randomUUID());
+        var leader=passenger(test,"Rally");
+        var id=Match.id(leader);
+        var m=new Match();
+        m.attach(world,directory);
+        m.s.profile="blitz";
+        m.s.difficulty=0;
+        m.map=BattleMap.load(m.s.profile);
+        m.s.mapVersion=m.map.version();
+        m.s.leader=id;
+        m.s.team.put(id,new Match.Member("Rally"));
+        m.s.team.get(id).number=++m.s.nextMember;
+        for(int i=1;i<6;i++) {
+            var member=new Match.Member("Rally"+i);
+            member.number=++m.s.nextMember;
+            m.s.team.put(UUID.randomUUID().toString(),member);
+        }
+        m.start();
+        m.checkpoint();
+        var c=m.campaign;
+        var matchId=m.s.campaignId;
+        int reserve=c.reserve();
+        c.skipPreparation();
+        var actor=java.util.List.of(new Campaign.Player(id,250,50,false));
+        c.tick(actor,java.util.List.of());
+        // A six-player replacement load cannot unload at the small bunker.
+        var redirect=c.withdraw(id,new String[]{"withdraw","base","0","2","10","0"});
+        test.assertTrue(!c.logistics().open(0) && !c.withdrawal().active(),"No redirection: "+redirect);
+        for(var unit:c.units())c.killed(unit.id());
+        while(c.reserve()>0)test.assertTrue(c.respawn(),"No reserve spending before rally");
+        m.s.team.values().forEach(member->member.respawn=20);
+        leader.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
+        var players=java.util.List.of(leader);
+        MatchServer.checkExhaustion(m,players);
+        test.assertTrue(!m.s.stalled && !c.finished(),"Loss of reserve triggered a premature stalemate");
+        for(int i=0;i<ru.lastbahmut.medical.MedicalStation.DOWN_TICKS;i++)c.tick(actor,java.util.List.of());
+        var away=m.s.team.values().stream().skip(1).findFirst().orElseThrow();
+        away.respawn=0;
+        MatchServer.checkExhaustion(m,players);
+        test.assertTrue(!m.s.stalled,"Ignored a disconnected combatant");
+        away.respawn=1;
+        MatchServer.checkExhaustion(m,players);
+        test.assertTrue(m.s.paused && m.s.stalled && c.paused() && !c.finished(),
+                "No recovery choice after losing the last supply route: "+c.status());
+        var saved=new Match();
+        saved.attach(world,directory);
+        test.assertTrue(saved.s.stalled && saved.s.paused && saved.campaign.reserve()==0,"Stalemate not durable");
+        String message=Orders.execute(world,leader,saved,"recover");
+        test.assertTrue(saved.active() && !saved.s.stalled && saved.s.paused && !saved.s.campaignId.equals(matchId)
+                && saved.campaign.reserve()==reserve && saved.time()==0 && saved.s.team.get(id).respawn==0,
+                "Rally did not recover the playable checkpoint: "+message);
+        Orders.execute(world,leader,saved,"pause off");
+        saved.checkpoint();
+        var loaded=new Match();
+        loaded.attach(world,directory);
+        test.assertTrue(loaded.active() && !loaded.s.paused && loaded.campaign.reserve()==reserve
+                && saved.s.campaignId.equals(loaded.s.campaignId),"Stopped state returned on reload");
+        Battlefield.detach(world);
+        System.out.println("LB-RALLY PASS zero reserve, lost supply, saved deadlock, playable checkpoint and resume");
+    }
+
     private static void truce(GameTestHelper test) {
         var world=test.getLevel();
         var a=passenger(test,"TruceA");
@@ -436,6 +500,10 @@ public final class WorldTests {
         test.assertTrue(m.campaign.operation(other).duty()==2 && m.campaign.operation(id).duty()==0,
                 "Same duty issued twice");
         var plan=Views.forPlayer(b,m).field().operation();
+        var joined=Views.arrival(Views.forPlayer(b,m));
+        test.assertTrue(joined.contains(plan.target().title()) && joined.contains(plan.duties().get(1))
+                && Views.arrival(Views.forPlayer(a,m)).contains("Свободно"),
+                "Arrival ignored the returning player's duty: "+joined);
         var done=Board.done(plan.target().index(),plan.duty(),plan.duties());
         Orders.execute(world,a,m,done);
         Orders.execute(world,b,m,Board.done(4,plan.duty(),plan.duties()));
@@ -481,11 +549,14 @@ public final class WorldTests {
         m.s.team.get(other).down=9600;
         a.setPos(500.5,64,4890);
         TruceLine.check(world,m,a);
-        test.assertTrue(a.getZ()<500 && wound.z<500,"Carrier crossed into enemy territory");
+        test.assertTrue(a.getZ()<500 && wound.z==a.getZ() && id.equals(wound.care.lead()),
+                "Truce crossing dropped the patient or separated it from the bearer");
         m.restore(m.bytes());
         a.setPos(500.5,64,4920);
         TruceLine.check(world,m,a);
         test.assertTrue(a.getZ()<500 && m.campaign.operation(other).duty()==2,"Invalid re-entry after save");
+        test.assertTrue(Medics.evacuating(m),"Restored player stretcher missing from campaign");
+        m.campaign.stretcher(Medics.evacuating(m));
         m.campaign.skipPreparation();
         m.campaign.tick(java.util.List.of(new Campaign.Player(id,500,100,true)),java.util.List.of());
         a.setPos(500.5,64,750);
@@ -690,6 +761,7 @@ public final class WorldTests {
                             world.setBlock(new BlockPos(x,y,z),state,2);
             }
         truce(test);
+        rally(test);
         hamlet(test);
         hospitalGate(test);
         passOptics(test);
@@ -700,7 +772,10 @@ public final class WorldTests {
         Orders.execute(world,player,m,"ride front");
         test.assertTrue(!m.s.transport.aboard(player),"Passenger escaped the middle of a hit");
         player.hurtTime=0;
-        var msg=Orders.execute(world,player,m,"ride front");
+        var offered=TransportService.view(m,player).options().stream().filter(o->o.action().startsWith("ride front ")).findFirst().orElseThrow();
+        test.assertTrue(!offered.terms().isEmpty() && Orders.execute(world,player,m,offered.booking()+"/old").startsWith("Рейс изменился")
+                && !m.s.transport.aboard(player),"Stale ride terms accepted");
+        var msg=Orders.execute(world,player,m,offered.booking());
         var start=Views.forPlayer(player,m).field().transport();
         test.assertTrue(start.aboard() && start.guards()==6 && TransportService.mounted(player),"Boarding failed: "+msg);
         Orders.execute(world,player,m,"ride home");
@@ -812,6 +887,72 @@ public final class WorldTests {
         System.out.println("LB-SEAT PASS protected seat + reload + dismount");
     }
 
+    private static void passengerBattery(GameTestHelper test) {
+        var world=test.getLevel();
+        var rider=passenger(test,"BatteryRider");
+        var m=winterParty(rider,passenger(test,"Staff"));
+        String id=Match.id(rider);
+        int x=406,z=282;
+        for(int px=x-7;px<=x+14;px++)for(int pz=z-9;pz<=z+7;pz++)for(int y=61;y<=73;y++)
+            world.setBlock(new BlockPos(px,y,pz),(y<64?Blocks.DIRT:Blocks.AIR).defaultBlockState(),2);
+        world.addNewPlayer(rider);
+        Participants.enter(world,rider,m,m.s.team.get(id));
+        rider.setPos(x+5.5,64,z+.5);
+        var plan=Orders.execute(world,rider,m,"plan gun 406 282 2 1 0 2");
+        Orders.execute(world,rider,m,"works crew 2");
+        var here=java.util.List.of(new Campaign.Player(id,x+5,z,true));
+        for(int i=0;i<5200 && !m.s.works.queue(1).isEmpty();i++) {
+            m.s.works.tick(world,m);
+            m.campaign.tick(here,java.util.List.of());
+        }
+        test.assertTrue(!m.s.works.workshop(rider,m).guns().isEmpty(),"No cannon by the road: "+plan+" "+m.s.works.queue(1));
+        Orders.execute(world,rider,m,"works crew 0");
+        var hired=Orders.execute(world,rider,m,"recruit 3");
+        test.assertTrue(!m.campaign.squads(id).isEmpty(),"Cannot recruit gunners: "+hired);
+        long squad=m.campaign.squads(id).getFirst();
+        var guards=m.campaign.units().stream().filter(u->u.squad()==squad).map(Campaign.Unit::id).toList();
+        for(long man:guards)m.campaign.seated(man,x+4.5,z+.5,-1);
+        rider.setPos(x+9.5,64,z+.5);
+        var ready=m.s.works.workshop(rider,m);
+        test.assertTrue(ready.guns().getFirst().staffed() && ru.lastbahmut.siege.FireSafety.near(ready.allies(),x,z,2),
+                "Missing crew or friendly fire warning");
+        rider.setPos(x+4.5,64,z+.5);
+        var seats=Orders.execute(world,rider,m,"ride squad "+squad+" -1");
+        test.assertTrue(TransportService.mounted(rider) && guards.stream().allMatch(m.s.transport::embarked)
+                && rider.distanceToSqr(x+.5,64,z+.5)<36 && !m.s.works.workshop(rider,m).guns().getFirst().staffed(),
+                "Embarked crew counted at the cannon: "+seats+" "+rider.position());
+        m.s.transport.disconnect(world,rider,m);
+        for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
+        rider.setPos(x+4.5,64,z+.5);
+        m.campaign.skipPreparation();
+        m.campaign.tick(here,java.util.List.of());
+        m.s.intel.record(id,"observed","Дозор",406,332,m.time());
+        String cmd="fire 406 332 smoke 1 1";
+        String order=Orders.execute(world,rider,m,cmd);
+        test.assertTrue(order.startsWith("Огневая задача"),"Cannot schedule the deferred shot: "+order);
+        var trip=Orders.execute(world,rider,m,"ride home");
+        test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<36
+                && Orders.execute(world,rider,m,cmd).contains("Сначала высадитесь"),"Fire from a protected seat: "+trip);
+        for(int i=0;i<25;i++) {
+            for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
+            m.campaign.tick(here,java.util.List.of());
+            m.s.works.tick(world,m);
+        }
+        test.assertTrue(m.s.works.workshop(rider,m).guns().getFirst().ammo()==6,"Shell fired without a ground crew");
+        m.s.transport.disconnect(world,rider,m);
+        rider.setPos(x+4.5,64,z+.5);
+        for(int i=0;i<25;i++) {
+            m.campaign.tick(here,java.util.List.of());
+            m.s.works.tick(world,m);
+        }
+        test.assertTrue(m.s.works.workshop(rider,m).guns().getFirst().ammo()==5,"Dismounted operator did not resume the shot");
+        m.s.works.clear();
+        m.s.transport.clear();
+        Participants.leave(rider);
+        world.removePlayerImmediately(rider,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        System.out.println("LB-BATTERY PASS mounted squad and operator excluded, delayed mission resumed on foot");
+    }
+
     private static void woundedEscort(GameTestHelper test) {
         var world=test.getLevel();
         var rider=passenger(test,"SquadRider");
@@ -864,7 +1005,7 @@ public final class WorldTests {
         Orders.execute(world,rider,m,Medics.prompt(world,rider,m).carryCommand());
         String cmd="ride aid hospital "+casualty;
         String answer=Orders.execute(world,rider,m,cmd);
-        test.assertTrue(TransportService.mounted(rider) && Medics.status(m,wounded).contains("до остановки"),
+        test.assertTrue(TransportService.mounted(rider) && Medics.evacuating(m) && Medics.status(m,wounded).contains("до остановки"),
                 "No ETA aboard the ambulance: "+answer);
         int stock=m.campaign.materials(),deadline=wounded.down;
         var holding=party.stream().map(p->new Campaign.Player(Match.id(p),500,100,false)).toList();
@@ -908,7 +1049,7 @@ public final class WorldTests {
         rider.setPos(gate.x()+.5,64,gate.z()-5.5);
         Medics.anchorStretcher(m,rider);
         Medics.tick(world,m,party);
-        test.assertTrue(wounded.injury.care.bed()!=null && m.campaign.materials()==stock-2,
+        test.assertTrue(wounded.injury.care.bed()!=null && !Medics.evacuating(m) && m.campaign.materials()==stock-2,
                 "Admission on foot did not bill two materials");
         Medics.tick(world,m,party);
         test.assertTrue(m.campaign.materials()==stock-2,"Double charge for admission");
@@ -1234,7 +1375,7 @@ public final class WorldTests {
                 m.restore(m.bytes());
                 var paused=Views.forPlayer(player,m).field();
                 test.assertTrue(paused.deliveries().getFirst().equals(row)
-                        && paused.briefing().stream().anyMatch(s->s.contains("Обоз №"+row.trip()+" · ")),
+                        && paused.briefing().stream().filter(s->s.contains("Обоз №"+row.trip()+" · ")).count()==1,
                         "Loaded shipment missing at the break");
                 Orders.execute(world,player,m,"pause off");
                 loaded=true;
@@ -1346,7 +1487,38 @@ public final class WorldTests {
         test.assertTrue(m.s.intel.available(id,m.time())==birds-1,"Repeat spent a second pigeon");
         test.assertTrue(m.s.intel.visible(Match.id(medic),m.time()).stream().noneMatch(r->r.id()==next.id()),
                 "Quick report disclosed unpublished coordinates");
-        System.out.println("LB-MAIL PASS private + flight + inbox + publish + forecast + quick report");
+        var hand=new Match();
+        hand.restore(m.bytes());
+        var origin=scout.position();
+        var post=hand.s.intel;
+        var loft=post.office().get(1);
+        var desk=ru.lastbahmut.intelligence.Dispatch.table(loft);
+        post.office().damage(loft.stand().x(),loft.stand().z());
+        var paper=post.record(id,"runner","Дозор",205,310,hand.time());
+        String cmd="dispatch hand 1 "+paper.id();
+        int remaining=post.available(id,hand.time());
+        scout.setPos(desk.x()+8,loft.stand().y(),desk.z());
+        Orders.execute(world,scout,hand,cmd);
+        test.assertTrue(post.received(hand.time())==0,"Distant runner delivered a letter");
+        scout.setPos(desk.x()+1,loft.stand().y(),desk.z());
+        test.assertTrue(Recon.mail(world,scout,hand).handDesk()==1 && !post.office().get(1).active(),
+                "Cannot find mail table at a ruined loft");
+        var handed=Orders.execute(world,scout,hand,cmd);
+        Orders.execute(world,scout,hand,cmd);
+        test.assertTrue(post.received(hand.time())==1 && post.available(id,hand.time())==remaining
+                && post.visible(Match.id(medic),hand.time()).stream().noneMatch(r->r.id()==paper.id()),
+                "Hand delivery failed, published early, repeated or spent a bird: "+handed);
+        java.util.function.Predicate<ru.lastbahmut.api.Board.Mark> report=
+                dot->dot.kind().equals("intel") && dot.x()==205 && dot.z()==310;
+        test.assertTrue(Views.forPlayer(scout,hand).marks().stream().filter(report).anyMatch(dot->!dot.published())
+                && Views.forPlayer(medic,hand).marks().stream().noneMatch(report),"Unpublished report on team map");
+        String published=Orders.execute(world,scout,hand,"publish "+paper.id());
+        test.assertTrue(post.visible(Match.id(medic),hand.time()).stream().filter(r->r.id()==paper.id()).count()==1,
+                "No publication on local map: "+published);
+        test.assertTrue(Views.forPlayer(medic,hand).marks().stream().filter(report).anyMatch(dot->dot.published()),
+                "No shared report on the medic's minimap");
+        scout.setPos(origin);
+        System.out.println("LB-MAIL PASS private + flight + inbox + publish + forecast + quick report + hand delivery at broken loft");
     }
 
     private static void care(GameTestHelper test, Match m) {
@@ -1447,6 +1619,7 @@ public final class WorldTests {
             woundedEscort(test);
             relief(test);
             ambulance(test);
+            passengerBattery(test);
         }
         for (var player:players) {
             Orders.execute(world,player,m,"leave");

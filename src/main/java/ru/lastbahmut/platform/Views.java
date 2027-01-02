@@ -27,7 +27,8 @@ final class Views {
         var rescue=new ArrayList<String>();
         int limit=20;
         boolean broken=false, closed=false;
-        String forecast="";
+        String forecast="",trophy="";
+        List<String> council=List.of();
         String headline = Board.title(s.profile);
         String detail = "", advice = "";
         int width = m.map == null ? 0 : m.map.width(), length = m.map == null ? 0 : m.map.length();
@@ -98,7 +99,7 @@ final class Views {
                 if(!report.patrol())continue;
                 boolean fresh=report.expires()>c.ticks();
                 marks.add(new Mark(report.x(),report.z(),report.label()+" · "+Board.time(report.seen()),
-                        fresh?0xfff4775d:0xff939e98,fresh?"intel":"stale"));
+                        fresh?0xfff4775d:0xff939e98,fresh?"intel":"stale",true,false));
             }
             if(member && s.profile.equals("long") && Math.abs(p.getZ()-3164)<380) {
                 var pad=ru.lastbahmut.maps.CityCourtyard.PAD;
@@ -131,8 +132,9 @@ final class Views {
             rows.add("Штаб   писем "+Recon.received(p,m)+"    Канал "+me.channel);
             rows.add(s.works.summary());
             rows.add("Заместитель · "+(s.deputy.isEmpty()?"не назначен":name(m,s.deputy)));
-            rows.addAll(c.council());
-            String trophy=c.wreckAt(p.getX(),p.getZ());
+            council=c.council();
+            rows.addAll(council);
+            trophy=c.wreckAt(p.getX(),p.getZ());
             if(trophy.isBlank())trophy=c.trophies(p.getX(),p.getZ());
             for(var wreck:c.wrecks().stream().filter(w->Math.hypot(w.x()-p.getX(),w.z()-p.getZ())<=32
                     && c.visible(p.getX(),p.getZ(),w.x(),w.z())).limit(12).toList())
@@ -172,20 +174,23 @@ final class Views {
         if (member && m.map != null) {
             Recon.marks(p,m,marks);
             post=Recon.mail(p.serverLevel().getServer().getLevel(MatchServer.FRONT),p,m);
+            var published=new HashSet<Long>();
+            for(var spot:s.intel.published(s.intel.office().address(id),m.time()))
+                if(spot.observed())published.add(spot.id());
             var contacts=s.intel.visible(id,m.time());
             for (var contact : contacts.reversed().stream().limit(36).toList()) {
                 boolean fresh=m.time()<contact.expires();
                 var author=s.team.get(contact.author());
                 String label=contact.label()+" · "+(author==null?"Патруль":author.name)+" · "+Board.time(contact.seen());
-                if (!fresh && !contact.label().equals("Со слов")) label+=" · устарело";
+                if (!fresh && contact.observed()) label+=" · устарело";
                 int x=fresh?contact.x():contact.x()/20*20+10, z=fresh?contact.z():contact.z()/20*20+10;
                 marks.add(new Mark(Math.clamp(x,0,width-1),Math.clamp(z,0,length-1),label,
-                        fresh?0xffed7159:0xff929b96,fresh?"intel":"stale"));
+                        fresh?0xffed7159:0xff929b96,fresh?"intel":"stale",published.contains(contact.id()),false));
             }
             for (var ally:p.serverLevel().players()) {
                 var unit=s.team.get(Match.id(ally));
                 if (ally!=p && unit!=null && unit.down==0 && unit.respawn==0)
-                    marks.add(new Mark(ally.getBlockX(),ally.getBlockZ(),unit.name,0xff65e3cf,"friend"));
+                    marks.add(new Mark(ally.getBlockX(),ally.getBlockZ(),unit.name,0xff65e3cf,"friend",false,unit.role().equals("medic")));
             }
             for(var who:s.team.values())if(who.signalUntil>m.time() && who!=me)
                 marks.add(new Mark(who.signalX,who.signalZ,who.name+" · "+who.signal,0xffffc96b,"pin"));
@@ -252,7 +257,7 @@ final class Views {
                         member && s.phase==Match.Phase.LOBBY?ru.lastbahmut.campaign.KitChoice.suggest(s.team.entrySet()
                                 .stream().filter(e->!e.getKey().equals(id)).map(e->e.getValue().kit).toList()):"",
                         s.stalled,member?Quartermaster.relief(m,p):List.of(),
-                        enabled?m.campaign.millRepair():null,enabled && Quartermaster.canManage(m,p)),
+                        enabled?m.campaign.millRepair():null,enabled && Quartermaster.canManage(m,p),council,trophy),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",
@@ -260,6 +265,27 @@ final class Views {
                     (me.basicKit?" · запасной меч":""):"",
                 member && m.campaign!=null && Classes.near(p,m),desk);
     }
+    /** Reuse the recipient's board, including its fog-of-war and group assignment. */
+    static String arrival(Board board) {
+        if(!board.member() || !board.phase().equals("ACTIVE") || board.paused() || board.profile().equals("mill"))return "";
+        var field=board.field();
+        if(field.casualty())return board.headline()+" · "+board.detail();
+        var plan=field.operation();
+        String route=plan==null?(field.broken()?"Мост разрушен · путь через брод":"Мост открыт"):
+                plan.target().title()+" · "+plan.summary();
+        String task="";
+        if(plan!=null) {
+            var need=plan.request();
+            int own=plan.duty()-1;
+            int open=plan.owners().indexOf("");
+            if(need!=null)task=need.title()+" · "+need.x()+" / "+need.z();
+            else if(own>=0)task="Ваше дело · "+plan.duties().get(own);
+            else if(open>=0)task="Свободно · "+plan.duties().get(open);
+        }
+        if(!field.council().isEmpty())route+=". "+field.council().getFirst();
+        return task.isEmpty()?route:route+". "+task;
+    }
+
     private static String name(Match m,String id) {
         var member=m.s.team.get(id);
         return member==null?"—":member.name;
@@ -292,12 +318,6 @@ final class Views {
         m.s.transport.briefing(m,lines);
         if(h!=null && (h.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.OUT || h.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.BACK))
             lines.add("Хутор · "+h.status());
-        for(var batch:m.campaign.logistics().firstDeliveries(m.campaign::ready)) {
-            if(batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.HAUL
-                    || batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.PICKUP)
-                lines.add("Обоз №"+batch.trip()+" · "+ru.lastbahmut.economy.Logistics.name(batch.type().product)+
-                        " · "+batch.x()+" / "+batch.z()+" · склад №"+batch.destination());
-        }
         lines.add(before,"Рейсы · "+(lines.size()-before));
         var last=post.contacts().stream().max(java.util.Comparator.comparingLong(c->c.seen())).orElse(null);
         lines.add(last==null?"Свежих публикаций нет":"Последнее письмо · "+last.label()+" · "+

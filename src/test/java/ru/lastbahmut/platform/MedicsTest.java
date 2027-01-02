@@ -13,6 +13,70 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MedicsTest {
+    @Test void exhaustionCountsDisconnectedAndDepartedPlayersUntilTheyNeedAReplacement() {
+        var roster=new Match.Roster(new java.util.HashMap<>(),new java.util.HashMap<>());
+        var member=new Match.Member("Waiting");
+        member.respawn=1;
+        roster.team().put("online",member);
+        assertFalse(roster.hasFighter());
+        assertFalse(roster.hasPatient());
+        var absent=new Match.Member("Away");
+        roster.team().put("offline",absent);
+        assertTrue(roster.hasFighter());
+        roster.departed().put("offline",roster.team().remove("offline"));
+        assertTrue(roster.hasFighter());
+        absent.down=60;
+        assertFalse(roster.hasFighter());
+        assertTrue(roster.hasPatient());
+        absent.down=0;
+        absent.respawn=1;
+        assertFalse(roster.hasFighter());
+        assertFalse(roster.hasPatient());
+    }
+
+    @Test void onlyAPresentBearerWithALiveStretcherCanDelayAnAssault() {
+        var patient=new Match.Member("Patient");
+        var bearer=new Match.Member("Bearer");
+        var team=java.util.Map.of("lead",bearer);
+        var care=patient.injury.care=new FieldCare();
+        patient.down=100;
+        assertTrue(care.begin("medic",true,false));
+        for(int i=0;i<60;i++)patient.down=care.tick(patient.down,true).remaining();
+        assertFalse(Medics.Injury.carrying(patient,team));
+        assertTrue(care.carry("lead"));
+        assertTrue(Medics.Injury.carrying(patient,team));
+        bearer.down=5;
+        assertFalse(Medics.Injury.carrying(patient,team));
+        bearer.down=0;
+        var gson=new Gson();
+        patient.injury=gson.fromJson(gson.toJson(patient.injury),Medics.Injury.class);
+        patient.injury.y=65.4;
+        assertTrue(Medics.Injury.carrying(patient,team));
+        patient.injury.release("lead",null);
+        assertFalse(Medics.Injury.carrying(patient,team));
+        assertTrue(patient.injury.care.carry("lead"));
+        patient.down=1;
+        assertTrue(Medics.Injury.carrying(patient,team));
+        var last=patient.injury.care.tick(patient.down,false);
+        patient.down=last.remaining();
+        assertEquals(FieldCare.Event.DIED,last.event());
+        assertFalse(Medics.Injury.carrying(patient,team));
+    }
+
+    @Test void payingForABedEndsTheStretcherHoldDuringTreatment() {
+        var patient=new Match.Member("Patient");
+        var team=java.util.Map.of("lead",new Match.Member("Bearer"));
+        var care=patient.injury.care=new FieldCare();
+        patient.down=100;
+        assertTrue(care.begin("medic",true,false));
+        for(int i=0;i<60;i++)patient.down=care.tick(patient.down,true).remaining();
+        assertTrue(care.carry("lead"));
+        assertTrue(Medics.Injury.carrying(patient,team));
+        var paid=ru.lastbahmut.medical.Rescue.Supply.MATERIAL;
+        assertEquals(paid,care.admit("hospital/1",new java.util.HashSet<>(),()->paid));
+        assertFalse(Medics.Injury.carrying(patient,team));
+    }
+
     @Test void disconnectedHelperAndLateRejoinCannotFinishAReplacementMedicsDressing() {
         var patient=new Match.Member("Wounded");
         patient.down=100;

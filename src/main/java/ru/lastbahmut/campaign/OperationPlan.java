@@ -46,6 +46,9 @@ final class OperationPlan {
     int number(String id) {return group(id)==first?1:2;}
     int lane(String id) {return group(id).index%3;}
     int supplyLane() {return !split()?-1:(priority==1?first:second).index%3;}
+    int watchPost() {
+        return !split() && members.size()>=3 && handover==null && first.owners.getFirst().isEmpty()?first.index:-1;
+    }
 
     void roster(Collection<String> team,Front front) {
         if(team.size()>12 || team.stream().anyMatch(id->!Campaign.validPlayer(id))
@@ -206,7 +209,7 @@ final class OperationPlan {
         if(!front.bridgeOpen())state="Мост разрушен · путь через брод. "+state;
         return report.isEmpty() || wing!=first?state:state+" · "+report;
     }
-    Campaign.Operation view(String id,Front front,long now,boolean preparation,Army army,long currentEscort) {
+    Campaign.Operation view(String id,Front front,long now,boolean preparation,Army army,long currentEscort,PostWatch watch) {
         var wing=group(id);
         var f=front.flag(wing.index);
         var route=route(wing,front);
@@ -214,7 +217,10 @@ final class OperationPlan {
         boolean held=f.owner()==Front.HUMAN;
         var tasks=preparation?List.of("Собрать отряд","Подготовить обоз","Укрепить ворота"):
                 List.of(held?"Охранять знамя":"Занять знамя",held?"Прикрывать подвоз":"Доставить отряд","Укрепить рубеж");
-        return new Campaign.Operation(route,summary(wing,front,now,preparation),tasks,List.copyOf(owners),owners.indexOf(id)+1,
+        String text=summary(wing,front,now,preparation);
+        if(!preparation && held && watchPost()>=3)
+            text+=" · "+(watch==null?"У ворот нет свободного караула":watch.status(army));
+        return new Campaign.Operation(route,text,tasks,List.copyOf(owners),owners.indexOf(id)+1,
                 ready.contains(id),ready.size(),members.size(),countdown(now),currentEscort!=0?currentEscort:escort(army));
     }
     void validate(BattleMap map,Army army,long now,long deadline) {

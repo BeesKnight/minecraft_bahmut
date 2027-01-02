@@ -285,6 +285,45 @@ class FieldRequestsTest {
         for(int i=0;i<15;i++)second(c,500,100);
         assertTrue(c.commandReport().endsWith("операций 1"));
     }
+    @Test void playerStretchersBlockReserveOnlyWhileTheRosterConfirmsARealCarry() {
+        var c=winter();
+        var online=List.of(new Campaign.Player("a",500,100,true),new Campaign.Player("b",500,100,false));
+        for(int i=1;i<=600;i++) {
+            if(i==300) {
+                c=Campaign.load(c.save());
+                assertFalse(c.evacuating());
+            }
+            c.stretcher(true);
+            c.tick(online,List.of());
+        }
+        assertTrue(c.evacuating());
+        assertTrue(c.commandReport().endsWith("операций 0"));
+        assertTrue(c.council().stream().anyMatch(row->row.contains("эвакуация")));
+        c.tick(online,List.of());
+        assertFalse(c.evacuating());
+        c.stretcher(true);
+        c.stretcher(false);
+        assertFalse(c.evacuating());
+        for(int i=0;i<300;i++)c.tick(online,List.of());
+        assertTrue(c.commandReport().endsWith("операций 1"));
+    }
+
+    @Test void anInitiallyDisputedFlagGrantsItsQuietPeriodWhenItActuallyBecomesSecure() {
+        var c=winter();
+        var flag=MAP.flags().get(4);
+        var allied=List.of(new Campaign.Player("a",flag.x(),flag.z(),true));
+        for(int i=0;i<1899;i++) {
+            if(i%20==0)for(var f:c.units())if(!f.human() && Math.hypot(f.x()-flag.x(),f.z()-flag.z())<120)c.killed(f.id());
+            c.tick(allied,List.of());
+        }
+        var enemy=c.units().stream().filter(u->!u.human() && u.z()>4000).findFirst().orElseThrow();
+        c.tick(allied,List.of(new Campaign.Presence(enemy.id(),flag.x(),flag.z(),20)));
+        assertFalse(c.respite());
+        assertNotNull(c.defence());
+        c.tick(allied,List.of(new Campaign.Presence(enemy.id(),enemy.x(),enemy.z(),20)));
+        assertTrue(c.respite());
+        assertNull(c.defence());
+    }
     @Test void anActualSecuredVillageGrantsOneQuietPeriod() {
         var c=winter();
         var flag=MAP.flags().get(4);

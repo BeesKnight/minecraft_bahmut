@@ -169,11 +169,15 @@ public final class Army {
     public int losses(boolean human) { return human ? humanLosses : enemyLosses; }
 
     public Squad form(String owner, int count, double x, double z, boolean equipped) {
+        return form(owner,formation(count,equipped),x,z);
+    }
+
+    public static List<String> formation(int count,boolean equipped) {
         if (count < 1 || count > 16) throw new IllegalArgumentException("Состав отряда");
         List<String> roles = new ArrayList<>(count);
         for (int i=0;i<count;i++)
             roles.add(!equipped ? "infantry" : i % 4 == 0 ? "heavy" : i % 4 == 3 ? "archer" : "infantry");
-        return form(owner,roles,x,z);
+        return roles;
     }
 
     public Squad form(String owner, List<String> roles, double x, double z) {
