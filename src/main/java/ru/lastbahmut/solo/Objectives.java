@@ -2,6 +2,7 @@ package ru.lastbahmut.solo;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -42,6 +43,42 @@ final class Objectives {
 
     Target current() { return target; }
     int completed() { return paid.size(); }
+    private String pushKey() {
+        if (!winter) return "push";
+        return switch ((int)target.id) {
+            case 3, 4, 5, 7, 8, 9, 10, 13, 14, 16, 19, 22, 23, 25, 28, 29 -> "winter." + target.id;
+            default -> switch ((int)target.id % 3) {
+                case 0 -> "winter.west";
+                case 1 -> "winter.center";
+                default -> "winter.east";
+            };
+        };
+    }
+
+    String key() {
+        String suffix = switch (target.task) {
+            case PUSH -> pushKey();
+            case ASSAULT -> "assault." + ru.lastbahmut.maps.MagnetRoom.of("mob" + target.id % 3)
+                    .name().toLowerCase(java.util.Locale.ROOT);
+            default -> target.task.name().toLowerCase(java.util.Locale.ROOT);
+        };
+        return "lastbahmut.04.solo." + suffix;
+    }
+
+    List<String> args() {
+        return switch (target.task) {
+            case MUSTER, DEFEND -> List.of(Integer.toString(step / 2));
+            case ESCORT -> List.of(Integer.toString((int)distance));
+            case ASSAULT -> List.of(Integer.toString(step));
+            case PUSH -> switch (pushKey()) {
+                case "push", "winter.west", "winter.center", "winter.east" ->
+                        List.of(Long.toString(1 + target.id / 3), Integer.toString(step));
+                default -> List.of(Integer.toString(step));
+            };
+            default -> List.of();
+        };
+    }
+
     String caption() {
         if(target==null)return "";
         var text=target.task.text;

@@ -119,6 +119,8 @@ class SoloTest {
             assertEquals(0,c.preparationLeft());
             assertEquals(target.x(),c.solo().order().x());
             assertEquals(target.z(),c.solo().order().z());
+            assertEquals("lastbahmut.04.solo.winter."+(lane+3),c.solo().order().key());
+            assertEquals(List.of("0"),c.solo().order().args());
             secure(c,target);
             assertEquals("human",c.objectives().get(3+lane).owner());
             assertTrue(c.firstShift(HERO).waitSeconds()>0);
@@ -148,9 +150,14 @@ class SoloTest {
         c.tick(at(map.spawn(true),true),List.of());
         assertNotNull(c.solo().order());
         var first=c.solo().order();
+        assertEquals("lastbahmut.04.solo.muster",first.key());
+        assertEquals(List.of("0"),first.args());
         c.solo().skip(c.ticks());
         for(int i=0;i<10;i++)c.tick(at(map.spawn(true),true),List.of());
         assertNotEquals(first.caption(),c.solo().order().caption());
+        assertEquals("lastbahmut.04.solo.forge",c.solo().order().key());
+        assertEquals(List.of(),c.solo().order().args());
+        assertEquals(c.solo().order(),Campaign.load(c.save()).solo().order());
     }
 
     @Test void objectivesReactToRealCapturesWithoutARewardOnLoad() {

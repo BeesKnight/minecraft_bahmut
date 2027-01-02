@@ -45,11 +45,13 @@ public final class Solo {
     public int work() { return work; }
     public boolean medic() { return medic; }
     public int completed() { return objectives.completed(); }
-    public record Order(int x,int z,String caption,String status) {}
+    public record Order(int x, int z, String caption, String status, String key, List<String> args) {
+        public Order { args = List.copyOf(args); }
+    }
     public Order order() {
         var target=objectives.current();
         if(target==null)return null;
-        return new Order(target.x(),target.z(),objectives.caption(),status);
+        return new Order(target.x(), target.z(), objectives.caption(), status, objectives.key(), objectives.args());
     }
     public String skip(long now) { return objectives.skip(now); }
     public void openFront(int index,Front.Point flag,long tick,Consumer<String> log) {
