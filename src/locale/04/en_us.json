@@ -166,6 +166,7 @@
   "lastbahmut.04.withdraw.handover": "Withdrawal %1$s · transferring patients",
   "lastbahmut.04.withdraw.load": "Withdrawal %1$s · loading",
   "lastbahmut.04.withdraw.mechanic": "Withdrawal %1$s · repair crew en route",
+  "lastbahmut.04.withdraw.no_path": "Withdrawal %1$s · route blocked",
   "lastbahmut.04.withdraw.pickup": "Withdrawal %1$s · heading to wagon %2$s",
   "lastbahmut.04.withdraw.repair": "Withdrawal %1$s · repairs %2$s s",
   "lastbahmut.04.withdraw.repair_cart": "Relief %1$s · mechanic",

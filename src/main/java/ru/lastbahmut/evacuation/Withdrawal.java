@@ -727,7 +727,7 @@ public final class Withdrawal {
     }
     /** An immobilised wagon retains its real cargo. An empty team must reach it before towing. */
     public void impact(double x,double z,double radius,long now,Consumer<String> event){
-        for(var c:carts)if(c.active() && now>=c.protection
+        for(var c:carts)if(c.active() && !c.route.staging() && now>=c.protection
                 && Math.hypot(x-c.route.x,z-c.route.z)<radius){
             if(c.disabled || c.help==Help.TOWING){
                 if(now>=c.secondHit) {
@@ -1043,6 +1043,7 @@ public final class Withdrawal {
             return c.help==Help.TUG ? "waiting_tow" : "broken";
         }
         if (c.help==Help.TOWING) return "towing";
+        if (c.route.status == ru.lastbahmut.maps.routing.Routing.Status.NO_PATH) return "no_path";
         if (pickup!=null && pickup.to==c.id) return pickup.work>0 ? "transfer" : "pickup";
         if (c.stage==Stage.WARD && c.toField) return "field";
         return c.stage.name().toLowerCase(java.util.Locale.ROOT);
