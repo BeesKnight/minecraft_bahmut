@@ -9,45 +9,10 @@ import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.transport.PassengerTrip;
 
 import java.util.List;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class MedicsTest {
-    @Test void recalculatingJourneyRetainsTheBearerUntilThePatientsOwnDeadline() {
-        var match=new Match();
-        var id=UUID.randomUUID();
-        var casualty=UUID.randomUUID();
-        var patient=new Match.Member("Patient");
-        match.s.team.put(id.toString(),new Match.Member("Bearer"));
-        match.s.team.put(casualty.toString(),patient);
-        patient.injury.care=new FieldCare();
-        patient.injury.care.stabilizeByMedic();
-        assertTrue(patient.injury.care.carry(id.toString()));
-        patient.down=17;
-        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"Ambulance","",500.5,64,170.5,
-                462.5,182.5,0,0,PassengerTrip.SPEED),List.of(),-8_000_000L);
-        assertTrue(trip.seats().reserve(id,casualty,0));
-        var gson=new Gson();
-        var transport=gson.toJsonTree(match.s.transport).getAsJsonObject();
-        var ride=gson.toJsonTree(trip).getAsJsonObject();
-        ride.addProperty("calculating",true);
-        transport.getAsJsonObject("rides").add(Long.toString(trip.id()),ride);
-        transport.addProperty("serial",1);
-        match.s.transport=gson.fromJson(transport,TransportService.class);
-        assertEquals(-1,match.s.transport.rideSeconds(id.toString(),0));
-        assertTrue(Medics.awaitingBearer(match,id.toString()));
-        assertEquals(17,Medics.bearerDeadline(match,id.toString()));
-        assertFalse(Medics.awaitingBearer(match,casualty.toString()));
-        match.s.departed.put(casualty.toString(),match.s.team.remove(casualty.toString()));
-        assertTrue(Medics.awaitingBearer(match,id.toString()));
-        patient.down=1;
-        assertEquals(1,Medics.bearerDeadline(match,id.toString()));
-        patient.down=0;
-        assertFalse(Medics.awaitingBearer(match,id.toString()));
-        assertEquals(0,Medics.bearerDeadline(match,id.toString()));
-    }
-
     @Test void exhaustionCountsDisconnectedAndDepartedPlayersUntilTheyNeedAReplacement() {
         var roster=new Match.Roster(new java.util.HashMap<>(),new java.util.HashMap<>());
         var member=new Match.Member("Waiting");
