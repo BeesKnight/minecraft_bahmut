@@ -85,6 +85,19 @@ final class WagonRouteTest {
         assertNotNull(ready.route(ready.stop(4)));
     }
 
+    @Test void coachFacesTheFirstTurnBeforeBoardingAndKeepsThatHeadingOnDeparture() {
+        var east = new Stop(START.x()+10, START.z());
+        var path = List.of(east, END);
+        var plan = roads.plan(START, path, 0, (a,b)->true);
+        var route = new PassengerRoad.Route(path,120,false,0,plan);
+        var trip = PassengerTrip.scheduled(MAP,nav,START.x(),START.z(),route,"Front",List.of(),-1);
+        assertNotNull(trip);
+        assertEquals(-90,trip.yaw());
+        assertEquals(START.x()+1.24,trip.bench().x(),1e-6);
+        assertEquals(Result.MOVING,tick(trip,0,true));
+        assertEquals(-90,trip.yaw());
+    }
+
     @Test void forecastMatchesActualTicksEvenWhenReloadingPartWay() {
         var ride=ride();
         for(int n=0;n<440;n++) {
