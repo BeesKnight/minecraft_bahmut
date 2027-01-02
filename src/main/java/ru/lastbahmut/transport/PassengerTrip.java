@@ -98,6 +98,12 @@ public final class PassengerTrip {
         if(route.plan()!=null) {
             if(Math.hypot(x-r.x,z-r.z)>1e-5 || !destination.equals(route.path().getLast()))return null;
             r.install(route.plan());
+            // The coach is already facing the first stretch when passengers climb aboard.
+            for (var point : r.path) {
+                if (Math.hypot(point.x - x, point.z - z) <= .0001) continue;
+                r.yaw = heading(x, z, point.x, point.z);
+                break;
+            }
         }
         return r;
     }
@@ -186,6 +192,9 @@ public final class PassengerTrip {
     public double safeX(){return safeX;}
     public double safeZ(){return safeZ;}
     public float yaw(){return yaw;}
+    private static float heading(double x, double z, double nextX, double nextZ) {
+        return (float)Math.toDegrees(Math.atan2(x - nextX, nextZ - z));
+    }
     public Stop bench(){return bench(x,z,yaw);}
     private static Stop bench(double x,double z,float yaw) {
         double angle=Math.toRadians(yaw);
@@ -292,7 +301,7 @@ public final class PassengerTrip {
         }
         // The front bench reaches the boundary before the wagon centre.
         boolean moved=Math.hypot(nx-x,nz-z)>.0001;
-        float heading=moved?(float)Math.toDegrees(Math.atan2(x-nx,nz-z)):yaw;
+        float heading=moved?heading(x,z,nx,nz):yaw;
         var seat=bench(nx,nz,heading);
         if(!safeRoad.test(nx,nz) || !safeRoad.test(seat.x,seat.z))return Result.THREAT;
         // A passenger service may wait for a loaded, clear road. A freight wagon has its own timetable.
