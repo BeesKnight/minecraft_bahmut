@@ -86,6 +86,7 @@ public final class Logistics {
     public List<FirstDelivery.View> firstDeliveries(Predicate<String> ready) {
         return traffic.firstDeliveries(depot,map,ready);
     }
+    public ru.lastbahmut.core.TimberRoute.View timberRoute(long id) { return traffic.timber(id); }
     public Depot.Progress progress(Recipe type) { return depot.progress(type); }
     Front.Point sector(String site) {
         var at=map.point(site);

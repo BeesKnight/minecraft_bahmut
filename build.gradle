@@ -74,8 +74,13 @@ def silentClient = !audition && (smokeProfile != null || testId != null || proje
 def clientFolder = audition ? "run/audition-${testId}" : testId != null ? "run/check-client-${testId}" :
         smokeProfile != null ? 'run/smoke' : silentClient ? 'run/silent' : 'run/client'
 if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
+if (project.hasProperty('lbTerrainTests')) {
+    if (testId == null) throw new GradleException('Use -PlbTerrainTests with a fresh numeric -PlbTestId')
+    sourceSets.main.java.srcDir 'src/test/gametest'
+}
 jar {
     exclude '**/SmokeAssault*.class', '**/SmokeBattleClient*.class', '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
+    exclude '**/SurveyGame*.class', '**/ArrivalStationGameTest*.class', '**/SawmillGame*.class', '**/TerrainWorksGame*.class', '**/TerrainImpactGame*.class', '**/ChunkFixture*.class'
     exclude '**/SmokeCompany*.class', '**/acceptance/**'
     exclude 'data/lastbahmut/structure/stand.nbt'
 }

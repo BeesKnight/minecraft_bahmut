@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.lastbahmut.maps.BattleMap;
@@ -36,25 +36,33 @@ final class DiggingGroundTest {
         }
         assertEquals(64,base);
 
-        // Start on the flat generator. Replay every overwrite of Y61..63, including winter snow.
+        // Replay the last writer at the three sampled heights of every column. The
+        // flat generator supplies stone/dirt up to base, and air above the datum.
         var map=BattleMap.load(profile);
         int cells=map.width()*map.length();
         var soil=new byte[3][cells];
+        for(int i=0;i<cells;i++){
+            int y=map.feet(i%map.width(),i/map.width());
+            for(int d=1;d<=3;d++)if(y-d>=base)soil[d-1][i]=1;
+        }
         for(var fill:MapPlan.forMap(map).fills()) {
-            for(int y=Math.max(61,fill.y());y<Math.min(64,fill.y()+fill.dy());y++) {
-                boolean valid=y<63?fill.tile()==MapPlan.Tile.DIRT:switch(fill.tile()) {
-                    case COARSE_DIRT, DIRT, SNOW_BLOCK, PODZOL -> true;
-                    default -> false;
-                };
-                for(int z=fill.z();z<fill.z()+fill.dz();z++) {
-                    int start=z*map.width()+fill.x();
-                    Arrays.fill(soil[y-61],start,start+fill.dx(),(byte)(valid?0:1));
+            for(int z=fill.z();z<fill.z()+fill.dz();z++)for(int x=fill.x();x<fill.x()+fill.dx();x++) {
+                int index=z*map.width()+x, y=map.feet(x,z);
+                int from=Math.max(1,y-fill.y()-fill.dy()+1),to=Math.min(3,y-fill.y());
+                for(int d=from;d<=to;d++) {
+                    boolean valid=switch(fill.tile()) {
+                        case DIRT,SNOW_BLOCK -> true;
+                        case COARSE_DIRT,PODZOL -> d==1;
+                        case ANDESITE -> d>1;
+                        default -> false;
+                    };
+                    soil[d-1][index]=(byte)(valid?0:1);
                 }
             }
         }
         int supported=0;
-        for(int i=0;i<cells;i++)if(soil[2][i]==0 && soil[1][i]==0) {
-            if(soil[0][i]!=0)fail("Missing support at "+(i%map.width())+" / "+(i/map.width()));
+        for(int i=0;i<cells;i++)if(soil[0][i]==0 && soil[1][i]==0) {
+            if(soil[2][i]!=0)fail("Missing support at "+(i%map.width())+" / "+(i/map.width()));
             supported++;
         }
         assertTrue(supported>cells/2);

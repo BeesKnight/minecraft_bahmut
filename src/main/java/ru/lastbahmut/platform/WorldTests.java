@@ -812,6 +812,7 @@ public final class WorldTests {
         test.assertTrue(a.getZ()<500,"Walked into disputed ground");
         Orders.execute(world,a,m,"recruit 3");
         long squad=m.campaign.squads(id).getFirst();
+        readyRide(m,a,"ride squad "+squad+" -1");
         var ride=Orders.execute(world,a,m,"ride squad "+squad+" -1");
         test.assertTrue(m.s.transport.aboard(a) && TransportService.view(m,a).destinationZ()<500
                 && TransportService.view(m,a).guards()==3,"Protected ride outside the truce: "+ride);
@@ -894,8 +895,7 @@ public final class WorldTests {
             }
             test.assertTrue(found==1,"Missing or duplicated "+tag+" at the fort");
         }
-        var cab=Views.forPlayer(chief,m).field().transport().options().stream()
-                .filter(o->o.action().equals("ride front -1")).findFirst().orElseThrow();
+        var cab=readyRide(m,chief,"ride front -1");
         test.assertTrue(cab.enabled() && cab.destinationX()==500 && cab.destinationZ()==410,"No ride to the turn");
         String boarded=Orders.execute(world,chief,m,cab.action());
         test.assertTrue(TransportService.mounted(chief),"Could not board the preparation wagon: "+boarded);
@@ -907,6 +907,17 @@ public final class WorldTests {
                     "Opening staff remained after the signal");
         Orders.execute(world,chief,m,"hamlet 0 FIRST");
         test.assertTrue(m.s.hamlet.view(m,chief).aboard()==0,"Loaded from headquarters");
+        var wall=new net.minecraft.core.BlockPos(452,65,419);
+        var original=world.getBlockState(wall);
+        loader.setPos(454.5,64,419.5);
+        try {
+            world.setBlockAndUpdate(wall,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            Orders.execute(world,loader,m,"hamlet 0 GRAIN");
+            test.assertTrue(m.s.hamlet.view(m,loader).aboard()==0,"Loaded through a wall");
+        } finally {
+            world.setBlockAndUpdate(wall,original);
+            loader.setPos(450.5,64,419.5);
+        }
         Orders.execute(world,loader,m,"hamlet 0 GRAIN");
         Orders.execute(world,loader,m,"hamlet 0 GRAIN");
         var board=Views.forPlayer(chief,m);
@@ -1020,6 +1031,18 @@ public final class WorldTests {
         System.out.println("LB-COURTYARD PASS closed outside + inside pad + pause + reload");
     }
 
+    /** Poll the same read-only preview while the terrain search yields between slices. */
+    private static ru.lastbahmut.api.TransportView.Option readyRide(Match m,
+            net.minecraft.server.level.ServerPlayer rider,String action) {
+        var options=TransportService.view(m,rider).options();
+        for(int i=0;i<64;i++) {
+            for(var option:options) if(option.enabled() && option.action().startsWith(action))return option;
+            m.campaign.navigation().advance();
+            options=TransportService.view(m,rider).options();
+        }
+        throw new IllegalStateException("No enabled "+action+" at "+rider.position()+" after 64 polls: "+options);
+    }
+
     private static void winterTrip(GameTestHelper test) {
         var world=test.getLevel();
         var player=passenger(test,"Passenger");
@@ -1056,7 +1079,7 @@ public final class WorldTests {
         Orders.execute(world,player,m,"ride front");
         test.assertTrue(!m.s.transport.aboard(player),"Passenger escaped the middle of a hit");
         player.hurtTime=0;
-        var offered=TransportService.view(m,player).options().stream().filter(o->o.action().startsWith("ride front ")).findFirst().orElseThrow();
+        var offered=readyRide(m,player,"ride front ");
         test.assertTrue(!offered.terms().isEmpty() && Orders.execute(world,player,m,offered.booking()+"/old").startsWith("Рейс изменился")
                 && !m.s.transport.aboard(player),"Stale ride terms accepted");
         var msg=Orders.execute(world,player,m,offered.booking());
@@ -1098,6 +1121,7 @@ public final class WorldTests {
                 && player.getZ()<710 && world.noCollision(player),"Unsafe stop at "+player.position()+" after "+ticks);
         test.assertTrue(m.campaign.units().stream().filter(u->escort.contains(u.id())
                 && Math.hypot(u.x()-player.getX(),u.z()-player.getZ())<13).count()==6,"Lost escort in transit");
+        readyRide(m,player,"ride home");
         Orders.execute(world,player,m,"ride home");
         test.assertTrue(TransportService.mounted(player),"Return journey unavailable");
         Orders.execute(world,player,m,"ride leave");
@@ -1149,6 +1173,7 @@ public final class WorldTests {
         shot.setOwner(rider);
         var bow=new ItemStack(Items.BOW);
         var glass=new ItemStack(Items.SPYGLASS);
+        readyRide(m,rider,"ride front ");
         String action=Orders.execute(world,rider,m,"ride front");
         test.assertTrue(TransportService.mounted(rider),"No protected seat: "+action);
         for(int i=0;i<2;i++) {
@@ -1200,22 +1225,25 @@ public final class WorldTests {
         var ready=m.s.works.workshop(rider,m);
         test.assertTrue(ready.guns().getFirst().staffed() && ru.lastbahmut.siege.FireSafety.near(ready.allies(),x,z,2),
                 "Missing crew or friendly fire warning");
-        rider.setPos(x+4.5,64,z+.5);
+        // A 6.2-block coach needs a full bay beside the gun. Six blocks is still in crew range.
+        rider.setPos(x+6.5,64,z+.5);
+        readyRide(m,rider,"ride squad "+squad+" -1");
         var seats=Orders.execute(world,rider,m,"ride squad "+squad+" -1");
         test.assertTrue(TransportService.mounted(rider) && guards.stream().allMatch(m.s.transport::embarked)
-                && rider.distanceToSqr(x+.5,64,z+.5)<36 && !m.s.works.workshop(rider,m).guns().getFirst().staffed(),
+                && rider.distanceToSqr(x+.5,64,z+.5)<=36 && !m.s.works.workshop(rider,m).guns().getFirst().staffed(),
                 "Embarked crew counted at the cannon: "+seats+" "+rider.position());
         m.s.transport.disconnect(world,rider,m);
         for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
-        rider.setPos(x+4.5,64,z+.5);
+        rider.setPos(x+6.5,64,z+.5);
         m.campaign.skipPreparation();
         m.campaign.tick(here,java.util.List.of());
         m.s.intel.record(id,"observed","Дозор",406,332,m.time());
         String cmd="fire 406 332 smoke 1 1";
         String order=Orders.execute(world,rider,m,cmd);
         test.assertTrue(order.startsWith("Огневая задача"),"Cannot schedule the deferred shot: "+order);
+        readyRide(m,rider,"ride home");
         var trip=Orders.execute(world,rider,m,"ride home");
-        test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<36
+        test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<=36
                 && Orders.execute(world,rider,m,cmd).contains("Сначала высадитесь"),"Fire from a protected seat: "+trip);
         for(int i=0;i<25;i++) {
             for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
@@ -1276,8 +1304,7 @@ public final class WorldTests {
         long squad=m.campaign.squads(Match.id(rider)).getFirst();
         var squadIds=m.campaign.units().stream().filter(u->u.squad()==squad).map(Campaign.Unit::id).toList();
         squadIds.stream().skip(6).forEach(m.campaign::killed);
-        var offer=TransportService.view(m,rider).options().stream()
-                .filter(o->o.action().startsWith("ride squad "+squad+" ")).findFirst().orElseThrow();
+        var offer=readyRide(m,rider,"ride squad "+squad+" ");
         test.assertTrue(offer.enabled() && offer.detail().contains("6 едут · 2 ранены"),"Escort: "+offer.detail());
         Orders.execute(world,rider,m,offer.action());
         test.assertTrue(m.s.transport.aboard(rider) && squadIds.stream().filter(m.s.transport::embarked).count()==6,
@@ -1317,6 +1344,7 @@ public final class WorldTests {
         Orders.execute(world,rider,m,Medics.prompt(world,rider,m).aidCommand());
         for(int i=0;i<60;i++)Medics.tick(world,m,party);
         Orders.execute(world,rider,m,Medics.prompt(world,rider,m).carryCommand());
+        readyRide(m,rider,"ride aid hospital "+casualty);
         String cmd="ride aid hospital "+casualty;
         String answer=Orders.execute(world,rider,m,cmd);
         test.assertTrue(TransportService.mounted(rider) && Medics.evacuating(m) && Medics.status(m,wounded).contains("до остановки"),
@@ -1418,8 +1446,7 @@ public final class WorldTests {
                 && wounded.injury.care.helper()==null,"Stale soldier ID silently changed patients");
         var carry=Medics.prompt(world,second,m).carryCommand();
         Orders.execute(world,second,m,carry);
-        var ward=TransportService.view(m,second).options().stream()
-                .filter(o->o.action().equals("ride aid hospital "+Match.id(patient))).findFirst().orElseThrow();
+        var ward=readyRide(m,second,"ride aid hospital "+Match.id(patient));
         test.assertTrue(ward.enabled() && ward.detail().contains("койки 6"),"Missing ambulance capacity: "+ward.detail());
         // A ward can fill after the route was shown, before the carrier confirms the ride.
         var admissions=m.campaign.units().stream().filter(Campaign.Unit::human).limit(6).map(Campaign.Unit::id).toList();

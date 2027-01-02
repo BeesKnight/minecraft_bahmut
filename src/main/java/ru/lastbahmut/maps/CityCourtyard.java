@@ -29,11 +29,22 @@ public final class CityCourtyard {
                 && y>=PAD.y()-.05 && y<=PAD.y()+.3;
     }
 
+    static boolean protectedCell(int x,int z) {
+        return x>=WEST-2 && x<=GATE.x()+2 && Math.abs(z-GATE.z())<=RADIUS
+                || Math.abs(x-GATE.x())<=1 && z>=GATE.z()-27 && z<=GATE.z()+30;
+    }
+
+    static void reserve(MapPlan plan) {
+        int x=GATE.x(),z=GATE.z();
+        plan.reserveRoute(WEST-2,z-3,499,z+3);
+        plan.reserveRoute(x-2,z-28,x+2,z+31);
+    }
+
     static void build(MapPlan plan) {
         int x=GATE.x(),z=GATE.z();
-        plan.reserveRoute(WEST-2,z-3,x+3,z+3);
-        plan.reserveRoute(x-2,z-28,x+2,z+31);
-        plan.box(PACKED_MUD,WEST,63,z-1,499,63,z+1);
+        if(plan.feet(x,z)!=GATE.y() || plan.feet(PAD.x(),PAD.z())!=PAD.y())
+            throw BattleMap.error("cityHospital",GATE,"grille and pad require the same terrace");
+        plan.cover(PACKED_MUD,WEST,z-1,499,z+1);
         for(int i=WEST;i<500;i+=8)plan.set(ANDESITE,i,63,z+1);
         for(int i=0;i<2;i++) {
             int from=i==0?z-27:z+RADIUS+1,to=i==0?z-RADIUS-1:z+30;

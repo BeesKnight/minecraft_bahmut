@@ -8,6 +8,8 @@ import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.core.TimberRoute;
+import ru.lastbahmut.maps.routing.Routing;
 import ru.lastbahmut.campaign.Campaign.Player;
 import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.economy.Depot.Recipe;
@@ -39,6 +41,25 @@ public final class Convoys {
         int quantity, leg, pressure;
         double x,z;
         List<Corner> path;
+        TimberRoute timber;
+
+        void timberLeg(Routing.Position goal) {
+            path = List.of(new Corner(goal.x(),goal.z()));
+            leg = 0;
+        }
+
+        boolean moveTimber(Navigation nav) {
+            if (leg==path.size()) return true;
+            if (nav==null) return false;
+            var goal = returning ? TimberRoute.store(nav.map()) : TimberRoute.loading(nav.map());
+            var next = timber.advance(nav.routing(),id,x,z,goal);
+            x=next.x();
+            z=next.z();
+            if (!next.equals(goal) || timber.view(x,z).status()!=Routing.Status.ARRIVED) return false;
+            leg=path.size();
+            timber.forget(nav.routing(),id);
+            return true;
+        }
 
         Trip(long id, Route route, BattleMap.Point at, boolean human) {
             this.id = id;
@@ -50,6 +71,12 @@ public final class Convoys {
         }
 
         void travel(BattleMap map, BattleMap.Point dest, boolean open) {
+            if (timber!=null && returning && destination==0) {
+                timber.turnaround();
+                timberLeg(TimberRoute.store(map));
+                return;
+            }
+            timber=null;
             leg = 0;
             path = new ArrayList<>();
             double road = map.point("bridge").x(), river = map.point("bridge").z();
@@ -167,6 +194,10 @@ public final class Convoys {
         if (quantity>0) w.goods.put(item,quantity);
         if (w.spill(x,z)) debris.put(id,w);
     }
+    public TimberRoute.View timber(long id) {
+        var t=trips.get(id);
+        return t==null || t.timber==null ? null : t.timber.view(t.x,t.z);
+    }
     record Collection(long id,boolean loaded,int destination,int x,int z,int eta) {}
     boolean collecting(Recipe type) {
         for(var t:trips.values())if(t.type==type && !t.returning)return true;
@@ -178,6 +209,11 @@ public final class Convoys {
     Collection collection(Recipe type) { return collection(type,0); }
     Collection collection(Recipe type,long id) {
         for(var t:trips.values())if((id==0 || t.id==id) && t.type==type && (!t.returning || t.loaded)) {
+            if (t.timber!=null) {
+                var view=t.timber.view(t.x,t.z);
+                return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,
+                        view.remainingTicks()<0 ? -1 : (int)Math.ceil(view.remainingTicks()/Profile.SECOND));
+            }
             double left=0,x=t.x,z=t.z;
             for(int i=t.leg;i<t.path.size();i++) {
                 var p=t.path.get(i);
@@ -493,8 +529,9 @@ public final class Convoys {
             var end=t.path.getLast();
             var next=t.path.get(t.leg);
             float yaw=(float)Math.toDegrees(Math.atan2(t.x-next.x,next.z-t.z));
+            if (t.timber!=null) yaw=t.timber.view(t.x,t.z).yaw();
             result.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,"Обоз №"+t.id,label(t),
-                    t.x,t.z,end.x,end.z,yaw,t.boxes(),t.boxes()>20?.2:.3));
+                    t.x,t.z,end.x,end.z,yaw,t.boxes(),t.timber!=null?TimberRoute.CART.road():t.boxes()>20?.2:.3));
         }
         if(network!=null)network.freight().passengers(result);
         return result;
@@ -579,7 +616,13 @@ public final class Convoys {
         t.loaded = false;
         String site = depot.location(type);
         if(site.equals("coal") && !map.points().containsKey(site))site="mine";
-        t.travel(map,map.point(site),open);
+        if (type==Recipe.LUMBER && site.equals("sawmill") && map.id().equals("long") && t.destination==0) {
+            var store=TimberRoute.store(map);
+            t.timber=new TimberRoute(map);
+            t.x=store.x();
+            t.z=store.z();
+            t.timberLeg(TimberRoute.loading(map));
+        } else t.travel(map,map.point(site),open);
         trips.put(t.id,t);
         if(type==Recipe.MILL)lastMillCart=t.id;
         return t.id;
@@ -644,6 +687,7 @@ public final class Convoys {
         if (network!=null && network.freight().destroy(id,network,message)) return;
         Trip t = trips.remove(id);
         if (t == null) return;
+        if (t.timber!=null && navigation!=null) t.timber.forget(navigation.routing(),id);
         if(t.route==Route.COLLECTION && t.loaded) {
             depot.intercepted(t.type);
             firstDelivery.finish(t.type,t.id,(int)t.x,(int)t.z,-1,0);
@@ -696,7 +740,7 @@ public final class Convoys {
             }
             if (t.route==Route.SUPPLY && t.loading>0) { t.loading--; continue; }
             if (t.leg < t.path.size() && time%3 != 0 && crater != null && crater.test(t.x,t.z)) continue;
-            if (!t.move()) continue;
+            if (!(t.timber==null ? t.move() : t.moveTimber(navigation))) continue;
             if (!t.human && !receiving && t.route != Route.SUPPLY && (t.route != Route.SALVAGE || t.returning))
                 continue;
             switch (t.route) {
@@ -891,6 +935,16 @@ public final class Convoys {
             for (Corner c : t.path)
                 if (!(c.x >= 0 && c.x < map.width() && c.z >= 0 && c.z < map.length()))
                     throw new IllegalArgumentException("Повреждён маршрут " + t.id);
+            if(t.timber!=null) {
+                t.timber.validate();
+                var goal=t.returning?TimberRoute.store(map):TimberRoute.loading(map);
+                var view=t.timber.view(t.x,t.z);
+                if (t.type!=Recipe.LUMBER || !map.id().equals("long") || t.returning && t.destination!=0
+                        || !t.path.equals(List.of(new Corner(goal.x(),goal.z())))
+                        || (t.leg==1)!=(view.status()==Routing.Status.ARRIVED)
+                        || t.leg==1 && !goal.equals(view.position()))
+                    throw new IllegalArgumentException("Повреждён маршрут лесопилки");
+            }
             if(t.route==Route.COLLECTION) {
                 if(t.type==Recipe.MILL && t.id>lastMillCart)
                     throw new IllegalArgumentException("Потерян номер рейса за мукой");

@@ -20,6 +20,12 @@ final class Stations {
         return Recon.office(m).lofts().stream().filter(site->site.active()
                 && p.distanceToSqr(site.at().x(),site.at().y(),site.at().z())<=100).findFirst().orElse(null);
     }
+    static boolean broadcasting(Match m,ServerPlayer p) {
+        var site=local(m,p);
+        var receiver=site==null?null:m.s.receivers.get(site.id());
+        return receiver!=null && m.s.team.containsKey(receiver.operator)
+                && RadioSwitch.transmitting(UUID.fromString(receiver.operator));
+    }
     static String status(Match m,ServerPlayer p) {
         var site=local(m,p);
         if(site==null)return "Станция доступна в 10 блоках от действующего штаба.";

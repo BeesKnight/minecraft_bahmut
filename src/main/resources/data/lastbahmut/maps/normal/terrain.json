@@ -2,5 +2,14 @@
   "fieldCount": 12,
   "trees": 300,
   "riverRadius": 9,
-  "ice": true
+  "ice": true,
+  "forms": [
+    {"shape":"dome","x":140,"z":172,"rx":26,"rz":29,"rise":5},
+    {"shape":"dome","x":349,"z":170,"rx":23,"rz":29,"rise":-3}
+  ],
+  "terraces": [],
+  "landmarks": [
+    {"id":"westLookout","x":140,"z":172},
+    {"id":"ravine","x":349,"z":170}
+  ]
 }

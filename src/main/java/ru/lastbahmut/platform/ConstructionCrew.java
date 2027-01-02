@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import static ru.lastbahmut.maps.TerrainText.ru;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,7 +30,7 @@ final class ConstructionCrew {
     private static final class Builder {
         double x,z;
         int job;
-        double y=64;
+        double y;
         float yaw;
         transient String phase;
         transient long started;
@@ -42,7 +43,7 @@ final class ConstructionCrew {
             phase=name;
             started=level.getGameTime();
         }
-        Builder(double x,double z) {this.x=x;this.z=z;}
+        Builder(double x,double y,double z) {this.x=x;this.y=y;this.z=z;}
     }
     private final List<Builder> crew=new ArrayList<>();
     final ConstructionWagon wagon=new ConstructionWagon();
@@ -55,7 +56,22 @@ final class ConstructionCrew {
     private record Hold(long tick,int job) {}
     private final transient Map<String,Hold> holding=new HashMap<>();
 
+    private boolean recalled;
+    private final transient Map<Long,Long> blocked=new HashMap<>();
+    private static long key(int x,int z){return ((long)x<<32) | (z&0xffffffffL);}
+    boolean blockedApproach(int x,int z,long now){return blocked.getOrDefault(key(x,z),0L)>now;}
+    void defer(int index,int x,int z,long now) {
+        blocked.put(key(x,z),now+100);
+        assigned.remove(index);
+        crew.get(index).stalled=0;
+    }
     int size(){return crew.size();}
+    boolean recalled(){return recalled;}
+    void recall(boolean shelter){recalled=shelter;}
+    void validate(ru.lastbahmut.maps.BattleMap map) {
+        if(crew.size()>6 || crew.stream().anyMatch(b->!(b.x>0 && b.z>0 && b.x<map.width() && b.z<map.length()
+                && Double.isFinite(b.y) && Float.isFinite(b.yaw))))throw new IllegalStateException("Invalid construction crew");
+    }
     void hold(String id,long tick,boolean active,java.util.function.IntSupplier aimed) {
         if(!active) {holding.remove(id);return;}
         var prior=holding.get(id);
@@ -75,44 +91,54 @@ final class ConstructionCrew {
         holding.clear();
     }
     String resize(int count,Match m) {
-        if(count<0 || count>6)return "В бригаде от 0 до 6 рабочих.";
-        if(count==0 && wagon.load()>0)return "Дождитесь разгрузки или отмените секции в рейсе.";
+        if(count<0 || count>6)return ru("lastbahmut.01.crew.size");
+        if(count==0 && wagon.load()>0)return ru("lastbahmut.01.crew.wait_load");
         int diff=count-crew.size();
-        if(diff>0 && !m.campaign.hireWorkers(diff))return "Недостаточно свободного резерва.";
+        if(diff>0 && !m.campaign.hireWorkers(diff))return ru("lastbahmut.01.crew.reserve");
         if(diff<0) {
             clear();
             m.campaign.releaseWorkers(-diff);
             while(crew.size()>count)crew.removeLast();
         }
         var home=m.map.spawn(true);
-        while(crew.size()<count)crew.add(new Builder(home.x()+crew.size()-3,home.z()+1));
+        while(crew.size()<count) {
+            int x=home.x()+crew.size()-3,z=home.z()+1;
+            crew.add(new Builder(x+.5,m.map.feet(x,z),z+.5));
+        }
         wagon.resize(count);
         if(count==0)wagon.stop();
-        return "Строители в бригаде · "+crew.size();
+        return ru("lastbahmut.01.crew.count", crew.size());
     }
     void begin(ServerLevel level,Match m,List<WorkOrder> jobs,List<FieldWorks.Site> sites){
         assigned.clear();
         carrying.clear();
         if(crew.isEmpty())return;
+        blocked.values().removeIf(until->until<=m.time());
         enemies=m.campaign.units().stream().filter(u->!u.human()).toList();
         shelters=sites;
         for(var job:jobs) if(job.delivery!=null && job.delivery.carrier()>=0)
             carrying.put(job.delivery.carrier(),job);
         wagon.tick(m.campaign.navigation(),jobs,j->sites.get(j.site).plan,
                 j->m.campaign.logistics().supplied(j.delivery.depot()),j->{
-            var plan=sites.get(j.site).plan;
-            return !m.campaign.withdrawal().closed(plan.x(),plan.z())
-                    && m.campaign.friendlyAt(plan.x(),plan.z()) && !danger(m,plan.x(),plan.z());
+            int x=j.road==null?sites.get(j.site).plan.x():j.road.x();
+            int z=j.road==null?sites.get(j.site).plan.z():j.road.z();
+            return !recalled && (j.road==null || TerrainWorks.authorized(m,j.owner))
+                    && !m.campaign.withdrawal().closed(x,z) && m.campaign.friendlyAt(x,z) && !danger(m,x,z);
         },true);
         if(wagon.load()>0)for(var j:jobs)if(wagon.carries(j.id)
                 && !ru.lastbahmut.engineering.ConstructionStock.issue(m.campaign.logistics(),j,j.unloaded+wagon.amount(j.id)))
-            throw new IllegalStateException("Не удалось погрузить забронированную партию");
+            throw new IllegalStateException(ru("lastbahmut.01.crew.pickup_error"));
+        if(recalled) {
+            // Men leave on foot, the wagon retains its paid cargo and its position.
+            wagon.resize(0);
+            return;
+        }
         for(int i=0;i<crew.size();i++) {
             var b=crew.get(i);
             if(!wagon.aboard(i) && (carrying.containsKey(i) || !wagon.board(i,b.x,b.z)))continue;
             assigned.add(i);
             b.job=0;
-            b.x=wagon.x();b.z=wagon.z();b.y=64;
+            b.x=wagon.x();b.z=wagon.z();b.y=wagon.y();
             b.yaw=wagon.yaw();
             b.phase(level,"ride");
         }
@@ -146,7 +172,7 @@ final class ConstructionCrew {
             for(int x=plan.minX();x<=plan.maxX();x++)for(int z=plan.minZ();z<=plan.maxZ();z++) {
                 double u=x+.5,v=z+.5;
                 double d=Math.hypot(u-b.x,v-b.z);
-                if(d>=best || !nav.free(u,v) || plan.kind().cut() && nav.floor(u,v)>=64)continue;
+                if(d>=best || !nav.free(u,v) || plan.kind().cut() && nav.floor(u,v)>=plan.feet(x,z))continue;
                 boolean taken=false;
                 for(int k=0;k<index;k++)if(Math.hypot(crew.get(k).x-u,crew.get(k).z-v)<.8){taken=true;break;}
                 if(!taken){best=d;target=new double[]{u,v};}
@@ -168,7 +194,7 @@ final class ConstructionCrew {
                 int side=(x-plan.x())*plan.forwardX()+(z-plan.z())*plan.forwardZ();
                 if(side!=-1)cost+=4;
             }
-            if(cost>=best || !nav.free(u,v) || nav.floor(u,v)!=64)continue;
+            if(cost>=best || !nav.free(u,v) || Math.abs(nav.floor(u,v)-plan.feet())>2)continue;
             boolean shared=false;
             for(int i:assigned) {
                 var other=crew.get(i);
@@ -180,9 +206,9 @@ final class ConstructionCrew {
     }
 
     private boolean move(Builder b,int index,Navigation nav,double x,double z,double speed) {
-        var next=nav.step(-1L-index,b.x,b.z,x,z,speed);
+        var next=nav.step(-1L-index,b.x,b.y,b.z,x,nav.floor(x,z),z,speed,"worker");
         double dx=next.x()-b.x,dz=next.z()-b.z;
-        if(Math.hypot(dx,dz)<.001 && !next.arrived()) {
+        if(Math.hypot(dx,dz)<.001 && Math.abs(next.y()-b.y)<.001 && !next.arrived()) {
             b.stalled++;
             return false;
         }
@@ -209,21 +235,22 @@ final class ConstructionCrew {
      * the same reachable edge used for the first stroke, never to the centre of a wall. */
     void deliver(ServerLevel level,WorkOrder job,Blueprint plan,Cell cell,Match m) {
         var load=job.delivery;
-        if(load.delayed(m.time())) {job.status="Путь перекрыт · ищем обход";return;}
+        if(load.delayed(m.time())) {job.status=ru("lastbahmut.01.crew.detour");return;}
         var stores=m.campaign.logistics();
         if (!load.picked() && !stores.supplied(load.depot())) {
-            job.status="Нет доступа к складу №"+load.depot();
+            job.status=ru("lastbahmut.01.crew.access", load.depot());
             return;
         }
         int i=load.carrier()>=0?load.carrier():candidate(job.id,load.x(),load.z());
-        if(i<0 || assigned.contains(i)) {job.status="Ждём бригадира";return;}
+        if(i<0 || assigned.contains(i)) {job.status=ru("lastbahmut.01.crew.foreman");return;}
         var b=crew.get(i);
         var nav=m.campaign.navigation();
-        double[] target=stand(nav,plan,cell,b,load.approach());
-        if(target==null) {job.status="Нет подхода к стройке";return;}
-        var step=load.step(nav,i,b.x,b.z,target[0],target[1],true);
+        double[] target=job.road==null?stand(nav,plan,cell,b,load.approach())
+                :approach(nav,b,job.road.x(),job.road.z());
+        if(target==null) {job.status=ru("lastbahmut.01.crew.approach");return;}
+        var step=load.step(nav,i,b.x,b.y,b.z,target[0],nav.floor(target[0],target[1]),target[1],true);
         if(step.loaded() && !ru.lastbahmut.engineering.ConstructionStock.issue(stores,job,job.cost+job.steel))
-            throw new IllegalStateException("Не удалось выдать материалы носильщику");
+            throw new IllegalStateException(ru("lastbahmut.01.crew.porter_error"));
         b.face(step.x()-b.x,step.z()-b.z);
         b.x=step.x(); b.y=step.y(); b.z=step.z();
         if(step.moving() || load.handling() || b.job!=job.id) b.stalled=0;
@@ -233,12 +260,11 @@ final class ConstructionCrew {
         b.phase(level,step.loaded()?(step.moving()?"carry":"hold"):(step.moving()?"fetch":"idle"));
         job.status=step.status();
         if(step.delivered()) {
-            job.unloaded=job.issued;
-            job.delivery=null;
+            job.unload(job.issued-job.unloaded,b.x,b.z);
             carrying.remove(i);
             b.phase(level,"idle");
         } else if(b.stalled>=24) {
-            job.status="Путь перекрыт · "+load.status();
+            job.status=ru("lastbahmut.01.crew.blocked_load", load.status());
             load.blocked(m.time());
             carrying.remove(i);
             assigned.remove(i);
@@ -247,8 +273,56 @@ final class ConstructionCrew {
         }
     }
 
+    /** Roads are three blocks wide. Keep workers on a free edge, away from the paving. */
+    private double[] approach(Navigation nav,Builder worker,int x,int z) {
+        double[] target=null;
+        double best=Double.POSITIVE_INFINITY;
+        int feet=nav.map().feet(x,z);
+        for(int dx=-3;dx<=3;dx++)for(int dz=-3;dz<=3;dz++) {
+            int radius=Math.max(Math.abs(dx),Math.abs(dz));
+            if(radius<3)continue;
+            double u=x+dx+.5,v=z+dz+.5;
+            double score=Math.hypot(worker.x-u,worker.z-v)+Math.hypot(dx,dz)*.4;
+            if(score>=best || !nav.free(u,v) || Math.abs(nav.floor(u,v)-feet)>1)continue;
+            best=score;
+            target=new double[]{u,v};
+        }
+        return target;
+    }
+
+    /** At most one crew member may advance a given section per tick. */
+    int reach(ServerLevel level,Match m,TerrainWorks.Task task,int job) {
+        var nav=m.campaign.navigation();
+        int i=candidate(job,task.x(),task.z());
+        if(i<0)return -1;
+        Builder b=crew.get(i);
+        // ClearanceSite has already selected the exact approach to the next block.
+        var target=task.id()>0?approach(nav,b,task.x(),task.z()):new double[]{task.x()+.5,task.z()+.5};
+        if(b.job!=job)b.stalled=0;
+        if(target==null || b.stalled>=60) {
+            defer(i,task.x(),task.z(),m.time());
+            return -1;
+        }
+        assigned.add(i);
+        b.job=job;
+        if(Math.hypot(target[0]-b.x,target[1]-b.z)>.25 || Math.abs(nav.floor(target[0],target[1])-b.y)>.3) {
+            b.phase(level,move(b,i,nav,target[0],target[1],.18)?"walk":"idle");
+            return -2;
+        }
+        var block=task.id()<0?m.s.works.terrain.clearance.target(-task.id()):null;
+        int x=block==null?task.x():block.x(),z=block==null?task.z():block.z();
+        int y=block==null?task.y()-1:block.y();
+        b.face(x+.5-b.x,z+.5-b.z);
+        b.phase(level,task.digging()?"dig":"build");
+        if(Math.floorMod(level.getGameTime()-b.started,20)==12)
+            level.playSound(null,new BlockPos(x,y,z),task.digging()
+                    ?net.minecraft.sounds.SoundEvents.GRAVEL_HIT:net.minecraft.sounds.SoundEvents.STONE_HIT,
+                    net.minecraft.sounds.SoundSource.BLOCKS,.58f,1.05f);
+        return i;
+    }
+
     boolean assign(ServerLevel level,int job,Blueprint plan,Cell cell,boolean digging,List<String> workers,Match m) {
-        if(crew.isEmpty() || assigned.size()==crew.size() || workers.size()>=3)return false;
+        if(recalled || crew.isEmpty() || assigned.size()==crew.size() || workers.size()>=3)return false;
         int candidate=candidate(job,cell.x(),cell.z());
         if(candidate<0)return false;
         Builder b=crew.get(candidate);
@@ -258,8 +332,9 @@ final class ConstructionCrew {
         assigned.add(candidate);
         b.job=job;
         double distance=Math.hypot(target[0]-b.x,target[1]-b.z);
-        boolean close=distance<=.24 || distance<=1.55 && Math.hypot(cell.x()+.5-b.x,cell.z()+.5-b.z)<=2.65
-                && !plan.covers((int)b.x,(int)b.z) && b.y==64;
+        boolean close=distance<=.24 && Math.abs(b.y-nav.floor(target[0],target[1]))<.3
+                || distance<=1.55 && Math.hypot(cell.x()+.5-b.x,cell.z()+.5-b.z)<=2.65
+                && !plan.covers((int)b.x,(int)b.z) && Math.abs(b.y-plan.feet())<1.5;
         if(!close) {
             boolean moving=move(b,candidate,nav,target[0],target[1],.18);
             b.phase(level,moving?"walk":"idle");
@@ -296,7 +371,7 @@ final class ConstructionCrew {
             var b=crew.get(i);
             if(!assigned.contains(i)){
                 b.job=0;
-                boolean flee=danger(m,(int)b.x,(int)b.z);
+                boolean flee=recalled || danger(m,(int)b.x,(int)b.z);
                 boolean wait=wagon.running();
                 double[] cover=(wait || flee)?shelter(nav,b,i):null;
                 if(cover!=null) {
@@ -309,13 +384,12 @@ final class ConstructionCrew {
             }
             var actor=actors.get(i);
             boolean riding=wagon.aboard(i);
-            if(!riding && !nav.free(b.x,b.z)){
+            if(!riding && b.y==Math.rint(b.y) && !nav.fits(b.x,b.y,b.z,.30,2)){
                 var free=nav.nearestFree(b.x,b.z);
                 if(actor!=null)actors.remove(i).discard();
                 if(free!=null){b.x=free.x();b.y=free.y();b.z=free.z();}
                 continue;
             }
-            b.y=nav.floor(b.x,b.z);
             if(level.getChunkSource().getChunkNow((int)b.x>>4,(int)b.z>>4)==null
                     ||level.players().stream().noneMatch(p->p.distanceToSqr(b.x,b.y,b.z)<80*80)){
                 if(actor!=null)actors.remove(i).discard();
@@ -335,29 +409,29 @@ final class ConstructionCrew {
                 actors.put(i,actor);
             }
             double angle=Math.toRadians(b.yaw),side=(i%2==0?-.44:.44),along=(i/2)*.82-1.23;
-            if(riding)actor.teleportTo(b.x+side*Math.cos(angle)-along*Math.sin(angle),65,
+            if(riding)actor.teleportTo(b.x+side*Math.cos(angle)-along*Math.sin(angle),b.y+1,
                     b.z+side*Math.sin(angle)+along*Math.cos(angle));
             else actor.teleportTo(b.x,b.y,b.z);
             actor.setYRot(b.yaw);actor.setYBodyRot(b.yaw);actor.setYHeadRot(b.yaw);
             String data="lastbahmut:builder:"+i+":"+b.phase+":"+b.started;
             if(actor.getCustomName()==null || !data.equals(actor.getCustomName().getStyle().getInsertion())
-                    || !label(b).equals(actor.getCustomName().getString())) {
-                actor.setCustomName(Component.literal(label(b)).withStyle(s->s.withInsertion(data)));
+                    || !label(b).getContents().equals(actor.getCustomName().getContents())) {
+                actor.setCustomName(label(b).withStyle(s->s.withInsertion(data)));
                 var tool="dig".equals(b.phase)?Items.IRON_SHOVEL:"build".equals(b.phase)?Items.IRON_AXE:null;
                 actor.setItemSlot(EquipmentSlot.MAINHAND,tool==null?ItemStack.EMPTY:new ItemStack(tool));
             }
         }
     }
 
-    private static String label(Builder b){
-        if("shelter".equals(b.phase))return "Строитель · в укрытии";
-        if("wait".equals(b.phase))return "Строитель · ждёт повозку";
-        if(b.job==0)return "Строитель";
-        String what=switch(b.phase) {
-            case "fetch" -> "Бригадир · за материалом";
-            case "carry","hold" -> "Бригадир · несёт груз";
-            default -> "Строитель";
+    private static net.minecraft.network.chat.MutableComponent label(Builder b){
+        if("shelter".equals(b.phase))return Component.translatable("lastbahmut.01.crew.sheltered");
+        if("wait".equals(b.phase))return Component.translatable("lastbahmut.01.crew.waiting");
+        if(b.job==0)return Component.translatable("lastbahmut.01.crew.builder");
+        String key=switch(b.phase) {
+            case "fetch" -> "lastbahmut.01.crew.fetch";
+            case "carry","hold" -> "lastbahmut.01.crew.carry";
+            default -> b.job<0?"lastbahmut.01.crew.clearance":"lastbahmut.01.crew.working";
         };
-        return what+" · №"+b.job;
+        return Component.translatable(key,Math.abs(b.job));
     }
 }

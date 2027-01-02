@@ -4,11 +4,16 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.protocol.game.ClientboundSetCarriedItemPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.food.FoodData;
+import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -23,46 +28,90 @@ final class Participants {
     /** Match inventory only. The player's original inventory stays in their personal HOME tag. */
     record FieldState(String items,int selected,float health,int food,double x,double y,double z,float yaw,float pitch) {}
 
-    static void capture(ServerPlayer p,Match.Member member) {
-        var tag=new CompoundTag();
-        tag.put("items",p.getInventory().save(new ListTag()));
-        // The carried stack is not part of Inventory.save.
-        var carried=p.containerMenu.getCarried();
-        if(!carried.isEmpty())tag.put("carried",carried.save(p.registryAccess()));
-        member.field=new FieldState(tag.toString(),p.getInventory().selected,p.getHealth(),p.getFoodData().getFoodLevel(),
-                p.getX(),p.getY(),p.getZ(),p.getYRot(),p.getXRot());
+    // A seat in the introductory convoy is not a combat save point.
+    private static final String SCENE = "lastbahmut_in_convoy";
+    static void scene(ServerPlayer player, boolean active) {
+        if (active) player.getPersistentData().putBoolean(SCENE, true);
+        else player.getPersistentData().remove(SCENE);
     }
 
-    static boolean reconcile(ServerLevel level,ServerPlayer p,Match.Member member) {
-        var snapshot=member.field;
-        if(!member.needsRestore || snapshot==null || !enrolled(p) || p.serverLevel()!=level)return false;
+    /** Inventory.save omits both the mouse stack and the four personal crafting inputs.
+     * Save those separately. The output slot is derived, never a fifth item. */
+    private static CompoundTag inventory(ServerPlayer p) {
+        var tag = new CompoundTag();
+        tag.put("items", p.getInventory().save(new ListTag()));
+        tag.putInt("slot", p.getInventory().selected);
+        var carried = p.containerMenu.getCarried();
+        if (!carried.isEmpty()) tag.put("carried", carried.save(p.registryAccess()));
+        for (int i = InventoryMenu.CRAFT_SLOT_START; i < InventoryMenu.CRAFT_SLOT_END; i++) {
+            var stack = p.inventoryMenu.getSlot(i).getItem();
+            if (!stack.isEmpty()) tag.put("craft" + i, stack.save(p.registryAccess()));
+        }
+        p.getFoodData().addAdditionalSaveData(tag);
+        return tag;
+    }
+
+    /** Closing normally merges cursor and grid back into the inventory and drops overflow.
+     * Detach first so temporary items cannot spill into a player's home world. */
+    private static void detach(ServerPlayer p) {
+        p.stopUsingItem();
+        p.containerMenu.setCarried(ItemStack.EMPTY);
+        p.inventoryMenu.setCarried(ItemStack.EMPTY);
+        p.inventoryMenu.clearCraftingContent();
+    }
+
+    static void clearLoadout(ServerPlayer p) {
+        detach(p);
+        if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+        p.getInventory().clearContent();
+    }
+
+    private static void loadInventory(ServerPlayer p, CompoundTag tag) {
+        clearLoadout(p);
+        p.getInventory().load(tag.getList("items", Tag.TAG_COMPOUND));
+        p.getInventory().selected = Math.clamp(tag.getInt("slot"), 0, 8);
+        if (!p.isFakePlayer()) p.connection.send(new ClientboundSetCarriedItemPacket(p.getInventory().selected));
+        for (int i = InventoryMenu.CRAFT_SLOT_START; i < InventoryMenu.CRAFT_SLOT_END; i++) {
+            if (tag.contains("craft" + i)) p.inventoryMenu.getSlot(i).set(
+                    ItemStack.parseOptional(p.registryAccess(), tag.getCompound("craft" + i)));
+        }
+        if (tag.contains("carried")) p.inventoryMenu.setCarried(
+                ItemStack.parseOptional(p.registryAccess(), tag.getCompound("carried")));
+        p.getFoodData().readAdditionalSaveData(tag);
+    }
+
+    static void capture(ServerPlayer p, Match.Member member) {
+        if (p.getPersistentData().getBoolean(SCENE)) return;
+        member.field = new FieldState(inventory(p).toString(), p.getInventory().selected, p.getHealth(),
+                p.getFoodData().getFoodLevel(), p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+        if (p.hasDisconnected()) {
+            // Player.remove runs after the logout event. Vanilla would drop both stacks onto the
+            // ground, then restore would recreate them from the journal on the next login.
+            detach(p);
+            member.needsRestore = true; // Match.bytes must not overwrite this snapshot during logout.
+        }
+    }
+
+    static boolean reconcile(ServerLevel level, ServerPlayer p, Match.Member member) {
+        var snapshot = member.field;
+        if (!member.needsRestore || snapshot == null || !enrolled(p) || p.serverLevel() != level) return false;
         try {
-            var tag=net.minecraft.nbt.TagParser.parseTag(snapshot.items());
-            p.containerMenu.setCarried(ItemStack.EMPTY);
-            p.closeContainer();
-            p.getInventory().load(tag.getList("items",Tag.TAG_COMPOUND));
-            if(tag.contains("carried")) {
-                var item=ItemStack.parseOptional(p.registryAccess(),tag.getCompound("carried"));
-                if(!item.isEmpty())p.getInventory().add(item);
-            }
-            p.getInventory().selected=Math.clamp(snapshot.selected(),0,8);
-            p.setGameMode(member.down>0 || member.respawn>0 ? GameType.SPECTATOR : GameType.ADVENTURE);
-            p.teleportTo(level,snapshot.x(),snapshot.y(),snapshot.z(),snapshot.yaw(),snapshot.pitch());
-            p.setHealth(Math.max(1,Math.min(p.getMaxHealth(),snapshot.health())));
+            var tag = net.minecraft.nbt.TagParser.parseTag(snapshot.items());
+            loadInventory(p, tag);
+            p.setGameMode(member.down > 0 || member.respawn > 0 ? GameType.SPECTATOR : GameType.ADVENTURE);
+            p.teleportTo(level, snapshot.x(), snapshot.y(), snapshot.z(), snapshot.yaw(), snapshot.pitch());
+            p.setHealth(Math.max(1, Math.min(p.getMaxHealth(), snapshot.health())));
             p.getFoodData().setFoodLevel(snapshot.food());
-            member.needsRestore=false;
+            member.needsRestore = false;
             p.inventoryMenu.broadcastChanges();
             return true;
-        } catch(com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
-            throw new IllegalStateException("Cannot restore match inventory",ex);
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
+            throw new IllegalStateException("Cannot restore match inventory", ex);
         }
     }
 
     static void stash(ServerPlayer p, Match.Member member) {
-        p.closeContainer();
-        CompoundTag contents = new CompoundTag();
-        contents.put("items",p.getInventory().save(new ListTag()));
-        member.pausedKit = contents.toString();
+        member.pausedKit = inventory(p).toString();
         member.pausedHealth = p.getHealth();
         member.pausedFood = p.getFoodData().getFoodLevel();
     }
@@ -71,20 +120,27 @@ final class Participants {
         if (member.pausedKit == null) return;
         try {
             var saved = net.minecraft.nbt.TagParser.parseTag(member.pausedKit);
-            p.getInventory().load(saved.getList("items",Tag.TAG_COMPOUND));
-            p.setHealth(Math.max(1,member.pausedHealth));
+            loadInventory(p, saved);
+            p.setHealth(Math.max(1, member.pausedHealth));
             p.getFoodData().setFoodLevel(member.pausedFood);
-            member.pausedKit=null;
+            member.pausedKit = null;
             p.inventoryMenu.broadcastChanges();
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
-            throw new IllegalStateException("Cannot restore match inventory",ex);
+            throw new IllegalStateException("Cannot restore match inventory", ex);
         }
     }
 
-    static void enter(ServerLevel level, ServerPlayer player, Match m, Match.Member member) {
+    /** Preserve once, even across station → scene → field → station. */
+    static void preserve(ServerPlayer player) {
         if (enrolled(player)) return;
-        player.closeContainer();
-        CompoundTag tag = new CompoundTag();
+        // A workbench can return its own ingredients on close. Let it do that in the source world.
+        if (player.containerMenu != player.inventoryMenu) {
+            var mouse = player.containerMenu.getCarried();
+            player.containerMenu.setCarried(ItemStack.EMPTY);
+            player.closeContainer();
+            player.inventoryMenu.setCarried(mouse);
+        }
+        var tag = inventory(player);
         tag.putString("world", player.level().dimension().location().toString());
         tag.putDouble("x", player.getX());
         tag.putDouble("y", player.getY());
@@ -92,12 +148,49 @@ final class Participants {
         tag.putFloat("yaw", player.getYRot());
         tag.putFloat("pitch", player.getXRot());
         tag.putInt("mode", player.gameMode.getGameModeForPlayer().getId());
-        tag.put("items", player.getInventory().save(new ListTag()));
         tag.putFloat("health", player.getHealth());
-        tag.putInt("food", player.getFoodData().getFoodLevel());
+        tag.putFloat("absorption", player.getAbsorptionAmount());
+        tag.putInt("air", player.getAirSupply());
+        tag.putInt("fire", player.getRemainingFireTicks());
+        tag.putInt("frozen", player.getTicksFrozen());
+        tag.putInt("level", player.experienceLevel);
+        tag.putInt("xp", player.totalExperience);
+        tag.putFloat("progress", player.experienceProgress);
+        player.getAbilities().addSaveData(tag);
+        var effects = new ListTag();
+        player.getActiveEffects().forEach(effect -> effects.add(effect.save()));
+        tag.put("effects", effects);
         player.getPersistentData().put(HOME, tag);
-        spawn(level, player, m.map.spawn(true), member);
+        clearLoadout(player);
+        player.experienceLevel = player.totalExperience = 0;
+        player.experienceProgress = 0;
+        resetVitals(player);
     }
+
+    static void resetVitals(ServerPlayer p) {
+        p.removeAllEffects();
+        p.setAbsorptionAmount(0);
+        p.setAirSupply(p.getMaxAirSupply());
+        p.clearFire();
+        p.setTicksFrozen(0);
+        p.fallDistance = 0;
+        p.setDeltaMovement(Vec3.ZERO);
+        p.setHealth(p.getMaxHealth());
+        var food = new CompoundTag();
+        new FoodData().addAdditionalSaveData(food);
+        p.getFoodData().readAdditionalSaveData(food);
+    }
+
+    static void enter(ServerLevel level, ServerPlayer player, Match m, Match.Member member) {
+        if (enrolled(player)) return;
+        preserve(player);
+        var pos = m.map.spawn(true);
+        if (member.needsRestore || member.pausedKit != null) {
+            player.setGameMode(member.down > 0 || member.respawn > 0 ? GameType.SPECTATOR : GameType.ADVENTURE);
+            player.teleportTo(level, pos.x()+0.5, pos.y(), pos.z()+0.5, 0, 0);
+        } else spawn(level, player, pos, member);
+    }
+
     static void spawn(ServerLevel level, ServerPlayer p, BattleMap.Point pos, Match.Member member) {
         p.setGameMode(GameType.ADVENTURE);
         p.teleportTo(level, pos.x()+0.5, pos.y(), pos.z()+0.5, 0, 0);
@@ -108,28 +201,46 @@ final class Participants {
         member.fieldRevived = false;
         equip(p, member.kit);
     }
+
     static void leave(ServerPlayer p) {
         if (!enrolled(p)) return;
-        p.closeContainer();
-        CompoundTag home = p.getPersistentData().getCompound(HOME);
+        var home = p.getPersistentData().getCompound(HOME);
         var server = p.serverLevel().getServer();
         var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(home.getString("world"))));
+        clearLoadout(p);
         if (level == null) {
-            var pos = server.overworld().getSharedSpawnPos();
-            p.teleportTo(server.overworld(), pos.getX()+0.5, pos.getY(), pos.getZ()+0.5, 0, 0);
+            level = server.overworld();
+            var pos = level.getSharedSpawnPos();
+            p.teleportTo(level, pos.getX()+0.5, pos.getY(), pos.getZ()+0.5, 0, 0);
         } else p.teleportTo(level, home.getDouble("x"), home.getDouble("y"), home.getDouble("z"),
                 home.getFloat("yaw"), home.getFloat("pitch"));
+        if (p.serverLevel() != level) return; // A cancelled dimension transfer must retain HOME.
         p.setGameMode(GameType.byId(home.getInt("mode")));
-        p.getInventory().clearContent();
-        p.getInventory().load(home.getList("items", Tag.TAG_COMPOUND));
+        p.getAbilities().loadSaveData(home);
+        if (!p.isFakePlayer()) p.onUpdateAbilities();
+        p.setDeltaMovement(Vec3.ZERO);
+        p.fallDistance = 0;
+        loadInventory(p, home);
+        p.removeAllEffects();
+        for (var entry : home.getList("effects", Tag.TAG_COMPOUND)) {
+            var effect = MobEffectInstance.load((CompoundTag) entry);
+            if (effect != null) p.addEffect(effect);
+        }
         p.setHealth(Math.min(home.getFloat("health"), p.getMaxHealth()));
-        p.getFoodData().setFoodLevel(home.getInt("food"));
+        p.setAbsorptionAmount(home.getFloat("absorption"));
+        p.setAirSupply(home.getInt("air"));
+        p.setRemainingFireTicks(home.getInt("fire"));
+        p.setTicksFrozen(home.getInt("frozen"));
+        p.experienceLevel = home.getInt("level");
+        p.totalExperience = home.getInt("xp");
+        p.experienceProgress = home.getFloat("progress");
+        scene(p, false);
         p.getPersistentData().remove(HOME);
         p.inventoryMenu.broadcastChanges();
     }
 
     static void equip(ServerPlayer p, String kit) {
-        p.getInventory().clearContent();
+        clearLoadout(p);
         boolean heavy = kit.equals("knight");
         boolean viking = kit.equals("viking");
         p.setItemSlot(EquipmentSlot.CHEST, new ItemStack(heavy ? Items.IRON_CHESTPLATE : viking ? Items.CHAINMAIL_CHESTPLATE : Items.LEATHER_CHESTPLATE));

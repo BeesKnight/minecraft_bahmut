@@ -7,7 +7,13 @@ public record Board(String phase, String profile, String variant, int difficulty
                     boolean leader, boolean member, boolean ready, String kit, int players, int readyCount,
                     long ticks, String headline, String detail, String advice, List<String> rows,
                     int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
-                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk) {
+                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk,
+                    boolean broadcasting,List<Event> events,java.util.Map<java.util.UUID,Long> visibleSquads,
+                    List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers) {
+    public enum Kind { SUPPLY_ARRIVED, OFFENSIVE_STARTED, REPORT_SENT, PLAN_ACCEPTED, ORDER_ACCEPTED, BLOCKED, ARRIVED }
+    public record Event(long id,long tick,Kind kind,String key,List<String> args) {
+        public Event { args=List.copyOf(args); }
+    }
     public record Desk(boolean here, boolean command, boolean manager, int x, int z, long until, int troops, int wounded,
                        int deliveries, int reserve, int food, int material, int shells, int mail, int orders) {
         public static final Desk NONE=new Desk(false,false,false,0,0,0,0,0,0,0,0,0,0,0,0);

@@ -11,7 +11,8 @@ public record BuildSequence(List<Cell> steps,int earth) {
     public static BuildSequence forPlan(Blueprint b) {
         List<Cell> ground=new ArrayList<>(), placement=new ArrayList<>();
         for(Cell cell:b.cells(b.kind().maxHealth)) {
-            if(b.kind().cut() && (cell.y()==62 || cell.y()==63))ground.add(cell.with(EMPTY));
+            int depth=b.feet(cell.x(),cell.z())-cell.y();
+            if(b.kind().cut() && (depth==1 || depth==2))ground.add(cell.with(EMPTY));
             if(cell.tile()!=EMPTY)placement.add(cell);
         }
         // Alternate travel on successive layers rather than jumping between opposite corners.

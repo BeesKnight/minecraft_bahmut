@@ -10,9 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.phys.AABB;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.engineering.Shell;
 import ru.lastbahmut.maps.BattleMap;
@@ -20,6 +18,7 @@ import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.platform.map.MapBuilder;
 import ru.lastbahmut.siege.BattleDamage;
 import ru.lastbahmut.siege.FixedFort;
+import static ru.lastbahmut.maps.TerrainText.ru;
 
 /** Prebuilt map bunkers have no FieldWorks job index. Store damage against the stable map ID. */
 final class SiegeBunkers {
@@ -54,7 +53,7 @@ final class SiegeBunkers {
         if (arena==null) return;
         health.forEach((id,hp) -> {
             var at=arena.point(id);
-            if (marks.size()<180) marks.add(new Board.Mark(at.x(),at.z(),"Бункер "+hp+"/1000",0xffde9d57,"work"));
+            if (marks.size()<180) marks.add(new Board.Mark(at.x(),at.z(),ru("lastbahmut.01.bunker.mark",hp),0xffde9d57,"work"));
         });
     }
 
@@ -67,7 +66,7 @@ final class SiegeBunkers {
 
     void hit(ServerLevel level,Match m,Shell.Position at,int amount) {
         String id=FixedFort.nearest(m.map,at.x(),at.z());
-        if (id==null || at.y()>70) return;
+        if (id==null || Math.abs(at.y()-m.map.point(id).y())>6) return;
         int old=health.getOrDefault(id,FixedFort.MAX);
         if (old==0) return;
         int rest=Math.max(0,old-amount);
@@ -76,24 +75,25 @@ final class SiegeBunkers {
         if (rest==0) jobs.removeIf(r -> r.id.equals(id));
         build(level,MapPlan.bunkerChanges(m.map,id,old,rest));
         var p=m.map.point(id);
-        m.note("Бункер "+p.x()+" "+p.z()+" • "+(rest==0?"уничтожен":rest+"/1000"));
+        m.note(rest==0?ru("lastbahmut.01.bunker.destroyed",p.x(),p.z())
+                :ru("lastbahmut.01.bunker.damaged",p.x(),p.z(),rest));
     }
 
     String assign(ServerPlayer p,Match m,BattleDamage ledger) {
         String worker=Match.id(p);
-        if (jobs.stream().anyMatch(j -> j.worker.equals(worker)) || ledger.repairs().stream().anyMatch(j -> j.worker().equals(worker)))
-            return "Вы уже занимаетесь ремонтом.";
+        if (m.s.terrain.impacts.busy(worker) || jobs.stream().anyMatch(j -> j.worker.equals(worker)) || ledger.repairs().stream().anyMatch(j -> j.worker().equals(worker)))
+            return SiegeTerrain.reply(p,"lastbahmut.01.siege.busy");
         String id=FixedFort.nearest(m.map,p.getX(),p.getZ());
         if (id==null || !health.containsKey(id)) return null;
         var pos=m.map.point(id);
-        if (p.distanceToSqr(pos.x()+.5,64,pos.z()+.5)>64) return "Подойдите к центру бункера на 8 блоков.";
-        if (!m.campaign.friendlyAt(pos.x(),pos.z())) return "Сначала верните контроль и снабжение бункера.";
-        if (jobs.stream().anyMatch(j -> j.id.equals(id))) return "Инженер уже восстанавливает бункер.";
+        if (p.distanceToSqr(pos.x()+.5,pos.y(),pos.z()+.5)>64) return SiegeTerrain.reply(p,"lastbahmut.01.bunker.near");
+        if (!m.campaign.friendlyAt(pos.x(),pos.z())) return SiegeTerrain.reply(p,"lastbahmut.01.bunker.control");
+        if (jobs.stream().anyMatch(j -> j.id.equals(id))) return SiegeTerrain.reply(p,"lastbahmut.01.bunker.assigned");
         boolean rebuild=health.get(id)==0;
         if (m.campaign.materials()<(rebuild?60:1) || rebuild && m.campaign.reinforced()<20)
-            return rebuild ? "Для отстройки нужны 60 обычных и 20 усиленных материалов." : "Не хватает материала.";
+            return rebuild ? SiegeTerrain.reply(p,"lastbahmut.01.bunker.materials") : SiegeTerrain.reply(p,"lastbahmut.01.siege.material");
         jobs.add(new Repair(id,worker,m.time()+(rebuild?1800:200),rebuild));
-        return rebuild ? "Отстройка бункера займёт 90 с." : "Ремонт бункера • 100 прочности за 10 с.";
+        return rebuild ? SiegeTerrain.reply(p,"lastbahmut.01.bunker.rebuild") : SiegeTerrain.reply(p,"lastbahmut.01.bunker.repair");
     }
 
     void tick(ServerLevel level,Match m) {
@@ -106,39 +106,41 @@ final class SiegeBunkers {
             var worker=level.getServer().getPlayerList().getPlayer(UUID.fromString(job.worker));
             var member=m.s.team.get(job.worker);
             if (worker==null || worker.serverLevel()!=level || !worker.isAlive() || worker.isSpectator()
-                    || worker.distanceToSqr(p.x()+.5,64,p.z()+.5)>64 || member==null || !member.role().equals("engineer")
+                    || worker.distanceToSqr(p.x()+.5,p.y(),p.z()+.5)>64 || member==null || !member.role().equals("engineer")
                     || member.down>0 || member.respawn>0 || !m.campaign.friendlyAt(p.x(),p.z())) {
                 it.remove();
-                if (worker!=null) worker.displayClientMessage(Component.literal("Ремонт бункера прерван."),true);
+                if (worker!=null) worker.displayClientMessage(Component.translatable("lastbahmut.01.bunker.interrupt"),true);
                 continue;
             }
             if (m.time()<job.until) {
-                if (m.time()%20==0) worker.displayClientMessage(Component.literal("Бункер · "
-                        +Math.ceilDiv(job.until-m.time(),20)+" с"),true);
+                if (m.time()%20==0) worker.displayClientMessage(Component.translatable("lastbahmut.01.bunker.progress",
+                        Math.ceilDiv(job.until-m.time(),20)),true);
                 continue;
             }
             if (!SiegeTerrain.ready(level,p.x(),p.z(),8)) continue;
             int old=health.get(job.id), restored=job.rebuild ? FixedFort.MAX : Math.min(old+100,FixedFort.MAX);
             var cells=MapPlan.bunkerChanges(arena,job.id,old,restored);
-            var box=new AABB(p.x()-7,64,p.z()-6,p.x()+8,74,p.z()+7);
-            var occupants=level.getEntitiesOfClass(LivingEntity.class,box,e -> e.isAlive() && !e.isSpectator());
-            if (occupants.stream().anyMatch(e -> cells.stream().anyMatch(c ->
-                    e.getBoundingBox().intersects(new AABB(new BlockPos(c.x(),c.y(),c.z())))))) {
-                if (m.time()%20==0) worker.displayClientMessage(Component.literal("Освободите пролом и крышу."),true);
+            if (occupied(level,m,cells)) {
+                if (m.time()%20==0) worker.displayClientMessage(Component.translatable("lastbahmut.01.bunker.occupied"),true);
                 continue;
             }
             it.remove();
             if (!m.campaign.fundWork(job.rebuild?60:1,job.rebuild?20:0)) {
-                worker.displayClientMessage(Component.literal("Недостаточно материалов для бункера."),true);
+                worker.displayClientMessage(Component.translatable("lastbahmut.01.siege.material"),true);
                 continue;
             }
             build(level,cells);
             if (restored==FixedFort.MAX) health.remove(job.id);
             else health.put(job.id,restored);
             m.campaign.navigation().bunkers(health);
-            m.note("Бункер восстановлен до "+restored+"/1000.");
+            m.note(ru("lastbahmut.01.bunker.repaired",restored));
             m.s.revision++;
         }
+    }
+
+    private static boolean occupied(ServerLevel level,Match m,List<MapPlan.Change> cells) {
+        return SiegeTerrain.occupied(level,m,cells.stream().filter(c->c.tile()!=MapPlan.Tile.AIR)
+                .map(c->new BlockPos(c.x(),c.y(),c.z())).toList(),false);
     }
 
     /** A player repair reserves its objective. Never close a breach on a unit, including a virtual one. */
@@ -152,18 +154,13 @@ final class SiegeBunkers {
                     || !SiegeTerrain.ready(level,p.x(),p.z(),8)) continue;
             int restored=Math.min(old+100,FixedFort.MAX);
             var cells=MapPlan.bunkerChanges(arena,id,old,restored);
-            var area=new AABB(p.x()-7,64,p.z()-6,p.x()+8,74,p.z()+7);
-            var occupants=level.getEntitiesOfClass(LivingEntity.class,area,e->e.isAlive() && !e.isSpectator());
-            if(occupants.stream().anyMatch(e->cells.stream().anyMatch(b->
-                    e.getBoundingBox().intersects(new AABB(new BlockPos(b.x(),b.y(),b.z())))))) continue;
-            if(c.units().stream().anyMatch(u->cells.stream().anyMatch(b->b.y()<66
-                    && Math.abs(u.x()-b.x()-.5)<.81 && Math.abs(u.z()-b.z()-.5)<.81))) continue;
+            if(occupied(level,m,cells))continue;
             if(!c.fundWork(1,0))continue;
             build(level,cells);
             if(restored==FixedFort.MAX)health.remove(id);
             else health.put(id,restored);
             c.navigation().bunkers(health);
-            m.note("Инженер отряда восстановил бункер до "+restored+"/1000.");
+            m.note(ru("lastbahmut.01.bunker.squad",restored));
             m.s.revision++;
         }
     }
