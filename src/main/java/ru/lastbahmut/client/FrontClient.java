@@ -68,6 +68,8 @@ public final class FrontClient {
 
     public FrontClient(IEventBus modBus) {
         RadioKey.register(modBus);
+        ru.lastbahmut.client.audio.FrontSoundPlayer.register(() -> board != null && board.member()
+                && !board.paused() && board.field() != null && board.field().transport().aboard());
         modBus.addListener((RegisterKeyMappingsEvent event) -> {
             event.register(OPEN);
             event.register(MAP);

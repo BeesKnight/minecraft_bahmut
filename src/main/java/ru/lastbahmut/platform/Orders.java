@@ -4,6 +4,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.core.Requests.Receipt;
+import ru.lastbahmut.core.Requests.Status;
+import static ru.lastbahmut.core.Requests.Receipt.translated;
 import ru.lastbahmut.platform.map.MapBuilder;
 
 import java.util.*;
@@ -24,6 +27,10 @@ final class Orders {
     }
 
     static String execute(ServerLevel level, ServerPlayer player, Match m, String line) {
+        return issue(level,player,m,line).reply();
+    }
+
+    static Receipt issue(ServerLevel level, ServerPlayer player, Match m, String line) {
         String[] a = line.trim().split("\\s+");
         String action = a[0];
         String key = Match.id(player);
@@ -31,16 +38,16 @@ final class Orders {
         var me = s.team.get(key);
         boolean lead = m.lead(player);
         if (action.equals("create")) {
-            if (!lead || s.phase != Match.Phase.EMPTY) return "Создание доступно ведущему в новом мире.";
+            if (!lead || s.phase != Match.Phase.EMPTY) return translated("lobby.create.denied","Создание доступно ведущему в новом мире.");
             String profile = arg(a,1);
-            if (!PROFILES.contains(profile)) return "Карты — mill, blitz, normal, long.";
+            if (!PROFILES.contains(profile)) return translated("lobby.create.profiles","Карты — mill, blitz, normal, long.");
             boolean mill = profile.equals("mill");
             String variant = mill && a.length >= 3 ? a[2] : "normal";
-            if (!VARIANTS.contains(variant)) return "Ожидается normal, close-entry, break-bridge или raid.";
+            if (!VARIANTS.contains(variant)) return translated("lobby.create.variants","Ожидается normal, close-entry, break-bridge или raid.");
             int difficulty = !mill && a.length >= 3 ? number(a,2,0,3) : 1;
             s.combat = variant.equals("raid");
             m.build(profile, s.combat ? "normal" : variant, difficulty, a.length >= 4 && a[3].equals("mobs"), player);
-            return "Готовим карту «" + Board.title(profile) + "». Прогресс виден в штабе.";
+            return new Receipt(Status.REPLY,"Готовим карту «" + Board.title(profile) + "». Прогресс виден в штабе.","lobby.create","map."+profile);
         }
         if (action.equals("leave")) {
             if (me != null) {
@@ -59,9 +66,9 @@ final class Orders {
                     s.leader=s.team.containsKey(s.deputy)?s.deputy:s.team.keySet().iterator().next();
             }
             Participants.leave(player);
-            return "Вы вышли из отряда.";
+            return translated("lobby.leave","Вы вышли из отряда.");
         }
-        if (s.phase == Match.Phase.EMPTY || s.phase == Match.Phase.BUILDING) return "Карта ещё не готова.";
+        if (s.phase == Match.Phase.EMPTY || s.phase == Match.Phase.BUILDING) return translated("lobby.preparing","Карта ещё не готова.");
         if (action.equals("join")) {
             if(me!=null && me.needsRestore && !Participants.enrolled(player) && player.isAlive()
                     && !player.isSleeping() && !player.isPassenger()) {
@@ -73,15 +80,15 @@ final class Orders {
                 me.fieldRevived=revived;
                 Participants.reconcile(level,player,me);
                 TruceLine.check(level,m,player);
-                return "Позиция в матче восстановлена.";
+                return translated("lobby.restored","Позиция в матче восстановлена.");
             }
-            if (me != null) return "Вы уже в отряде.";
-            if (s.phase == Match.Phase.FINISHED) return "Матч завершён.";
-            if (s.team.size() >= 12) return "Все 12 мест заняты.";
-            if (player.isPassenger() || player.isSleeping() || !player.isAlive()) return "Встаньте на землю перед входом.";
+            if (me != null) return translated("lobby.already","Вы уже в отряде.");
+            if (s.phase == Match.Phase.FINISHED) return translated("lobby.finished","Матч завершён.");
+            if (s.team.size() >= 12) return translated("lobby.full","Все 12 мест заняты.");
+            if (player.isPassenger() || player.isSleeping() || !player.isAlive()) return translated("lobby.ground","Встаньте на землю перед входом.");
             var old = s.departed.remove(key);
             if (old == null && m.campaign != null && !m.campaign.admitReinforcement())
-                return s.paused ? "Дождитесь снятия паузы." : "Нет свободного резерва.";
+                return s.paused ? translated("lobby.paused","Дождитесь снятия паузы.") : translated("lobby.no_reserve","Нет свободного резерва.");
             me = old == null ? new Match.Member(player.getGameProfile().getName()) : old;
             if(me.number==0)me.number=++s.nextMember;
             s.team.put(key,me);
@@ -97,20 +104,20 @@ final class Orders {
             me.respawn = respawn;
             me.fieldRevived = revived;
             if (down > 0 || respawn > 0) player.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
-            return "Добро пожаловать. Откройте штаб через /lb.";
+            return translated("lobby.welcome","Добро пожаловать. Откройте штаб через /lb.");
         }
-        if (action.equals("save") && lead) return "Контрольная точка сохранена.";
+        if (action.equals("save") && lead) return translated("lobby.saved","Контрольная точка сохранена.");
         if(s.stalled) {
-            if(!lead)return "Решение о завершении принимает ведущий";
-            if(action.equals("recover"))return m.recover(level);
+            if(!lead)return translated("lobby.host_only","Решение о завершении принимает ведущий");
+            if(action.equals("recover"))return new Receipt(Status.REPLY,m.recover(level));
             if(action.equals("close")) {
                 s.stalled=false;
                 s.stopped=true;
                 s.phase=Match.Phase.FINISHED;
                 s.returnIn=1200;
-                return "Партия закрыта без результата";
+                return translated("lobby.closed","Партия закрыта без результата");
             }
-            return "Нет сил для продолжения · /lb recover или /lb close";
+            return translated("lobby.stalled","Нет сил для продолжения · /lb recover или /lb close");
         }
         if (action.equals("pause") && lead && m.active()) {
             boolean pause=switch(line) {
@@ -119,7 +126,7 @@ final class Orders {
                 case "pause off" -> false;
                 default -> throw new IllegalArgumentException("pause on/off");
             };
-            if(s.paused==pause)return pause?"Перерыв уже начался.":"Матч уже идёт.";
+            if(s.paused==pause)return pause?translated("lobby.already_paused","Перерыв уже начался."):translated("lobby.already_active","Матч уже идёт.");
             s.paused=pause;
             s.team.values().forEach(member->member.breakPosition=null);
             if(pause)level.players().forEach(p->MatchServer.holdPosition(m,p));
@@ -127,33 +134,33 @@ final class Orders {
                 m.campaign.pause(pause);
                 s.checkAttendance=!pause;
             }
-            return pause ? "Перерыв · партия сохранена. Можно выйти из игры." : "Кампания продолжается.";
+            return pause ? translated("lobby.pause","Перерыв · партия сохранена. Можно выйти из игры.") : translated("lobby.resume","Кампания продолжается.");
         }
         if ((action.equals("lead") || action.equals("deputy")) && lead) {
             for (var entry : s.team.entrySet()) if (entry.getValue().name.equalsIgnoreCase(arg(a,1))) {
                 if(action.equals("deputy")) {
-                    if(entry.getKey().equals(s.leader))return "Командующий уже руководит операцией.";
+                    if(entry.getKey().equals(s.leader))return translated("lobby.already_leader","Командующий уже руководит операцией.");
                     s.deputy=entry.getKey();
                     String text="Заместитель — "+entry.getValue().name;
                     m.note(text);
-                    return text;
+                    return new Receipt(Status.REPLY,text);
                 }
                 s.leader = entry.getKey();
                 if(s.leader.equals(s.deputy))s.deputy="";
                 String text="Командование передано " + entry.getValue().name;
                 m.note(text);
-                return text;
+                return new Receipt(Status.REPLY,text);
             }
-            return "Такого бойца нет в отряде.";
+            return translated("lobby.not_found","Такого бойца нет в отряде.");
         }
-        if (me == null || player.serverLevel() != level) return "Сначала вступите в отряд.";
+        if (me == null || player.serverLevel() != level) return translated("lobby.join_first","Сначала вступите в отряд.");
         if (action.equals("kit") && s.phase == Match.Phase.LOBBY) {
             String kit = arg(a,1);
-            if (!Board.KITS.contains(kit)) return "Неизвестный класс.";
+            if (!Board.KITS.contains(kit)) return translated("lobby.unknown_kit","Неизвестный класс.");
             me.kit = kit;
             me.ready = false;
             Participants.equip(player,kit);
-            return "Выбран класс «" + Board.ROLES.get(Board.KITS.indexOf(kit)) + "».";
+            return new Receipt(Status.REPLY,"Выбран класс «" + Board.ROLES.get(Board.KITS.indexOf(kit)) + "».","lobby.kit","kit."+kit);
         }
         if (action.equals("ready") && s.phase == Match.Phase.LOBBY) {
             me.ready = a.length==1 ? !me.ready : switch (a[1]) {
@@ -161,20 +168,20 @@ final class Orders {
                 case "no" -> false;
                 default -> throw new IllegalArgumentException("Invalid ready state");
             };
-            return me.ready ? "Готовность подтверждена." : "Готовность снята.";
+            return me.ready ? translated("lobby.ready","Готовность подтверждена.") : translated("lobby.unready","Готовность снята.");
         }
         if (action.equals("start") && lead && s.phase == Match.Phase.LOBBY) {
-            if (s.team.values().stream().anyMatch(member -> !member.ready)) return "Дождитесь готовности команды.";
+            if (s.team.values().stream().anyMatch(member -> !member.ready)) return translated("lobby.wait_team","Дождитесь готовности команды.");
             m.start();
-            return "Операция началась!";
+            return translated("lobby.start","Операция началась!");
         }
         if(line.equals("replay campaign") && lead && s.phase==Match.Phase.FINISHED && m.campaign!=null) {
             m.replay(level);
-            return "Возвращаемся в лобби. Идёт восстановление карты.";
+            return translated("lobby.reset","Возвращаемся в лобби. Идёт восстановление карты.");
         }
         if (action.equals("replay") && s.phase == Match.Phase.FINISHED && m.mill != null && lead) {
             String variant = arg(a,1);
-            if (!VARIANTS.contains(variant)) return "Неизвестный сценарий.";
+            if (!VARIANTS.contains(variant)) return translated("lobby.variant","Неизвестный сценарий.");
             m.actors.clear();
             m.scene.clear();
             Medics.clear(level,m);
@@ -196,24 +203,32 @@ final class Orders {
                 member.ready = false;
                 Participants.spawn(level,p,m.map.spawn(true),member);
             }
-            return "Полигон готов к повторному запуску.";
+            return translated("lobby.training","Полигон готов к повторному запуску.");
         }
         if (action.equals("channel")) {
-            if (!CHANNELS.contains(arg(a,1))) return "Нет такого канала.";
+            if (!CHANNELS.contains(arg(a,1))) return translated("lobby.unknown_channel","Нет такого канала.");
             me.channel = a[1];
-            return "Рация · " + me.channel;
+            return new Receipt(Status.REPLY,"Рация · " + me.channel,"lobby.channel","radio.channel."+me.channel);
         }
         if (action.equals("radio")) {
             String text = line.substring(5).strip();
-            if (text.isBlank() || text.contains("§")) return "Введите сообщение.";
+            if (text.isBlank() || text.contains("§")) return translated("lobby.empty_message","Введите сообщение.");
             for (var p : level.players()) {
                 var member = s.team.get(Match.id(p));
                 if (member != null && (member.channel.equals(me.channel) || me.channel.equals("sos") || Stations.hears(p.getUUID(),me.channel)))
                     p.sendSystemMessage(Component.literal("§6[" + me.channel + "] §f" + me.name + " » " + text));
             }
-            return "Передано в эфир.";
+            return translated("lobby.sent","Передано в эфир.");
         }
-        if (!m.active() || s.paused) return "Операция не идёт.";
+        if (!m.active() || s.paused) return translated("lobby.inactive","Операция не идёт.");
+        return new Receipt(Status.REPLY,field(level,player,m,line,a,lead));
+    }
+
+    private static String field(ServerLevel level, ServerPlayer player, Match m, String line, String[] a, boolean lead) {
+        String action=a[0];
+        String key=Match.id(player);
+        var s=m.s;
+        var me=s.team.get(key);
         if(action.equals("signal") && (a.length==2 || a.length>2 && a[1].equals("done"))) {
             if(me.respawn>0 || !player.isAlive() || player.isSpectator() && me.down==0 || m.time()<me.nextSignal)
                 return "Дождитесь следующей передачи.";

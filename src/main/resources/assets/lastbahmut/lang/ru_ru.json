@@ -8,5 +8,11 @@
   "key.lastbahmut.spot": "Разведдонесение",
   "key.lastbahmut.radio": "Рация с кнопкой речи / сигналы без голоса",
   "key.lastbahmut.carry": "Поднять или опустить раненого",
-  "dimension.lastbahmut.front": "Последний Бахмут"
+  "dimension.lastbahmut.front": "Последний Бахмут",
+  "lastbahmut.subtitle.hit": "+ Попадание",
+  "lastbahmut.subtitle.shield": "◈ Щит противника",
+  "lastbahmut.subtitle.block": "◈ Блок",
+  "lastbahmut.subtitle.break": "◈ Щит сбит · 2,5 с на удар",
+  "lastbahmut.subtitle.interrupt": "× Выстрел сорван",
+  "lastbahmut.subtitle.draw": "◎ Полное натяжение"
 }

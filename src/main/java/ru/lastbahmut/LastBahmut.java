@@ -12,6 +12,7 @@ public final class LastBahmut {
 
     public LastBahmut(IEventBus modBus) {
         ru.lastbahmut.platform.FieldBlocks.register(modBus);
+        ru.lastbahmut.platform.FrontAudio.register(modBus);
         modBus.addListener(Link::register);
         ru.lastbahmut.platform.map.CampaignChunks.register(modBus,NeoForge.EVENT_BUS);
         MatchServer.register(NeoForge.EVENT_BUS);

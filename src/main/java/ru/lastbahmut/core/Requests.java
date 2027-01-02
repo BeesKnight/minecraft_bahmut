@@ -35,14 +35,33 @@ public final class Requests {
         }
     }
 
-    private record Entry(String body, String reply) {}
+    public enum Status { REPLY, STALE, CHANGED }
+    /** Retain the reason, so a replay after reconnect can be presented in another language. */
+    public record Receipt(Status status, String reply, String key, String argumentKey) {
+        public Receipt(Status status, String reply) { this(status, reply, "", ""); }
+        public static Receipt translated(String key, String reply) {
+            return new Receipt(Status.REPLY,reply,key,"");
+        }
+    }
+    private record Entry(String body, Receipt receipt) {}
     private final Map<String, Entry> recent = new LinkedHashMap<>();
     public boolean seen(UUID actor,UUID request) {return recent.containsKey(actor+"/"+request);}
     public String execute(UUID actor, UUID request, long expected, long actual, String body, Supplier<String> action) {
+        var result=receipt(actor,request,expected,actual,body,action);
+        return switch(result.status()) {
+            case REPLY -> result.reply();
+            case CHANGED -> "Запрос с таким номером уже был изменён.";
+            case STALE -> "План уже изменён. Проверьте обновление и повторите.";
+        };
+    }
+    public Receipt receipt(UUID actor, UUID request, long expected, long actual, String body, Supplier<String> action) {
+        return issue(actor,request,expected,actual,body,()->new Receipt(Status.REPLY,action.get()));
+    }
+    public Receipt issue(UUID actor, UUID request, long expected, long actual, String body, Supplier<Receipt> action) {
         String key = actor + "/" + request;
         Entry hit = recent.get(key);
-        if (hit != null) return hit.body.equals(body) ? hit.reply : "Запрос с таким номером уже был изменён.";
-        String result = expected != actual ? "План уже изменён. Проверьте обновление и повторите." : action.get();
+        if (hit != null) return hit.body.equals(body) ? hit.receipt : new Receipt(Status.CHANGED,"");
+        Receipt result = expected != actual ? new Receipt(Status.STALE,"") : action.get();
         if (recent.size() >= 256) recent.remove(recent.keySet().iterator().next());
         recent.put(key, new Entry(body, result));
         return result;

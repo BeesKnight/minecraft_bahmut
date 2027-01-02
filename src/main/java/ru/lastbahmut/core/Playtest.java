@@ -21,6 +21,7 @@ public final class Playtest {
     private static final Set<String> SUPPLY=Set.of("refit","once","regular","lead","pause","resume","recall",
             "redirect","auto","bridge","ford","urgent","cancel","add","issue","production","create","batch","policy");
     public enum Activity { FIELD, MENU, PLANNING, RIDE, AID, INACTIVE }
+    public enum Refusal { UNAVAILABLE, STALE, ARGUMENTS }
     private Playtest() {}
     public record Participant(int number,String role,String profile) {
         public Participant {
@@ -169,10 +170,16 @@ public final class Playtest {
                 (submitted?"submitted":"cancelled")+" ms="+Math.max(0,elapsed);
     }
     public static String action(Participant actor,long tick,String command,String reply,boolean repeated,long durationMs) {
+        return action(actor,tick,command,reply,repeated,durationMs,null);
+    }
+
+    /** A translated network refusal must not be classified by the text shown to the player. */
+    public static String action(Participant actor,long tick,String command,String reply,boolean repeated,long durationMs,Refusal refusal) {
         String[] parts=command.strip().split("\\s+",5);
         if(!ACTIONS.contains(parts[0]))return "";
         String target=target(parts);
-        String result=repeated?"replayed reason=duplicate":outcome(parts[0],reply);
+        String result=repeated?"replayed reason=duplicate":
+                refusal!=null?"denied reason="+refusal.name().toLowerCase(Locale.ROOT):outcome(parts[0],reply);
         return actor.prefix(tick)+" event="+parts[0]+" target="+target+" answer="+result+" ms="+Math.max(0,durationMs);
     }
     public static void log(String line) {

@@ -36,6 +36,32 @@ class ContractsTest {
         assertNotEquals("1",restored.execute(user,UUID.randomUUID(),7,9,"send",()->fail("stale")));
         assertEquals("2",restored.execute(UUID.randomUUID(),request,9,9,"send",()->""+count.incrementAndGet()));
     }
+    @Test void replayRetainsTheRefusalTypeIndependentlyOfPresentation() {
+        var requests=new Requests();
+        var actor=UUID.randomUUID();
+        var id=UUID.randomUUID();
+        var stale=requests.receipt(actor,id,1,2,"send",()->fail("outdated request executed"));
+        assertEquals(Requests.Status.STALE,stale.status());
+        var json=new Gson();
+        var restored=json.fromJson(json.toJson(requests),Requests.class);
+        assertEquals(stale,restored.receipt(actor,id,2,2,"send",()->fail("replayed request executed")));
+        assertEquals(Requests.Status.CHANGED,restored.receipt(actor,id,2,2,"cancel",()->fail("reused ID")).status());
+        assertEquals(stale,restored.receipt(actor,id,2,2,"send",()->fail("original receipt overwritten")));
+        var literal="План уже изменён. Проверьте обновление и повторите.";
+        var actual=restored.receipt(actor,UUID.randomUUID(),2,2,"send",()->literal);
+        assertEquals(new Requests.Receipt(Requests.Status.REPLY,literal),actual);
+    }
+    @Test void aRestoredOrderRetainsBothTranslationKeysAndNeverReissuesTheKit() {
+        var requests=new Requests();
+        var actor=UUID.randomUUID();
+        var id=UUID.randomUUID();
+        var first=requests.issue(actor,id,3,3,"kit medic",
+                ()->new Requests.Receipt(Requests.Status.REPLY,"Выбран класс «Медик».","lobby.kit","kit.medic"));
+        var gson=new Gson();
+        var restored=gson.fromJson(gson.toJson(requests),Requests.class);
+        assertEquals(first,restored.issue(actor,id,3,8,"kit medic",()->fail("kit issued twice")));
+        assertEquals(Requests.Status.CHANGED,restored.issue(actor,id,8,8,"kit scout",()->fail()).status());
+    }
     @Test void pigeonPermissionAndArrival() {
         var intel = new Dispatch();
         assertTrue(intel.send("a","Пехота",9,15,0,120,false));

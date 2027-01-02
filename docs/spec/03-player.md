@@ -17,7 +17,7 @@
 | Исполнитель | Единоличные файлы, новые классы | Что сдаёт |
 |---|---|---|
 | A. Основа клиента | FrontClient, Ink, FieldBindings, новые client/ui, src/locale/03/ru_ru.json и en_us.json | Отрисовка, настройки мода, единый цикл ввода, смена кампании, токены оформления, перевод и фокус. Общие тесты FieldInterfaceTest |
-| B. Поле | SoloHud, FieldAlerts, FieldBearing, FrontWeather, HamletGuide, новые client/hud | HUD, предупреждения, маршрут до цели, ранения и помощь, погода. Включая DeliveryAlertTest |
+| B. Поле | SoloHud, FieldAlerts, FieldSubtitles, FieldBearing, FrontWeather, HamletGuide, новые client/hud | HUD, предупреждения, маршрут до цели, ранения и помощь, погода. Включая DeliveryAlertTest |
 | C. Карта | Chart, TacticalMap, MapPosition, MiniMap, новые client/cartography | Масштаб, рельеф, туман войны, знаки, фильтры, выделение рамкой, преобразования координат |
 | D. Штаб | OperationsScreen, CommandPanel, DeskSection, CampaignMenu, FieldGuide, новые client/desk | Четыре раздела, выбор объектов и подразделений, подробные приказы, сводка, возвращение и итоги |
 | E. Полевые действия | FieldTarget, FieldReport, HamletPanel, RideScreen, RideChoices, ../platform/FieldUse, новые client/interactions и platform/Interaction* | Прицел и назначение действия, доставка, носилки, транспорт, быстрая помощь и сигналы. FieldUse остаётся без зависимостей от клиента |

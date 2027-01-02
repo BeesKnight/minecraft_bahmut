@@ -47,7 +47,7 @@ final class SiegeEffects {
         level.sendParticles(ParticleTypes.FLASH,x,65.5,z,1,0,0,0,0);
         level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,x,65.5,z,14,.32,.2,.32,.03);
         level.sendParticles(ParticleTypes.FLAME,x,65.5,z,18,.18,.18,.18,.11);
-        level.playSound(null,p.x(),66,p.z(),SoundEvents.GENERIC_EXPLODE.value(),SoundSource.BLOCKS,4,.65f);
+        FrontAudio.artillery(level,x,p.at(p.launch()).y(),z,0);
     }
 
     private static Display.BlockDisplay model(ServerLevel level, Round round) {
@@ -147,7 +147,7 @@ final class SiegeEffects {
         level.sendParticles(ParticleTypes.LARGE_SMOKE,x,y+.55,z,22,.55,.48,.55,.18);
         level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK,Blocks.COARSE_DIRT.defaultBlockState()),
                 x,y+.32,z,32,.72,.26,.72,.36);
-        level.playSound(null,x,y,z,SoundEvents.GENERIC_EXPLODE.value(),SoundSource.BLOCKS,3,1);
+        FrontAudio.artillery(level,x,y,z,round.radius);
         boolean human=impact.shot().human();
         double radius=round.radius;
         var projected=new HashSet<Long>();

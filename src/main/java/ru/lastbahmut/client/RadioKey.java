@@ -4,6 +4,7 @@ import ru.lastbahmut.voice.RadioSwitch;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -42,13 +43,18 @@ public final class RadioKey {
     static String keyName(){return KEY.getTranslatedKeyMessage().getString();}
     static boolean interrupted(){return interruptedUntil>net.minecraft.Util.getMillis();}
     static boolean ready(){return control.ready(System.nanoTime());}
+    static String channelName(String id) {
+        return Component.translatableWithFallback("lastbahmut.06.radio.channel."+id,id).getString();
+    }
+
     static String status() {
-        if(RadioSwitch.waiting())return "Рация · отпустите кнопку речи";
-        if(interrupted())return "Рация · эфир завершён";
-        if(control.releaseRequired())return "Рация · отпустите "+keyName();
+        if(RadioSwitch.waiting())return Component.translatable("lastbahmut.06.radio.release_voice").getString();
+        if(interrupted())return Component.translatable("lastbahmut.06.radio.ended").getString();
+        if(control.releaseRequired())return Component.translatable("lastbahmut.06.radio.release_key",keyName()).getString();
         if(!control.pressed())return null;
-        return (ready()?"● Готово · нажмите речь":"○ Жду частоту")+" · "+
-                control.channel().toUpperCase(java.util.Locale.ROOT);
+        // The HUD trims on the right, so both translations put the destination first.
+        return Component.translatable(ready()?"lastbahmut.06.radio.ready":"lastbahmut.06.radio.waiting",
+                channelName(control.channel())).getString();
     }
 
     static void phrases(Minecraft mc) {

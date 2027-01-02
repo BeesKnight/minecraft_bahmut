@@ -20,6 +20,15 @@ import java.util.UUID;
 public final class SmokeClient {
     private static final String PROFILE = System.getProperty("lastbahmut.smoke");
     private static int stage, ticks, wait;
+    private static final java.util.List<String> heard = new java.util.ArrayList<>();
+
+    @SubscribeEvent
+    public static void onSound(net.neoforged.neoforge.client.event.sound.PlaySoundEvent event) {
+        if (PROFILE != null && PROFILE.startsWith("audio-") &&
+                event.getOriginalSound().getLocation().getNamespace().equals("lastbahmut"))
+            heard.add(event.getName());
+    }
+
     private static String world;
     private static boolean sprint;
     private static int beforeCrew;
@@ -111,6 +120,37 @@ public final class SmokeClient {
         }
         if (stage==0 || mc.player==null || mc.level==null || mc.getSingleplayerServer()==null ||
                 !mc.getSingleplayerServer().getWorldData().getLevelName().equals(world)) return;
+        if (PROFILE.startsWith("audio-")) {
+            if (stage == 1) {
+                var id = mc.player.getUUID();
+                var server = mc.getSingleplayerServer();
+                server.execute(() -> {
+                    var player = server.getPlayerList().getPlayer(id);
+                    ru.lastbahmut.platform.FrontAudio.intro(player);
+                    ru.lastbahmut.platform.FrontAudio.intro(player);
+                    ru.lastbahmut.network.AudioLink.send(player, ru.lastbahmut.audio.BattleSound.at(160,0,0,0));
+                    ru.lastbahmut.network.AudioLink.send(player, ru.lastbahmut.audio.BattleSound.at(-2,1,1,6));
+                });
+                step(201);
+                return;
+            }
+            if (stage == 201) {
+                if (heard.size() < 3 && ticks < wait+60) return;
+                String order = PROFILE.equals("audio-ru") ? "intro.order_ru" : "intro.order_en";
+                if (!heard.equals(java.util.List.of(order, "battle.impact", "battle.distant")))
+                    throw new IllegalStateException("Unexpected order, duplicates or missing audio: "+heard);
+                for (String key : heard) {
+                    var loc = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("lastbahmut",key);
+                    var eventSet = mc.getSoundManager().getSoundEvent(loc);
+                    if (eventSet == null || eventSet.getWeight() == 0)
+                        throw new IllegalStateException("Missing sound: "+loc);
+                }
+                System.out.println("LB-AUDIO PASS "+heard);
+                shot(mc,"order");
+                step(11);
+                return;
+            }
+        }
         var board=FrontClient.board;
         if (board==null) return;
         String cmd=null;

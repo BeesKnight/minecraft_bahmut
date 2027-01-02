@@ -36,6 +36,8 @@ git status --short
 ./gradlew --version
 ./gradlew test --rerun
 ./gradlew build
+./gradlew runClient -PlbTestId=505009 -Psmoke=audio-ru
+./gradlew runClient -PlbTestId=505010 -Psmoke=audio-en
 ./gradlew runGameTestServer -PlbTestId=505001
 ./gradlew runClient -PlbTestId=505002 -Psmoke=long
 ./gradlew runClient -PlbTestId=505003 -Psmoke=blitz

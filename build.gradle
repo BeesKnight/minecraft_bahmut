@@ -18,9 +18,23 @@ def fieldModels = tasks.register('generateFieldModels', JavaExec) {
 }
 sourceSets.main.resources.srcDir(fieldModels)
 
+// Keep each team's translations independent. Only the merged dictionaries go into the mod.
+def localeBase = layout.projectDirectory.dir('src/main/resources/assets/lastbahmut/lang')
+def localeParts = layout.projectDirectory.dir('src/locale')
+def mergeLocales = tasks.register('mergeLocales', JavaExec) {
+    classpath = sourceSets.modelgen.runtimeClasspath
+    mainClass = 'LocaleCompiler'
+    inputs.files(localeBase.asFileTree, localeParts.asFileTree).withPathSensitivity(PathSensitivity.RELATIVE)
+    def destination = layout.buildDirectory.dir('generated/locales')
+    outputs.dir(destination)
+    args localeBase.asFile.absolutePath, localeParts.asFile.absolutePath,
+            destination.get().dir('assets/lastbahmut/lang').asFile.absolutePath
+}
+sourceSets.main.resources.exclude('assets/lastbahmut/lang/**')
+
 // Stable across checkout paths and platform line endings. Exclude dev smoke drivers.
 def identitySources = fileTree("src") {
-    include "main/java/**", "main/resources/**", "modelgen/java/**"
+    include "main/java/**", "main/resources/**", "modelgen/java/**", "locale/**"
 }
 def identityRoot = layout.projectDirectory.dir("src")
 def identityOutput = layout.buildDirectory.dir("generated/identity")
@@ -52,13 +66,17 @@ def smokeProfile = providers.gradleProperty('smoke').orNull
 // A test id isolates the world, screenshots and success marker as one run.
 def testId = providers.gradleProperty('lbTestId').orNull
 if (testId != null && !(testId ==~ /[0-9]{1,20}/)) throw new GradleException('Use a numeric lbTestId')
-def silentClient = smokeProfile != null || testId != null || project.hasProperty('lbSilent')
-def clientFolder = testId != null ? "run/check-client-${testId}" :
+def audition = project.hasProperty('lbAudition')
+if (audition && (testId == null || smokeProfile != null || project.hasProperty('lbSilent'))) {
+    throw new GradleException('Use -PlbAudition with a fresh numeric -PlbTestId and without -Psmoke or -PlbSilent')
+}
+def silentClient = !audition && (smokeProfile != null || testId != null || project.hasProperty('lbSilent'))
+def clientFolder = audition ? "run/audition-${testId}" : testId != null ? "run/check-client-${testId}" :
         smokeProfile != null ? 'run/smoke' : silentClient ? 'run/silent' : 'run/client'
 if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
 jar {
     exclude '**/SmokeAssault*.class', '**/SmokeBattleClient*.class', '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
-    exclude '**/SmokeCompany*.class'
+    exclude '**/SmokeCompany*.class', '**/acceptance/**'
     exclude 'data/lastbahmut/structure/stand.nbt'
 }
 tasks.register('playtestZip', Zip) {
@@ -97,6 +115,7 @@ neoForge {
                 environment 'ALSOFT_DRIVERS', 'null'
             }
             gameDirectory = file(clientFolder)
+            if (audition) systemProperty 'lastbahmut.audition', 'true'
             if (smokeProfile != null) systemProperty 'lastbahmut.smoke', smokeProfile
             if (project.hasProperty('fastCheck')) systemProperty 'lastbahmut.fastCheck', 'true'
         }
@@ -137,9 +156,21 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 // NeoForge userdev starts without authentication. Keep the dev instance on this machine.
 def devProperties = layout.projectDirectory.file(serverFolder + '/server.properties')
+if (audition) {
+    def folder = layout.projectDirectory.dir(clientFolder).asFile
+    def reserveAudition = tasks.register('reserveAuditionProfile') {
+        doLast {
+            // Atomically claim this profile before NeoForge creates the game directory.
+            folder.parentFile.mkdirs()
+            if (!folder.mkdir()) throw new GradleException("Cannot create ${folder}. Use a fresh -PlbTestId")
+        }
+    }
+    tasks.named('prepareClientRun') { dependsOn reserveAudition }
+}
 if (silentClient) {
     def options = layout.projectDirectory.file("${clientFolder}/options.txt")
     def defaults = 'soundCategory_master:0.0\nnarrator:0\n'
+    if (smokeProfile == 'audio-ru') defaults += 'lang:ru_ru\n'
     if (smokeProfile != null) defaults += 'onboardAccessibility:false\npauseOnLostFocus:false\ntutorialStep:none\n'
     def prepareSilent = tasks.register('prepareSilentClient') {
         doLast {
@@ -155,7 +186,7 @@ if (smokeProfile != null) {
     def marker = layout.projectDirectory.file("${clientFolder}/lb-smoke-result.txt")
     tasks.named('runClient') {
         doFirst {
-            if (!(smokeProfile in ['blitz','mill','assault','normal','long'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz, -Psmoke=normal, -Psmoke=long or -Psmoke=assault')
+            if (!(smokeProfile in ['blitz','mill','assault','normal','long','audio-ru','audio-en'])) throw new GradleException('Select -Psmoke=mill, blitz, normal, long, assault, audio-ru or audio-en')
             marker.asFile.text = 'RUNNING'
         }
         doLast {
@@ -179,12 +210,15 @@ tasks.named('runServer') {
 }
 
 processResources {
+    from(mergeLocales)
     def props = [mod_version: mod_version, minecraft_version: minecraft_version, neo_version: neo_version]
     inputs.properties props
     filesMatching('META-INF/neoforge.mods.toml') { expand props }
 }
 test {
     useJUnitPlatform()
+    // Per-worktree temp root. The crash-test child JVM sees the same canonical path on macOS.
+    systemProperty 'java.io.tmpdir', temporaryDir.canonicalPath
     maxParallelForks = 1
     testLogging { events 'skipped', 'failed' }
 }

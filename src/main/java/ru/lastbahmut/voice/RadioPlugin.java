@@ -3,6 +3,7 @@ package ru.lastbahmut.voice;
 import de.maxhenkel.voicechat.api.ForgeVoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import de.maxhenkel.voicechat.api.events.ClientReceiveSoundEvent;
 import de.maxhenkel.voicechat.api.events.ClientSoundEvent;
 import de.maxhenkel.voicechat.api.events.ClientVoicechatConnectionEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
@@ -21,6 +22,7 @@ public final class RadioPlugin implements VoicechatPlugin {
         var radio = RadioSwitch.SERVER;
         registration.registerEvent(ClientVoicechatConnectionEvent.class, e -> {
             if(!e.isConnected()) {
+                VoiceHearing.publish(1f);
                 RadioSwitch.disconnected();
                 return;
             }
@@ -28,15 +30,29 @@ public final class RadioPlugin implements VoicechatPlugin {
             RadioSwitch.connected(()->!client.isDisconnected() && !client.isMuted()
                     && !client.isDisabled() && client.getGroup()==null,client::isPushToTalkKeyPressed);
         });
+        registration.registerEvent(ClientReceiveSoundEvent.EntitySound.class, RadioPlugin::receive);
+        registration.registerEvent(ClientReceiveSoundEvent.LocationalSound.class, RadioPlugin::receive);
+        registration.registerEvent(ClientReceiveSoundEvent.StaticSound.class, RadioPlugin::receive);
         registration.registerEvent(ClientSoundEvent.class, e -> {
+            if(e.isCancelled())return;
             var client=e.getVoicechat();
-            if(!RadioSwitch.FRAMES.allow(System.nanoTime(),client.isPushToTalkKeyPressed(),
-                    client.isDisconnected() || client.isDisabled() || client.isMuted(),client.getGroup()!=null,e.isWhispering()))e.cancel();
+            short[] original=e.getRawAudio();
+            short[] audio=RadioSwitch.FRAMES.process(original,System.nanoTime(),client.isPushToTalkKeyPressed(),
+                    client.isDisconnected() || client.isDisabled() || client.isMuted(),client.getGroup()!=null,e.isWhispering());
+            if(audio==null)e.cancel();
+            else if(audio!=original)e.setRawAudio(audio);
         });
         registration.registerEvent(PlayerConnectedEvent.class, e -> radio.join(e.getConnection().getPlayer().getUuid()));
         registration.registerEvent(PlayerDisconnectedEvent.class, e -> radio.leave(e.getPlayerUuid()));
         registration.registerEvent(VoicechatServerStoppedEvent.class, e -> radio.clear());
         registration.registerEvent(MicrophonePacketEvent.class, this::route, -100);
+    }
+
+    private static void receive(ClientReceiveSoundEvent event) {
+        if (event.isCancelled() || event.getVoicechat().isDisabled()) return;
+        short[] original = event.getRawAudio();
+        short[] result = VoiceHearing.LISTENER.attenuate(original, System.nanoTime());
+        if (result != original) event.setRawAudio(result);
     }
 
     private static boolean enabled(VoicechatConnection connection) {

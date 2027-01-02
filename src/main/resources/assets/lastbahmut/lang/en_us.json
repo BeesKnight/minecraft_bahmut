@@ -8,5 +8,11 @@
   "key.lastbahmut.spot": "Report contact",
   "key.lastbahmut.radio": "Radio with voice key / text signals",
   "key.lastbahmut.carry": "Pick up or put down a casualty",
-  "dimension.lastbahmut.front": "Last Bahmut"
+  "dimension.lastbahmut.front": "Last Bahmut",
+  "lastbahmut.subtitle.hit": "+ Hit",
+  "lastbahmut.subtitle.shield": "◈ Enemy shield",
+  "lastbahmut.subtitle.block": "◈ Blocked",
+  "lastbahmut.subtitle.break": "◈ Shield down · 2.5 s to strike",
+  "lastbahmut.subtitle.interrupt": "× Shot interrupted",
+  "lastbahmut.subtitle.draw": "◎ Fully drawn"
 }

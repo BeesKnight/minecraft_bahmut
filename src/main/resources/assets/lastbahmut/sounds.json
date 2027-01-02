@@ -1,0 +1,22 @@
+{
+  "battle.distant": {
+    "subtitle": "lastbahmut.06.battle.distant",
+    "sounds": ["lastbahmut:battle/distant"]
+  },
+  "battle.impact": {
+    "subtitle": "lastbahmut.06.battle.impact",
+    "sounds": ["lastbahmut:battle/impact"]
+  },
+  "intro.carriage": {
+    "subtitle": "lastbahmut.06.intro.carriage",
+    "sounds": ["lastbahmut:intro/carriage"]
+  },
+  "intro.order_ru": {
+    "subtitle": "lastbahmut.06.intro.radio",
+    "sounds": [{"name": "lastbahmut:intro/order_ru", "stream": true}]
+  },
+  "intro.order_en": {
+    "subtitle": "lastbahmut.06.intro.radio",
+    "sounds": [{"name": "lastbahmut:intro/order_en", "stream": true}]
+  }
+}

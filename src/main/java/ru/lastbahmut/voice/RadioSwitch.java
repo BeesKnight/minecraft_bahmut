@@ -41,7 +41,8 @@ public final class RadioSwitch {
     public static boolean waiting() {return FRAMES.waiting();}
     public record Input(long session,boolean available,boolean waiting) {}
     public static synchronized Input observeInput(boolean inField) {
-        if(FRAMES.waiting())FRAMES.observeInput(inField,keyHeld());
+        // SVC may stop producing microphone callbacks immediately when PTT is released.
+        FRAMES.observeInput(inField,keyHeld());
         return new Input(session,available(),FRAMES.waiting());
     }
     public static long timeout() { return RadioState.TIMEOUT; }

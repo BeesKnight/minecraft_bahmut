@@ -153,12 +153,11 @@ public final class MatchServer {
                 var level=p.serverLevel().getServer().getLevel(FRONT);
                 if(level==null)return;
                 var m=Match.of(level);
-                String notice="Дождитесь ответа на предыдущее действие. Второе не выполнено.";
-                Link.send(p,Views.forPlayer(p,m),false,notice);
+                Link.send(p,Views.forPlayer(p,m),false,message("action.busy"));
                 var member=m.s.team.get(Match.id(p));
                 if(Playtest.ENABLED && member!=null)
                     Playtest.log(Playtest.action(new Playtest.Participant(member.number,member.role(),m.s.profile),
-                            m.time(),action.command(),notice,false,0));
+                            m.time(),action.command(),"",false,0,Playtest.Refusal.UNAVAILABLE));
             }
         }
     }
@@ -167,7 +166,7 @@ public final class MatchServer {
         var level = p.serverLevel().getServer().getLevel(FRONT);
         if (level == null) {
             if (line.equals("leave")) Participants.leave(p);
-            tell(p,"Не загружено измерение lastbahmut:front. Проверьте набор данных.");
+            tell(p,message("front.missing",FRONT.location().toString()));
             return 0;
         }
         var m = Match.of(level);
@@ -180,12 +179,12 @@ public final class MatchServer {
             return 1;
         }
         if (action!=null && !m.s.campaignId.equals(action.campaignId())) {
-            Link.send(p,Views.forPlayer(p,m),false,"Кампания сменилась. Проверьте обновлённый штаб.");
+            Link.send(p,Views.forPlayer(p,m),false,message("action.campaign_changed"));
             return 0;
         }
         if (line.equals("help")) {
-            tellMap(p,""," → Тыл → Снабжение · склады, рейсы, отход, казарма. Отряд → Связь · станция и частоты.");
-            tell(p,"/lb withdraw move|base <откуда> <куда> [срокСек] [повозки] [bridge|ford] [мест] [товар] [idПрикрытия]");
+            tell(p,message("help.map",Component.keybind("key.lastbahmut.hq")));
+            tell(p,message("help.withdraw"));
             tell(p,"/lb withdraw rush|cancel|repair|tow|route|reopen");
             return 1;
         }
@@ -204,8 +203,10 @@ public final class MatchServer {
         }
         if (line.length()>160 || line.isBlank()) return 0;
         long start = System.nanoTime();
-        String notice;
-        boolean replayed=false;
+        Component notice;
+        String reply="";
+        Playtest.Refusal refusal=null;
+        boolean replayed=false, welcome=false;
         try {
             UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
             replayed=Playtest.ENABLED && m.s.requests.seen(p.getUUID(),id);
@@ -214,8 +215,9 @@ public final class MatchServer {
                     (line.equals("join") || line.startsWith("kit ") || line.equals("ready yes") || line.equals("ready no"));
             long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
-            String reply = m.s.requests.execute(p.getUUID(),id,rev,before,line,()->{
-                String outcome = Orders.execute(level,p,m,line);
+            var receipt = m.s.requests.issue(p.getUUID(),id,rev,before,line,()->{
+                var result = Orders.issue(level,p,m,line);
+                String outcome = result.reply();
                 var who=m.s.team.get(Match.id(p));
                 if(who!=null && (outcome.startsWith("Приказ получен") || outcome.startsWith("Приказ принят")
                         || outcome.startsWith("Этап добавлен"))) {
@@ -223,7 +225,7 @@ public final class MatchServer {
                     m.returns.action(m,who,ru.lastbahmut.core.ReturnWatch.Action.ORDER);
                 }
                 m.s.revision++;
-                return outcome;
+                return result;
             });
             if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) {
                 updateChannels(level,m);
@@ -231,25 +233,34 @@ public final class MatchServer {
                         || line.startsWith("replay "))m.checkpoint();
                 else m.commit(id);
             }
-            // The active client receives the same receipt in the field or the open panel.
-            if(action==null || !m.active())tell(p,reply);
-            notice=reply;
-            if(action!=null && !m.active())p.displayClientMessage(Component.literal(reply),true);
+            reply=receipt.reply();
+            welcome = receipt.key().equals("lobby.welcome") || receipt.key().equals("lobby.restored");
+            if(receipt.status()!=Requests.Status.REPLY)refusal=Playtest.Refusal.STALE;
+            if(receipt.status()==Requests.Status.CHANGED)replayed=false;
+            notice=switch(receipt.status()) {
+                case STALE -> message("action.stale");
+                case CHANGED -> message("action.changed");
+                case REPLY -> receipt.key().isEmpty() ? Component.literal(reply.substring(0,Math.min(2048,reply.length())))
+                        : receipt.argumentKey().isEmpty() ? message(receipt.key())
+                        : message(receipt.key(),message(receipt.argumentKey()));
+            };
+            if(action==null || !m.active())tell(p,notice);
+            if(action!=null && !m.active())p.displayClientMessage(notice,true);
         } catch (IllegalArgumentException ex) {
-            notice="Не удалось выполнить приказ. Проверьте аргументы команды.";
+            refusal=Playtest.Refusal.ARGUMENTS;
+            notice=message("action.invalid");
             tell(p,notice);
         }
         var updated=Views.forPlayer(p,m);
         Link.send(p,updated,false,notice);
-        if(!replayed && line.strip().equals("join") && (notice.startsWith("Добро пожаловать")
-                || notice.startsWith("Позиция в матче восстановлена")))welcome(p,updated);
+        if(!replayed && welcome)welcome(p,updated);
         if(line.startsWith("interact card "))Facilities.refresh(p,m);
         long elapsed=System.nanoTime()-start;
         metrics.order(elapsed);
         if(Playtest.ENABLED) {
             var member=m.s.team.getOrDefault(Match.id(p),m.s.departed.get(Match.id(p)));
             if(member!=null)Playtest.log(Playtest.action(new Playtest.Participant(member.number,member.role(),m.s.profile),
-                    m.time(),line,notice,replayed,elapsed/1_000_000));
+                    m.time(),line,reply,replayed,elapsed/1_000_000,refusal));
         }
         return 1;
     }
@@ -257,18 +268,21 @@ public final class MatchServer {
     private static void welcome(ServerPlayer player,ru.lastbahmut.api.Board board) {
         var summary=Views.arrival(board);
         if(summary.isEmpty())return;
-        if(board.field().casualty())tellMap(player,summary+". "," → Медицина");
+        if(board.field().casualty())tell(player,message("arrival.medicine",summary,Component.keybind("key.lastbahmut.hq")));
         else if(board.profile().equals("long") && board.marks().stream().anyMatch(a->a.kind().equals("friend")))
-            tellMap(player,summary+". "," → Штаб → К товарищу");
+            tell(player,message("arrival.friend",summary,Component.keybind("key.lastbahmut.hq")));
         else tell(player,summary);
     }
 
-    private static void tellMap(ServerPlayer p,String start,String end) {
-        p.sendSystemMessage(Component.literal("§6[Бахмут] §r"+start)
-                .append(Component.keybind("key.lastbahmut.hq")).append(end));
+    private static Component message(String key,Object... arguments) {
+        return Component.translatable("lastbahmut.06."+key,arguments);
     }
     private static void tell(ServerPlayer p,String text) {
-        p.sendSystemMessage(Component.literal("§6[Бахмут] §r"+text));
+        tell(p,Component.literal(text));
+    }
+    private static void tell(ServerPlayer p,Component text) {
+        var title=Component.translatable("lastbahmut.06.chat.prefix").withStyle(net.minecraft.ChatFormatting.GOLD);
+        p.sendSystemMessage(Component.empty().append(title).append(" ").append(text));
     }
     private static void connect(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer p)) return;
@@ -278,12 +292,12 @@ public final class MatchServer {
         if (Participants.enrolled(p) && (!m.s.team.containsKey(Match.id(p)) || p.serverLevel()!=level)) Participants.leave(p);
         var member=m.s.team.get(Match.id(p));
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
-            tell(p,"У вас есть сохранённая позиция на фронте. Введите /lb join для возврата.");
+            tell(p,message("arrival.restore"));
         if(p.serverLevel()==level) {
             TruceLine.check(level,m,p);
             if(m.s.paused)holdPosition(m,p);
         }
-        if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tellMap(p,""," или /lb — открыть штаб. /lb leave — вернуться.");
+        if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,message("arrival.start",Component.keybind("key.lastbahmut.hq")));
         var live=Views.forPlayer(p,m);
         Link.send(p,live,member!=null && m.s.paused);
         if(member!=null && !member.needsRestore && p.serverLevel()==level)welcome(p,live);
@@ -350,7 +364,7 @@ public final class MatchServer {
                 m.s.phase = Match.Phase.LOBBY;
                 m.s.revision++;
                 m.checkpoint();
-                for (var p : server.getPlayerList().getPlayers()) tellMap(p,"Карта готова! Нажмите "," или введите /lb join.");
+                for (var p : server.getPlayerList().getPlayers()) tell(p,message("arrival.ready",Component.keybind("key.lastbahmut.hq")));
             } else if (now % 100 == 0) m.setDirty();
         } else if (m.active()) {
             List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();
@@ -427,7 +441,7 @@ public final class MatchServer {
         m.note(text);
         s.revision++;
         m.checkpoint();
-        for(var player:players)tell(player,text);
+        for(var player:players)tell(player,message("command.transfer",s.team.get(candidate).name));
     }
 
     static void checkExhaustion(Match m,List<ServerPlayer> players) {
@@ -436,7 +450,7 @@ public final class MatchServer {
         m.s.stalled=m.s.paused=true;
         m.campaign.pause(true);
         m.s.revision++;
-        players.forEach(p->tell(p,"Нет сил для продолжения. Ведущий · /lb recover или /lb close"));
+        players.forEach(p->tell(p,message("command.exhausted")));
         m.checkpoint();
     }
 

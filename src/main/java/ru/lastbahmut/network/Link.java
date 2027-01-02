@@ -1,8 +1,11 @@
 package ru.lastbahmut.network;
 
 import com.google.gson.Gson;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -25,15 +28,16 @@ public final class Link {
         public static final Type<Action> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(LastBahmut.ID, "action"));
         @Override public Type<Action> type() { return TYPE; }
     }
-    public record Update(String json, boolean open,String message) implements CustomPacketPayload {
+    public record Update(String json, boolean open,Optional<Component> message) implements CustomPacketPayload {
         public static final Type<Update> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(LastBahmut.ID, "update"));
         @Override public Type<Update> type() { return TYPE; }
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
         ru.lastbahmut.voice.RadioSwitch.register(event);
-        var channel = event.registrar("8-"+ru.lastbahmut.core.BuildIdentity.ID);
+        var channel = event.registrar("9-"+ru.lastbahmut.core.BuildIdentity.ID);
         FacilityLink.register(channel);
+        AudioLink.register(channel);
         channel.playToServer(Action.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(36), Action::campaignId,
                 ByteBufCodecs.stringUtf8(36), Action::id, ByteBufCodecs.VAR_LONG, Action::revision,
@@ -42,11 +46,12 @@ public final class Link {
         });
         channel.playToClient(Update.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(220000), Update::json, ByteBufCodecs.BOOL, Update::open,
-                ByteBufCodecs.stringUtf8(2048),Update::message,Update::new), (msg, ctx) -> {
+                ComponentSerialization.OPTIONAL_STREAM_CODEC,Update::message,Update::new), (msg, ctx) -> {
                     Board incoming=JSON.fromJson(msg.json(), Board.class);
                     current=incoming.campaignId();
                     receive.accept(incoming, msg.open());
-                    if (!msg.message().isEmpty()) notice.accept(msg.message());
+                    // Resolve translatable components only after delivery, using this client's locale.
+                    msg.message().map(Component::getString).filter(text->!text.isEmpty()).ifPresent(notice);
                 });
     }
 
@@ -55,9 +60,9 @@ public final class Link {
     }
 
     public static void send(ServerPlayer player, Board view, boolean open) {
-        send(player,view,open,"");
+        PacketDistributor.sendToPlayer(player,new Update(JSON.toJson(view),open,Optional.empty()));
     }
-    public static void send(ServerPlayer player, Board view, boolean open,String message) {
-        PacketDistributor.sendToPlayer(player, new Update(JSON.toJson(view), open,message.substring(0,Math.min(2048,message.length()))));
+    public static void send(ServerPlayer player, Board view, boolean open,Component message) {
+        PacketDistributor.sendToPlayer(player,new Update(JSON.toJson(view),open,Optional.of(message)));
     }
 }

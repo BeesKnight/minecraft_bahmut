@@ -60,6 +60,14 @@ final class PlaytestTest {
         assertTrue(Playtest.action(actor,20,"command 47 follow","План уже изменён.",false,1).contains("denied reason=stale"));
         assertTrue(Playtest.action(actor,21,"command 47 follow","Приказ принят",true,1).contains("replayed reason=duplicate"));
     }
+    @Test void networkRefusalsHaveLocaleIndependentMeasurements() {
+        var line=Playtest.action(actor,10,"command 2 signal","Приказ принят",false,4,Playtest.Refusal.STALE);
+        assertTrue(line.endsWith("answer=denied reason=stale ms=4"));
+        assertEquals(line,Playtest.action(actor,10,"command 2 signal","",false,4,Playtest.Refusal.STALE));
+        assertTrue(Playtest.action(actor,10,"command 2 signal","",true,4,Playtest.Refusal.STALE)
+                .endsWith("answer=replayed reason=duplicate ms=4"));
+        assertEquals("",Playtest.action(actor,10,"chat Private","",false,1,Playtest.Refusal.ARGUMENTS));
+    }
     @Test void aWorkshopShiftHasAnOutcomeWithoutLeakingTheSessionToken() {
         var c=ru.lastbahmut.campaign.Campaign.start("long",1,6,42);
         var map=ru.lastbahmut.maps.BattleMap.load("long");
