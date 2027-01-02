@@ -118,6 +118,93 @@ class StationDraftTest {
         assertEquals("open", d.submit(Action.SIGN, 70).kit());
     }
 
+    @Test void theNoticeYieldsToTheNextStepAndTheBellUsesTheServerCountdown() {
+        var c = register();
+        var book = new StationDraft(sheet(c, null, ""));
+        assertEquals("kit", book.guide());
+        equip(c);
+        c.lockProfile(c.view(FIRST).plan());
+        book.refresh(sheet(c, null, ""), 100);
+        assertEquals("contract", book.guide());
+        assertEquals("map", book.readiness());
+        var sign = book.submit(Action.SIGN, 120);
+        var receipt = c.apply(FIRST, sign, true);
+        book.refresh(sheet(c, sign, receipt.result().key()), 160);
+        assertEquals("board", book.guide());
+        assertEquals(1, book.signed());
+        assertEquals(Result.SIGNED.key(), book.feedback(165));
+        assertEquals("", book.feedback(4_000));
+        c.leave(SECOND);
+        c.ready(c.view(FIRST).plan(), new Ready(true, true, false, false));
+        book.refresh(sheet(c, null, ""), 4_010);
+        assertEquals("road", book.readiness());
+        c.ready(c.view(FIRST).plan(), new Ready(true, true, true, true));
+        c.tick();
+        book.refresh(sheet(c, null, ""), 4_100);
+        assertEquals("front", book.readiness());
+        assertEquals("ready", book.guide());
+        assertEquals(Contract.COUNTDOWN, book.view().remaining());
+        c.join(SECOND, "Bob");
+        book.refresh(sheet(c, null, ""), 4_110);
+        assertEquals("board", book.guide());
+        assertTrue(book.self().signed());
+    }
+
+    @Test void refreshedOrdersInvalidateAnOutstandingRequestAndOldAcknowledgements() {
+        var c = register();
+        equip(c);
+        var book = new StationDraft(sheet(c, null, ""));
+        var sign = book.submit(Action.SIGN, 5);
+        assertEquals(Result.SIGNED, c.apply(FIRST, sign, true).result());
+        var delayed = sheet(c, sign, Result.SIGNED.key());
+        var newRules = Rules.defaults().command(SECOND, FIRST);
+        var change = new Request(UUID.randomUUID(), 1, c.view(FIRST).version(), Action.CONFIGURE, "", newRules);
+        assertEquals(Result.CONFIGURED, c.apply(FIRST, change, true).result());
+        book.refresh(sheet(c, null, ""), 30);
+        book.refresh(delayed, 50);
+        assertFalse(book.self().signed());
+        assertFalse(book.retry(6000));
+        assertEquals(Result.STALE.key(), book.feedback(50));
+        assertEquals(-1, book.signedAt);
+    }
+
+    @Test void backwardNavigationWrapsAndNeverGrantsAuthorityToAReinforcement() {
+        var c = register();
+        equip(c);
+        var book = new StationDraft(sheet(c, null, ""));
+        book.cycle(Field.PROFILE, -1);
+        assertEquals("mill", book.draft.profile());
+        book.cycle(Field.VARIANT, -1);
+        assertEquals("raid", book.draft.variant());
+        book.cycle(Field.PROFILE, 1);
+        assertEquals(Rules.defaults(), book.draft);
+        var late = new StationDraft(new ArrivalView(Page.CONTRACT, c.view(FIRST), "", "", null,
+                FIRST, true, true, List.of(new Option("fort", "fort", 1, 0, false),
+                new Option("unsafe", "unsafe", 0, 0, true), new Option("post", "post", 1, 0, false))));
+        assertFalse(late.lead());
+        assertFalse(late.editable(Field.DIFFICULTY));
+        assertEquals("late", late.guide());
+        late.chooseRoute(-1);
+        assertEquals("post", late.route);
+        late.chooseRoute(-1);
+        assertEquals("fort", late.route);
+        late.submit(Action.SIGN, 50);
+        late.chooseRoute(-1);
+        assertEquals("fort", late.route);
+    }
+
+    @Test void smallScreensKeepTheButtonsBelowOrBesideBothTutorialNotifications() {
+        for (int w : List.of(320, 427, 640, 960)) for (int h : List.of(240, 300, 540))
+            for (int toast : List.of(0, 32, 64)) {
+                var sheet = DocumentLayout.fit(w, h, toast);
+                assertTrue(sheet.x() >= 0 && sheet.y() >= 0);
+                assertTrue(sheet.left(DocumentLayout.W) <= w && sheet.top(DocumentLayout.H) <= h);
+                assertTrue(sheet.y() >= toast || sheet.left(DocumentLayout.W) <= w - 160);
+                assertTrue(sheet.left(351) - sheet.left(193) >= 128);
+                assertTrue(sheet.top(222) - sheet.top(201) >= 14);
+            }
+    }
+
     private static ArrivalView late(Contract c, String offer, int ticks, int free) {
         return new ArrivalView(Page.CONTRACT, c.view(FIRST), "", "", null, FIRST, true, true,
                 List.of(new Option(offer, "lastbahmut.02.session.post", free, ticks, false)));
@@ -134,6 +221,8 @@ class StationDraftTest {
             for (var values : List.of(Rules.PROFILES, Rules.FIRE, Rules.WEATHER, Rules.PREPARATION, Rules.QUARTERMASTER))
                 for (String id : values) assertTrue(dict.has("lastbahmut.02.paper.value." + id), id);
             for (String id : Rules.VARIANTS) assertTrue(dict.has("lastbahmut.02.paper.variant." + id), id);
+            for (String step : List.of("kit", "contract", "board", "ready", "late", "late.wait"))
+                assertTrue(dict.has("lastbahmut.02.station.guide." + step), step);
             assertTrue(dict.keySet().stream().allMatch(k -> k.startsWith("lastbahmut.02.")));
         }
     }

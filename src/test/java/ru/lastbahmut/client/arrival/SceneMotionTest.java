@@ -62,4 +62,13 @@ class SceneMotionTest {
             assertEquals(0, SceneMotion.title(tick));
         }
     }
+
+    @Test void aNetworkPauseDoesNotLeaveTheCameraTiltedOrAdvanceTheConvoy() {
+        var motion = new SceneMotion();
+        motion.accept(frame(754, false), 0);
+        assertNotEquals(0f, motion.roll(0, false));
+        assertEquals(0f, motion.roll(300, false));
+        assertEquals(754, motion.tick(300));
+        assertTrue(motion.active());
+    }
 }

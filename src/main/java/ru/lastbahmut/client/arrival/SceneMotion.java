@@ -2,6 +2,7 @@ package ru.lastbahmut.client.arrival;
 
 import ru.lastbahmut.arrival.ArrivalFrame;
 import ru.lastbahmut.arrival.scene.Convoy;
+import ru.lastbahmut.arrival.scene.ConvoyRoute;
 
 /** Blend between received samples. A late packet never runs the film ahead of the server. */
 final class SceneMotion {
@@ -52,10 +53,14 @@ final class SceneMotion {
     float roll(long now, boolean reduced) {
         if (!moving() || reduced || !frame.winter()) return 0;
         double t = tick(now);
-        double speed = ease((t - Convoy.BOARD) / 50) * ease((Convoy.STOP - t) / 120);
-        double axle = .23 * Math.sin(t * .22) + .09 * Math.sin(t * .49 + .7);
+        // Keep the cadence tied to the same acceleration, recoil and braking as the wagon.
+        double progress = ConvoyRoute.progress(t);
+        double speed = progress - ConvoyRoute.progress(t - 1);
+        double axle = .23 * Math.sin(progress * .22) + .09 * Math.sin(progress * .49 + .7);
         double jolt = Math.max(0, t - Convoy.BLAST - 2);
         double shock = 1.65 * Math.exp(-jolt / 10) * Math.sin(jolt * .65);
-        return (float)((axle + shock) * speed);
+        // If packets stop, a passenger must not remain tilted at the peak of an impact.
+        double settle = 1 - ease((now - received - duration) / 240.);
+        return settle == 0 ? 0f : (float)((axle * speed + shock) * settle);
     }
 }

@@ -32,6 +32,10 @@ public final class ArrivalClient {
     public static boolean reducedMotion() { return steady; }
     public static void reducedMotion(boolean enabled) { steady = enabled; }
 
+    static boolean canSway() {
+        return FrontClient.cameraMotion() > 0 && Minecraft.getInstance().options.bobView().get();
+    }
+
     public static void open(ArrivalView view, Consumer<Contract.Request> sender) {
         if (!inScene() && !view.contract().departed() && view.contract().member(view.self()).isPresent())
             Minecraft.getInstance().setScreen(new StationScreen(view, sender));
@@ -55,9 +59,13 @@ public final class ArrivalClient {
 
     public static void scene(ArrivalFrame frame, Consumer<Contract.Request> sender) {
         var mc = Minecraft.getInstance();
-        if (motion.frame() == null || motion.frame().departure() != frame.departure()) promptAfter = 0;
+        var old = motion.frame();
         long now = Util.getMillis();
         if (!motion.accept(frame, now) && !frame.equals(motion.frame())) return;
+        if (old == null || old.departure() != frame.departure() || old.version() != frame.version()) {
+            promptAfter = 0;
+            if (mc.screen instanceof Recovery) mc.setScreen(null);
+        }
         if (inScene() && mc.screen instanceof StationScreen) mc.setScreen(null);
         if (!inScene() || !frame.stalled() || !frame.canRecover()) {
             if (mc.screen instanceof Recovery) mc.setScreen(null);
@@ -69,8 +77,19 @@ public final class ArrivalClient {
 
     public static void camera(ViewportEvent.ComputeCameraAngles event) {
         var mc = Minecraft.getInstance();
-        if (inScene() && mc.options.getCameraType().isFirstPerson() && mc.options.bobView().get())
+        if (inScene() && mc.options.getCameraType().isFirstPerson() && canSway())
             event.setRoll(event.getRoll() + motion.roll(Util.getMillis(), steady) * FrontClient.cameraMotion());
+    }
+
+    private static void caption(GuiGraphics g, Component message, int y) {
+        var font = Minecraft.getInstance().font;
+        int center = g.guiWidth() / 2;
+        for (var line : font.split(message, Math.max(1, g.guiWidth() - 32))) {
+            int left = center - font.width(line) / 2;
+            g.fill(left-5, y-3, 2*center-left+5, y+font.lineHeight+2, 0xc018211e);
+            g.drawString(font, line, left, y, 0xfffee4b2);
+            y += font.lineHeight+5;
+        }
     }
 
     /** The radio caption occupies its own row in FrontSoundPlayer. Never replay it here. */
@@ -80,8 +99,7 @@ public final class ArrivalClient {
         double tick = motion.tick(Util.getMillis());
         int w = g.guiWidth(), h = g.guiHeight();
         if (motion.frame().stalled()) {
-            g.drawCenteredString(mc.font, tr(motion.frame().canRecover() ? "scene.blocked" : "scene.wait"),
-                    w / 2, 24, 0xfffee4b2);
+            caption(g, tr(motion.frame().canRecover() ? "scene.blocked" : "scene.wait"), 24);
             return;
         }
         int fade = (int)(255 * SceneMotion.curtain(tick));
@@ -91,10 +109,20 @@ public final class ArrivalClient {
         int alpha = (int)(255 * SceneMotion.title(tick));
         if (alpha < 8) return;
         int x = Math.max(12, w / 15), y = h / 5;
+        var header = tr("scene.front");
+        var approach = tr("scene.approach");
+        int lineWidth = Math.max(29 + mc.font.width(header), mc.font.width(approach));
+        float size = Math.min(1.3f, Math.min((w - 2f*x) / lineWidth, h / 260f));
+        g.pose().pushPose();
+        g.pose().translate(x, y, 0);
+        g.pose().scale(size, size, 1);
+        // The text remains legible over snow without letterboxing the forest or covering the gates.
+        g.fill(-8, -6, lineWidth+8, 29, ((alpha*3/5) << 24) | 0x112023);
         int gold = (alpha << 24) | 0xeec786;
-        g.fill(x, y + 3, x + 23, y + 4, gold);
-        g.drawString(mc.font, tr("scene.front"), x + 29, y, gold);
-        g.drawString(mc.font, tr("scene.approach"), x, y + 14, (alpha << 24) | 0xfff6df);
+        g.fill(0, 3, 23, 4, gold);
+        g.drawString(mc.font, header, 29, 0, gold);
+        g.drawString(mc.font, approach, 0, 14, (alpha << 24) | 0xfff6df);
+        g.pose().popPose();
     }
 
     private static final class Recovery extends Screen {
@@ -131,11 +159,12 @@ public final class ArrivalClient {
                             Contract.Action.RECOVER, "", null);
                 sender.accept(pending);
             }).bounds(width / 2 - 90, height / 2 + 8, 180, 20).build());
+            button.active = retry == 0;
         }
 
         @Override public void render(GuiGraphics g, int x, int y, float partial) {
             super.render(g, x, y, partial);
-            g.drawCenteredString(font, title, width / 2, height / 2 - 16, 0xfffee4b2);
+            caption(g, retry > 0 ? tr("scene.wait") : title, height / 2 - 30);
         }
     }
 }
