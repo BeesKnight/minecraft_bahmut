@@ -256,7 +256,7 @@ final class WorkOffers {
         var next = jobs(terrain,road);
         next.removeAll(previous);
         if (next.size() == 1) {
-            var active = status(offer,versions(m),next.iterator().next(),Stage.QUEUED,0,true,m.time()+TTL);
+            var active = status(terrain,offer,versions(m),next.iterator().next(),Stage.QUEUED,0,true,m.time()+TTL);
             estimate = new Estimate(active,estimate.details());
         }
         return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,result);
@@ -283,7 +283,7 @@ final class WorkOffers {
         var text = terrain.execute(level,p,m,new String[]{road ? "road" : "clearance","cancel",
                 Long.toString(revision),Long.toString(offer.workId())});
         if ((road ? terrain.roads.revision() : terrain.clearance.revision()) != revision) {
-            var closed = status(offer,versions(m),offer.workId(),Stage.CANCELLED,offer.progress(),false,m.time()+TTL);
+            var closed = status(terrain,offer,versions(m),offer.workId(),Stage.CANCELLED,offer.progress(),false,m.time()+TTL);
             estimate = new Estimate(closed,estimate.details());
         }
         return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,text);
@@ -291,9 +291,12 @@ final class WorkOffers {
 
     private WorkOffer progress(Match m) {
         var offer = estimate.offer();
-        if (offer.stage() == Stage.CANCELLED || offer.stage() == Stage.FINISHED)
-            return m.time() <= offer.validUntilTick() && versions(m).equals(offer.versions()) ? offer : null;
         var terrain = m.s.works.terrain;
+        if (offer.stage() == Stage.CANCELLED || offer.stage() == Stage.FINISHED) {
+            if (m.time() > offer.validUntilTick()) return null;
+            // A cleared object may still be awaiting a treasury receipt.
+            return status(terrain,offer,versions(m),offer.workId(),offer.stage(),offer.progress(),false,offer.validUntilTick());
+        }
         int id = Math.toIntExact(offer.workId());
         int left;
         boolean active;
@@ -317,16 +320,25 @@ final class WorkOffers {
         boolean cancellable = active;
         if (!plan.request().road() && active && left==0) cancellable = false;
         if (active && plan.request().road() && progress==0) stage = Stage.QUEUED;
-        var updated = status(offer,versions(m),id,stage,progress,cancellable,m.time()+TTL);
+        var updated = status(terrain,offer,versions(m),id,stage,progress,cancellable,m.time()+TTL);
         estimate = new Estimate(updated,estimate.details());
         return updated;
     }
 
-    private static WorkOffer status(WorkOffer old, TerrainWindow.Versions versions, long id, Stage stage,
-                                    int progress, boolean cancel, long until) {
+    private WorkOffer status(TerrainWorks terrain, WorkOffer old, TerrainWindow.Versions versions,
+                             long id, Stage stage, int progress, boolean cancel, long until) {
+        int work = Math.toIntExact(id);
+        int reserved = 0;
+        Materials credited = NONE;
+        if (plan.request().road()) {
+            reserved = terrain.roadReserved(work);
+        } else {
+            var paid = terrain.clearanceCredited(work);
+            credited = new Materials(paid.timber(),paid.stone(),paid.iron());
+        }
         return new WorkOffer(old.offerId(),id,until,versions,"",List.of(),old.blockedAt(),old.kind(),
                 old.points(),old.debrisId(),stage,old.sections(),old.objects(),old.cost(),old.available(),
-                cancel ? old.cost() : 0,old.crew(),old.ticks(),progress,old.expected(),old.credited(),
+                reserved,old.crew(),old.ticks(),progress,old.expected(),credited,
                 old.trip(),false,cancel);
     }
 }

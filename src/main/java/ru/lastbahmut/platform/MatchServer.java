@@ -610,7 +610,7 @@ public final class MatchServer {
             if(!done && m.time()%100==0)checkExhaustion(m,players);
         }
         m.actors.update(level,m,players);
-        if(m.campaign!=null && !done)m.s.transport.project(level,m,players);
+        if(m.campaign!=null && !done && m.time()%2==0)m.s.transport.project(level,m,players);
         Recon.tick(level,m,players);
         if (m.time()%20 == 0) m.s.intel.prune(m.time());
         m.setDirty();
