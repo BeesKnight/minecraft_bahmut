@@ -46,7 +46,7 @@ public final class Freight {
         Mode mode;
         Item item,back;
         Path path;
-        boolean paused,active,delayed,planning;
+        boolean paused,active,delayed,planning,automatic;
         String driver,status="Ожидает отправки";
         long next;
     }
@@ -175,9 +175,23 @@ public final class Freight {
         return orders.values().stream().filter(o->o.mode==Mode.ONCE && !o.paused && o.target==target && o.item==item)
                 .mapToInt(o->o.remaining).sum();
     }
+    int outgoing(int source,Item item) {
+        return orders.values().stream().filter(o->o.mode==Mode.ONCE && !o.paused && o.source==source && o.item==item)
+                .mapToInt(o->o.remaining).sum();
+    }
+
+    void automatic(int order) { orders.get(order).automatic=true; }
     int eta(int target,Item item) {
         return vehicles.values().stream().filter(t->t.target==target && t.item==item && t.count>0)
-                .mapToInt(t->t.haul.eta()).min().orElse(-1);
+                .mapToInt(t->t.paused || t.haul.eta()<0?-1:t.haul.eta()+Math.ceilDiv(t.wait,20)).min().orElse(-1);
+    }
+
+    int preview(Navigation nav,Logistics logistics,int target,Item item,int quantity) {
+        int boxes=Math.ceilDiv(quantity,Logistics.units(item));
+        var plan=route(nav,logistics,0,target,Transport.WAGON,boxes);
+        if(plan==null)return -2;
+        if(plan.way.isEmpty())return -1;
+        return boxes+(int)Math.ceil(plan.cost/20);
     }
     private boolean boosted(Order o) {
         return o.mode==Mode.REQUEST && policy.items.contains(o.item);
@@ -331,7 +345,8 @@ public final class Freight {
             if (id==o.target || o.source>=0 && o.source!=id || !l.supplied(id)) continue;
             int units=Logistics.units(o.item);
             int supply=l.amount(id,o.item);
-            if(id==0 && o.mode==Mode.REQUEST)supply=Math.max(0,supply-l.depot().protectedStock(o.item));
+            if(id==0 && (o.mode==Mode.REQUEST || o.automatic))
+                supply=Math.max(0,supply-l.depot().protectedStock(o.item));
             if (o.source<0) for (var other:orders.values()) if (!other.paused && other.mode==Mode.REQUEST
                     && other.target==id && other.item==o.item) supply=Math.max(0,supply-minimum(other));
             if (supply==0) continue;
@@ -556,6 +571,7 @@ public final class Freight {
         for (var o:orders.values()) {
             if (o.id<1 || o.id>sequence || orders.get(o.id)!=o || o.source==o.target || !l.ids().contains(o.target)
                     || o.source!=-1 && !l.ids().contains(o.source) || o.mode==null || o.path==null || o.item==null
+                    || o.automatic && (o.source!=0 || o.mode!=Mode.ONCE)
                     || o.type==Transport.TRAIN || o.priority<1 || o.priority>5 || o.minimum<1 || o.minimum>o.goal
                     || o.goal>l.store(o.target).slots()*Logistics.units(o.item) || o.next<0 || o.interval<15 || o.interval>3600
                     || o.guards< -1 || o.guards>3 || o.remaining<0 || o.remaining>o.goal || o.driver==null || o.driver.length()>64)

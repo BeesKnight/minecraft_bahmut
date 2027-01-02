@@ -20,7 +20,7 @@ public final class RearPlanner {
         Goal(Recipe recipe,int target) { this.recipe=recipe; this.target=target; }
     }
     public enum Status {
-        READY, SATISFIED, WAITING, CLOSED, CAPACITY, WORKERS, DRIVER, SUPPLY, STALE, PAUSED, NO_STORE;
+        READY, SATISFIED, WAITING, CLOSED, CAPACITY, WORKERS, DRIVER, SUPPLY, STALE, PAUSED, NO_STORE, NO_PATH;
         public String key() { return "lastbahmut.04.rear."+name().toLowerCase(java.util.Locale.ROOT); }
     }
     public record Battery(int id,int x,int z,int ammo) {}
@@ -35,6 +35,8 @@ public final class RearPlanner {
                         Status status,String reason,int destination,int targetX,int targetZ,
                         int shipment,int expected) {}
     private record Destination(int id,int x,int z,int target) {}
+    private record Preview(int store,int amount,long revision,int seconds) {}
+    private transient Map<Goal,Preview> previews;
     private transient List<Battery> batteries;
     public void batteries(List<Battery> current) { batteries=List.copyOf(current); }
     private Mode mode=Mode.MIXED;
@@ -71,6 +73,7 @@ public final class RearPlanner {
                 || request.equals(requests.get(request.goal)))return false;
         requests.put(request.goal,request);
         revision++;
+        preview(c,request);
         return true;
     }
 
@@ -142,6 +145,17 @@ public final class RearPlanner {
         return quote(c,request,destination(c,request));
     }
 
+    /** A quote never advances a path search while a client is reading a snapshot. */
+    private void preview(Campaign c,Request request) {
+        var quote=quote(c,request);
+        if(quote.shipment<=0)return;
+        if(previews==null)previews=new EnumMap<>(Goal.class);
+        var nav=c.navigation();
+        int seconds=c.logistics().freight().preview(nav,c.logistics(),quote.destination,
+                request.goal.recipe.product,quote.shipment);
+        previews.put(request.goal,new Preview(quote.destination,quote.shipment,nav.routing().revision(),seconds));
+    }
+
     private Quote quote(Campaign c,Request request,Destination destination) {
         var l=c.logistics();
         var goal=request.goal;
@@ -156,7 +170,8 @@ public final class RearPlanner {
             incoming+=l.traffic().arrowCargo(request.squad);
         }
         int need=Math.max(0,target-available-incoming);
-        int supply=store>0?Math.max(0,l.depot().get(product)-l.depot().protectedStock(product)):0;
+        int supply=store>0?Math.max(0,l.depot().get(product)-l.depot().protectedStock(product)
+                -l.freight().outgoing(0,product)):0;
         int shipment=Math.min(need,supply);
         int expected=store>0?incoming(l,goal.recipe):0;
         int toProduce=Math.max(0,need-shipment-expected);
@@ -187,6 +202,12 @@ public final class RearPlanner {
         else if(!site.equals("workshop") && l.depot().readyDrivers()==0)status=Status.DRIVER;
         int seconds=shipment>0?0:progress.workers()>0?progress.left():progress.seconds();
         int eta=store>0?l.freight().eta(store,product):progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
+        var preview=previews==null?null:previews.get(goal);
+        if(shipment>0 && preview!=null && preview.store==store && preview.amount==shipment
+                && preview.revision==c.navigation().routing().revision()) {
+            if(preview.seconds==-2 && status==Status.READY)status=Status.NO_PATH;
+            if(eta<0)eta=Math.max(-1,preview.seconds);
+        }
         long version=31*revision+Integer.toUnsignedLong(java.util.Objects.hash(goal.name(),request.squad,
                 request.priority,request.maxWorkers,request.battery,store,shipment,expected,available,reserved,incoming,target,recipe.name(),
                 progress.made(),site,status.name(),l.depot().hireable(),l.depot().freeStorekeepers(),l.depot().readyDrivers(),
@@ -205,6 +226,7 @@ public final class RearPlanner {
                     quote.request.priority,ru.lastbahmut.logistics.Transport.WAGON,0,
                     Logistics.Path.AUTO,null,15,"");
             if(id<0)return false;
+            l.freight().automatic(id);
             revision++;
             return true;
         }
@@ -229,6 +251,7 @@ public final class RearPlanner {
                 drop(request.goal);
                 continue;
             }
+            preview(c,request);
             if(mode==Mode.MANUAL)continue;
             var quote=quote(c,request);
             if(mode==Mode.MIXED && (quote.next!=request.goal.recipe || request.goal!=Goal.HOSPITAL

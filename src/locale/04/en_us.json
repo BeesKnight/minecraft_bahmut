@@ -73,6 +73,7 @@
   "lastbahmut.04.rear.capacity": "Storage full",
   "lastbahmut.04.rear.closed": "Store closed",
   "lastbahmut.04.rear.driver": "Driver needed",
+  "lastbahmut.04.rear.no_path": "No passable route",
   "lastbahmut.04.rear.no_store": "A depot is needed within 24 blocks",
   "lastbahmut.04.rear.paused": "Paused",
   "lastbahmut.04.rear.ready": "Ready",
