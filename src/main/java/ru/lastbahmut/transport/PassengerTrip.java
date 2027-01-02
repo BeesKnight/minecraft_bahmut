@@ -16,8 +16,13 @@ public final class PassengerTrip {
     public record Stop(double x,double z) {}
     public enum Result { MOVING, ARRIVED, MISSING, BLOCKED, BRIDGE, EXIT, THREAT }
     public static final double SPEED=.83;
+    private PassengerSeats seats;
+    private WagonRoute.Plan plan;
+    private int progress,elapsed;
+    private boolean movedLastTick;
     private long vehicle,pathId;
     private String title;
+    private String service = "";
     private double x,z,safeX,safeZ,speed;
     private float yaw;
     private List<Stop> path;
@@ -29,6 +34,7 @@ public final class PassengerTrip {
     public static PassengerTrip board(Vehicle v,List<Long> escort,long pathId) {
         var r=new PassengerTrip();
         r.vehicle=v.id;
+        r.seats=new PassengerSeats(v.id);
         r.pathId=pathId;
         r.title=v.title;
         r.safeX=r.x=v.x;
@@ -84,6 +90,10 @@ public final class PassengerTrip {
         r.path=new ArrayList<>(route.path());
         r.path.set(r.path.size()-1,destination);
         r.detour=route.ford();
+        if(route.plan()!=null) {
+            if(Math.hypot(x-r.x,z-r.z)>1e-5 || !destination.equals(route.path().getLast()))return null;
+            r.install(route.plan());
+        }
         return r;
     }
 
@@ -97,8 +107,61 @@ public final class PassengerTrip {
         return List.of(new Stop(road,first.z()+.5),new Stop(first.x()+.5,first.z()+.5),
                 new Stop(second.x()+.5,second.z()+.5),new Stop(road,second.z()+.5));
     }
+    public long id(){return pathId;}
+    public PassengerSeats seats(){return seats;}
+    public boolean occupied(int slot){return seats.occupied(slot);}
+    public int occupants(){return seats.size();}
+    public boolean ambulance(){return seats.owner()==PassengerSeats.Owner.MEDICAL;}
+    public boolean stopped(){return !movedLastTick;}
     public long vehicle(){return vehicle;}
+    private void install(WagonRoute.Plan route) {
+        plan=route;
+        path=route.path();
+        elapsed=progress=leg=0;
+    }
+    public boolean reroute(WagonRoute.Plan replacement) {
+        if(vehicle!=0 || replacement==null || !replacement.legs().getLast().end().stop().equals(destination()))
+            return false;
+        double u=x,v=z;
+        for(var segment:replacement.legs()) {
+            if(Math.hypot(segment.end().x()-u,segment.end().z()-v)>segment.ticks()*SPEED+1e-6)return false;
+            u=segment.end().x();
+            v=segment.end().z();
+        }
+        install(replacement);
+        return true;
+    }
+    public boolean outdated(WagonRoute terrain) {
+        return terrain!=null && !seats.manual() && vehicle==0 && (plan==null || plan.revision()!=terrain.revision());
+    }
+    private void invalidateRoute() {
+        var end=destination();
+        plan=null;
+        path=new ArrayList<>(List.of(end));
+        leg=progress=elapsed=0;
+        detour=false;
+    }
+    public int remainingTicks(long tick) {
+        if(plan!=null)return plan.ticks()-elapsed;
+        int delay=vehicle==0?PassWeather.delay(tick,x,z,path,leg):0;
+        return (int)Math.ceil(distanceLeft()/speed)+delay;
+    }
+    private double distanceLeft() {
+        double distance=0,u=x,v=z;
+        for(int i=leg;i<path.size();i++) {
+            var next=path.get(i);
+            distance+=Math.hypot(next.x-u,next.z-v);
+            u=next.x;v=next.z;
+        }
+        return distance;
+    }
     public String title(){return title;}
+    public String service(){return service;}
+    public void service(String action){
+        if(!action.matches("ride (home|front -?[0-9]+|return [0-9]+|squad [0-9]+ -?[0-9]+|aid [A-Za-z0-9_]+ [A-Za-z0-9-]+( court| gate)?)"))
+            throw new IllegalArgumentException("Invalid ride service");
+        service=action;
+    }
     public double x(){return x;}
     public double z(){return z;}
     public double safeX(){return safeX;}
@@ -115,26 +178,19 @@ public final class PassengerTrip {
     public boolean detour(){return detour;}
     public void leave(){leaving=true;}
     public int remaining() {
-        double n=0,u=x,v=z;
-        for(int i=leg;i<path.size();i++) {
-            var p=path.get(i);
-            n+=Math.hypot(p.x-u,p.z-v);
-            u=p.x;v=p.z;
-        }
-        return (int)Math.ceil(n);
+        return (int)Math.ceil(distanceLeft());
     }
     public int seconds(){return seconds(0);}
     public int seconds(long tick) {
-        int delay=vehicle==0?PassWeather.delay(tick,x,z,path,leg):0;
-        return (int)Math.ceil((remaining()/speed+delay)/20);
+        return Math.ceilDiv(remainingTicks(tick),20);
     }
     public boolean slowed(long tick) {return vehicle==0 && PassWeather.slow(z,tick);}
     public String status(BattleMap map,boolean open) {
-        if(leaving)return crossing(map,x,z)?"Высадка на ближайшем берегу":"Ждём свободную обочину";
-        if(stalled>=10)return "Путь перекрыт · ждём проезда";
+        if(leaving)return crossing(map,x,z)?"on_bank":"waiting";
+        if(stalled>=10)return "stuck";
         double bridge=map.point("bridge").z()+.5;
-        return (z-bridge)*(destination().z-bridge)<0?(open && !detour?"Через мост":"Через западный брод"):
-                vehicle==0?"Пассажирская повозка":"Попутный рейс";
+        return (z-bridge)*(destination().z-bridge)<0?(open && !detour?"via_bridge":"via_ford"):
+                vehicle==0?"coach":"lift";
     }
 
     /** Follow each particular dispatch without altering its timing, even on a manual exit. */
@@ -153,12 +209,23 @@ public final class PassengerTrip {
 
     public Result advance(BattleMap map,Navigation nav,boolean open,Vehicle live,BiPredicate<Double,Double> passable,
                           BiPredicate<Double,Double> safeRoad,long tick) {
+        return advance(map,nav,open,live,passable,safeRoad,tick,null);
+    }
+
+    public Result advance(BattleMap map,Navigation nav,boolean open,Vehicle live,BiPredicate<Double,Double> passable,
+                          BiPredicate<Double,Double> safeRoad,long tick,WagonRoute terrain) {
+        movedLastTick=false;
         var b=map.point("bridge");
         if(!open && crossing(map,x,z) && Math.abs(x-b.x()-.5)<map.bridgeRadius()+3)return Result.BRIDGE;
         if(leaving && !crossing(map,x,z))return Result.EXIT;
         var current=bench();
         if(!safeRoad.test(x,z) || !safeRoad.test(current.x,current.z))return Result.THREAT;
         double nx,nz;
+        if(plan!=null && terrain==null)return ++stalled>60?Result.BLOCKED:Result.MOVING;
+        if(outdated(terrain)) {
+            var route=terrain.plan(new Stop(x,z),List.of(destination()),tick,(a,end)->true);
+            if(!reroute(route))return ++stalled>60?Result.BLOCKED:Result.MOVING;
+        }
         if(vehicle!=0) {
             if(live==null || live.id!=vehicle || Math.hypot(live.x-x,live.z-z)>3)return Result.MISSING;
             nx=live.x;nz=live.z;
@@ -166,6 +233,25 @@ public final class PassengerTrip {
             if(Math.hypot(x-destination().x,z-destination().z)<5 &&
                     Math.hypot(live.endX-destination().x,live.endZ-destination().z)>6)return Result.ARRIVED;
             path=List.of(new Stop(live.endX,live.endZ));
+        } else if(seats.manual()) {
+            double throttle=seats.throttle(tick);
+            if(throttle==0)return Result.MOVING;
+            float facing=yaw+seats.turn(tick)*6;
+            double limit=terrain==null?(slowed(tick)?SPEED*.5:SPEED):
+                    terrain.speed(new Stop(x,z),facing,tick,WagonRoute.COACH);
+            if(!(limit>0 && limit<=SPEED))return Result.MOVING;
+            nx=x-Math.sin(Math.toRadians(facing))*throttle*limit;
+            nz=z+Math.cos(Math.toRadians(facing))*throttle*limit;
+            if(!inside(map,nx,nz) || !nav.cartFits(nx,nz) || !nav.clear(x,z,nx,nz))return Result.MOVING;
+        } else if(plan!=null) {
+            var segment=plan.legs().get(leg);
+            double fraction=1.0/(segment.ticks()-progress);
+            nx=x+(segment.end().x()-x)*fraction;
+            nz=z+(segment.end().z()-z)*fraction;
+            if(Math.hypot(nx-x,nz-z)>SPEED+1e-6 || !inside(map,nx,nz)
+                    || !nav.cartFits(nx,nz) || !nav.clear(x,z,nx,nz)
+                    || progress+1==segment.ticks() && Math.abs(nav.floor(nx,nz)-segment.end().y())>.51)
+                return ++stalled>60?Result.BLOCKED:Result.MOVING;
         } else {
             double river=b.z()+.5;
             if(!open && !detour && (z-river)*(path.get(leg).z-river)<0) {
@@ -184,12 +270,39 @@ public final class PassengerTrip {
         // A passenger service may wait for a loaded, clear road. A freight wagon has its own timetable.
         if(!passable.test(nx,nz) || !passable.test(seat.x,seat.z))
             return vehicle==0 && ++stalled<=60?Result.MOVING:Result.BLOCKED;
+        double cos=Math.cos(Math.toRadians(heading)),sin=Math.sin(Math.toRadians(heading));
+        // Two axle tracks and the rear corners cannot clip a wall while the centre clears it.
+        for(int side=-1;side<=1;side+=2)for(int axle=-1;axle<=1;axle+=2) {
+            double a=nx+cos*side*.90-sin*axle*1.1,bz=nz+sin*side*.90+cos*axle*1.1;
+            if(!safeRoad.test(a,bz))return Result.THREAT;
+            if(!passable.test(a,bz) || Math.abs(nav.floor(a,bz)-nav.floor(nx,nz))>1)
+                return vehicle==0 && ++stalled<=60?Result.MOVING:Result.BLOCKED;
+        }
+        movedLastTick=moved;
         if(moved) {
             yaw=heading;
             stalled=0;
         } else stalled++;
         x=nx;z=nz;
-        if(!crossing(map,x,z) && nav.free(x,z) && nav.floor(x,z)==64) {safeX=x;safeZ=z;}
+        if(!crossing(map,x,z) && nav.free(x,z)) {safeX=x;safeZ=z;}
+        if(seats.manual()) {
+            if(plan!=null || path.size()>1)invalidateRoute();
+            return Math.hypot(x-destination().x,z-destination().z)<.95?Result.ARRIVED:Result.MOVING;
+        }
+        if(plan!=null) {
+            elapsed++;
+            if(++progress==plan.legs().get(leg).ticks()) {
+                progress=0;
+                if(leg+1==path.size()) {
+                    boolean ford=detour;
+                    invalidateRoute();
+                    detour=ford;
+                    return Result.ARRIVED;
+                }
+                leg++;
+            }
+            return Result.MOVING;
+        }
         var p=path.get(leg);
         if(Math.hypot(x-p.x,z-p.z)<.95) {
             if(leg+1==path.size())return Result.ARRIVED;
@@ -207,7 +320,7 @@ public final class PassengerTrip {
 
     public List<Stop> exits(BattleMap map,Navigation nav,BiPredicate<Double,Double> clear,
                             BiPredicate<Double,Double> safeRoad) {
-        boolean back=crossing(map,x,z) || !nav.free(x,z) || nav.floor(x,z)!=64;
+        boolean back=crossing(map,x,z) || !nav.free(x,z);
         double u=back?safeX:x,v=back?safeZ:z;
         double angle=Math.toRadians(yaw),dx=Math.cos(angle),dz=Math.sin(angle);
         List<Stop> stops=new ArrayList<>();
@@ -216,8 +329,9 @@ public final class PassengerTrip {
                 double a=Math.floor(u+dx*radius*sign-dz*along)+.5;
                 double b=Math.floor(v+dz*radius*sign+dx*along)+.5;
                 if(crossing(map,a,b) || a<2 || a>map.width()-2 || b<2 || b>map.length()-2
-                        || !nav.free(a,b) || nav.floor(a,b)!=64 || !nav.clear(u,v,a,b)
-                        || !clear.test(a,b) || !safeRoad.test(a,b))continue;
+                        || !nav.free(a,b) || Math.abs(nav.floor(a,b)-nav.floor(u,v))>1 || !nav.clear(u,v,a,b)
+                        || !clear.test(a,b) || !safeRoad.test(a,b)
+                        || !safeSegment(u,v,a,b,safeRoad))continue;
                 var point=new Stop(a,b);
                 if(!stops.contains(point)) stops.add(point);
                 if(stops.size()>=guards.size()+1)return stops;
@@ -232,17 +346,31 @@ public final class PassengerTrip {
             for(int dz2=-radius;dz2<=radius;dz2++) {
                 if(Math.max(Math.abs(dx2),Math.abs(dz2))!=radius)continue;
                 double a=Math.floor(safeX)+dx2+.5,b=Math.floor(safeZ)+dz2+.5;
-                if(!inside(map,a,b) || crossing(map,a,b) || !nav.free(a,b) || nav.floor(a,b)!=64
+                if(!inside(map,a,b) || crossing(map,a,b) || !nav.free(a,b) || Math.abs(nav.floor(a,b)-nav.floor(u,v))>1
                         || !clear.test(a,b) || !surrounded && !safeRoad.test(a,b))continue;
-                if(surrounded)return List.of(new Stop(a,b));
+                if(surrounded) {
+                    if(radius!=0)continue;
+                    return List.of(new Stop(a,b));
+                }
+                if(!nav.clear(safeX,safeZ,a,b) || !safeSegment(safeX,safeZ,a,b,safeRoad))continue;
                 stops.add(new Stop(a,b));
                 if(stops.size()>=guards.size()+1)return stops;
             }
         return stops;
     }
 
+    private static boolean safeSegment(double x,double z,double a,double b,BiPredicate<Double,Double> safeRoad) {
+        int n=(int)Math.ceil(Math.hypot(x-a,z-b)*2);
+        for(int i=1;i<n;i++)if(!safeRoad.test(x+(a-x)*i/n,z+(b-z)*i/n))return false;
+        return true;
+    }
+
     public void validate(BattleMap map) {
-        if(path==null || path.isEmpty() || path.size()>map.flags().size()*2+5 || leg<0 || leg>=path.size()
+        seats.validate(vehicle);
+        if(path==null || path.isEmpty() || path.size()>16384 || leg<0 || leg>=path.size()
+                || plan!=null && (vehicle!=0 || !path.equals(plan.path()) || progress<0
+                    || progress>=plan.legs().get(leg).ticks() || elapsed!=progress+
+                    plan.legs().subList(0,leg).stream().mapToInt(WagonRoute.Segment::ticks).sum())
                 || !inside(map,x,z) || !inside(map,safeX,safeZ) || title==null || !Float.isFinite(yaw)
                 || !(speed>0 && speed<=1) || guards==null || guards.size()>16
                 || new HashSet<>(guards).size()!=guards.size() || guards.stream().anyMatch(id->id==null || id<=0)

@@ -1,5 +1,6 @@
 package ru.lastbahmut.platform;
 
+import ru.lastbahmut.transport.TripText;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -7,14 +8,16 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.Set;
+import ru.lastbahmut.transport.WagonRoute;
+import ru.lastbahmut.transport.PassengerSeats.Control;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.AABB;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.TransportView;
@@ -23,7 +26,6 @@ import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.maps.Grid;
 import ru.lastbahmut.maps.CityCourtyard;
 import ru.lastbahmut.platform.map.CityPassage;
-import ru.lastbahmut.solo.WinterGoals;
 import ru.lastbahmut.transport.PassengerRoad;
 import ru.lastbahmut.transport.PassengerTrip;
 import ru.lastbahmut.transport.PassengerTrip.Result;
@@ -32,10 +34,29 @@ import ru.lastbahmut.transport.PassengerTrip.Vehicle;
 
 /** Persist the itinerary and soldier identities, never transient Minecraft mounts or displays. */
 final class TransportService {
+    private static TripText language(ServerPlayer p) {
+        return TripText.forLanguage(p.isFakePlayer() ? "ru_ru" : p.clientInformation().language());
+    }
+
+    private static String text(ServerPlayer p,String key,Object... values) {
+        return language(p).text(key,values);
+    }
+
     private final Map<String,PassengerTrip> rides=new LinkedHashMap<>();
     private final transient WagonModels models=new WagonModels();
     private final transient Map<String,Entity> seats=new HashMap<>();
+    private transient WagonRoute terrain;
     private long serial;
+    WagonRoute terrain() {return terrain;}
+    void terrain(WagonRoute provider) {terrain=provider;}
+    private PassengerTrip ride(String id) {
+        UUID player=UUID.fromString(id);
+        for(var r:rides.values())if(r.seats().slot(player)>=0)return r;
+        return null;
+    }
+    private boolean reserved(UUID id) {
+        return rides.values().stream().anyMatch(r->r.seats().contains(id));
+    }
     private final CityCourtyard.Gate cityGate=new CityCourtyard.Gate();
 
     boolean cityGateOpen() {return cityGate.open();}
@@ -60,13 +81,14 @@ final class TransportService {
             this(action,title,stop,route,guards,note,blocked,"-");
         }
         Option option(ServerPlayer p,String block) {
-            String reason=!blocked.isEmpty()?blocked:route==null?"Дорога отрезана":
-                    route.metres()<12?"Вы уже на месте":"";
-            String detail=reason.isEmpty()?route.metres()+" м · ≈ "+Board.time(route.seconds()*20L)
-                    +(route.ford()?" · брод":"")+(route.delay()>0?" · метель +"+Math.ceilDiv(route.delay(),20)+" с":""):reason;
+            String reason=!blocked.isEmpty()?blocked:route==null?text(p,"cut"):
+                    route.metres()<12?text(p,"here"):"";
+            String detail=reason.isEmpty()?text(p,"time",route.metres(),Board.time(route.seconds()*20L))
+                    +(route.ford()?" · "+text(p,"ford"):"")+(route.delay()>0?" · "+text(p,"storm",Math.ceilDiv(route.delay(),20)):""):reason;
             // The casualty countdown ticks every second. Only a change of risk, beds or route needs a new choice.
-            String terms=route==null?"":i(stop.x())+"/"+i(stop.z())+"/"+route.seconds()+"/"+
-                    (route.ford()?"ford":"road")+"/"+(route.delay()>0?"snow":"clear")+"/"+guards.size()+"/"+condition;
+            String terms=route==null?"":i(stop.x())+"/"+i(stop.z())+"/"+
+                    (route.ford()?"ford":"road")+"/"+(route.delay()>0?"snow":"clear")+"/"+guards.hashCode()+"/"+condition
+                    +"/"+route.revision()+"/"+route.path().hashCode();
             return new Option(action,title,note.isEmpty()?detail:detail+" · "+note,block.isEmpty() && reason.isEmpty(),
                     i(p.getX()),i(p.getZ()),i(stop.x()),i(stop.z()),terms);
         }
@@ -83,9 +105,10 @@ final class TransportService {
             var at=flags.get(slot);
             return c.friendlyAt(at.x(),at.z()) && c.roadSafe(at.x(),at.z());
         },slot->flags.get(slot).owner().equals("neutral") && flags.get(slot).progress()==0,m.time(),
-                PassengerRoad.avoid(units));
+                PassengerRoad.avoid(units),m.s.transport.terrain);
     }
     private static boolean safeRoad(Match m,double x,double z) {
+        if(!(x>0 && z>0 && x<m.map.width() && z<m.map.length()))return false;
         var c=m.campaign;
         if(!c.roadSafe(x,z) || c.preparationLeft()>0 && z+2>=Grid.depth(m.map.length()))return false;
         if(c.friendlyAt(i(x),i(z)))return true;
@@ -108,11 +131,11 @@ final class TransportService {
                 var stop=city?road.hospitalStop(raised):new Stop(ward.x()+.5,ward.z()+.5);
                 var route=city?road.hospitalRoute(raised):road.route(stop);
                 String method=city?(raised?" gate":" court"):"";
-                String name=city?(raised?"Городской · ворота":"Городской · дворы"):ward.title();
-                boolean risk=route!=null && route.seconds()*20L>=ambulance.remaining();
+                String name=city?(raised?text(player,"city_gate"):text(player,"city_court")):text(player,"ward."+ward.id().toLowerCase(java.util.Locale.ROOT));
+                boolean risk=route!=null && route.ticks()>=ambulance.remaining();
                 options.add(new Trip("ride aid "+ward.id()+" "+ambulance.patient()+method,name,stop,route,List.of(),
-                        "койки "+ward.free()+" · "+ambulance.name()+" "+Board.time(ambulance.remaining())+
-                                (risk?" · срок под угрозой":""),ward.blocked(),ward.free()+"/"+(risk?"late":"ok")));
+                        text(player,"beds",ward.free(),ambulance.name(),Board.time(ambulance.remaining()))+
+                                (risk?" · "+text(player,"risk"):""),ward.blocked(),ward.free()+"/"+(risk?"late":"ok")));
             }
             options.sort(Comparator.comparingInt(t->t.route==null || !t.blocked.isEmpty()?Integer.MAX_VALUE:t.route.seconds()));
             return options;
@@ -127,29 +150,29 @@ final class TransportService {
             var guards=follows?guards(m,player,units,squad.id()):List.<Long>of();
             int index=road.front(guards.isEmpty()?squad:null,target);
             long wounded=c.rescue().patients().stream().filter(t->t.squad()==squad.id()).count();
-            String seats=follows?guards.size()+" едут · "+wounded+" ранены":"К отряду · без охранения";
-            String reason=follows && guards.isEmpty()?"Соберите отряд в 24 м":"";
+            String seats=follows?text(player,"squad",guards.size(),wounded):text(player,"squad_alone");
+            String reason=follows && guards.isEmpty()?text(player,"gather"):"";
             if(index>=0 || preparing(c)) {
                 var stop=road.stop(index);
-                options.add(new Trip("ride squad "+squad.id()+" "+index,"№"+squad.id()+" · "+title(index),
+                options.add(new Trip("ride squad "+squad.id()+" "+index,"№"+squad.id()+" · "+title(player,index),
                         stop,road.route(stop),guards,seats,reason));
             }
             if(follows && !guards.isEmpty())options.add(new Trip("ride return "+squad.id(),
-                    "№"+squad.id()+" · в крепость",home,road.route(home),guards,seats,reason));
+                    text(player,"return",squad.id()),home,road.route(home),guards,seats,reason));
         }
         var escort=c.solo()==null?List.<Long>of():guards(m,player,units,c.solo().escort());
         int index=road.front(null,target);
         if(index>=0 || preparing(c)) {
             var stop=road.stop(index);
-            options.add(new Trip("ride front "+index,title(index),stop,road.route(stop),escort,
-                    escort.isEmpty()?"Без охранения":"Охрана "+escort.size(),""));
+            options.add(new Trip("ride front "+index,title(player,index),stop,road.route(stop),escort,
+                    escort.isEmpty()?text(player,"alone"):text(player,"escort",escort.size()),""));
         }
-        options.add(new Trip("ride home","В крепость",home,road.route(home),escort,"",""));
+        options.add(new Trip("ride home",text(player,"home"),home,road.route(home),escort,"",""));
         return options;
     }
 
-    private static String title(int index) {
-        return index<0?"К хутору":"К цели · "+WinterGoals.name(index);
+    private static String title(ServerPlayer player,int index) {
+        return language(player).destination(index);
     }
     private static List<Long> guards(Match m,ServerPlayer player,List<Campaign.Unit> units,long squad) {
         if(m.campaign.assignments(Match.id(player)).stream().noneMatch(a->a.id()==squad && "follow".equals(a.action())))
@@ -159,94 +182,156 @@ final class TransportService {
                 .map(Campaign.Unit::id).toList();
     }
     private static String restriction(Match m,ServerPlayer p,Medics.Ambulance ambulance) {
-        if(m.s.paused)return "Матч на паузе";
-        if(p.isPassenger())return "Сначала сойдите";
+        if(m.s.paused)return text(p,"paused");
+        if(p.isPassenger())return text(p,"leave");
         if(p.hurtTime>0 || p.getLastHurtByMob()!=null && p.tickCount-p.getLastHurtByMobTimestamp()<100)
-            return "Выйдите из боя · 5 с без ударов";
+            return text(p,"combat");
         String id=Match.id(p);
-        if(ambulance==null && Medics.busy(m,id))return "Сначала завершите помощь";
-        if(!safeRoad(m,p.getX(),p.getZ()))return "Нужна открытая дорога без угрозы";
-        if(Math.abs(p.getY()-64)>.8 || PassengerTrip.crossing(m.map,p.getX(),p.getZ())
+        if(ambulance==null && Medics.busy(m,id))return text(p,"aid");
+        if(!safeRoad(m,p.getX(),p.getZ()))return text(p,"unsafe");
+        if(Math.abs(p.getY()-m.campaign.navigation().floor(p.getX(),p.getZ()))>.8 || PassengerTrip.crossing(m.map,p.getX(),p.getZ())
                 || p.isInWater() || !m.campaign.navigation().free(p.getX(),p.getZ()))
-            return "Выйдите на ровную дорогу вдали от реки";
+            return text(p,"flat");
         return "";
     }
     private static int i(double value){return (int)Math.floor(value);}
     private static double distance(ServerPlayer p,Vehicle v){return Math.hypot(p.getX()-v.x(),p.getZ()-v.z());}
     private String boarding(Match m,ServerPlayer p,Vehicle v) {
-        if(rides.values().stream().anyMatch(r->r.vehicle()==v.id()))return "Место занято";
-        if(PassengerTrip.crossing(m.map,v.x(),v.z()))return "Дождитесь выхода с переправы";
-        if(distance(p,v)>9)return "Подойдите на 9 м";
-        if(!safeRoad(m,v.x(),v.z()))return "Участок закрыт";
-        if(!m.campaign.navigation().clear(p.getX(),p.getZ(),v.x(),v.z()))return "Обойдите препятствие";
+        if(rides.values().stream().anyMatch(r->r.vehicle()==v.id()))return text(p,"taken");
+        if(PassengerTrip.crossing(m.map,v.x(),v.z()))return text(p,"crossing");
+        if(distance(p,v)>9 || Math.abs(p.getY()-m.campaign.navigation().floor(v.x(),v.z()))>2)return text(p,"near");
+        if(!safeRoad(m,v.x(),v.z()))return text(p,"closed");
+        if(!m.campaign.navigation().clear(p.getX(),p.getZ(),v.x(),v.z()))return text(p,"obstacle");
         return "";
     }
+    private static boolean near(Match m,ServerPlayer p,PassengerTrip r) {
+        var nav=m.campaign.navigation();
+        return r.vehicle()==0 && !r.ambulance() && !r.leaving() && r.seats().free()>0
+                && p.distanceToSqr(r.x(),nav.floor(r.x(),r.z()),r.z())<=25
+                && !PassengerTrip.crossing(m.map,r.x(),r.z()) && safeRoad(m,r.x(),r.z())
+                && nav.clear(p.getX(),p.getZ(),r.x(),r.z());
+    }
+
+    private static boolean stopAllowed(Match m,PassengerTrip r) {
+        return !PassengerTrip.crossing(m.map,r.x(),r.z()) && safeRoad(m,r.x(),r.z())
+                && m.campaign.navigation().cartFits(r.x(),r.z());
+    }
+
+    private static List<Option> controls(Match m,ServerPlayer p,PassengerTrip r,Option exit) {
+        var seats=r.seats();
+        var result=new ArrayList<Option>();
+        result.add(exit);
+        if(r.vehicle()!=0 || r.ambulance() || r.leaving() || seats.leaving(p.getUUID()) || m.s.paused)return result;
+        var driver=seats.driver();
+        boolean own=p.getUUID().equals(driver);
+        for(var action:Control.values()) {
+            boolean allowed=switch(action) {
+                case TAKE -> driver==null && r.stopped() && stopAllowed(m,r);
+                case STOP -> own || driver==null && !seats.manual() && stopAllowed(m,r)
+                        && seats.riders().getFirst().equals(p.getUUID());
+                case AUTO,RELEASE -> own && r.stopped() && stopAllowed(m,r);
+                default -> own;
+            };
+            if(!allowed)continue;
+            String title=switch(action) {
+                case TAKE -> text(p,"take");
+                case STOP -> text(p,"stop");
+                case WALK -> text(p,"walk");
+                case TROT -> text(p,"trot");
+                case LEFT -> text(p,"left");
+                case RIGHT -> text(p,"right");
+                case RELEASE -> text(p,"release");
+                case AUTO -> text(p,"auto");
+            };
+            result.add(new Option("ride drive "+r.id()+" "+action.name(),title,language(p).title(r),true,
+                    i(r.x()),i(r.z()),i(r.destination().x()),i(r.destination().z()),Long.toString(seats.revision())));
+        }
+        return result;
+    }
+
     static TransportView view(Match m,ServerPlayer p) {
         if(!eligible(m,p))return TransportView.NONE;
         var service=m.s.transport;
         String id=Match.id(p);
-        var r=service.rides.get(id);
+        var r=service.ride(id);
         if(r!=null) {
             var end=r.destination();
-            var exit=new Option("ride leave","Сойти",r.leaving()?r.status(m.map,m.campaign.bridgeOpen()):"У ближайшей обочины",
-                    !r.leaving() && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()),"");
-            String status=r.slowed(m.time()) && !r.leaving()?"Перевал · метель · скорость 50%":
-                    r.status(m.map,m.campaign.bridgeOpen());
-            return new TransportView(true,true,r.title(),status,
-                    i(r.x()),i(r.z()),i(end.x()),i(end.z()),r.remaining(),r.seconds(m.time()),r.guards().size(),List.of(exit));
+            boolean leaving=r.leaving() || r.seats().leaving(p.getUUID());
+            var exit=new Option("ride leave",text(p,"down"),leaving?text(p,"waiting"):text(p,"shoulder"),
+                    !leaving && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()),Long.toString(r.id()));
+            String status=r.slowed(m.time()) && !r.leaving()?text(p,"pass"):
+                    text(p,r.status(m.map,m.campaign.bridgeOpen()));
+            return new TransportView(true,true,language(p).title(r),status,
+                    i(r.x()),i(r.z()),i(end.x()),i(end.z()),r.remaining(),r.seconds(m.time()),r.guards().size(),controls(m,p,r,exit));
         }
         var ambulance=Medics.ambulance(m,p);
         String block=restriction(m,p,ambulance);
         List<Option> options=new ArrayList<>();
         var choices=trips(m,p,ambulance);
         for(var choice:choices)options.add(choice.option(p,block));
+        if(ambulance==null)for(var ride:service.rides.values())if(near(m,p,ride)) {
+            var end=ride.destination();
+            options.add(new Option("ride join "+ride.id(),language(p).title(ride),text(p,"seats",ride.seats().free()),
+                    block.isEmpty(),i(ride.x()),i(ride.z()),i(end.x()),i(end.z()),Long.toString(ride.seats().revision())));
+        }
         if(ambulance==null)vehicles(m).stream().filter(v->distance(p,v)<=96).sorted(Comparator.comparingDouble(v->distance(p,v)))
                 .limit(4).forEach(v->{
                     int d=(int)Math.ceil(distance(p,v));
                     String reason=service.boarding(m,p,v);
-                    options.add(new Option("ride board "+v.id(),v.title()+" · "+d+" м",
-                            v.status()+" → "+i(v.endX())+" "+i(v.endZ())+" · 1 место"+(reason.isEmpty()?"":" · "+reason),
+                    options.add(new Option("ride board "+v.id(),v.title()+" · "+text(p,"metres",d),
+                            v.status()+" → "+i(v.endX())+" "+i(v.endZ())+" · "+text(p,"seat")+(reason.isEmpty()?"":" · "+reason),
                             block.isEmpty() && reason.isEmpty(),
-                            i(v.x()),i(v.z()),i(v.endX()),i(v.endZ()),i(v.endX())+"/"+i(v.endZ())));
+                            i(v.x()),i(v.z()),i(v.endX()),i(v.endZ()),i(v.endX())+"/"+i(v.endZ())+"/"+v.boxes()+"/"+Double.hashCode(v.speed())));
                 });
-        String hint=ambulance==null?"Вызов отсюда · попутки до 9 м":"Санитарный рейс · койка оплачивается по прибытии";
-        return new TransportView(true,false,"Повозки",block.isEmpty()?hint:block,
+        String hint=ambulance==null?text(p,"call"):text(p,"medical");
+        return new TransportView(true,false,text(p,"wagons"),block.isEmpty()?hint:block,
                 i(p.getX()),i(p.getZ()),0,0,0,0,choices.isEmpty()?0:choices.getFirst().guards.size(),options);
     }
 
     static String command(ServerLevel level,ServerPlayer p,Match m,String[] args) {
         if(p.serverLevel()!=level || !eligible(m,p) || m.s.paused || args.length<2)
-            return "Поездка недоступна.";
+            return text(p,"unavailable");
         var s=m.s.transport;
         String id=Match.id(p);
-        var current=s.rides.get(id);
-        if(args[1].equals("leave") && args.length==2) {
-            if(current==null)return "Вы уже на земле.";
-            current.leave();
-            if(PassengerTrip.crossing(m.map,current.x(),current.z()))return "Сойдём на берегу.";
-            s.release(level,p,m);
-            return s.aboard(p)?"Нет безопасного выхода. Ожидаем свободную обочину.":"Высадились.";
-        }
-        if(current!=null)return "Сначала сойдите с повозки.";
-        // UI bookings carry the displayed terms. Chat users may also name a route directly.
-        if(args[args.length-1].startsWith("@")) {
-            String booking=String.join(" ",args);
-            var offer=view(m,p).options().stream().filter(o->o.booking().equals(booking)).findFirst().orElse(null);
-            if(offer==null)return "Рейс изменился. Проверьте путь, срок и места.";
+        var current=s.ride(id);
+        boolean booking=args[args.length-1].startsWith("@");
+        long shown=-1;
+        if(booking) {
+            String request=String.join(" ",args);
+            var offer=view(m,p).options().stream().filter(o->o.booking().equals(request)).findFirst().orElse(null);
+            if(offer==null)return text(p,"changed");
             if(!offer.enabled())return offer.detail();
+            if(args[1].equals("drive") || args[1].equals("join"))shown=Long.parseLong(offer.terms());
             args=java.util.Arrays.copyOf(args,args.length-1);
         }
+        if(args[1].equals("leave") && args.length==2) {
+            if(current==null)return text(p,"ground");
+            current.seats().requestExit(p.getUUID());
+            if(PassengerTrip.crossing(m.map,current.x(),current.z()))return text(p,"bank");
+            s.release(level,p,m);
+            return s.aboard(p)?text(p,"wait"):text(p,"exit");
+        }
+        if(args[1].equals("drive") && booking && args.length==4 && current!=null && mounted(p)) {
+            // The booking matched a server-produced action above, including the trip ID and seat revision.
+            return current.seats().control(p.getUUID(),shown,Control.valueOf(args[3]),m.time(),
+                    current.stopped(),stopAllowed(m,current))?text(p,"accepted"):text(p,"no_reins");
+        }
+        if(s.reserved(p.getUUID()))return text(p,"get_off");
         var ambulance=Medics.ambulance(m,p);
         var restriction=restriction(m,p,ambulance);
         if(!restriction.isEmpty())return restriction;
         PassengerTrip r;
         long key=-8_000_000L-s.serial;
-        if(args[1].equals("board") && args.length==3 && ambulance==null) {
+        boolean join=args[1].equals("join");
+        if(join && booking && args.length==3 && ambulance==null) {
+            r=s.rides.get(args[2]);
+            if(r==null || !near(m,p,r))return text(p,"no_boarding");
+        } else if(args[1].equals("board") && args.length==3 && ambulance==null) {
             long vehicle;
             try {vehicle=Long.parseLong(args[2]);}
-            catch(NumberFormatException ex) {return "Неизвестный рейс.";}
+            catch(NumberFormatException ex) {return text(p,"unknown");}
             var live=vehicles(m).stream().filter(v->v.id()==vehicle && distance(p,v)<=96).findFirst().orElse(null);
-            if(live==null)return "Рейса уже нет поблизости.";
+            if(live==null)return text(p,"gone");
             var reason=s.boarding(m,p,live);
             if(!reason.isEmpty())return reason;
             r=PassengerTrip.board(live,List.of(),key);
@@ -254,28 +339,35 @@ final class TransportService {
             String action=String.join(" ",args);
             var d=trips(m,p,ambulance).stream().filter(t->t.action.equals(action)
                     || action.equals("ride front") && t.action.startsWith("ride front ")).findFirst().orElse(null);
-            if(d==null)return "Рейс изменился. Проверьте остановку и отряд.";
+            if(d==null)return text(p,"check_stop");
             var option=d.option(p,"");
             if(!option.enabled())return option.detail();
             r=PassengerTrip.scheduled(m.map,m.campaign.navigation(),p.getX(),p.getZ(),d.route,d.title,d.guards,key);
+            if(r!=null)r.service(d.action);
         }
-        if(r==null)return "Не хватает места для повозки. Выйдите на широкую дорогу.";
+        if(r==null)return text(p,"space");
         var bench=r.bench();
         if(!safeRoad(m,r.x(),r.z()) || !safeRoad(m,bench.x(),bench.z())
-                || !passable(level,r.x(),r.z()) || !passable(level,bench.x(),bench.z()))
-            return "Посадка перекрыта. Нужен ровный участок со свободным проходом.";
-        if(!s.mount(level,p,r))return "Сиденье недоступно. Дождитесь остановки или выберите другой рейс.";
+                || !passable(level,m,r.x(),r.z()) || !passable(level,m,bench.x(),bench.z()))
+            return text(p,"clearance");
+        var patient=ambulance==null?null:UUID.fromString(ambulance.patient());
+        if(patient!=null && s.reserved(patient) || !r.seats().reserve(p.getUUID(),patient,join?shown:0))return text(p,"taken");
+        if(!s.mount(level,p,r,m)) {
+            r.seats().remove(p.getUUID());
+            return text(p,"no_seat");
+        }
         p.stopUsingItem();
+        if(join)return text(p,"moving",language(p).title(r));
         s.serial++;
-        s.rides.put(id,r);
+        s.rides.put(Long.toString(key),r);
         if(ambulance!=null)Medics.anchorStretcher(m,p);
         for(long guard:r.guards())m.campaign.seated(guard,r.x(),r.z(),m.actors.suspend(guard));
-        return "В пути · "+r.title()+" · охранение "+r.guards().size();
+        return text(p,"with_escort",language(p).title(r),r.guards().size());
     }
 
-    boolean aboard(ServerPlayer player){return rides.containsKey(Match.id(player));}
+    boolean aboard(ServerPlayer player){return ride(Match.id(player))!=null;}
     int rideSeconds(String id,long tick) {
-        var ride=rides.get(id);
+        var ride=ride(id);
         return ride==null?-1:ride.leaving()?0:ride.seconds(tick);
     }
     static boolean mounted(ServerPlayer p){return p.getVehicle()!=null && p.getVehicle().getTags().contains("lb.passenger");}
@@ -302,65 +394,90 @@ final class TransportService {
                         ()->CityPassage.raise(level,p.blockPosition()))) {
                     m.campaign.navigation().cityGate(true);
                     m.note("Открыты ворота городского госпиталя. Носилки можно подвозить с востока.");
-                    p.displayClientMessage(Component.literal("Ворота подняты · открыта короткая дорога"),true);
+                    p.displayClientMessage(Component.translatable("lastbahmut.02.transport.gate"),true);
                     m.setDirty();
                     break;
                 }
             }
         }
-        if(rides.isEmpty())return;
+        if(rides.isEmpty() || players.isEmpty() || m.s.paused)return;
         var wagons=vehicles(m);
-        for(var p:players) {
-            String id=Match.id(p);
-            var r=rides.get(id);
-            if(r==null)continue;
-            if(!eligible(m,p)){release(level,p,m);continue;}
-            var seat=seats.get(id);
-            if(seat!=null && seat.isAlive() && p.getVehicle()!=seat)r.leave();
+        var online=new HashMap<UUID,ServerPlayer>();
+        for(var p:players)online.put(p.getUUID(),p);
+        var occupied=new HashSet<Stop>();
+        for(var r:List.copyOf(rides.values())) {
+            boolean projected=false;
+            for(var rider:r.seats().riders()) {
+                var player=online.get(rider);
+                if(player==null)continue;
+                projected=true;
+                var seat=seats.get(rider.toString());
+                if(!eligible(m,player) || seat!=null && seat.isAlive() && player.getVehicle()!=seat)
+                    r.seats().requestExit(rider);
+            }
+            // The timetable belongs to a physical vehicle. Advance it once, even with four riders.
             var live=wagons.stream().filter(v->v.id()==r.vehicle()).findFirst().orElse(null);
+            boolean loaded=projected || level.hasChunkAt(BlockPos.containing(r.x(),0,r.z()));
+            var driver=r.seats().driver();
+            if(driver!=null && !online.containsKey(driver))r.seats().absent(driver);
             var result=r.advance(m.map,m.campaign.navigation(),m.campaign.bridgeOpen(),live,
-                    (x,z)->passable(level,x,z),(x,z)->safeRoad(m,x,z),m.time());
-            if(result!=Result.MOVING || !mount(level,p,r)) {
-                if(result!=Result.ARRIVED && "long".equals(System.getProperty("lastbahmut.smoke")))
-                    System.out.println("LB-ROAD exit "+result+" position "+r.x()+" "+r.z()+" passenger="+p.isPassenger());
-                release(level,p,m);
-                if(aboard(p))continue;
-                if(result==Result.ARRIVED && r.detour())m.s.chronicle.ford(m.time(),id,"прибытие · "+r.title());
-                String notice=switch(result) {
-                    case ARRIVED -> "Прибыли · "+r.title();
-                    case BRIDGE -> "Мост разрушен · высадились на берегу";
-                    case MISSING -> "Рейс завершён · высадились";
-                    case EXIT -> "Высадились";
-                    case THREAT -> "Дорога под угрозой · дальше пешком";
-                    default -> "Проезд закрыт · высадились";
+                    (x,z)->loaded?passable(level,m,x,z):m.campaign.navigation().free(x,z),
+                    (x,z)->safeRoad(m,x,z),m.time(),terrain);
+            if(result!=Result.MOVING)r.leave();
+            for(long guard:r.guards())m.campaign.seated(guard,r.x(),r.z(),-1);
+            for(var rider:r.seats().riders()) {
+                var p=online.get(rider);
+                boolean exit=r.leaving() || r.seats().leaving(rider) && !PassengerTrip.crossing(m.map,r.x(),r.z());
+                if(p!=null && !exit && !mount(level,p,r,m))exit=true;
+                if(!exit)continue;
+                if(!disembark(level,m,r,rider,p,occupied)) {
+                    r.leave();
+                    if(p!=null && eligible(m,p) && !mounted(p))mount(level,p,r,m);
+                    if(p!=null && m.time()%40==0)
+                        p.displayClientMessage(Component.translatable("lastbahmut.02.transport.wait"),true);
+                    continue;
+                }
+                if(result==Result.ARRIVED && r.detour())m.s.chronicle.ford(m.time(),rider.toString(),"прибытие · "+r.title());
+                if(p==null)continue;
+                String key=switch(result) {
+                    case ARRIVED -> "arrived";
+                    case BRIDGE -> "bridge";
+                    case MISSING -> "missing";
+                    case EXIT,MOVING -> "exit";
+                    case THREAT -> "threat";
+                    default -> "blocked";
                 };
-                p.displayClientMessage(Component.literal(notice),true);
-            } else {
-                for(long guard:r.guards())m.campaign.seated(guard,r.x(),r.z(),-1);
+                p.displayClientMessage(Component.translatable("lastbahmut.02.transport."+key,language(p).title(r)),true);
             }
         }
     }
 
-    private boolean mount(ServerLevel level,ServerPlayer p,PassengerTrip r) {
+    boolean restore(ServerLevel level,ServerPlayer p,Match m) {
+        var r=ride(Match.id(p));
+        if(r==null || p.serverLevel()!=level || !eligible(m,p))return false;
+        if(!r.leaving() && passable(level,m,r.x(),r.z()) && safeRoad(m,r.x(),r.z()) && mount(level,p,r,m))
+            return true;
+        release(level,p,m);
+        return !aboard(p);
+    }
+
+    private boolean mount(ServerLevel level,ServerPlayer p,PassengerTrip r,Match m) {
         String id=Match.id(p);
         Entity seat=seats.get(id);
         boolean fresh=seat==null || !seat.isAlive();
         if(fresh) {
-            var stand=EntityType.ARMOR_STAND.create(level);
+            var stand=CarriageScene.marker(level);
             if(stand==null)return false;
-            var data=stand.saveWithoutId(new CompoundTag());
-            data.putBoolean("Marker",true);
-            stand.load(data);
             stand.setInvisible(true);
-            stand.setNoGravity(true);
-            stand.setInvulnerable(true);
-            stand.noPhysics=true;
-            stand.addTag(Actors.ACTOR);
             stand.addTag("lb.passenger");
             seat=stand;
         }
-        var bench=r.bench();
-        seat.moveTo(bench.x(),65.4,bench.z(),r.yaw(),0);
+        var kind=r.vehicle()!=0?CarriageScene.Kind.FREIGHT:r.ambulance()?CarriageScene.Kind.MEDICAL:CarriageScene.Kind.PASSENGER;
+        var bench=CarriageScene.bench(level,r.x(),m.campaign.navigation().floor(r.x(),r.z()),r.z(),r.yaw(),kind,
+                p.getUUID().equals(r.seats().driver())?-1:r.seats().slot(p.getUUID()));
+        if(!level.hasChunkAt(BlockPos.containing(bench)) || !level.noCollision(new AABB(
+                bench.x()-.31,bench.y()-.60,bench.z()-.31,bench.x()+.31,bench.y()+1.25,bench.z()+.31)))return false;
+        seat.moveTo(bench.x(),bench.y(),bench.z(),r.yaw(),0);
         if(fresh && !level.addFreshEntity(seat))return false;
         if(p.getVehicle()!=seat && !p.startRiding(seat,true)){seat.discard();return false;}
         seat.positionRider(p);
@@ -369,63 +486,89 @@ final class TransportService {
         return true;
     }
 
-    private static boolean passable(ServerLevel level,double x,double z) {
-        return clear(level,x,z) && level.noCollision(new AABB(x-.32,65,z-.32,x+.32,67.25,z+.32));
+    private static boolean passable(ServerLevel level,Match m,double x,double z) {
+        double y=m.campaign.navigation().floor(x,z);
+        return clear(level,x,y,z) && level.noCollision(new AABB(x-.32,y+1,z-.32,x+.32,y+3.4,z+.32));
     }
 
-    private static boolean clear(ServerLevel level,double x,double z) {
-        var floor=BlockPos.containing(x,63,z);
+    private static boolean clear(ServerLevel level,double x,double y,double z) {
+        if(!Double.isFinite(y))return false;
+        var floor=BlockPos.containing(x,y-.01,z);
         if(!level.hasChunkAt(floor))return false;
         var state=level.getBlockState(floor);
         var shape=state.getCollisionShape(level,floor);
-        // Winter roads mix full paving with mud ruts. The latter have a 14/16 collision surface.
-        return !shape.isEmpty() && shape.max(Direction.Axis.Y)>=14./16 && state.getFluidState().isEmpty()
-                && level.getFluidState(floor.above()).isEmpty()
-                && level.noCollision(new AABB(x-.31,64,z-.31,x+.31,66,z+.31));
+        if(shape.isEmpty() || !state.getFluidState().isEmpty() || !level.getFluidState(floor.above()).isEmpty())return false;
+        double top=floor.getY()+shape.max(Direction.Axis.Y);
+        return Math.abs(y-top)<=.125 && level.noCollision(new AABB(x-.31,y,z-.31,x+.31,y+2,z+.31));
     }
 
     void release(ServerLevel level,ServerPlayer p,Match m) {
-        String id=Match.id(p);
-        var r=rides.get(id);
-        if(r==null)return;
-        var nav=m.campaign.navigation();
-        var spots=r.exits(m.map,nav,(x,z)->(m.campaign.preparationLeft()<=0 || z+1<Grid.depth(m.map.length()))
-                && clear(level,x,z),(x,z)->safeRoad(m,x,z));
-        if(spots.isEmpty()) {
-            // A temporarily unloaded or obstructed bank is not a valid place to teleport to.
-            r.leave();
-            return;
-        }
-        rides.remove(id);
-        var seat=seats.remove(id);
-        if(seat!=null){if(p.getVehicle()==seat)p.stopRiding();seat.discard();}
-        var first=spots.getFirst();
-        p.teleportTo(first.x(),64,first.z());
-        p.fallDistance=0;
-        Medics.anchorStretcher(m,p);
-        int n=1;
-        for(var guard:r.guards()) {
-            var point=spots.get(n++%spots.size());
-            m.campaign.seated(guard,point.x(),point.z(),-1);
-        }
+        var r=ride(Match.id(p));
+        if(r!=null && !disembark(level,m,r,p.getUUID(),p,new HashSet<>()))r.leave();
     }
 
+    private boolean disembark(ServerLevel level,Match m,PassengerTrip r,UUID rider,ServerPlayer player,Set<Stop> occupied) {
+        var nav=m.campaign.navigation();
+        var spots=r.exits(m.map,nav,(x,z)->(m.campaign.preparationLeft()<=0 || z+1<Grid.depth(m.map.length()))
+                && !occupied.contains(new Stop(x,z)) && clear(level,x,nav.floor(x,z),z),(x,z)->safeRoad(m,x,z));
+        if(spots.isEmpty())return false;
+        var first=spots.getFirst();
+        String id=rider.toString();
+        if(player==null) {
+            var member=m.s.team.get(id);
+            if(member==null || member.field==null)return false;
+            relocate(member,first.x(),nav.floor(first.x(),first.z()),first.z());
+            Medics.disconnect(m,id,r);
+        } else {
+            suspend(player);
+            player.teleportTo(first.x(),nav.floor(first.x(),first.z()),first.z());
+            player.fallDistance=0;
+            Medics.anchorStretcher(m,player);
+        }
+        occupied.add(first);
+        r.seats().remove(rider);
+        if(r.occupants()==0) {
+            rides.remove(Long.toString(r.id()));
+            int n=1;
+            for(var guard:r.guards()) {
+                var point=spots.get(n++%spots.size());
+                m.campaign.seated(guard,point.x(),point.z(),-1);
+                occupied.add(point);
+            }
+        }
+        return true;
+    }
+
+    private static void relocate(Match.Member member,double x,double y,double z) {
+        var f=member.field;
+        member.field=new Participants.FieldState(f.items(),f.selected(),f.health(),f.food(),x,y,z,f.yaw(),f.pitch());
+        member.needsRestore=true;
+    }
+
+    /** Explicit leave or death. An ordinary network interruption uses suspend and preserves the seat. */
     void disconnect(ServerLevel level,ServerPlayer p,Match m) {
         release(level,p,m);
-        // A dimension transfer or log-out cannot wait on a chunk. Cancel the reservation
-        // and keep the escort on its own bank, never on a destroyed span.
         String id=Match.id(p);
-        var r=rides.remove(id);
+        var r=ride(id);
         Medics.disconnect(m,id,r);
         if(r==null)return;
-        var seat=seats.remove(id);
-        if(seat!=null){if(p.getVehicle()==seat)p.stopRiding();seat.discard();}
+        suspend(p);
+        forget(m,id,r);
+        double y=m.campaign.navigation().floor(r.safeX(),r.safeZ());
+        if(clear(level,r.safeX(),y,r.safeZ()))p.teleportTo(r.safeX(),y,r.safeZ());
+    }
+
+    private void forget(Match m,String id,PassengerTrip r) {
+        r.seats().remove(UUID.fromString(id));
+        if(r.occupants()>0)return;
+        rides.remove(Long.toString(r.id()));
         for(var guard:r.guards())m.campaign.seated(guard,r.safeX(),r.safeZ(),-1);
-        if(clear(level,r.safeX(),r.safeZ()))p.teleportTo(r.safeX(),64,r.safeZ());
     }
 
     /** A planned break discards only the projected seat, including when a player logs out. */
     void suspend(ServerPlayer p) {
+        var ride=ride(Match.id(p));
+        if(ride!=null)ride.seats().absent(p.getUUID());
         var seat=seats.remove(Match.id(p));
         if(seat==null)return;
         if(p.getVehicle()==seat)p.stopRiding();
@@ -433,20 +576,22 @@ final class TransportService {
     }
 
     void cancelOnResume(Match m,String id) {
-        var r=rides.remove(id);
+        var r=ride(id);
         Medics.disconnect(m,id,r);
         if(r==null)return;
-        for(var unit:r.guards())m.campaign.seated(unit,r.safeX(),r.safeZ(),-1);
+        forget(m,id,r);
         var member=m.s.team.get(id);
-        if(member!=null && member.field!=null) {
-            var f=member.field;
-            member.field=new Participants.FieldState(f.items(),f.selected(),f.health(),f.food(),r.safeX(),64,r.safeZ(),f.yaw(),f.pitch());
-            member.needsRestore=true;
-        }
+        if(member!=null && member.field!=null)
+            relocate(member,r.safeX(),m.campaign.navigation().floor(r.safeX(),r.safeZ()),r.safeZ());
     }
 
     void briefing(Match m,List<String> lines) {
         lines.addAll(TripBriefing.lines(m.campaign,rides,id->m.s.team.get(id).name,m.s.works.passengerVehicle()));
+    }
+
+    void briefing(Match m,List<String> lines,ServerPlayer recipient) {
+        lines.addAll(TripBriefing.lines(m.campaign,rides,id->m.s.team.get(id).name,
+                m.s.works.passengerVehicle(),language(recipient)));
     }
 
     void project(ServerLevel level,Match m,List<ServerPlayer> players) {
@@ -464,12 +609,17 @@ final class TransportService {
         }
         var assigned=new HashSet<Long>();
         var units=new HashSet<Long>();
+        var players=new HashSet<UUID>();
         for(var e:rides.entrySet()) {
             var r=e.getValue();
-            if(m.campaign==null || !m.map.id().equals("long") || !m.s.team.containsKey(e.getKey())
+            if(m.campaign==null || !m.map.id().equals("long") || !e.getKey().equals(Long.toString(r.id()))
+                    || r.occupants()==0 || r.id()>-8_000_000L || r.id()<=-8_000_000L-serial
                     || r.vehicle()!=0 && !assigned.add(r.vehicle()))
                 throw new IllegalStateException("Дублирование места в повозке");
             r.validate(m.map);
+            for(var rider:r.seats().riders())if(!players.add(rider) || !m.s.team.containsKey(rider.toString()))
+                throw new IllegalStateException("Дублирование пассажира");
+            if(r.ambulance() && !players.add(r.seats().patient()))throw new IllegalStateException("Дублирование носилок");
             for(var id:r.guards())if(!units.add(id))throw new IllegalStateException("Повторная посадка бойца");
         }
     }

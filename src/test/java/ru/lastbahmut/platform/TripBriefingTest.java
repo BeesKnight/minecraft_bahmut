@@ -94,4 +94,20 @@ class TripBriefingTest {
         assertTrue(c.convoys().stream().anyMatch(v->!v.human()));
         for(var t:c.convoys())if(!t.human())assertFalse(lines.stream().anyMatch(s->s.startsWith("Обоз №"+t.id()+" · ")));
     }
+
+    @Test void aSharedCoachHasOneLineAndListsEveryRiderAcrossReload() {
+        var campaign=party();
+        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"Север","",500.5,100.5,500.5,410.5,0,0,.83),
+                List.of(1L),-15);
+        var first=java.util.UUID.randomUUID();
+        var second=java.util.UUID.randomUUID();
+        assertTrue(trip.seats().reserve(first,null,0));
+        assertTrue(trip.seats().reserve(second,null,1));
+        var gson=new com.google.gson.Gson();
+        var restored=gson.fromJson(gson.toJson(trip),PassengerTrip.class);
+        var labels=Map.of(first.toString(),"Ada",second.toString(),"Ben");
+        var lines=TripBriefing.lines(campaign,Map.of("-15",restored),labels::get,null);
+        assertEquals(1,lines.size());
+        assertTrue(lines.getFirst().startsWith("Ada, Ben → Север"));
+    }
 }
