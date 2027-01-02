@@ -270,6 +270,8 @@ public final class FrontClient {
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
             board = update;
+            WorkPreview.bind(board, java.util.Set.copyOf(board.workKinds()),
+                    board.workOffer(), WorkPreview.Request::line);
             OrderWheel.progress.bind(board);
             FieldTarget.receiveUnits(board,board.visibleSquads());
             FrontHistory.record(board);

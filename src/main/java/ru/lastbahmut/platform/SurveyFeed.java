@@ -14,6 +14,10 @@ final class SurveyFeed {
             =new WeakHashMap<>();
     private static final int SIZE=16;
 
+    static TerrainWindow last(ServerPlayer p) {
+        return sent.get(p.connection);
+    }
+
     static void update(Match m,ServerPlayer p) {
         if(p.isFakePlayer() || p.hasDisconnected())return;
         var last=sent.get(p.connection);

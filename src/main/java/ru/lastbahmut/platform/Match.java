@@ -32,6 +32,11 @@ final class Match extends SavedData {
         int sparePaper, spareMedicine, spareCharges;
         long rageEnd, nextRage;
         transient long aimedAt = -1;
+        private transient WorkOffers workOffers;
+        WorkOffers workOffers() {
+            if(workOffers==null)workOffers=new WorkOffers();
+            return workOffers;
+        }
         private transient ru.lastbahmut.core.FieldOffers offers;
         ru.lastbahmut.core.FieldOffers offers() {
             if(offers==null) offers=new ru.lastbahmut.core.FieldOffers();
