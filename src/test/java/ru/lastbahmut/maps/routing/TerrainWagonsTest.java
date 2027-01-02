@@ -41,14 +41,18 @@ class TerrainWagonsTest {
         assertTrue(roads.fastest(blocked,road,0,profile).isEmpty());
         assertEquals(Routing.Status.NO_PATH,roads.status());
         assertTrue(roads.speed(start,-90,0,profile)>0);
-        for (var end : List.of(new Stop(500.5,410.5),new Stop(500.5,109.5))) {
-            WagonRoute.Plan plan = null;
-            for (int i=0;i<64 && plan==null;i++) {
-                nav.advance();
-                plan = roads.plan(start,List.of(road,end),0,(a,b)->true);
+        // The northern bay also leaves a passenger on the right bench within six blocks of the gun.
+        for (var bay : List.of(start,new Stop(409.5,276.5))) {
+            var junction = new Stop(500.5,bay.z());
+            for (var end : List.of(new Stop(500.5,410.5),new Stop(500.5,109.5))) {
+                WagonRoute.Plan plan = null;
+                for (int i=0;i<64 && plan==null;i++) {
+                    nav.advance();
+                    plan = roads.plan(bay,List.of(junction,end),0,(a,b)->true);
+                }
+                assertNotNull(plan, "Departure from "+bay+" to "+end+" failed with "+roads.status());
+                assertEquals(end,plan.path().getLast());
             }
-            assertNotNull(plan, "Departure to "+end+" failed with "+roads.status());
-            assertEquals(end,plan.path().getLast());
         }
     }
 
