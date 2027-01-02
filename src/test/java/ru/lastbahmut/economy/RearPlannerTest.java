@@ -55,6 +55,8 @@ class RearPlannerTest {
         assertTrue(p.request(c,new RearPlanner.Request(MATERIALS,0,1,4)));
         var quote=p.quotes(c).getFirst();
         assertEquals(RearPlanner.Status.SUPPLY,quote.status());
+        assertEquals("lastbahmut.04.rear.access.preparation",quote.reasonKey());
+        assertEquals(java.util.List.of(Integer.toString(c.preparationLeft())),quote.reasonArgs());
         assertEquals(Depot.Recipe.LUMBER,quote.next());
         assertEquals(l.sector("sawmill").x,quote.flagX());
         assertFalse(p.approve(c,MATERIALS,quote.revision(),quote.made()));

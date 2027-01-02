@@ -24,23 +24,38 @@ public final class ProductionPlan {
 
     private ProductionPlan() {}
 
+    public record Restriction(String text,String key,List<String> args) {
+        public static final Restriction OPEN=new Restriction("","",List.of());
+        public static Restriction of(String key,String text,long... values) {
+            return new Restriction(text,"lastbahmut.04.rear.access."+key,
+                    java.util.Arrays.stream(values).mapToObj(Long::toString).toList());
+        }
+    }
+
     public static String access(Campaign c,String site) {
-        var inspection=c.plantLock(site);
-        if(!inspection.isEmpty())return inspection;
-        if(c.ready(site))return "";
+        return restriction(c,site).text();
+    }
+
+    static Restriction restriction(Campaign c,String site) {
+        var inspection=c.plantRestriction(site);
+        if(!inspection.text().isEmpty())return inspection;
+        if(c.ready(site))return Restriction.OPEN;
         var l=c.logistics();
         var at=l.map().point(site);
         var flag=l.sector(site);
         if(flag.owner()!=Front.HUMAN) {
-            if(c.preparationLeft()>0)return "До начала боя "+time(c.preparationLeft());
-            return flag.owner()==Front.MOB?"Отбейте знамя противника":"Захватите нейтральное знамя";
+            if(c.preparationLeft()>0)return Restriction.of("preparation","До начала боя "+time(c.preparationLeft()),c.preparationLeft());
+            return flag.owner()==Front.MOB ? Restriction.of("enemy","Отбейте знамя противника")
+                    : Restriction.of("neutral","Захватите нейтральное знамя");
         }
-        if(flag.contested())return "Отразите атаку на знамя";
-        if(!flag.supplied())return "Восстановите дорогу к тылу";
-        if(c.withdrawal().closed(at.x(),at.z()))return "Идёт эвакуация";
-        if(flag.capturedAt()>0 && flag.capturedAt()+600>c.ticks())
-            return "Закрепление · "+Math.ceilDiv(flag.capturedAt()+600-c.ticks(),20)+" с";
-        return "Предприятие закрыто";
+        if(flag.contested())return Restriction.of("contested","Отразите атаку на знамя");
+        if(!flag.supplied())return Restriction.of("supply","Восстановите дорогу к тылу");
+        if(c.withdrawal().closed(at.x(),at.z()))return Restriction.of("withdraw","Идёт эвакуация");
+        if(flag.capturedAt()>0 && flag.capturedAt()+600>c.ticks()) {
+            long seconds=Math.ceilDiv(flag.capturedAt()+600-c.ticks(),20);
+            return Restriction.of("secure","Закрепление · "+seconds+" с",seconds);
+        }
+        return Restriction.of("closed","Предприятие закрыто");
     }
 
     public static String time(int seconds) {
