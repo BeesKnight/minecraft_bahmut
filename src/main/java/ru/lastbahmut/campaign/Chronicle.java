@@ -27,6 +27,18 @@ public final class Chronicle {
     public record Replay(Initial initial, long firstSequence, List<Delta> changes, Campaign.Outcome outcome) {}
     public record Personal(int bandages, int revivals, int admissions, int discharges,
                            int loads, int boxes, int returned, int marks) {}
+    public enum PublicKind { CLAIM, LOST, CASUALTY, RETURN, CARE, DELIVERY, CONSTRUCTION, EVACUATION, FINISH }
+    public record PublicPoint(int x, int z) {}
+    public record PublicChange(long tick, PublicKind kind, int x, int z, int quantity, boolean personal) {}
+    public record PublicTotal(PublicKind kind, long events, long quantity, boolean personal) {}
+    public record PublicReplay(long fromTick, long toTick, boolean truncated, List<PublicPoint> initial,
+                               List<PublicChange> changes, Personal personal, int captures, List<PublicTotal> earlier) {
+        public PublicReplay {
+            initial = List.copyOf(initial);
+            changes = List.copyOf(changes);
+            earlier = List.copyOf(earlier);
+        }
+    }
     private static final int CAPACITY = 2048;
     private Initial initial;
     private final Map<String,FrontState> latest = new LinkedHashMap<>();

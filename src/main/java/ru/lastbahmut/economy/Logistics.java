@@ -208,7 +208,7 @@ public final class Logistics {
 
     private boolean friendly(int x,int z,boolean supply) {
         var flag=front.flag(Grid.slot(x,z,map));
-        return flag.owner()==Front.HUMAN && !flag.contested() && (!supply || flag.supplied());
+        return flag.owner()==Front.HUMAN && !flag.contested() && !flag.disputed() && (!supply || flag.supplied());
     }
     private boolean controlled(Location s,boolean supply) {
         // A bay across a sector boundary cannot grant access to a captured building.
@@ -252,6 +252,17 @@ public final class Logistics {
         var s=sites.get(id);
         return s!=null && s.redirect<0 && !s.damaged && controlled(s,true);
     }
+    /** A cut or a contested flag can clear. A deliberate closure or enemy occupation ends a pickup. */
+    boolean canWaitForPickup(int id) {
+        var s=sites.get(id);
+        if(s==null || s.redirect>=0 || s.damaged)return false;
+        if(front==null)return true;
+        return owned(s.x,s.z) && (s.buildingX==0 || owned(s.buildingX,s.buildingZ));
+    }
+
+    private boolean owned(int x,int z) {
+        return front.flag(Grid.slot(x,z,map)).owner()==Front.HUMAN;
+    }
     private Map<Item,Integer> stock(Location site) { return site.id==0 ? depot.stock() : site.goods; }
     int rear(Item item) { return open(0) ? amount(0,item) : 0; }
     int amount(int id,Item item) {
@@ -285,15 +296,21 @@ public final class Logistics {
 
     /** High keys are stable links to completed engineering sites, including legacy material balances. */
     public int field(int key,int x,int z,int size,boolean intact,int basic,int steel,int buildingX,int buildingZ) {
-        if (!inside(buildingX,buildingZ)) throw new IllegalArgumentException("Здание за границей карты");
+        if (key<1 || !inside(x,z) || !inside(buildingX,buildingZ) || !CAPACITIES.contains(size)
+                || basic<0 || steel<0 || (long)basic+steel>size)
+            throw new IllegalArgumentException("Некорректный полевой склад");
         int id=Math.addExact(10000,key);
-        var s=sites.computeIfAbsent(id,k->new Location(k,x,z,size));
-        if (s.x!=x || s.z!=z || s.slots!=size) throw new IllegalStateException("Дублирование склада");
+        var s=sites.get(id);
+        if(s==null) {
+            s=new Location(id,x,z,size);
+            s.buildingX=buildingX;
+            s.buildingZ=buildingZ;
+            if (basic>0) s.goods.put(Item.MATERIAL,basic);
+            if (steel>0) s.goods.put(Item.REINFORCED,steel);
+            sites.put(id,s);
+        } else if (s.x!=x || s.z!=z || s.slots!=size || s.buildingX!=buildingX || s.buildingZ!=buildingZ)
+            throw new IllegalStateException("Дублирование склада");
         s.damaged=!intact;
-        s.buildingX=buildingX;
-        s.buildingZ=buildingZ;
-        if (basic>0) s.goods.merge(Item.MATERIAL,basic,Integer::sum);
-        if (steel>0) s.goods.merge(Item.REINFORCED,steel,Integer::sum);
         return id;
     }
     private static boolean valid(Map<Item,Integer> goods) {
@@ -301,13 +318,39 @@ public final class Logistics {
             e.getKey()!=null && e.getValue()!=null && e.getValue()>0 && e.getValue()<=Depot.CAPACITY);
     }
     private boolean enough(Location s,Map<Item,Integer> goods) {
-        return s!=null && controlled(s) && !s.damaged && valid(goods)
+        return s!=null && open(s.id) && valid(goods)
                 && goods.entrySet().stream().allMatch(e->amount(s.id,e.getKey())>=e.getValue());
     }
     public boolean reserve(int id,Map<Item,Integer> goods) {
         var s=sites.get(id);
         if (!enough(s,goods)) return false;
         goods.forEach((item,n)->s.held.merge(item,n,Integer::sum));
+        return true;
+    }
+    /** A second evacuation may collect the remaining physical goods from a closed friendly base. */
+    public boolean reserveEvacuation(int id,Map<Item,Integer> goods) {
+        var s=sites.get(id);
+        if(s==null || s.redirect<0 || s.damaged || !controlled(s) || !valid(goods)
+                || goods.entrySet().stream().anyMatch(e->amount(id,e.getKey())<e.getValue()))return false;
+        goods.forEach((item,n)->s.held.merge(item,n,Integer::sum));
+        return true;
+    }
+    /** A physical pickup consumes both the applicable reservation and the corresponding stock. */
+    public boolean issue(int id,Map<Item,Integer> goods) {
+        return supplied(id) && takeHeld(id,goods);
+    }
+    /** A retreat is allowed to board its reserved goods after the same headquarters closes the store. */
+    public boolean evacuate(int id,Map<Item,Integer> goods) {
+        var site=sites.get(id);
+        return site!=null && !site.damaged && controlled(site) && takeHeld(id,goods);
+    }
+    private boolean takeHeld(int id,Map<Item,Integer> goods) {
+        var site=sites.get(id);
+        if(!valid(goods) || goods.entrySet().stream().anyMatch(e->
+                site.held.getOrDefault(e.getKey(),0)<e.getValue() || stock(site).getOrDefault(e.getKey(),0)<e.getValue()))
+            return false;
+        release(id,goods);
+        goods.forEach((item,n)->stock(site).merge(item,-n,Integer::sum));
         return true;
     }
     public void release(int id,Map<Item,Integer> goods) {
@@ -367,7 +410,7 @@ public final class Logistics {
     }
     boolean deliver(int id,Map<Item,Integer> goods) { return open(id) && deposit(id,goods); }
     boolean deliver(long trip,int id,Map<Item,Integer> goods,double x,double y,double z) {
-        if(!open(id) || !valid(goods) || !fits(sites.get(id),goods,false))return false;
+        if(!supplied(id) || !valid(goods) || !fits(sites.get(id),goods,false))return false;
         int boxes=slots(goods);
         if(unloading!=null && !unloading.ready(trip,id,boxes))return false;
         if(!deposit(id,goods))return false;
@@ -392,8 +435,9 @@ public final class Logistics {
         return used<=s.slots;
     }
     public boolean close(int source,int redirect) {
-        if (source==redirect || !open(source) || !open(redirect)) return false;
+        if (source==redirect || !open(source) || !supplied(redirect)) return false;
         sites.get(source).redirect=redirect;
+        depot.redirect(source,redirect);
         freight.redirect(this,source,redirect);
         traffic.redirect(source,redirect);
         return true;
@@ -423,7 +467,7 @@ public final class Logistics {
         return Math.max(0,available*units(item)-stock(s).getOrDefault(item,0)-incoming(id,item)-depot.earmarked(id,item));
     }
     boolean room(int id,Item item,int count,boolean reserved) {
-        if (!open(id) || count<=0) return false;
+        if (!supplied(id) || count<=0) return false;
         if (!reserved) return space(id,item)>=count;
         var s=sites.get(id);
         int used=0;
@@ -432,7 +476,7 @@ public final class Logistics {
         return used<=s.slots;
     }
     public boolean production(Recipe type,int workers,int target,int batches,int priority) {
-        return sites.containsKey(target) && depot.order(type,workers,target,batches,priority);
+        return sites.containsKey(target) && (workers==0 || supplied(target)) && depot.order(type,workers,target,batches,priority);
     }
     /** One shift and one deposit per recipe. A remote plant uses its own supply line and collection point. */
     public static boolean produces(BattleMap map,String site,Recipe type) {
@@ -457,7 +501,8 @@ public final class Logistics {
         return at.equals("coal") && !map.points().containsKey(at)?"mine":at;
     }
     public boolean productionAt(String site,Recipe type,int workers,int target,int batches,int priority) {
-        if(!produces(map,site,type) || !open(target))return false;
+        if(!produces(map,site,type) || workers>0 && !supplied(target))return false;
+        if(!sites.containsKey(target))return false;
         return depot.relocate(type,site.equals("mine") && type==Recipe.COAL?"coal":site,workers,target,batches,priority);
     }
     public List<Depot.Shift> shifts(Predicate<String> available) { return depot.shiftsView(available); }
@@ -478,7 +523,7 @@ public final class Logistics {
     public List<Freight.OrderView> orders() { return freight.orders(this); }
     public List<Freight.TripView> trips() { return freight.trips(); }
     public boolean control(long id,String action,int target) {
-        if(!(target<0 || open(target)) || !freight.control(id,action,target))return false;
+        if(!(target<0 || supplied(target)) || !freight.control(id,action,target))return false;
         if(action.equals("redirect") || action.equals("recall"))cancelUnloading(id);
         return true;
     }
