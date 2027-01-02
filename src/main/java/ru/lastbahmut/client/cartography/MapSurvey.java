@@ -4,14 +4,18 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import ru.lastbahmut.api.TerrainWindow;
+import ru.lastbahmut.api.TerrainWindow.Column;
+import ru.lastbahmut.api.TerrainWindow.Road;
+import ru.lastbahmut.api.TerrainWindow.Versions;
 
 /**
  * Recipient-only relief. The network adapter supplies replacements on the client thread.
  * A missing cell is unknown, never a flat or passable square. Layers are independent.
  */
 public final class MapSurvey {
-    public static final int SIDE=16;
-    public enum Feature { GROUND, ROAD, WORK, BLOCKED, FORD, BRIDGE, COVER, GATE, LADDER }
+    public static final int SIDE=32;
+    public enum Feature { GROUND, ROAD, WORK, BLOCKED, FORD, BRIDGE, COVER, GATE, LADDER, DAMAGED, IMPASSABLE }
     /** Absolute foot coordinates, with support at y-1. */
     public record Cell(int x,int y,int z,Feature feature) {}
     public record Tile(int column,int row,int floor,long version,List<Cell> cells) {
@@ -20,7 +24,11 @@ public final class MapSurvey {
     public record Run(int x,int z,int length,int argb) {}
     /** Absolute foot coordinates on the route, not a second application of terrain costs. */
     public record Point(int x,int y,int z) {}
-    public record Trip(String booking,long ticks,long detourTicks,List<Point> points) {
+    public enum Status { READY, ARRIVED, CALCULATING, NO_PATH }
+    public record Trip(String booking,long ticks,long detourTicks,List<Point> points,Status status) {
+        public Trip(String booking,long ticks,long detourTicks,List<Point> points) {
+            this(booking,ticks,detourTicks,points,ticks<0?Status.CALCULATING:ticks==0?Status.ARRIVED:Status.READY);
+        }
         public Trip {points=List.copyOf(points);}
     }
 
@@ -44,6 +52,7 @@ public final class MapSurvey {
         final short[] altitude=new short[SIDE*SIDE];
         final byte[] feature=new byte[SIDE*SIDE];
         List<Run> runs;
+        int count;
     }
     private final String match,profile;
     private final int width,length;
@@ -51,13 +60,82 @@ public final class MapSurvey {
     private final Map<Key,Long> revisions=new HashMap<>();
     private long revision;
     private Trip trip;
+    private Versions versions;
+    private long serial=-1;
+    private final Map<Long,Column> visible=new HashMap<>();
+
+    private static long coordinate(int x,int z) {return ((long)z<<32) | (x&0xffffffffL);}
+    public Column column(int x,int z) {return visible.get(coordinate(x,z));}
+
+    private static Feature feature(Column c) {
+        if(!c.debrisId().isEmpty())return Feature.BLOCKED;
+        if(c.road()==Road.DAMAGED)return Feature.DAMAGED;
+        if(c.road()==Road.RESERVED)return Feature.WORK;
+        if(c.feet()==0)return Feature.IMPASSABLE;
+        if(c.road()==Road.PAVED || c.road()==Road.ORIGINAL)return Feature.ROAD;
+        return Feature.valueOf(c.surface().name());
+    }
+
+    /** A window can straddle four tiles. Replace only its footprint after validating every cell. */
+    public boolean replace(TerrainWindow window) {
+        if(!match.equals(window.campaignId()))return false;
+        int x=window.x(), z=window.z(), w=window.width(), h=window.length();
+        var next=window.versions();
+        if(w<1 || w>SIDE || h<1 || h>SIDE || x<0 || z<0 || x>width-w || z>length-h
+                || window.serial()<=serial || next==null || next.revision()<0 || next.roadRevision()<0
+                || next.clearanceRevision()<0 || versions!=null && (next.revision()<versions.revision() || next.roadRevision()<versions.roadRevision()
+                        || next.clearanceRevision()<versions.clearanceRevision())
+                || window.columns().size()>w*h)return false;
+        var cells=new Column[w*h];
+        for(var c:window.columns()) {
+            if(c.x()<x || c.z()<z || c.x()>=x+w || c.z()>=z+h || c.surface()==null || c.road()==null
+                    || c.debrisId()==null || c.ground()!=(short)c.ground() || c.feet()!=(short)c.feet())return false;
+            int offset=(c.z()-z)*w+c.x()-x;
+            if(cells[offset]!=null)return false;
+            cells[offset]=c;
+        }
+        // The server only reports the current personal window. Drop cells outside it even when
+        // the next packet contains no visible columns, for example after a casualty.
+        if(versions==null)terrain.keySet().removeIf(k->k.floor==0);
+        for(var previous:List.copyOf(visible.values())) {
+            int u=previous.x(),v=previous.z();
+            if(u<x || u>=x+w || v<z || v>=z+h)updateColumn(u,v,null);
+        }
+        if(!next.equals(versions))trip=null;
+        versions=next;
+        serial=window.serial();
+        for(int i=0;i<cells.length;i++) {
+            int u=x+i%w,v=z+i/w;
+            updateColumn(u,v,cells[i]);
+        }
+        return true;
+    }
+
+    private void updateColumn(int u,int v,Column c) {
+        long id=coordinate(u,v);
+        if(java.util.Objects.equals(c,visible.get(id)))return;
+        var key=new Key(u/SIDE,v/SIDE,0);
+        if(c==null)visible.remove(id);
+        else visible.put(id,c);
+        var patch=terrain.computeIfAbsent(key,k->new Patch());
+        int at=index(u,v);
+        patch.altitude[at]=c==null?0:(short)(c.feet()==0?c.ground():c.feet());
+        if(patch.feature[at]==0 && c!=null)patch.count++;
+        if(patch.feature[at]!=0 && c==null)patch.count--;
+        patch.feature[at]=c==null?0:(byte)(feature(c).ordinal()+1);
+        if(patch.count==0)terrain.remove(key);
+        patch.runs=null;
+        if(u%SIDE==SIDE-1)invalidate(new Key(key.column+1,key.row,0));
+        if(v%SIDE==SIDE-1)invalidate(new Key(key.column,key.row+1,0));
+        trip=null;
+    }
 
     MapSurvey(String match,String profile,int width,int length) {
         this.match=match;this.profile=profile;this.width=width;this.length=length;
     }
 
     private boolean inside(int x,int z){return x>=0 && x<width && z>=0 && z<length;}
-    private static int index(int x,int z){return (z&15)*SIDE+(x&15);}
+    private static int index(int x,int z){return (z%SIDE)*SIDE+x%SIDE;}
     public boolean replace(Tile tile) {
         if(tile.column<0 || tile.column>(width-1)/SIDE || tile.row<0 || tile.row>(length-1)/SIDE
                 || tile.cells.size()>SIDE*SIDE || tile.version<0 || tile.floor<0 || tile.floor>31)return false;
@@ -65,13 +143,15 @@ public final class MapSurvey {
         if(revisions.getOrDefault(key,-1L)>=tile.version)return false;
         var patch=new Patch();
         for(var c:tile.cells) {
-            if(!inside(c.x,c.z) || c.x/SIDE!=tile.column || c.z/SIDE!=tile.row
+            if(!inside(c.x(),c.z()) || c.x()/SIDE!=tile.column || c.z()/SIDE!=tile.row
                     || c.y<Short.MIN_VALUE || c.y>Short.MAX_VALUE || c.feature==null)return false;
-            int at=index(c.x,c.z);
+            int at=index(c.x(),c.z());
             if(patch.feature[at]!=0)return false;
             patch.altitude[at]=(short)c.y;
             patch.feature[at]=(byte)(c.feature.ordinal()+1);
         }
+        if(tile.floor==0 && versions!=null)return false;
+        patch.count=tile.cells.size();
         revisions.put(key,tile.version);
         if(tile.cells.isEmpty())terrain.remove(key);
         else terrain.put(key,patch);
@@ -128,6 +208,8 @@ public final class MapSurvey {
             case ROAD -> 0xd8d7a762;
             case WORK -> ((x+z)&1)==0?0xd4f6ca7e:0xb43d4339;
             case BLOCKED -> 0xef94402f;
+            case DAMAGED -> (x+z)%2==0?0xeeb25236:0xe32d2822;
+            case IMPASSABLE -> 0xa4554940;
             case FORD -> 0xe4afd9d8;
             case BRIDGE -> 0xe47e6446;
             case COVER -> 0xe4355046;
@@ -147,14 +229,26 @@ public final class MapSurvey {
 
     /** Times are server ticks. -1 means no detour was supplied. */
     public boolean forecast(long revision,Trip value) {
-        if(this.revision!=revision || value.booking.isBlank() || value.ticks<0 || value.detourTicks< -1
-                || value.points.size()<2 || value.points.size()>8192
+        if(this.revision!=revision || value.booking.isBlank() || value.status==null || value.points.size()>8192
+                || switch(value.status) {
+                    case READY -> value.ticks<=0 || value.points.size()<2;
+                    case ARRIVED -> value.ticks!=0 || value.points.size()>1;
+                    case CALCULATING, NO_PATH -> value.ticks>=0 || !value.points.isEmpty();
+                }
                 || value.points.stream().anyMatch(p->!inside(p.x,p.z)))return false;
         trip=value;
         return true;
     }
     public Trip trip(String booking,int x,int z,int destX,int destZ) {
         if(trip==null || !trip.booking.equals(booking))return null;
+        if(trip.points.isEmpty()) {
+            if(trip.status==Status.ARRIVED && (x!=destX || z!=destZ))return null;
+            return trip;
+        }
+        if(trip.status==Status.ARRIVED) {
+            var point=trip.points.getFirst();
+            return point.x==destX && point.z==destZ?trip:null;
+        }
         var from=trip.points.getFirst();
         var to=trip.points.getLast();
         return from.x==x && from.z==z && to.x==destX && to.z==destZ?trip:null;

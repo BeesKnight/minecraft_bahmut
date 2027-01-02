@@ -19,8 +19,11 @@ import ru.lastbahmut.platform.FieldBlocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import ru.lastbahmut.network.Link;
+import ru.lastbahmut.network.SurveyLink;
+import ru.lastbahmut.client.cartography.MapSurvey;
 import ru.lastbahmut.client.desk.FrontHistory;
 import ru.lastbahmut.client.ui.ArrivalGate;
+import ru.lastbahmut.client.ui.FieldEvents;
 import ru.lastbahmut.client.ui.FieldInput;
 import ru.lastbahmut.client.uniform.Insignia;
 import ru.lastbahmut.client.ui.HudSettings;
@@ -52,6 +55,7 @@ public final class FrontClient {
     private static final TacticalMap radar=new TacticalMap(true);
     private static boolean visible=true;
     private static final FieldInput input=new FieldInput();
+    private static final FieldEvents events=new FieldEvents();
     private static final ArrivalGate station=new ArrivalGate();
     private static net.minecraft.client.multiplayer.ClientLevel world;
     private static boolean focused;
@@ -159,6 +163,12 @@ public final class FrontClient {
             event.register(DETAILS);
         });
         ru.lastbahmut.network.FacilityLink.receive=FacilityScreen::receive;
+        SurveyLink.receive=window->{
+            if(arriving() || board==null || !board.member() || !board.phase().equals("ACTIVE")
+                    || !board.campaignId().equals(window.campaignId()))return;
+            var survey=MapSurvey.forMap(board.campaignId(),board.profile());
+            if(survey!=null)survey.replace(window);
+        };
         NeoForge.EVENT_BUS.addListener(FrontWeather::fog);
         NeoForge.EVENT_BUS.addListener(SoloHud::boundary);
         NeoForge.EVENT_BUS.addListener(FieldSubtitles::message);
@@ -182,6 +192,7 @@ public final class FrontClient {
             if(!station.accept(update.campaignId(),update.phase(),update.member()))return;
             if(landing)open=false;
             var mc = Minecraft.getInstance();
+            flushOrder(mc);
             Board old = board;
             boolean changed=!update.campaignId().equals(TacticalMap.campaign)
                     || old!=null && old.member()!=update.member();
@@ -211,8 +222,11 @@ public final class FrontClient {
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
             board = update;
+            FieldTarget.receiveUnits(board,board.visibleSquads());
             FrontHistory.record(board);
             OrderWheel.check(mc);
+            if(board.member() && board.phase().equals("ACTIVE"))
+                events.observe(board.campaignId(),board.revision(),board.events());
             if (mc.screen instanceof OperationsScreen screen) {
                 screen.update(old);
                 if(open && board.desk().here() && !board.field().casualty())screen.select(7);
@@ -222,8 +236,16 @@ public final class FrontClient {
                     && update.member() && update.phase().equals("ACTIVE")) return;
             else if (open && mc.player != null) mc.setScreen(new OperationsScreen());
         };
+        // Link dispatches receive, optional reply and optional notice in that order on the client thread.
+        Link.reply = reply -> {
+            events.reply(reply);
+            if(arriving() || board==null || !board.campaignId().equals(reply.campaignId()))return;
+            if(Minecraft.getInstance().screen instanceof RideScreen screen)screen.reply(reply);
+        };
         Link.notice = s -> {
             if(arriving())return;
+            var order=events.notice();
+            if(order!=null)s=eventText(order,s);
             if (Minecraft.getInstance().screen instanceof OperationsScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof RideScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof HamletPanel.Manifest screen)screen.feedback(s);
@@ -242,6 +264,7 @@ public final class FrontClient {
             trenchHints.clear();
             world=null;
             station.reset();
+            events.reset();
             focused=false;
             alerts.clear();
             FieldSubtitles.clear();
@@ -277,6 +300,15 @@ public final class FrontClient {
                 event.setCanceled(true);
                 return;
             }
+            if(mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult hit && inField(mc)) {
+                boolean conflict=board.boardingOffers().containsKey(hit.getEntity().getUUID())
+                        && FieldBindings.blocked(mc.options.keyUse);
+                if(conflict || FieldTarget.boarding(mc)) {
+                    event.setSwingHand(false);
+                    event.setCanceled(true);
+                    return;
+                }
+            }
             var target=FieldTarget.aimed(mc);
             // A remapped use button must not spend resources when the same gesture invokes another binding.
             boolean ambiguous=target!=null && (!target.quick().isEmpty() || target.entity()!=0)
@@ -291,6 +323,11 @@ public final class FrontClient {
             event.setCanceled(true);
         });
     }
+    private static String eventText(Board.Event event,String fallback) {
+        if(!net.minecraft.locale.Language.getInstance().has(event.key()))return fallback;
+        return net.minecraft.network.chat.Component.translatable(event.key(),event.args().toArray()).getString();
+    }
+
     private static boolean inField(Minecraft mc) {
         return !arriving() && board!=null && board.member() && board.phase().equals("ACTIVE") && !board.paused()
                 && mc.level!=null && mc.level.dimension().equals(ru.lastbahmut.platform.MatchServer.FRONT)
@@ -307,7 +344,13 @@ public final class FrontClient {
         return input.press(action,consume(key),key.isDown());
     }
 
+    private static void flushOrder(Minecraft mc) {
+        var order=events.take();
+        if(order!=null && inField(mc))alerts.post(FieldAlerts.Priority.ORDER,eventText(order,""),net.minecraft.Util.getMillis());
+    }
+
     private static void tick(Minecraft mc) {
+        flushOrder(mc);
         if(settingsPath==null)loadSettings(mc);
         if(Playtest.ENABLED)measure(mc);
         FrontWeather.update(mc,board);
@@ -432,6 +475,7 @@ public final class FrontClient {
     }
 
     private static void clearSession(Minecraft mc) {
+        events.reset();
         cancelInput(mc,true);
         SoloHud.clear();
         trenchHints.clear();

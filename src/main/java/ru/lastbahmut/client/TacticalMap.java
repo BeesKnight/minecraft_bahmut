@@ -633,7 +633,7 @@ final class TacticalMap {
         int layer=mini?0:floor;
         int minX=Math.max(0,wx(x)),maxX=Math.min(chart.map.width()-1,wx(x+w));
         int minZ=Math.max(0,wz(y)),maxZ=Math.min(chart.map.length()-1,wz(y+h));
-        for(int row=minZ/16;row<=maxZ/16;row++)for(int col=minX/16;col<=maxX/16;col++) {
+        for(int row=minZ/MapSurvey.SIDE;row<=maxZ/MapSurvey.SIDE;row++)for(int col=minX/MapSurvey.SIDE;col<=maxX/MapSurvey.SIDE;col++) {
             for(var run:survey.runs(col,row,layer)) {
                 if(run.x()>maxX || run.x()+run.length()<=minX || run.z()<minZ || run.z()>maxZ)continue;
                 int u=lens.u(run.x()),v=lens.v(run.z());
@@ -648,7 +648,11 @@ final class TacticalMap {
             labels.add(new int[]{x+6,y+6,len(label)+10,15});
         }
         var c=survey.at(wx(mx),wz(my),floor);
-        if(c!=null)hint=get("map.terrain."+c.feature().name().toLowerCase(Locale.ROOT))+" · Y "+c.y();
+        if(c!=null) {
+            var column=floor==0?survey.column(c.x(),c.z()):null;
+            String name=get("map.terrain."+c.feature().name().toLowerCase(Locale.ROOT));
+            hint=column!=null && column.feet()==0?name+" · "+get("map.ground_height",c.y()):name+" · Y "+c.y();
+        }
     }
 
     private void journey(GuiGraphics g,ru.lastbahmut.api.TransportView.Option trip) {
@@ -659,13 +663,17 @@ final class TacticalMap {
             estimate(g,get("map.intent"));
             return;
         }
+        if(path.status()!=MapSurvey.Status.READY) {
+            estimate(g,get("map.route."+path.status().name().toLowerCase(Locale.ROOT)));
+            return;
+        }
         for(int i=1;i<path.points().size();i++) {
             var a=path.points().get(i-1);
             var b=path.points().get(i);
             segment(g,sx(a.x()),sy(a.z()),sx(b.x()),sy(b.z()));
         }
-        estimate(g,path.detourTicks()<0?get("map.eta",Board.time(path.ticks())):
-                get("map.detour",Board.time(path.ticks()),Board.time(path.detourTicks())));
+        estimate(g,path.detourTicks()<0?get("map.eta",Board.time(path.ticks()+19)):
+                get("map.detour",Board.time(path.ticks()+19),Board.time(path.detourTicks()+19)));
     }
 
     private void estimate(GuiGraphics g,String value) {

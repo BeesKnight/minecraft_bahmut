@@ -15,6 +15,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.FieldActions;
 import ru.lastbahmut.client.interactions.CartAim;
+import ru.lastbahmut.client.interactions.Boarding;
 import ru.lastbahmut.client.interactions.CartOffer;
 import ru.lastbahmut.client.interactions.UseLatch;
 import ru.lastbahmut.client.interactions.SquadFocus;
@@ -32,6 +33,7 @@ import static ru.lastbahmut.client.ui.Texts.get;
 record FieldTarget(String hint,String quick,String card,long revision,int entity,long squad) {
     private static final UseLatch<FieldTarget> latch=new UseLatch<>();
     private static boolean consumed;
+    private static UUID shownBoarding;
     private static Board roster;
     private static SquadFocus focus;
 
@@ -44,10 +46,13 @@ record FieldTarget(String hint,String quick,String card,long revision,int entity
         focus=new SquadFocus(fighters,Util.getMillis());
     }
 
-    static void hide() {latch.hide();}
-    static void reset() {consumed=false;latch.cancel();roster=null;focus=null;}
+    static void hide() {latch.hide();shownBoarding=null;}
+    static void reset() {consumed=false;latch.cancel();shownBoarding=null;roster=null;focus=null;}
     String show() {
         latch.show(this,Util.getMillis());
+        if(entity!=0 && Minecraft.getInstance().hitResult instanceof EntityHitResult hit
+                && hit.getEntity().getId()==entity)
+            shownBoarding=board.boardingOffers().get(hit.getEntity().getUUID());
         return hint;
     }
 
@@ -105,6 +110,35 @@ record FieldTarget(String hint,String quick,String card,long revision,int entity
                 && board.phase().equals("ACTIVE") && !board.field().casualty() && !board.field().transport().aboard()
                 && mc.player!=null && mc.level!=null && mc.level.dimension().equals(MatchServer.FRONT)
                 && !mc.player.isSpectator() && mc.player.isAlive();
+    }
+
+    private static RideChoices.Row boardingRow(UUID id) {
+        for(var option:board.field().transport().options()) {
+            var offer=Boarding.find(option,board.offers(),board.campaignId(),board.revision(),board.ticks());
+            if(offer.isPresent() && offer.get().id().equals(id))return new RideChoices.Row(option,offer.get());
+        }
+        return null;
+    }
+
+    /** A world click opens a review only. The confirmation screen sends the opaque offer. */
+    static boolean boarding(Minecraft mc) {
+        if(!(mc.hitResult instanceof EntityHitResult hit) || board==null)return false;
+        var entity=hit.getEntity();
+        var id=board.boardingOffers().get(entity.getUUID());
+        if(id==null)return false;
+        if(consumed)return true;
+        consumed=true;
+        if(!active(mc) || mc.screen!=null || FieldUse.busy(mc.player) || !showHints || mc.options.hideGui
+                || !id.equals(shownBoarding) || !entity.isAlive() || entity.isInvisibleTo(mc.player)
+                || !mc.player.hasLineOfSight(entity) || !mc.player.canInteractWithEntity(entity,0))return true;
+        var row=boardingRow(id);
+        if(row==null)return true;
+        var target=aimed(mc);
+        if(latch.press(target,Util.getMillis())) {
+            latch.cancel();
+            mc.setScreen(new RideScreen(row.option(),row.offer()));
+        }
+        return true;
     }
 
     static boolean openCart(Minecraft mc) {
@@ -167,6 +201,17 @@ record FieldTarget(String hint,String quick,String card,long revision,int entity
         boolean busy=FieldUse.busy(mc.player);
         boolean shift=mc.player.isShiftKeyDown();
         String open=FieldBindings.keyName(OPEN);
+        if(mc.hitResult instanceof EntityHitResult hit) {
+            var entity=hit.getEntity();
+            var id=board.boardingOffers().get(entity.getUUID());
+            if(id!=null && entity.isAlive() && !entity.isInvisibleTo(mc.player) && mc.player.hasLineOfSight(entity)) {
+                var row=boardingRow(id);
+                if(row==null)return null;
+                String hint=busy?get("use.ride.hands",FieldBindings.keyName(ROAD)):
+                        get("use.ride.review",useKey(),row.option().title());
+                return new FieldTarget(hint,"","",board.revision(),entity.getId(),0);
+            }
+        }
         var cart=CartAim.find(mc,board.field().hamlet());
         if(cart!=null)return cartTarget(cart,busy,open);
         if(!busy && roster==board && focus!=null && mc.hitResult instanceof EntityHitResult aim) {
