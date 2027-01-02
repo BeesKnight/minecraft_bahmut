@@ -53,6 +53,15 @@ class TextsTest {
         label(dictionary,"orders.progress");
         for (var value : CommandPlan.Progress.values())
             assertTrue(dictionary.has("lastbahmut.04.order."+value.name().toLowerCase(java.util.Locale.ROOT)));
+        for (var kind : ru.lastbahmut.api.WorkOffer.Kind.values())
+            label(dictionary,"plan.works."+kind.name());
+        for (var stage : ru.lastbahmut.api.WorkOffer.Stage.values())
+            label(dictionary,"plan.works."+stage.name());
+        for (var issue : ru.lastbahmut.engineering.roads.RoadNetwork.Issue.values())
+            assertTrue(dictionary.has("lastbahmut.01.road."+issue.name().toLowerCase(java.util.Locale.ROOT)));
+        for (var status : ru.lastbahmut.engineering.clearance.Clearance.Status.values())
+            assertTrue(dictionary.has("lastbahmut.01.clearance."+status.name().toLowerCase(java.util.Locale.ROOT)));
+        assertTrue(dictionary.has("lastbahmut.01.work.crew"));
         for (var gate : CommandPlan.Gate.values()) {
             label(dictionary, "desk.gate." + gate.name());
             label(dictionary, "map.gate." + gate.name());

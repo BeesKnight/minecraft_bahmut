@@ -295,7 +295,8 @@ final class Views {
                     (me.basicKit?" · запасной меч":""):"",
                 member && m.campaign!=null && Classes.near(p,m),desk,
                 member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
-                offers,boardingOffers(p,offers),Map.copyOf(orders),outcome);
+                offers,boardingOffers(p,offers),Map.copyOf(orders),outcome,
+                WorkOffers.current(m,p),WorkOffers.kinds(m,p));
     }
     private static Map<UUID,UUID> boardingOffers(ServerPlayer p,List<ru.lastbahmut.api.FieldExchange.Offer> offers) {
         if(offers.isEmpty())return Map.of();

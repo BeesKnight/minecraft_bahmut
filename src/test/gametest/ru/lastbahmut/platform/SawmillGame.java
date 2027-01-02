@@ -7,6 +7,7 @@ import java.util.Locale;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.phys.AABB;
@@ -136,7 +137,8 @@ final class SawmillGame {
         var profile = TimberRoute.CART;
         var full = match.campaign.navigation().routing().route(mill.offset(0,0,9),match.map.spawn(true),profile);
         test.assertTrue(full.status()==Routing.Status.READY,"No route to the depot");
-        double forecastGate=gateForecast(full,gate.z()+.5);
+        double initialGate=gateForecast(full,gate.z()+.5);
+        double forecastGate=initialGate, forecastDepot=full.ticks(), forecastLength=full.length();
         for (int i=0;i<10000;i++) {
             tick(village.x(),village.z());
             var receipt = delivery();
@@ -159,11 +161,11 @@ final class SawmillGame {
                         distance,crossing,gateAt-loadedAt,unloadedAt-loadedAt,stock,timber(),
                         store.x(),store.z());
                 test.assertTrue(moving+planning==unloadedAt-loadedAt,"Unclassified delay");
-                test.assertTrue(Math.abs(moving-full.ticks())<=1,"Forecast mismatch "+moving+" / "+full.ticks());
-                test.assertTrue(Math.abs(distance-full.length())<2,"Wrong path length "+distance+" / "+full.length());
+                test.assertTrue(Math.abs(moving-forecastDepot)<=1,"Forecast mismatch "+moving+" / "+forecastDepot);
+                test.assertTrue(Math.abs(distance-forecastLength)<2,"Wrong path length "+distance+" / "+forecastLength);
                 System.out.printf(Locale.ROOT,"LB-TIMBER %s moving=%d planning=%d forecastDepot=%.3f%n",
-                        stage,moving,planning,full.ticks());
-                return new Run(crossing,moving,full.ticks());
+                        stage,moving,planning,forecastDepot);
+                return new Run(crossing,moving,forecastDepot);
             }
             if (receipt.phase()!=FirstDelivery.Phase.HAUL) continue;
             var cart = wagon(receipt.trip());
@@ -185,6 +187,20 @@ final class SawmillGame {
                 } else {
                     test.assertTrue(view.status()==Routing.Status.READY && view.remainingTicks()>0,
                             "Unexpected movement state "+view);
+                    // A reload or a change in the live terrain can replace the rest of the route.
+                    // Compute the new forecast independently, without warming the wagon's cache.
+                    if(prior.status()==Routing.Status.CALCULATING
+                            || Math.abs(prior.remainingTicks()-1-view.remainingTicks())>1e-6) {
+                        var preview=new Routing(match.campaign.navigation());
+                        var rest=preview.search(prior.position(),TimberRoute.store(match.map),0,profile,
+                                Routing.Conditions.OPEN).advance(Integer.MAX_VALUE,Long.MAX_VALUE);
+                        test.assertTrue(rest.status()==Routing.Status.READY,"No route after replanning");
+                        test.assertTrue(Math.abs(rest.ticks()-1-view.remainingTicks())<1e-6,
+                                "Inconsistent route after replanning");
+                        forecastDepot=moving+rest.ticks();
+                        forecastLength=distance+rest.length();
+                        if(gateAt<0)forecastGate=moving+gateForecast(rest,gate.z()+.5);
+                    }
                     moving++;
                     distance += length(view.position(),prior.position());
                 }
@@ -203,8 +219,8 @@ final class SawmillGame {
                 test.assertTrue(offset+CarriageFrame.TRACK+.10<=4.5,"Missed gate "+view.position());
                 gateAt = match.time();
                 long elapsed=gateAt-loadedAt;
-                System.out.printf(Locale.ROOT,"LB-TIMBER %s gate=%.3f,%.3f,%.3f elapsed=%d moving=%d planning=%d forecastGate=%.3f%n",
-                        stage,cart.x(),view.position().y(),cart.z(),elapsed,moving,planning,forecastGate);
+                System.out.printf(Locale.ROOT,"LB-TIMBER %s gate=%.3f,%.3f,%.3f elapsed=%d moving=%d planning=%d forecastGate=%.3f initialGate=%.3f%n",
+                        stage,cart.x(),view.position().y(),cart.z(),elapsed,moving,planning,forecastGate,initialGate);
                 test.assertTrue(elapsed==moving+planning,"Unclassified delay at gate");
                 test.assertTrue(Math.abs(moving-forecastGate)<=1,"Gate forecast mismatch "+moving+" / "+forecastGate);
             }
@@ -236,6 +252,12 @@ final class SawmillGame {
         player.setPos(gate.x()+4.5,gate.y(),gate.z()+.5);
         for (int cz=(gate.z()-12)>>4;cz<=(gate.z()+12)>>4;cz++)
             ChunkFixture.paint(level,match.map,gate.x()>>4,cz);
+        // The game tests share a world. A previously stamped chunk can still contain a closed grille.
+        for(int dx=-4;dx<=4;dx++)for(int dy=0;dy<4;dy++) {
+            var cell=new BlockPos(gate.x()+dx,gate.y()+dy,gate.z());
+            var state=level.getBlockState(cell);
+            test.assertTrue(state.isAir(),"Blocked fortress opening before "+stage+" at "+cell+": "+state);
+        }
         try {
             return measure(stage);
         } finally {

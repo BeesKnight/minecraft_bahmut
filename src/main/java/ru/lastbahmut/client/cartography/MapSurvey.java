@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import ru.lastbahmut.api.TerrainWindow;
+import ru.lastbahmut.maps.Grid;
 import ru.lastbahmut.api.TerrainWindow.Column;
 import ru.lastbahmut.api.TerrainWindow.Road;
 import ru.lastbahmut.api.TerrainWindow.Versions;
@@ -66,6 +67,10 @@ public final class MapSurvey {
 
     private static long coordinate(int x,int z) {return ((long)z<<32) | (x&0xffffffffL);}
     public Column column(int x,int z) {return visible.get(coordinate(x,z));}
+    public boolean seesSector(int number) {
+        for(var c:visible.values())if(Grid.sector(c.z(),length)==number)return true;
+        return false;
+    }
 
     private static Feature feature(Column c) {
         if(!c.debrisId().isEmpty())return Feature.BLOCKED;
@@ -167,6 +172,7 @@ public final class MapSurvey {
         if(p!=null)p.runs=null;
     }
 
+    public Versions versions(){return versions;}
     public boolean empty(){return terrain.isEmpty();}
 
     public Cell at(int x,int z,int floor) {

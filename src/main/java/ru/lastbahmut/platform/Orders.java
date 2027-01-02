@@ -260,7 +260,10 @@ final class Orders {
             return s.transport.aboard(player)?translated("offer.boarded","Место занято. Вы в повозке.")
                     : translated("offer.refused","Посадка сейчас недоступна.");
         }
+        if(action.equals("works") && a.length>1 && Set.of("inspect","accept","cancel-offer").contains(a[1]))
+            return WorkOffers.execute(level,player,m,a);
         if(action.equals("reportmark"))return Recon.report(level,player,m,a);
+        if(action.equals("giveup") && a.length==1)return Medics.confirmationReceipt(level,player,m,me);
         return new Receipt(Status.REPLY,field(level,player,m,line,a,lead));
     }
 

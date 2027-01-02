@@ -23,6 +23,7 @@ import ru.lastbahmut.network.ArrivalLink;
 import ru.lastbahmut.client.arrival.ArrivalClient;
 import ru.lastbahmut.network.SurveyLink;
 import ru.lastbahmut.client.cartography.MapSurvey;
+import ru.lastbahmut.client.planning.WorkPreview;
 import ru.lastbahmut.client.desk.FrontHistory;
 import ru.lastbahmut.client.ui.ArrivalGate;
 import ru.lastbahmut.client.ui.FieldEvents;
@@ -221,16 +222,27 @@ public final class FrontClient {
             var mc=Minecraft.getInstance();
             var player=mc.player;
             var entity=event.getEntity();
-            var name=entity.getCustomName();
-            if(name!=null && !detailed() && inField(mc) && entity!=mc.crosshairPickEntity) {
-                var insignia=Insignia.read(name.getStyle().getInsertion());
-                if(insignia!=null && insignia.rank()==Insignia.Rank.GUARD && !insignia.sergeant())
-                    event.setCanRender(net.neoforged.neoforge.common.util.TriState.FALSE);
+            if(inField(mc)) {
+                boolean obscured=board.field().casualty() || OrderWheel.showing();
+                if(obscured || !detailed() && entity!=mc.crosshairPickEntity) {
+                    var guard=guardInsignia(entity);
+                    if(guard!=null && (obscured || !guard.sergeant()))
+                        event.setCanRender(net.neoforged.neoforge.common.util.TriState.FALSE);
+                }
             }
             if(player!=null && board!=null && board.field().transport().aboard()
                     && event.getEntity() instanceof net.minecraft.world.entity.animal.horse.AbstractHorse horse
                     && horse.distanceToSqr(player)<36)
                 event.setCanRender(net.neoforged.neoforge.common.util.TriState.FALSE);
+        });
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderLivingEvent.Pre<?,?> event)->{
+            var mc=Minecraft.getInstance();
+            if(!inField(mc) || !board.field().casualty() || mc.getCameraEntity()!=mc.player
+                    || !mc.options.getCameraType().isFirstPerson())return;
+            var entity=event.getEntity();
+            var camera=mc.gameRenderer.getMainCamera();
+            if(camera.isInitialized() && entity.getBoundingBox().inflate(.2).contains(camera.getPosition())
+                    && guardInsignia(entity)!=null)event.setCanceled(true);
         });
         Link.receive = (update, open) -> {
             if(landingCampaign!=null) {
@@ -269,6 +281,8 @@ public final class FrontClient {
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
             board = update;
+            WorkPreview.bind(board, java.util.Set.copyOf(board.workKinds()),
+                    board.workOffer(), WorkPreview.Request::line);
             OrderWheel.progress.bind(board);
             FieldTarget.receiveUnits(board,board.visibleSquads());
             FrontHistory.record(board);
@@ -287,6 +301,7 @@ public final class FrontClient {
         // Link dispatches receive, optional reply and optional notice in that order on the client thread.
         Link.reply = reply -> {
             events.reply(reply);
+            WorkPreview.reply(reply);
             if(arriving() || board==null || !board.campaignId().equals(reply.campaignId()))return;
             if(Minecraft.getInstance().screen instanceof RideScreen screen)screen.reply(reply);
         };
@@ -305,6 +320,7 @@ public final class FrontClient {
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> tick(Minecraft.getInstance()));
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             OrderWheel.reset();
+            WorkPreview.bind(null,null,null,null);
             FieldTarget.reset();
             discardActions();
             FrontHistory.clear();
@@ -377,6 +393,13 @@ public final class FrontClient {
     private static String eventText(Board.Event event,String fallback) {
         if(!net.minecraft.locale.Language.getInstance().has(event.key()))return fallback;
         return net.minecraft.network.chat.Component.translatable(event.key(),event.args().toArray()).getString();
+    }
+
+    private static Insignia guardInsignia(net.minecraft.world.entity.Entity entity) {
+        var name=entity.getCustomName();
+        if(name==null)return null;
+        var insignia=Insignia.read(name.getStyle().getInsertion());
+        return insignia!=null && insignia.rank()==Insignia.Rank.GUARD?insignia:null;
     }
 
     private static boolean inField(Minecraft mc) {
@@ -526,6 +549,7 @@ public final class FrontClient {
     }
 
     private static void clearSession(Minecraft mc) {
+        WorkPreview.bind(null,null,null,null);
         events.reset();
         cancelInput(mc,true);
         SoloHud.clear();
