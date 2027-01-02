@@ -812,6 +812,7 @@ public final class WorldTests {
         test.assertTrue(a.getZ()<500,"Walked into disputed ground");
         Orders.execute(world,a,m,"recruit 3");
         long squad=m.campaign.squads(id).getFirst();
+        readyRide(m,a,"ride squad "+squad+" -1");
         var ride=Orders.execute(world,a,m,"ride squad "+squad+" -1");
         test.assertTrue(m.s.transport.aboard(a) && TransportService.view(m,a).destinationZ()<500
                 && TransportService.view(m,a).guards()==3,"Protected ride outside the truce: "+ride);
@@ -1120,6 +1121,7 @@ public final class WorldTests {
                 && player.getZ()<710 && world.noCollision(player),"Unsafe stop at "+player.position()+" after "+ticks);
         test.assertTrue(m.campaign.units().stream().filter(u->escort.contains(u.id())
                 && Math.hypot(u.x()-player.getX(),u.z()-player.getZ())<13).count()==6,"Lost escort in transit");
+        readyRide(m,player,"ride home");
         Orders.execute(world,player,m,"ride home");
         test.assertTrue(TransportService.mounted(player),"Return journey unavailable");
         Orders.execute(world,player,m,"ride leave");
@@ -1238,6 +1240,7 @@ public final class WorldTests {
         String cmd="fire 406 332 smoke 1 1";
         String order=Orders.execute(world,rider,m,cmd);
         test.assertTrue(order.startsWith("Огневая задача"),"Cannot schedule the deferred shot: "+order);
+        readyRide(m,rider,"ride home");
         var trip=Orders.execute(world,rider,m,"ride home");
         test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<36
                 && Orders.execute(world,rider,m,cmd).contains("Сначала высадитесь"),"Fire from a protected seat: "+trip);
@@ -1340,6 +1343,7 @@ public final class WorldTests {
         Orders.execute(world,rider,m,Medics.prompt(world,rider,m).aidCommand());
         for(int i=0;i<60;i++)Medics.tick(world,m,party);
         Orders.execute(world,rider,m,Medics.prompt(world,rider,m).carryCommand());
+        readyRide(m,rider,"ride aid hospital "+casualty);
         String cmd="ride aid hospital "+casualty;
         String answer=Orders.execute(world,rider,m,cmd);
         test.assertTrue(TransportService.mounted(rider) && Medics.evacuating(m) && Medics.status(m,wounded).contains("до остановки"),
