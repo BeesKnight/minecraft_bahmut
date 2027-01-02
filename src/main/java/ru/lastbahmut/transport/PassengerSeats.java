@@ -18,6 +18,8 @@ public final class PassengerSeats {
     private long revision;
     private boolean manual;
     private int throttle,steer;
+    private static final int BEARER_TIMEOUT = 1200;
+    private int absentTicks;
     private long lastInput;
 
     PassengerSeats(long vehicle) {
@@ -57,6 +59,7 @@ public final class PassengerSeats {
         leaving.remove(id);
         if(id.equals(driver))automatic();
         if(owner==Owner.MEDICAL) {
+            absentTicks=0;
             patient=null;
             owner=Owner.PASSENGER;
         }
@@ -70,6 +73,15 @@ public final class PassengerSeats {
             automatic();
             revision++;
         }
+    }
+
+    /** Advance only during an active match. The medical deadline has already been
+     * processed by the server before this tick of the transport. */
+    public boolean bearerExpired(boolean present, int remaining) {
+        if (owner != Owner.MEDICAL) return false;
+        if (present) absentTicks = 0;
+        else absentTicks++;
+        return remaining <= 0 || absentTicks >= BEARER_TIMEOUT;
     }
 
     public boolean manual() {return manual;}
@@ -114,6 +126,7 @@ public final class PassengerSeats {
         var expected=vehicle==0?(patient==null?Owner.PASSENGER:Owner.MEDICAL)
                 :vehicle<0?Owner.CONSTRUCTION:Owner.FREIGHT;
         if(owner!=expected || revision<0 || seats.containsKey(null) || seats.size()>capacity()
+                || absentTicks<0 || absentTicks>=BEARER_TIMEOUT || absentTicks>0 && owner!=Owner.MEDICAL
                 || patient!=null && (seats.containsKey(patient) || seats.size()!=1)
                 || seats.values().stream().anyMatch(i->i==null || i<0 || i>=capacity())
                 || new HashSet<>(seats.values()).size()!=size() || !seats.keySet().containsAll(leaving)

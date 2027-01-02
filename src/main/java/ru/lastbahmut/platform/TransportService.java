@@ -442,6 +442,20 @@ final class TransportService {
                     else r.seats().requestExit(rider);
                 }
             }
+            if (r.ambulance()) {
+                var patient=m.s.team.get(r.seats().patient().toString());
+                int remaining=patient==null ? 0 : patient.down;
+                boolean expired=r.seats().bearerExpired(projected,remaining);
+                if (!projected) {
+                    // Neither the stretcher nor the coach moves without its bearer.
+                    if (expired) {
+                        cancelOnResume(m,r.seats().riders().getFirst().toString());
+                        m.checkpoint();
+                    }
+                    continue;
+                }
+                if (expired) r.leave();
+            }
             // The timetable belongs to a physical vehicle. Advance it once, even with four riders.
             var live=wagons.stream().filter(v->v.id()==r.vehicle()).findFirst().orElse(null);
             boolean loaded=projected || level.hasChunkAt(BlockPos.containing(r.x(),0,r.z()));
