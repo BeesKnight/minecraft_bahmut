@@ -89,7 +89,7 @@ public final class TerrainWorksGame {
 
     private void run() {
         int initial=timber(),materials=m.campaign.materials();
-        new SawmillGame(test,m,player).run("detour");
+        var detourRun = new SawmillGame(test,m,player).run("detour");
         order("crew 2");
         double detour=travel();
         order("clearance quote strip "+line+" 2");
@@ -130,11 +130,11 @@ public final class TerrainWorksGame {
         test.assertTrue(level.getBlockState(bed).is(Blocks.POLISHED_ANDESITE),"Missing pavement");
         double paved=travel();
         test.assertTrue(paved<detour,"Road did not improve travel");
-        new SawmillGame(test,m,player).run("paved");
+        var pavedRun = new SawmillGame(test,m,player).run("paved");
         test.assertTrue(TerrainWorks.damage(level,m,bed.getX(),bed.getZ(),3),"Damage failed");
         test.assertTrue(level.getBlockState(bed.above()).is(Blocks.COBBLESTONE),"Missing rubble");
         test.assertTrue(travel()==detour,"Wagon did not return to bypass");
-        new SawmillGame(test,m,player).run("damaged");
+        var damagedRun = new SawmillGame(test,m,player).run("damaged");
         order("road repair "+m.s.works.terrain.roads.revision()+" 1 "+line);
         test.assertTrue(m.s.works.terrain.roads.active().size()==1,"Repair was rejected");
         work(false);
@@ -142,7 +142,12 @@ public final class TerrainWorksGame {
         test.assertTrue(level.getBlockState(bed).is(Blocks.POLISHED_ANDESITE)
                 && level.getBlockState(bed.above()).isAir() && travel()==paved,"Repair did not restore road");
         test.assertTrue(timber()==initial+10,"Salvage was credited twice");
-        new SawmillGame(test,m,player).run("repaired");
+        var repairedRun = new SawmillGame(test,m,player).run("repaired");
+        test.assertTrue(detourRun.crossing()<510 && damagedRun.crossing()<510
+                && pavedRun.crossing()>550 && repairedRun.crossing()>550,"Wrong route at Z=460");
+        test.assertTrue(pavedRun.movingTicks()<detourRun.movingTicks()
+                && damagedRun.movingTicks()>pavedRun.movingTicks()
+                && repairedRun.movingTicks()==pavedRun.movingTicks(),"Road did not change travel time");
         TerrainImpactGame.run(test,level,m);
         System.out.println("LB-TERRAIN PASS actual crew + shipment + restore + damage + repair "+detour+" -> "+paved);
     }

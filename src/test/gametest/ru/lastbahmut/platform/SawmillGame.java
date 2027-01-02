@@ -1,11 +1,15 @@
 package ru.lastbahmut.platform;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.core.TimberRoute;
+import ru.lastbahmut.persistence.Checkpoint;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.economy.FirstDelivery;
@@ -72,20 +76,39 @@ final class SawmillGame {
         match.s.transport.project(level,match,here);
     }
 
-    private void measure(String stage) {
+    record Run(double crossing, long movingTicks, double forecast) {}
+
+    private void checkpoint(String phase) {
+        var world = level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        var disk = new Checkpoint(world.resolve("terrain-test").resolve(phase));
+        try {
+            disk.write(match.time(),match.bytes());
+            var saved = disk.read();
+            test.assertTrue(saved!=null && saved.sequence()==match.time(),"Missing checkpoint");
+            restore(saved.payload());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private Run measure(String stage) {
         openVillage();
         var village = match.map.flags().get(4);
         int stock = timber();
         long loadedAt = -1, gateAt = -1, trip = 0;
         double distance = 0, crossing = Double.NaN;
+        int moving = 0, planning = 0;
+        TimberRoute.View prior = null;
         Campaign.Convoy previous = null;
         boolean restored = false, projected = false;
         var gate = match.map.point("fort").offset(0,0,34);
         var store = match.campaign.logistics().store(0);
         var mill = match.map.point("sawmill");
-        var profile = Routing.Profile.wagon(.3,.15);
+        var profile = TimberRoute.CART;
         var route = match.campaign.navigation().routing().route(mill.offset(0,0,9),gate,profile);
         test.assertTrue(route.status()==Routing.Status.READY,"No route to the gate");
+        var full = match.campaign.navigation().routing().route(mill.offset(0,0,9),match.map.spawn(true),profile);
+        test.assertTrue(full.status()==Routing.Status.READY,"No route to the depot");
         for (int i=0;i<10000;i++) {
             tick(village.x(),village.z());
             var receipt = delivery();
@@ -96,50 +119,93 @@ final class SawmillGame {
                 test.assertTrue(match.campaign.convoys().stream().noneMatch(c -> c.id()==receipt.trip()),
                         "Delivered wagon still in transit");
                 long unloadedAt = match.time();
-                restore(match.bytes());
+                test.assertTrue(receipt.x()==store.x() && receipt.z()==store.z(),"Wrong unloading position");
+                test.assertTrue(prior!=null && prior.remainingTicks()<=1,"Arrival skipped a segment");
+                distance += length(prior.position(),TimberRoute.store(match.map));
+                moving++;
+                checkpoint(stage+"-received");
                 for (int j=0;j<20;j++) tick(village.x(),village.z());
                 test.assertTrue(timber()==stock+80 && delivery().equals(receipt),"Duplicate delivery");
                 System.out.printf(Locale.ROOT,"LB-TIMBER %s trip=%d length=%.2f midX=%.2f gateTicks=%d "
                         +"fullTicks=%d forecastRampGate=%.2f stock=%d->%d depot=%d,%d%n",stage,trip,
                         distance,crossing,gateAt-loadedAt,unloadedAt-loadedAt,route.ticks(),stock,timber(),
                         store.x(),store.z());
-                return;
+                test.assertTrue(moving+planning==unloadedAt-loadedAt,"Unclassified delay");
+                test.assertTrue(Math.abs(moving-full.ticks())<=1,"Forecast mismatch "+moving+" / "+full.ticks());
+                test.assertTrue(Math.abs(distance-full.length())<2,"Wrong path length "+distance+" / "+full.length());
+                System.out.printf(Locale.ROOT,"LB-TIMBER %s moving=%d planning=%d forecastDepot=%.3f%n",
+                        stage,moving,planning,full.ticks());
+                return new Run(crossing,moving,full.ticks());
             }
             if (receipt.phase()!=FirstDelivery.Phase.HAUL) continue;
             var cart = wagon(receipt.trip());
+            var view = match.campaign.logistics().timberRoute(cart.id());
+            test.assertTrue(view!=null && view.position().x()==cart.x() && view.position().z()==cart.z(),
+                    "Missing physical cargo position");
             test.assertTrue(cart.boxes()>0 && cart.human(),"Empty or hostile wagon");
             if (previous==null) {
+                test.assertTrue(view.position().equals(TimberRoute.loading(match.map)),"Loaded inside the sawmill");
                 loadedAt = match.time();
                 trip = cart.id();
                 System.out.printf(Locale.ROOT,"LB-TIMBER %s load=%.2f,%.2f boxes=%d trip=%d%n",
                         stage,cart.x(),cart.z(),cart.boxes(),trip);
             } else {
                 test.assertTrue(cart.id()==trip && cart.boxes()==previous.boxes(),"Manifest changed");
-                distance += Math.hypot(cart.x()-previous.x(),cart.z()-previous.z());
+                if (view.status()==Routing.Status.CALCULATING) {
+                    test.assertTrue(view.position().equals(prior.position()),"Travel while calculating");
+                    planning++;
+                } else {
+                    test.assertTrue(view.status()==Routing.Status.READY && view.remainingTicks()>0,
+                            "Unexpected movement state "+view);
+                    moving++;
+                    distance += length(view.position(),prior.position());
+                }
                 if (previous.z()>460 && cart.z()<=460) crossing = cart.x();
             }
-            if (!restored && cart.z()<510) {
-                restore(match.bytes());
+            if (!restored && cart.z()<510 && view.status()==Routing.Status.READY) {
+                checkpoint(stage+"-loaded");
+                test.assertTrue(view.equals(match.campaign.logistics().timberRoute(trip)),
+                        "Lost XYZ, heading or remaining time");
                 test.assertTrue(wagon(trip).equals(cart) && timber()==stock,"Lost or repeated load");
                 restored = true;
             }
-            if (cart.z()<=gate.z() && gateAt<0) gateAt = match.time();
+            if (cart.z()<=gate.z()+.5 && gateAt<0) {
+                // The arch is nine blocks wide. The wheel track and wheel rim must fit inside.
+                double offset = Math.abs(cart.x()-gate.x()-.5);
+                test.assertTrue(offset+CarriageFrame.TRACK+.10<=4.5,"Missed gate "+view.position());
+                System.out.printf(Locale.ROOT,"LB-TIMBER %s gate=%.3f,%.3f,%.3f%n",stage,
+                        cart.x(),view.position().y(),cart.z());
+                gateAt = match.time();
+            }
             if (cart.z()<gate.z()+10 && !projected) {
                 project(cart);
-                projected = match.actors.mule(cart.id())!=null;
+                var animal = match.actors.mule(cart.id());
+                projected = animal!=null;
+                if (projected) {
+                    var frame = CarriageScene.frame(level,cart.x(),view.position().y(),cart.z(),view.yaw());
+                    test.assertTrue(frame!=null,"Missing wheel support");
+                    var horse = frame.horse();
+                    test.assertTrue(animal.distanceToSqr(horse.x(),horse.y(),horse.z())<.2,
+                            "Draft animal separated from the wagon");
+                }
             }
             previous = cart;
+            prior = view;
         }
-        test.fail("Delivery timeout "+stage+" "+delivery());
+        throw new IllegalStateException("Delivery timeout "+stage+" "+delivery());
     }
 
-    void run(String stage) {
+    private static double length(Routing.Position a, Routing.Position b) {
+        return Math.hypot(Math.hypot(a.x()-b.x(),a.z()-b.z()),a.y()-b.y());
+    }
+
+    Run run(String stage) {
         var gate = match.map.point("fort").offset(0,0,34);
         player.setPos(gate.x()+4.5,gate.y(),gate.z()+.5);
         for (int cz=(gate.z()-12)>>4;cz<=(gate.z()+12)>>4;cz++)
             ChunkFixture.paint(level,match.map,gate.x()>>4,cz);
         try {
-            measure(stage);
+            return measure(stage);
         } finally {
             restore(initial);
         }
