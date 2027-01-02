@@ -29,8 +29,10 @@ final class AtlasTest {
         var plan=MapPlan.forMap(map);
         for(int z=15;z<map.length();z+=113) for(int x=16;x<map.width();x+=63) {
             int y=93;
-            while(y>=63 && plan.tileAt(x,y,z)==MapPlan.Tile.AIR) y--;
-            boolean ground=y==63 && switch(plan.tileAt(x,63,z)) {
+            while(y>=54 && plan.tileAt(x,y,z)==MapPlan.Tile.AIR) y--;
+            assertEquals(plan.feet(x,z),mask.feet(x,z));
+            assertEquals(plan.road(x,z),mask.road(x,z));
+            boolean ground=y==map.feet(x,z)-1 && !plan.road(x,z) && switch(plan.tileAt(x,y,z)) {
                 case DIRT,COARSE_DIRT,PODZOL,SNOW_BLOCK -> true;
                 default -> false;
             };

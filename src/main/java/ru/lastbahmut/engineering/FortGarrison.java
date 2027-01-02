@@ -1,5 +1,7 @@
 package ru.lastbahmut.engineering;
 
+import static ru.lastbahmut.maps.TerrainText.ru;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,7 +13,7 @@ public final class FortGarrison {
     public record Guard(long fighter,long squad,int dutyX,int dutyZ,int postX,int postZ,
                         String role,double x,double z) {
         boolean arrived() {
-            return !role.equals("Внешний дозор") && Math.hypot(postX+.5-x,postZ+.5-z)<=1.5;
+            return !role.equals(ru("lastbahmut.01.plan.patrol")) && Math.hypot(postX+.5-x,postZ+.5-z)<=1.5;
         }
     }
     public record Ally(String name,double x,double y,double z) {}
@@ -45,13 +47,14 @@ public final class FortGarrison {
             if(inside(b,g.postX,g.postZ) && inside(b,(int)Math.floor(g.x),(int)Math.floor(g.z)))
                 counts.merge(g.squad,1,Integer::sum);
         var names=new ArrayList<String>();
-        counts.forEach((squad,count)->names.add("Отряд №"+squad+" × "+count));
+        counts.forEach((squad,count)->names.add(ru("lastbahmut.01.plan.squad",squad,count)));
         for(var p:players) {
-            boolean floor=b.kind().cut()?p.y>=61.9 && p.y<63.5:Math.abs(p.y-64)<.5;
+            int y=b.terraced()?b.feet():b.feet((int)Math.floor(p.x),(int)Math.floor(p.z));
+            boolean floor=b.kind().cut()?p.y>=y-2.1 && p.y<y-.5:Math.abs(p.y-y)<.5;
             if(floor && inside(b,(int)Math.floor(p.x),(int)Math.floor(p.z)))names.add(p.name);
         }
-        if(names.isEmpty())return "Своих нет";
+        if(names.isEmpty())return ru("lastbahmut.01.plan.empty_post");
         String visible=String.join(" · ",names.subList(0,Math.min(3,names.size())));
-        return names.size()<=3?visible:visible+" · ещё "+(names.size()-3);
+        return names.size()<=3?visible:ru("lastbahmut.01.plan.extra",visible,names.size()-3);
     }
 }

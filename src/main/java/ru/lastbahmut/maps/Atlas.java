@@ -15,13 +15,24 @@ public final class Atlas {
     private final int[] pixels;
     /** Retain the construction mask without keeping a second 20 MB texture on the heap. */
     public static final class Ground {
-        public static final Ground EMPTY=new Ground(0,0);
+        public static final Ground EMPTY=new Ground(null);
+        private final BattleMap map;
         private final int width,height;
-        private final BitSet buildable;
-        private Ground(int width,int height) {
-            this.width=width;
-            this.height=height;
+        private final BitSet buildable,roads;
+        private Ground(BattleMap map) {
+            this.map=map;
+            width=map==null?0:map.width();
+            height=map==null?0:map.length();
             buildable=new BitSet(width*height);
+            roads=new BitSet(width*height);
+        }
+        /** Original ground, excluding roofs, trees and live changes. */
+        public int feet(int x,int z) {
+            if(map==null)throw new IllegalStateException("Atlas is not ready");
+            return map.feet(x,z);
+        }
+        public boolean road(int x,int z) {
+            return x>=0 && z>=0 && x<width && z<height && roads.get(x+z*width);
         }
         public boolean clear(int x,int z) {
             return x>=0 && z>=0 && x<width && z<height && buildable.get(x+z*width);
@@ -31,10 +42,10 @@ public final class Atlas {
     public Ground ground() { return ground; }
     public boolean clear(int x,int z) { return ground.clear(x,z); }
 
-    private Atlas(int width, int height) {
-        this.width = width;
-        this.height = height;
-        this.ground = new Ground(width,height);
+    private Atlas(BattleMap map) {
+        width = map.width();
+        height = map.length();
+        this.ground = new Ground(map);
         this.pixels = new int[width * height];
     }
 
@@ -43,7 +54,7 @@ public final class Atlas {
     }
 
     public static Atlas render(BattleMap map) {
-        Atlas page = new Atlas(map.width(), map.length());
+        Atlas page = new Atlas(map);
         Survey survey=new Survey(map,page.ground);
         survey.paint(page.pixels);
         return page;
@@ -92,12 +103,18 @@ public final class Atlas {
             Arrays.fill(road, (byte) 100);
             Arrays.fill(wood, (byte) 100);
             Arrays.fill(ash, (byte) 100);
-            project(MapPlan.forMap(map));
+            var plan=MapPlan.forMap(map);
+            project(plan);
             boolean pasture=!winter;
             for (int i = 0; i < n; i++) {
                 Tile t=tile[i];
-                if(top[i]==63 && (t==DIRT || t==PODZOL || t==COARSE_DIRT || t==SNOW_BLOCK)) {
-                    ground.buildable.set(i);
+                int x=i%w,z=i/w;
+                if(plan.road(x,z)) {
+                    ground.roads.set(i);
+                    road[i]=0;
+                }
+                if(top[i]==map.feet(x,z)-1 && (t==DIRT || t==PODZOL || t==COARSE_DIRT || t==SNOW_BLOCK)) {
+                    if(!ground.roads.get(i))ground.buildable.set(i);
                     if(t==DIRT) pasture=true;
                 }
                 if (leaf(tile[i])) wood[i] = 0;
@@ -173,10 +190,6 @@ public final class Atlas {
                         Arrays.fill(chunk, index, index + f.dx(), f.tile());
                     }
                 }
-                // Single andesite stones are wheel wear. Larger slabs are paved yards.
-                if (f.y() == 63 && (f.tile() == PACKED_MUD || f.tile() == ANDESITE && f.volume() > 1)) {
-                    Arrays.fill(road, start, start + f.dx(), (byte) (f.tile() == PACKED_MUD ? 0 : 100));
-                }
             }
         }
 
@@ -236,19 +249,20 @@ public final class Atlas {
                 Tile t = tile[i];
                 int grain = (hash(x, z) >>> 28) - 8;
                 int c;
+                boolean surface=top[i]+1==map.feet(x,z);
                 if (t == WATER || t == PACKED_ICE) {
                     c = water(x, z, t == PACKED_ICE);
-                } else if (t == SNOW_BLOCK && top[i] == 63 && winter) {
+                } else if (t == SNOW_BLOCK && surface && winter) {
                     c = snowfield(x,z,i);
-                } else if (t == SNOW_BLOCK && top[i] == 63) {
+                } else if (t == SNOW_BLOCK && surface) {
                     int pasture=meadow(x,z,i);
                     float value=(((pasture>>16)&255)*.28f+((pasture>>8)&255)*.62f+(pasture&255)*.1f)/190;
                     c=mix(0x446268,0xeee9d9,value*.87f+.09f);
                     if(road[i]<11)c=mix(c,0xb08e67,.55f-road[i]*.05f);
                     if(Math.abs(z-river)<map.riverRadius()+7)c=mix(c,0x6a949e,.42f);
-                } else if (t == DIRT && top[i] == 63) {
+                } else if (t == DIRT && surface) {
                     c = meadow(x, z, i);
-                } else if (road[i] == 0 && top[i] == 63 &&
+                } else if (road[i] == 0 && surface &&
                         (t == PACKED_MUD || t == COARSE_DIRT || t == MUD || t == ANDESITE)) {
                     c = switch (t) {
                         case PACKED_MUD -> 0xf2d6a0;
@@ -260,6 +274,14 @@ public final class Atlas {
                     c = feature(i, x, z, t);
                 }
                 if (x > 0 && z > 0 && x < w - 1 && z < h - 1) {
+                    if(surface && t!=WATER && t!=PACKED_ICE) {
+                        // Illuminate actual contours from the north-west. A lower cut
+                        // remains legible even when no roof casts a shadow over it.
+                        int north=map.feet(x,z-1),west=map.feet(x-1,z);
+                        int east=map.feet(x+1,z),south=map.feet(x,z+1);
+                        int light=Math.clamp(east+south-west-north,-2,2);
+                        c=tone(c,light*13+Math.clamp((top[i]-63)*3,-18,12));
+                    }
                     int soft = shadow[i - w] + shadow[i + w] + shadow[i - 1] + shadow[i + 1];
                     if (soft + shadow[i] != 0)
                         c = mix(c, 0x162d31, (soft + 3 * shadow[i]) / (leaf(t) ? 3000f : 1580f));
@@ -282,8 +304,7 @@ public final class Atlas {
             return c;
         }
 
-        // A flat plain has no elevation isolines. Use fine ink washes following changes in
-        // pasture colour, with denser, cooler vegetation near actual tree crowns and water.
+        // Fine ink washes follow changes in pasture colour and vegetation density.
         private int meadow(int x, int z, int i) {
             float detail = noise(x, z, 14) * .20f + noise(x + 49, z, 5) * .12f;
             float growth = wash[i] + detail;
@@ -367,7 +388,7 @@ public final class Atlas {
                 case ANVIL, BASALT, COAL_ORE, COAL_BLOCK -> 0x272d2e;
                 case IRON_BLOCK, IRON_BARS, LODESTONE -> 0xc7c8b7;
                 case LANTERN, SHROOMLIGHT, SEA_LANTERN, SOUL_LANTERN -> 0xffda73;
-                case SPRUCE_PLANKS -> top[i] == 63 ? (z % 3 == 0 ? 0xa8754a : 0xd9a969) : 0xa56c44;
+                case SPRUCE_PLANKS -> top[i]+1==map.feet(x,z) ? (z % 3 == 0 ? 0xa8754a : 0xd9a969) : 0xa56c44;
                 case DARK_OAK_LOG, DARK_OAK_PLANKS, SPRUCE_LOG -> 0x5c4230;
                 case GRAVEL -> 0xadac94;
                 case CLAY -> 0xb9c7af;

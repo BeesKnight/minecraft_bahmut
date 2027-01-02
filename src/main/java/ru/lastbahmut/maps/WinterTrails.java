@@ -56,10 +56,11 @@ final class WinterTrails {
     }
 
     void lay() {
+        CityCourtyard.reserve(plan);
         trace((a,b,c,d)->{
             plan.reserveRoute(a-2,b-2,c+2,d+2);
-            plan.box(PACKED_MUD,a-1,63,b-1,c+1,63,d+1);
-            if((a*17+b*31)%4==0) plan.box(COARSE_DIRT,a,63,b,c,63,d);
+            plan.cover(PACKED_MUD,a-1,b-1,c+1,d+1);
+            if((a*17+b*31)%4==0) plan.cover(COARSE_DIRT,a,b,c,d);
         });
         // The narrow-gauge line sits flush with the roadbed. The main cross streets
         // overwrite these ties to form level crossings, not raised barriers.
@@ -69,9 +70,9 @@ final class WinterTrails {
 
     private void rails(int x,int a,int b) {
         plan.reserveRoute(x-3,a,x+3,b);
-        plan.box(ANDESITE,x-2,63,a,x+2,63,b);
-        for(int z=a;z<=b;z+=4) plan.box(STRIPPED_BEAM_X,x-2,63,z,x+2,63,z);
-        for(int s:new int[]{-1,1}) plan.box(POLISHED_DEEPSLATE,x+s,63,a,x+s,63,b);
+        plan.cover(ANDESITE,x-2,a,x+2,b);
+        for(int z=a;z<=b;z+=4) plan.cover(STRIPPED_BEAM_X,x-2,z,x+2,z);
+        for(int s:new int[]{-1,1}) plan.cover(POLISHED_DEEPSLATE,x+s,a,x+s,b);
     }
 
     void landmarks() {
@@ -89,23 +90,27 @@ final class WinterTrails {
                 int x=path[j]+(path==FARM_TRAIL?12:8),z=path[j+1];
                 if(!plan.free(x,z,3)) continue;
                 plan.reserve(x,z,3);
-                plan.box(STRIPPED_SPRUCE_LOG,x,64,z,x,67,z);
-                plan.set(WHITE_WOOL,x,65,z);
-                plan.set(paint,x,66,z);
-                plan.set(LANTERN,x,68,z);
-                plan.box(SPRUCE_BEAM_Z,x+1,64,z-1,x+1,64,z+1);
-                plan.box(WHITE_CARPET,x+1,65,z-1,x+1,65,z+1);
+                int y=plan.feet(x,z);
+                plan.box(STRIPPED_SPRUCE_LOG,x,y,z,x,y+3,z);
+                plan.set(WHITE_WOOL,x,y+1,z);
+                plan.set(paint,x,y+2,z);
+                plan.set(LANTERN,x,y+4,z);
+                if(plan.feet(x+1,z-1)==y && plan.feet(x+1,z)==y && plan.feet(x+1,z+1)==y) {
+                    plan.box(SPRUCE_BEAM_Z,x+1,y,z-1,x+1,y,z+1);
+                    plan.box(WHITE_CARPET,x+1,y+1,z-1,x+1,y+1,z+1);
+                }
             }
         }
         for(int z=1272;z<2191;z+=68) {
             int x=786;
             if(!plan.free(x,z,2)) continue;
             plan.reserve(x,z,2);
-            plan.box(SPRUCE_LOG,x,64,z,x,69,z);
-            plan.box(STRIPPED_BEAM_X,x,69,z,x+2,69,z);
-            plan.set(HANGING_LIGHT,x+2,68,z);
-            plan.set(RED_CONCRETE,x,68,z);
-            plan.set(WHITE_CONCRETE,x,67,z);
+            int y=plan.feet(x,z);
+            plan.box(SPRUCE_LOG,x,y,z,x,y+5,z);
+            plan.box(STRIPPED_BEAM_X,x,y+5,z,x+2,y+5,z);
+            plan.set(HANGING_LIGHT,x+2,y+4,z);
+            plan.set(RED_CONCRETE,x,y+4,z);
+            plan.set(WHITE_CONCRETE,x,y+3,z);
         }
     }
 
@@ -143,7 +148,7 @@ final class WinterTrails {
     }
 
     private void waterTower(int x,int z) {
-        if(!plan.free(x,z,6)) return;
+        if(!plan.free(x,z,6) || !plan.level(x,z,6)) return;
         plan.reserve(x,z,6);
         for(int s:new int[]{-1,1}) for(int side:new int[]{-1,1}) {
             int a=x+3*s,b=z+3*side;
@@ -171,7 +176,7 @@ final class WinterTrails {
     }
 
     private void memorial(int x,int z) {
-        if(!plan.free(x,z,19)) return;
+        if(!plan.free(x,z,19) || !plan.level(x,z,19)) return;
         plan.reserve(x,z,19);
         for(int k=0;k<4;k++)
             plan.box(STONE_BRICKS,x-4+k,64+k,z-4+k,x+4-k,64+k,z+4-k);

@@ -1,8 +1,10 @@
 package ru.lastbahmut.simulation;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
@@ -10,28 +12,65 @@ import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.maps.CityCourtyard;
 
 /**
- * Terrain slice at Y61..66. The low six bits denote collision and the next six
- * denote support. A slit above a wall is visible but cannot support passage.
+ * Collision, floor and ladder masks indexed by column. A shared palette keeps even a
+ * five-million-column map at two bytes per column plus the distinct vertical profiles.
+ * Campaign edits and short-lived observations are sparse, never copies of the map.
  */
 final class WalkGrid {
-    private record Layout(String id, int version, long seed, int width, int length) {}
-    private record Sample(int mask,int until) {}
-    private static final Map<Layout,short[]> BASES = new LinkedHashMap<>();
-    private static final int GROUND = 7 | 7 << 6, BLOCKED = 63, LADDER=4096;
-    private static final double EPS = 1e-7;
+    private static final int LOW=40, HIGH=LOW+Long.SIZE;
+    private static final double EPS=1e-7;
+    private static long bit(int y) { return 1L<<(y-LOW); }
+    private static long range(int low,int high) {
+        return (-1L<<Math.max(0,low-LOW)) & (-1L>>>Math.max(0,HIGH-high));
+    }
+    private record Column(long solid,long support,long ladder,long stairs) {
+        Column paint(long mask,int action) {
+            return new Column((solid&~mask) | ((action&1)!=0 ? mask : 0),
+                    (support&~mask) | ((action&2)!=0 ? mask : 0),
+                    (ladder&~mask) | ((action&4)!=0 ? mask : 0),
+                    (stairs&~mask) | ((action&8)!=0 ? mask : 0));
+        }
+        long floors(int height) {
+            long air=~solid;
+            for(int i=1;i<height;i++) air&=~(solid>>>i);
+            return (support<<1)&air;
+        }
+    }
+    private static int action(MapPlan.Tile tile) {
+        return switch(tile) {
+            case AIR,WATER,RED_BANNER,WHITE_BANNER,BLUE_BANNER,WHITE_CARPET,GREEN_CARPET,MOSS_CARPET,
+                    BROWN_CARPET,FLOWERS -> 0;
+            case LADDER_EAST,LADDER_WEST,LADDER_NORTH,LADDER_SOUTH -> 4;
+            case STRIPPED_BEAM_Z,YELLOW_CONCRETE -> 11;
+            case BARRIER,SPRUCE_FENCE,OAK_FENCE,IRON_BARS,IRON_GRILLE_X,IRON_GRILLE_Z,
+                    WOOD_RAIL_X,WOOD_RAIL_Z,SPRUCE_LEAVES,OAK_LEAVES,LANTERN,SOUL_LANTERN,
+                    CHAIN,CHAIN_X,CHAIN_Z,HANGING_LIGHT,HANGING_SOUL,LODESTONE -> 1;
+            default -> tile.name().contains("_STAIRS_") ? 11 : 3;
+        };
+    }
+
+    private record Layout(char[] ids,Column[] profiles) {
+        Column get(int index) { return profiles[ids[index]]; }
+    }
+    private static final Map<MapPlan,Layout> BASES=new java.util.WeakHashMap<>();
+    private static final Column OUTSIDE=new Column(-1L,0,0,0);
+    private record Sample(int until,int y) {}
     final int width,length,bridge,river,ford,bank,deck;
     final BattleMap map;
-    private final short[] base;
-    private short[] cells;
+    private final MapPlan plan;
+    private final Layout base;
     private boolean open = true, cityGate;
     private int tick,version,worksVersion;
     private Map<Blueprint,Integer> works = Map.of();
-    private Map<Blueprint,java.util.List<Blueprint.Cell>> building=Map.of();
-    private final Map<Integer,Integer> partial=new HashMap<>();
+    private Map<Blueprint,List<Blueprint.Cell>> building=Map.of();
     private Map<String,Integer> bunkers = Map.of();
+    private final Map<String,List<MapPlan.Change>> layers=new LinkedHashMap<>();
+    private final Map<Integer,Column> edits=new HashMap<>();
+    private final Map<Integer,MapPlan.Tile> tiles=new HashMap<>();
     private Navigation.Probe probe;
-    private final Map<Integer,Sample> samples = new HashMap<>();
-    private final Map<Integer,Integer> changes = new HashMap<>();
+    private Navigation.Probe3D volume;
+    private final Map<Integer,Sample> samples=new HashMap<>();
+    private final Map<Integer,Column> observations=new HashMap<>();
 
     WalkGrid(BattleMap map) {
         this.map=map;
@@ -42,39 +81,48 @@ final class WalkGrid {
         ford=map.point("westA").x();
         bank=map.riverRadius();
         deck=map.bridgeRadius();
-        base=layout(map);
-        cells=base;
+        plan=MapPlan.forMap(map);
+        base=layout(plan,width,length);
     }
 
-    private static synchronized short[] layout(BattleMap map) {
-        Layout key=new Layout(map.id(),map.version(),map.seed(),map.width(),map.length());
-        var cached=BASES.get(key);
-        if (cached!=null) return cached;
-        short[] result=new short[map.width()*map.length()];
-        Arrays.fill(result,(short)GROUND);
-        for (var f : MapPlan.forMap(map).fills()) {
-            int from=Math.max(f.y(),61),to=Math.min(f.y()+f.dy(),67);
-            if (from>=to) continue;
-            boolean solid=switch(f.tile()) {
-                case AIR,WATER,RED_BANNER,WHITE_BANNER,BLUE_BANNER,WHITE_CARPET,GREEN_CARPET,MOSS_CARPET,
-                    BROWN_CARPET,FLOWERS,LADDER_EAST,LADDER_WEST,LADDER_NORTH,LADDER_SOUTH -> false;
-                default -> true;
-            };
-            int flags=((1<<(to-from))-1)<<(from-61);
-            int mask=flags | (flags&7)<<6;
-            for (int z=f.z();z<f.z()+f.dz();z++) {
-                int end=z*map.width()+f.x()+f.dx();
-                for (int n=end-f.dx();n<end;n++) result[n]=(short)(solid ? result[n]|mask : result[n]&~mask);
+    private static synchronized Layout layout(MapPlan plan,int width,int length) {
+        Layout cached=BASES.get(plan);
+        if(cached!=null)return cached;
+        var ids=new char[width*length];
+        var profiles=new ArrayList<Column>();
+        var index=new HashMap<Column,Character>();
+        // Height of the vanilla flat generator underneath the map program.
+        long substrate=range(LOW,64);
+        var soil=new Column(substrate,substrate,0,0);
+        profiles.add(soil);
+        index.put(soil,(char)0);
+        for(var f:plan.fills()) {
+            int from=Math.max(f.y(),LOW),to=Math.min(f.y()+f.dy(),HIGH);
+            if(from>=to)continue;
+            long mask=range(from,to);
+            int action=action(f.tile()),prev=-1;
+            char next=0;
+            for(int z=f.z();z<f.z()+f.dz();z++) {
+                int end=z*width+f.x()+f.dx();
+                for(int n=end-f.dx();n<end;n++) {
+                    if(ids[n]!=prev) {
+                        prev=ids[n];
+                        Column updated=profiles.get(prev).paint(mask,action);
+                        Character id=index.get(updated);
+                        if(id==null) {
+                            if(profiles.size()>Character.MAX_VALUE)throw new IllegalStateException("Profile limit");
+                            id=(char)profiles.size();
+                            index.put(updated,id);
+                            profiles.add(updated);
+                        }
+                        next=id;
+                    }
+                    ids[n]=next;
+                }
             }
         }
-        // The channel is not a pedestrian route, even when it freezes. Only the deck and ford cross it.
-        int river=map.point("bridge").z(), road=map.point("bridge").x(), ford=map.point("westA").x();
-        for (int z=river-map.riverRadius();z<=river+map.riverRadius();z++) {
-            for (int x=0;x<map.width();x++)
-                if (Math.abs(x-road)>=map.bridgeRadius() && Math.abs(x-ford)>3) result[z*map.width()+x]=0;
-        }
-        if (BASES.size()>=4) BASES.remove(BASES.keySet().iterator().next());
-        BASES.put(key,result);
+        var result=new Layout(ids,profiles.toArray(Column[]::new));
+        BASES.put(plan,result);
         return result;
     }
 
@@ -84,29 +132,12 @@ final class WalkGrid {
         rebuild();
     }
 
-    // Keep active jobs sparse: a single shovel stroke must not copy the whole winter map.
-    void construction(Map<Blueprint,java.util.List<Blueprint.Cell>> placed) {
+    void construction(Map<Blueprint,List<Blueprint.Cell>> placed) {
         if(building.equals(placed))return;
-        building=Map.copyOf(placed);
-        refreshConstruction();
-        invalidate();
-    }
-
-    private void refreshConstruction() {
-        partial.clear();
-        for(var steps:building.values()) for(var b:steps) {
-            if(!inside(b.x(),b.z()) || b.y()<61 || b.y()>66)continue;
-            int at=b.z()*width+b.x(), bit=1<<(b.y()-61);
-            int mask=partial.getOrDefault(at,(int)cells[at]);
-            if(b.tile().passable()) {
-                if(b.y()<64)mask&=~(bit|bit<<6);
-                if(b.tile()==Blueprint.Material.LADDER)mask|=LADDER;
-            } else {
-                mask|=bit;
-                if(b.y()<64 && b.tile().footing())mask|=bit<<6;
-            }
-            partial.put(at,mask);
-        }
+        var next=new LinkedHashMap<Blueprint,List<Blueprint.Cell>>();
+        placed.forEach((b,cells)->next.put(b,List.copyOf(cells)));
+        building=next;
+        rebuild();
     }
 
     void bunkers(Map<String,Integer> hp) {
@@ -115,62 +146,91 @@ final class WalkGrid {
         rebuild();
     }
 
+    void changes(String source,Collection<MapPlan.Change> cells) {
+        var next=List.copyOf(cells);
+        if(next.equals(layers.getOrDefault(source,List.of())))return;
+        layers.put(source,next);
+        rebuild();
+    }
+
+    private void paint(int x,int y,int z,MapPlan.Tile tile,int flags) {
+        if(!inside(x,z) || y<LOW || y>=HIGH)return;
+        int n=z*width+x;
+        edits.put(n,fixed(n).paint(bit(y),flags));
+        tiles.put(n*64+y-LOW,tile);
+    }
+    private void paint(MapPlan.Change b) {
+        paint(b.x(),b.y(),b.z(),b.tile(),action(b.tile()));
+    }
+    private void place(Blueprint plan,Blueprint.Cell b,Map<Integer,Blueprint> cuts) {
+        if(plan.kind().cut()) {
+            int n=b.z()*width+b.x();
+            var existing=cuts.get(n);
+            if(existing!=null && !existing.equals(plan)) {
+                if(works.getOrDefault(plan,1)<=0)return;
+                int y=plan.feet(b.x(),b.z());
+                if(b.y()<y-2 || b.y()>=y)return;
+                paint(b.x(),b.y(),b.z(),MapPlan.Tile.AIR,0);
+                if(b.y()==y-1 && tiles.get(n*64+y-LOW)==MapPlan.Tile.MUD_SLAB)
+                    paint(b.x(),y,b.z(),MapPlan.Tile.AIR,0);
+                return;
+            }
+            if(works.getOrDefault(plan,1)>0)cuts.put(n,plan);
+        } else if(b.tile().passable() && b.tile()!=Blueprint.Material.LADDER)return;
+        var tile=b.tile().tile();
+        int flags=b.tile().passable()?action(tile):b.tile().footing()?3:1;
+        if(plan.terraced() && b.y()==plan.feet()-1 && b.tile().footing())flags|=8;
+        paint(b.x(),b.y(),b.z(),tile,flags);
+    }
+
     private void rebuild() {
         worksVersion++;
-        if (works.isEmpty() && bunkers.isEmpty() && !cityGate) cells=base;
-        else {
-            if (cells==base) cells=base.clone();
-            else System.arraycopy(base,0,cells,0,base.length);
-            if(cityGate) {
-                var gate=CityCourtyard.GATE;
-                for(int dz=-CityCourtyard.RADIUS;dz<=CityCourtyard.RADIUS;dz++)
-                    cells[(gate.z()+dz)*width+gate.x()]&=~(7<<3);
-            }
-            for (var entry : bunkers.entrySet()) {
-                if (!map.points().containsKey(entry.getKey()) || entry.getValue()>=1000) continue;
-                for (var b : MapPlan.bunkerChanges(map,entry.getKey(),1000,entry.getValue())) {
-                    if (b.y()<64 || b.y()>66 || b.tile()!=MapPlan.Tile.AIR) continue;
-                    int at=b.z()*width+b.x();
-                    cells[at]=(short)(cells[at]&~(1<<(b.y()-61)));
-                }
-            }
-            // Cut the earth first. Air belonging to a roof or one ruined wall cannot erase its neighbour.
-            for (boolean excavate : new boolean[]{true,false}) for (var entry : works.entrySet()) {
-                var plan=entry.getKey();
-                for (var b : plan.cells(entry.getValue())) {
-                    if (!inside(b.x(),b.z()) || b.y()<61 || b.y()>66) continue;
-                    int at=b.z()*width+b.x(), bit=1<<(b.y()-61);
-                    if (excavate) {
-                        if (plan.kind().cut() && b.y()<64 && b.tile().passable())
-                            cells[at]=(short)(cells[at]&~(bit|bit<<6));
-                        if (b.tile()==Blueprint.Material.LADDER) cells[at]|=LADDER;
-                    } else if (!b.tile().passable()) {
-                        cells[at]=(short)(cells[at]|bit);
-                        if (b.y()<64 && b.tile().footing()) cells[at]=(short)(cells[at]|bit<<6);
-                    }
-                }
-            }
+        edits.clear();
+        tiles.clear();
+        if(cityGate) {
+            var gate=CityCourtyard.GATE;
+            for(int dz=-CityCourtyard.RADIUS;dz<=CityCourtyard.RADIUS;dz++)
+                for(int h=0;h<CityCourtyard.HEIGHT;h++)
+                    paint(gate.x(),gate.y()+h,gate.z()+dz,MapPlan.Tile.AIR,0);
         }
-        refreshConstruction();
+        for(var entry:bunkers.entrySet()) {
+            if(!map.points().containsKey(entry.getKey()) || entry.getValue()>=1000)continue;
+            MapPlan.bunkerChanges(map,entry.getKey(),1000,entry.getValue()).forEach(this::paint);
+        }
+        // Cut the earth first. Air belonging to a roof or one ruined wall cannot erase its neighbour.
+        var cuts=new HashMap<Integer,Blueprint>();
+        for(boolean excavate:new boolean[]{true,false}) for(var entry:works.entrySet()) {
+            var b=entry.getKey();
+            if(b.kind().cut()!=excavate)continue;
+            for(var c:b.cells(entry.getValue()))place(b,c,cuts);
+        }
+        building.forEach((b,cells)->cells.forEach(c->place(b,c,cuts)));
+        for(var layer:layers.entrySet())if(!layer.getKey().equals("craters"))layer.getValue().forEach(this::paint);
+        layers.getOrDefault("craters",List.of()).forEach(this::paint);
+        // Replay the actual destruction template last. A road cannot reconstitute a missing deck.
+        if(!open)for(var f:MapPlan.bridge(map,false)) {
+            for(int z=f.z();z<f.z()+f.dz();z++)for(int x=f.x();x<f.x()+f.dx();x++)
+                for(int y=f.y();y<f.y()+f.dy();y++)paint(x,y,z,f.tile(),action(f.tile()));
+        }
         invalidate();
     }
 
-    private int fixed(int n) { return partial.isEmpty()?cells[n]:partial.getOrDefault(n,(int)cells[n]); }
+    private Column fixed(int n) { return edits.isEmpty()?base.get(n):edits.getOrDefault(n,base.get(n)); }
     private void invalidate() {
         version++;
-        changes.clear();
+        observations.clear();
         samples.clear();
     }
     void cityGate(boolean raised) {
         if(cityGate==raised)return;
-        if(!map.id().equals("long"))throw new IllegalArgumentException("Нет городских ворот");
+        if(!map.id().equals("long"))throw new IllegalArgumentException("cityGate");
         cityGate=raised;
         rebuild();
     }
     void bridge(boolean intact) {
         if (open!=intact) {
             open=intact;
-            invalidate();
+            rebuild();
         }
     }
     boolean open() { return open; }
@@ -180,142 +240,238 @@ final class WalkGrid {
     boolean standing(String id) { return bunkers.getOrDefault(id,1000)>0; }
     int tick() { return tick; }
 
-    void probe(Navigation.Probe probe) {
-        if (this.probe==probe) return;
+    void probe(Navigation.Probe probe,Navigation.Probe3D volume) {
+        if(this.probe==probe && this.volume==volume)return;
         this.probe=probe;
+        this.volume=volume;
         invalidate();
     }
 
     void advance() {
         tick++;
-        if (tick%40==0) samples.entrySet().removeIf(e -> e.getValue().until<tick && !changes.containsKey(e.getKey()));
-        if (tick%20==0 && !changes.isEmpty()) {
-            // Only a few cells differ in ordinary play. Forget observations when a chunk unloads.
-            for (int n : changes.keySet().stream().mapToInt(Integer::intValue).toArray()) inspect(n%width,n/width);
+        if(tick%40==0)samples.entrySet().removeIf(e->e.getValue().until<tick && !observations.containsKey(e.getKey()));
+        if(tick%20==0 && !observations.isEmpty()) {
+            for(int n:observations.keySet().stream().mapToInt(Integer::intValue).toArray())
+                inspect(n%width,n/width,samples.get(n).y);
         }
     }
 
     boolean inside(int x,int z) { return x>=0 && z>=0 && x<width && z<length; }
-    private void inspect(int x,int z) {
-        if (probe==null || !inside(x,z)) return;
+    private void inspect(int x,int z,int y) {
+        if(!inside(x,z))return;
+        if(y==0)y=map.feet(x,z);
         int n=z*width+x;
         Sample recent=samples.get(n);
-        if (recent!=null && recent.until>=tick) return;
-        int observed=probe.column(x,z);
-        samples.put(n,new Sample(observed,tick+5));
-        int fixed=fixed(n);
-        // Never open a planned wall ahead of construction. Extra live collision, craters and rubble
-        // may close a route. Unknown columns retain their generated terrain without loading a chunk.
-        int effective=observed<0 ? fixed : (fixed&LADDER) | ((observed|fixed)&56) | (observed&7) | (observed&fixed&448);
-        if (effective==fixed) {
-            if (changes.remove(n)!=null) version++;
-        } else {
-            Integer prior=changes.put(n,effective);
-            if (prior==null || prior!=effective) version++;
+        if(recent!=null && recent.until>=tick && recent.y==y)return;
+        samples.put(n,new Sample(tick+5,y));
+        Column fixed=fixed(n),effective=fixed;
+        // The 2D adapter is needed by Actors until it supplies the full-height probe.
+        int old=volume==null?probe.column(x,z):-1;
+        if(volume!=null || old>=0) {
+            int low=volume==null?61:Math.max(LOW,y-4),high=volume==null?67:Math.min(HIGH,y+5);
+            long solid=fixed.solid,support=fixed.support,ladder=fixed.ladder;
+            for(int h=low;h<high;h++) {
+                int state=volume!=null?volume.block(x,h,z):(old&(1<<(h-61)))==0?0:
+                        h>=64 || (old&(1<<(h-55)))!=0?2:1;
+                if(state<0)continue;
+                long b=bit(h);
+                // A stale live chunk must never open a hole in a wall under construction.
+                if(state==1 || state==2)solid|=b;
+                else if(h<map.feet(x,z))solid&=~b;
+                if(state!=2)support&=~b;
+                if(state!=3 && volume!=null)ladder&=~b;
+            }
+            effective=new Column(solid,support,ladder,fixed.stairs);
         }
+        if(effective.equals(fixed)) {
+            if(observations.remove(n)!=null)version++;
+        } else if(!effective.equals(observations.put(n,effective)))version++;
     }
 
-    void checkAhead(double x,double z,double tx,double tz,double r) {
-        if (probe==null) return;
-        // Sample a narrow corridor along a local waypoint, avoiding its entire bounding rectangle.
+    void checkAhead(double x,double z,double tx,double tz,double r,int feet) {
+        if(probe==null && volume==null)return;
+        if(!(x>=0 && x<width && z>=0 && z<length && tx>=0 && tx<width && tz>=0 && tz<length && r>=0 && r<=16))return;
         double dx=tx-x,dz=tz-z;
         int count=Math.max(1,(int)Math.ceil(Math.max(Math.abs(dx),Math.abs(dz))));
         double px=x,pz=z;
-        for (int i=1;i<=count;i++) {
+        for(int i=1;i<=count;i++) {
             double nx=x+dx*i/count,nz=z+dz*i/count;
-            inspectBox(px,pz,nx,nz,r);
-            px=nx;
-            pz=nz;
+            int a=(int)Math.floor(Math.min(px,nx)-r),b=(int)Math.floor(Math.max(px,nx)+r);
+            int c=(int)Math.floor(Math.min(pz,nz)-r),d=(int)Math.floor(Math.max(pz,nz)+r);
+            for(int v=c;v<=d;v++)for(int u=a;u<=b;u++)inspect(u,v,feet);
+            px=nx;pz=nz;
         }
     }
+    void checkAhead(double x,double z,double tx,double tz,double r) { checkAhead(x,z,tx,tz,r,0); }
 
-    private void inspectBox(double x,double z,double tx,double tz,double r) {
-        int a=(int)Math.floor(Math.min(x,tx)-r), b=(int)Math.floor(Math.max(x,tx)+r);
-        int c=(int)Math.floor(Math.min(z,tz)-r), d=(int)Math.floor(Math.max(z,tz)+r);
-        for (int v=c;v<=d;v++) for (int u=a;u<=b;u++) inspect(u,v);
+    private boolean broken(int x,int z) {
+        return !open && Math.abs(x-bridge)<=deck && Math.abs(z-river)<=deck;
     }
 
-    private int mask(int x,int z) {
-        if (x<=0 || z<=0 || x>=width-1 || z>=length-1) return BLOCKED;
-        if (!open && Math.abs(x-bridge)<=deck && Math.abs(z-river)<=deck) return 0;
+    MapPlan.Tile tileAt(int x,int y,int z) {
+        if(!inside(x,z) || y<LOW || y>=HIGH)return MapPlan.Tile.BARRIER;
+        var tile=tiles.isEmpty()?null:tiles.get((z*width+x)*64+y-LOW);
+        return tile!=null?tile:plan.tileAt(x,y,z);
+    }
+
+    private Column column(int x,int z) {
+        if(x<=0 || z<=0 || x>=width-1 || z>=length-1)return OUTSIDE;
         int n=z*width+x;
-        return changes.isEmpty()?fixed(n):changes.getOrDefault(n,fixed(n));
+        return observations.isEmpty()?fixed(n):observations.getOrDefault(n,fixed(n));
+    }
+
+    boolean closed(int x,int z) {
+        // The frozen channel is not a pedestrian route. Only the deck and ford cross it.
+        return Math.abs(z-river)<=bank && (broken(x,z) || Math.abs(x-bridge)>=deck && Math.abs(x-ford)>3);
+    }
+
+    private long floors(int x,int z,int height,Column c) {
+        if(c==OUTSIDE || closed(x,z))return 0;
+        long floors=c.floors(height);
+        // Ground-level props and low cover are not steps. Upper floors are accessible
+        // only through a continuous succession of steps or a physical ladder.
+        return floors&~(bit(map.feet(x,z)+1)&~(c.stairs<<1));
     }
 
     int floor(int x,int z) {
-        int mask=mask(x,z);
-        // Prefer normal grade. Entrances to two-deep trenches require a one-block intermediate step.
-        for (int i=3;i>=1;i--) if ((mask&(1<<(i+5)))!=0 && (mask&(3<<i))==0) return 61+i;
+        Column c=column(x,z);
+        long floors=floors(x,z,2,c);
+        if(floors==0)return 0;
+        long choices=floors&range(LOW,map.feet(x,z)+2);
+        return choices==0?0:LOW+63-Long.numberOfLeadingZeros(choices);
+    }
+
+    int near(int x,int y,int z,int height) {
+        if(y<=LOW || y>=HIGH-height)return 0;
+        return near(x,y,z,height,column(x,z));
+    }
+    private int near(int x,int y,int z,int height,Column c) {
+        long choices=floors(x,z,height,c);
+        if((choices&bit(y))!=0)return y;
+        if((choices&bit(y+1))!=0)return y+1;
+        if((choices&bit(y-1))!=0)return y-1;
         return 0;
     }
 
-    // At least three consecutive occupied columns distinguish a wall from a lone
-    // post. Do not query the live level just to draw a status line on a map.
-    boolean besideWall(double x,double z) {
-        for(int dx=-2;dx<=2;dx++) for(int dz=-2;dz<=2;dz++) {
+    boolean besideWall(double x,int y,double z) {
+        if(y<LOW || y>=HIGH-1)return false;
+        long body=3L<<(y-LOW);
+        for(int dx=-2;dx<=2;dx++)for(int dz=-2;dz<=2;dz++) {
             int u=(int)x+dx,v=(int)z+dz;
-            if((mask(u,v)&24)==0) continue;
-            if((mask(u-1,v)&24)!=0 && (mask(u+1,v)&24)!=0
-                    || (mask(u,v-1)&24)!=0 && (mask(u,v+1)&24)!=0) return true;
+            if((column(u,v).solid&body)==0)continue;
+            if((column(u-1,v).solid&column(u+1,v).solid&body)!=0
+                    || (column(u,v-1).solid&column(u,v+1).solid&body)!=0)return true;
         }
         return false;
+    }
+
+    boolean climb(int x,int y,int z,int ty,int height) {
+        if(Math.min(y,ty)<=LOW || Math.max(y,ty)>=HIGH-height || Math.abs(y-ty)!=1)return false;
+        Column c=column(x,z);
+        return !closed(x,z) && (c.ladder&bit(Math.min(y,ty)))!=0
+                && (c.solid&range(Math.min(y,ty),Math.max(y,ty)+height))==0;
+    }
+
+    private static boolean ladder(Column c,int y,int height) {
+        return (c.ladder&(bit(y)|bit(y-1)))!=0 && (c.solid&range(y,y+height))==0;
+    }
+
+    private int level(int x,int y,int z,double radius,int height) {
+        Column c=column(x,z);
+        if(radius<=.5 && c.ladder!=0 && !closed(x,z) && ladder(c,y,height))return y;
+        return near(x,y,z,height,c);
     }
 
     /** Test the swept rectangular footprint at the higher of two consecutive foot levels. */
     private int span(double x,double z,double tx,double tz,double radius,int height,int previous) {
         int minX=(int)Math.floor(Math.min(x,tx)-radius+EPS),maxX=(int)Math.floor(Math.max(x,tx)+radius-EPS);
         int minZ=(int)Math.floor(Math.min(z,tz)-radius+EPS),maxZ=(int)Math.floor(Math.max(z,tz)+radius-EPS);
-        int end=floor((int)tx,(int)tz);
-        if (end==0) return 0;
-        int y=Math.max(previous,end);
-        boolean climb=false;
-        int low=y;
-        for(int v=minZ;v<=maxZ;v++) for(int u=minX;u<=maxX;u++) {
-            int floor=floor(u,v);
-            if(floor==0) return 0;
-            if ((mask(u,v)&LADDER)!=0) climb=true;
-            low=Math.min(low,floor);
-            y=Math.max(y,floor);
+        int u=(int)tx,v=(int)tz;
+        int end=level(u,previous,v,radius,height);
+        if(end==0)return 0;
+        if(minX==maxX && minZ==maxZ && previous==end)return end;
+        int high=Math.max(previous,end),low=Math.min(previous,end);
+        for(int j=minZ;j<=maxZ;j++)for(int i=minX;i<=maxX;i++) {
+            if(i==u && j==v)continue;
+            int level=level(i,previous,j,radius,height);
+            if(level==0)return 0;
+            low=Math.min(low,level);
+            high=Math.max(high,level);
+            if(high-low>1)return 0;
         }
-        if(y-low>1 && (!climb || radius>.5)) return 0;
-        int body=((1<<height)-1)<<(y-61);
-        for(int v=minZ;v<=maxZ;v++) for(int u=minX;u<=maxX;u++) {
-            int bits=mask(u,v);
-            if ((bits&body)!=0 || (bits&448)==0) return 0;
-        }
+        if(high==low)return end;
+        long body=range(high,high+height);
+        for(int j=minZ;j<=maxZ;j++)for(int i=minX;i<=maxX;i++)
+            if((column(i,j).solid&body)!=0)return 0;
         return end;
     }
 
+    /** Centre-to-centre neighbour in the pedestrian grid. A single swept footprint
+     * includes both orthogonal corner cells on a diagonal, even for narrow bodies. */
+    int neighbour(int x,int y,int z,int tx,int tz,double radius,int height) {
+        return radius<=.5 ? span(x+.5,z+.5,tx+.5,tz+.5,radius,height,y)
+                : walk(x+.5,y,z+.5,tx+.5,tz+.5,radius,height);
+    }
+
     boolean fits(double x,double z,double radius,int height) {
-        int y=floor((int)x,(int)z);
-        return y!=0 && span(x,z,x,z,radius,height,y)!=0;
+        return fits(x,floor((int)x,(int)z),z,radius,height);
+    }
+    boolean fits(double x,int y,double z,double radius,int height) {
+        return y>LOW && y<HIGH-height && x>0 && x<width && z>0 && z<length
+                && radius>0 && radius<=16 && height>0 && height<=16
+                && span(x,z,x,z,radius,height,y)==y;
     }
 
     /** Conservative swept boxes, not just endpoint tests. Corner contacts cannot clip a wall. */
-    boolean clear(double x,double z,double tx,double tz,double radius,int height) {
+    int walk(double x,int y,double z,double tx,double tz,double radius,int height) {
+        if(!(y>LOW && y<HIGH-height && x>0 && x<width && z>0 && z<length
+                && tx>0 && tx<width && tz>0 && tz<length && radius>0 && radius<=16 && height>0 && height<=16))return 0;
         double dx=tx-x,dz=tz-z;
         int count=Math.max(1,(int)Math.ceil(Math.max(Math.abs(dx),Math.abs(dz))*4));
-        int y=floor((int)x,(int)z);
-        if (y==0) return false;
         double px=x,pz=z;
-        for (int i=1;i<=count;i++) {
+        for(int i=1;i<=count;i++) {
             double nx=x+dx*i/count,nz=z+dz*i/count;
             y=span(px,pz,nx,nz,radius,height,y);
-            if (y==0) return false;
-            px=nx; pz=nz;
+            if(y==0)return 0;
+            px=nx;pz=nz;
         }
-        return true;
+        return y;
+    }
+
+    boolean clear(double x,double z,double tx,double tz,double radius,int height) {
+        int end=walk(x,floor((int)x,(int)z),z,tx,tz,radius,height);
+        return end!=0 && end==floor((int)tx,(int)tz);
     }
 
     boolean sight(double x,double z,double tx,double tz) {
         int y=floor((int)x,(int)z),target=floor((int)tx,(int)tz);
-        if (y==0 || target==0) return false;
-        int n=Math.max(1,(int)Math.ceil(Math.hypot(tx-x,tz-z)*3));
-        for (int i=1;i<n;i++) {
-            double t=i/(double)n;
-            int eye=(int)(y+1.5+(target-y)*t);
-            if ((mask((int)(x+(tx-x)*t),(int)(z+(tz-z)*t)) & (1<<(eye-61)))!=0) return false;
+        return y!=0 && target!=0 && hit(x,y+1.5,z,tx,target+1.5,tz)==null;
+    }
+
+    /** Voxel traversal. A single tangent edge does not occlude the ray. A seam
+     * between two walls does, even when the next diagonal cell is empty. */
+    Navigation.Hit hit(double x,double y,double z,double tx,double ty,double tz) {
+        if(!(x>=0 && x<width && z>=0 && z<length && tx>=0 && tx<width && tz>=0 && tz<length
+                && y>=LOW && y<HIGH && ty>=LOW && ty<HIGH))return new Navigation.Hit(x,y,z,0);
+        int u=(int)x,v=(int)y,w=(int)z;
+        double dx=tx-x,dy=ty-y,dz=tz-z;
+        int sx=(int)Math.signum(dx),sy=(int)Math.signum(dy),sz=(int)Math.signum(dz);
+        double ax=dx==0?Double.POSITIVE_INFINITY:(u+(sx>0?1:0)-x)/dx;
+        double ay=dy==0?Double.POSITIVE_INFINITY:(v+(sy>0?1:0)-y)/dy;
+        double az=dz==0?Double.POSITIVE_INFINITY:(w+(sz>0?1:0)-z)/dz;
+        if((column(u,w).solid&bit(v))!=0)return new Navigation.Hit(x,y,z,0);
+        while(true) {
+            double t=Math.min(ax,Math.min(ay,az));
+            if(t>1-1e-10)return null;
+            int faces=(ax==t?1:0)|(ay==t?2:0)|(az==t?4:0);
+            if(Integer.bitCount(faces)>1 && (ax!=t || (column(u+sx,w).solid&bit(v))!=0)
+                    && (ay!=t || (column(u,w).solid&bit(v+sy))!=0)
+                    && (az!=t || (column(u,w+sz).solid&bit(v))!=0))
+                return new Navigation.Hit(x+t*dx,y+t*dy,z+t*dz,t);
+            if(ax==t){u+=sx;ax+=Math.abs(1/dx);}
+            if(ay==t){v+=sy;ay+=Math.abs(1/dy);}
+            if(az==t){w+=sz;az+=Math.abs(1/dz);}
+            if((column(u,w).solid&bit(v))!=0)return new Navigation.Hit(x+t*dx,y+t*dy,z+t*dz,t);
         }
-        return true;
     }
 }

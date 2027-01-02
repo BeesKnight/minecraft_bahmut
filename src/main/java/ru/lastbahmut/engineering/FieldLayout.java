@@ -21,6 +21,12 @@ final class FieldLayout {
 
     static List<Cell> cells(Blueprint b,int hp) {
         FieldLayout l=new FieldLayout(b,hp);
+        // Lift the entire battery or building to one level. Every raised tile has a real support.
+        if(b.terraced() && b.grade()!=null)for(int z=b.minZ();z<=b.maxZ();z++)for(int x=b.minX();x<=b.maxX();x++){
+            int from=b.feet(x,z)-(b.kind()==GUN?0:1);
+            int to=b.feet()-(b.kind()==GUN?0:1);
+            for(int y=from;y<to;y++)l.out.add(new Cell(x,y,z,hp>0?BRICK:DIRT,0));
+        }
         switch(b.kind()) {
             case TRENCH, DITCH -> l.cut();
             case ROOF -> l.roof();

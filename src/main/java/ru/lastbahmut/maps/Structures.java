@@ -1,37 +1,15 @@
 package ru.lastbahmut.maps;
 
-import ru.lastbahmut.maps.BattleMap.Point;
 import ru.lastbahmut.maps.BattleMap.Site;
 import ru.lastbahmut.maps.MapPlan.Tile;
 
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
 /** Original structures built on local coordinates. The front of a template faces local +Z. */
-final class Structures {
-    private final MapPlan plan;
-    private final Site site;
+final class Structures extends SiteTemplate {
 
     Structures(MapPlan plan, Site site) {
-        this.plan = plan;
-        this.site = site;
-    }
-
-    private Point world(int x,int y,int z) {
-        return switch (site.rotation()) {
-            case 0 -> site.at().offset(x,y,z);
-            case 1 -> site.at().offset(-z,y,x);
-            case 2 -> site.at().offset(-x,y,-z);
-            case 3 -> site.at().offset(z,y,-x);
-            default -> throw BattleMap.error(site.id(),site.at(),"invalid rotation");
-        };
-    }
-
-    private void p(Tile tile,int x,int y,int z) { box(tile,x,y,z,x,y,z); }
-
-    private void box(Tile tile,int x1,int y1,int z1,int x2,int y2,int z2) {
-        Point a=world(x1,y1,z1), b=world(x2,y2,z2);
-        plan.box(tile.rotated(site.rotation()),Math.min(a.x(),b.x()),Math.min(a.y(),b.y()),Math.min(a.z(),b.z()),
-                Math.max(a.x(),b.x()),Math.max(a.y(),b.y()),Math.max(a.z(),b.z()));
+        super(plan,site);
     }
 
     private void shell(Tile tile,int x,int y1,int z,int y2) {
@@ -59,6 +37,7 @@ final class Structures {
             default -> throw BattleMap.error(site.id(),site.at(),"unknown structure " + site.kind());
         }
         if (plan.winter()) winterDetails();
+        if (SiteAccess.sawmill(site)) loadingRamp();
         if(site.id().equals("fort")) {
             p(YELLOW_CONCRETE,6,-1,-3);
             p(BARREL,6,0,-3);
@@ -119,8 +98,31 @@ final class Structures {
                 box(SNOW_BLOCK,-4,-1,1,-2,-1,3);
                 box(BRICKS,6,0,-5,6,5,-5);
                 p(LANTERN,6,6,-5);
+                if(site.id().equals("hamlet")) casualtyYard();
             }
         }
+    }
+
+    /** The ruined east wall opens behind the field dressing station. The actual
+     * patients and cargo belong to HamletScene and never become scenery blocks. */
+    private void casualtyYard() {
+        box(AIR,7,0,-1,7,2,1);
+        box(STRIPPED_BEAM_Z,7,3,-2,7,3,2);
+        box(COARSE_DIRT,3,-1,-1,8,-1,1);
+        box(SPRUCE_PLANKS,-5,-1,7,-2,-1,11);
+        box(SPRUCE_PLANKS,3,-1,7,5,-1,11);
+        for(int x:new int[]{-5,-2}) {
+            box(STRIPPED_SPRUCE_LOG,x,0,6,x,4,6);
+            box(WHITE_WOOL,x,2,6,x,4,6);
+        }
+        box(WHITE_WOOL,-4,2,6,-3,4,6);
+        box(RED_WOOL,-4,2,6,-4,4,6);
+        box(RED_WOOL,-5,3,6,-3,3,6);
+        box(SPRUCE_BEAM_X,-5,5,6,-2,5,6);
+        box(STRIPPED_BEAM_Z,-5,5,6,-5,5,8);
+        p(HANGING_LIGHT,-5,4,8);
+        box(BASALT,5,0,6,5,3,6);
+        p(LANTERN,5,4,6);
     }
 
     private void commandPost(Tile colour) {
@@ -178,16 +180,6 @@ final class Structures {
                 box(BOOKSHELF,3,0,4,4,1,4);
                 p(LIT_CANDLES,3,2,4);
                 p(YELLOW_CONCRETE,2,-1,4);
-                if (site.id().endsWith("awmill")) {
-                    for(int z=-4;z<=3;z+=3) {
-                        box(SPRUCE_BEAM_Z,9,0,z,11,1,z+2);
-                        box(STRIPPED_BEAM_Z,10,2,z,10,2,z+2);
-                        box(WHITE_CARPET,10,3,z,10,3,z+2);
-                    }
-                    for (int z : new int[]{-4,5}) box(SPRUCE_FENCE,12,0,z,12,2,z);
-                    box(SPRUCE_BEAM_Z,12,3,-4,12,3,5);
-                    p(HANGING_LIGHT,12,2,0);
-                }
             }
             case "smith" -> {
                 box(BRICKS,3,11,-4,4,14,-3);
@@ -209,6 +201,26 @@ final class Structures {
                 p(BOOKSHELF,-4,0,-1);
                 p(LECTERN,-3,0,-1);
             }
+        }
+    }
+
+    /** Grade-separated dock. A two-wide stair meets the approach track, with another
+     * stair facing the warehouse so timber can be carried through the passage. */
+    private void loadingRamp() {
+        box(STRIPPED_BEAM_Z,8,0,-4,11,0,6);
+        box(WOOD_STAIRS_NORTH,9,0,7,10,0,7);
+        box(WOOD_STAIRS_EAST,8,0,5,8,0,6);
+        box(YELLOW_CONCRETE,9,0,6,10,0,6);
+        box(SPRUCE_LOG,12,0,-4,12,4,-4);
+        box(SPRUCE_LOG,12,0,5,12,4,5);
+        box(SPRUCE_BEAM_Z,12,4,-4,12,4,5);
+        box(STRIPPED_BEAM_X,9,4,5,12,4,5);
+        p(CHAIN,10,3,5);
+        p(HANGING_LIGHT,11,3,5);
+        for(int z=-4;z<=2;z+=3) {
+            box(SPRUCE_BEAM_Z,10,1,z,11,2,z+2);
+            box(STRIPPED_BEAM_Z,10,3,z,10,3,z+2);
+            if(plan.winter())box(WHITE_CARPET,10,4,z,10,4,z+2);
         }
     }
 
@@ -258,6 +270,7 @@ final class Structures {
 
     private void magnet() {
         Tile color=site.kind().equals("mob")?RED_CONCRETE:BLUE_CONCRETE;
+        shell(COBBLED_DEEPSLATE,4,-2,4,-2);
         box(POLISHED_DEEPSLATE,-4,-1,-4,4,-1,4);
         shell(color,3,-1,3,-1);
         for (int x : new int[]{-3,3}) for (int z : new int[]{-3,3}) {
@@ -338,6 +351,7 @@ final class Structures {
     private void mill() {
         // Tapered shaft, ring balcony, service door and a double-depth pinwheel.
         box(ANDESITE,-7,-1,-7,7,-1,7);
+        shell(COBBLESTONE,5,-2,5,-2);
         shell(STONE_BRICKS,5,0,5,3);
         shell(WHITE_TERRACOTTA,5,4,5,7);
         box(DARK_OAK_PLANKS,-6,8,-6,6,8,6);
@@ -534,6 +548,7 @@ final class Structures {
         boolean store=site.kind().equals("store");
         boolean smith=site.kind().equals("smith");
         int a=hospital?8:6,d=hospital?7:5;
+        shell(COBBLESTONE,a,-2,d,-2);
         box(SPRUCE_PLANKS,-a,-1,-d,a,-1,d);
         shell(COBBLESTONE,a,0,d,0);
         shell(hospital?WHITE_CONCRETE:smith?BRICKS:store?SPRUCE_PLANKS:WHITE_TERRACOTTA,a,1,d,4);
@@ -716,6 +731,7 @@ final class Structures {
                 p(stone,x+s*3,h+1,z+i);
             }
         }
+        box(COBBLESTONE,x-3,-2,z-3,x+3,-1,z+3);
         box(POLISHED_ANDESITE,x-2,-1,z-2,x+2,-1,z+2);
         box(SPRUCE_PLANKS,x-2,h-4,z-2,x+2,h-4,z+2);
         box(stone,x-2,h,z-2,x+2,h,z+2);
@@ -944,7 +960,17 @@ final class Structures {
         p(GRINDSTONE,3,5,3);
         p(CRAFTING_TABLE,-6,-1,4);
         box(LADDER_SOUTH,-1,-2,-4,-1,-2,-4);
-        p(STONE_STAIRS_SOUTH,0,-1,5);
-        p(STONE_STAIRS_SOUTH,0,-2,2);
+        // The hoist flanks the broad south descent. A second flight continues out
+        // through the gap in the north parapet, with a landing at the ore seam.
+        box(STONE_STAIRS_SOUTH,-1,-1,5,1,-1,5);
+        box(STONE_STAIRS_SOUTH,-1,-2,2,1,-2,2);
+        box(STONE_STAIRS_NORTH,0,-2,-4,1,-2,-4);
+        box(STONE_STAIRS_NORTH,0,-1,-6,1,-1,-6);
+        for(int sign:new int[]{-1,1}) {
+            p(STRIPPED_SPRUCE_LOG,sign*2,0,-7);
+            p(LANTERN,sign*2,1,-7);
+            box(STRIPPED_BEAM_Z,sign*3,-2,-4,sign*3,-2,-3);
+            p(SEA_LANTERN,sign*2,-3,0);
+        }
     }
 }
