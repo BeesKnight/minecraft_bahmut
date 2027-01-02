@@ -111,6 +111,7 @@ final class ArrivalPort implements ArrivalCoordinator.Port {
             return Optional.empty();
         if (departure.fullIntro() && !gate(false)) return Optional.empty();
         state.departure = departure;
+        state.combat = departure.rules().variant().equals("raid");
         state.difficulty = departure.rules().difficulty();
         state.variant = state.combat ? "normal" : departure.rules().variant();
         match.campaign = candidate.campaign();
@@ -226,8 +227,12 @@ final class ArrivalPort implements ArrivalCoordinator.Port {
     @Override public void cue(ServerPlayer listener, ArrivalCoordinator.Cue cue, long operation, long version) {
         if (listener.hasDisconnected() || listener.isFakePlayer()) return;
         boolean bell = cue == ArrivalCoordinator.Cue.BELL;
-        listener.playNotifySound(bell ? SoundEvents.BELL_BLOCK : SoundEvents.WOODEN_BUTTON_CLICK_ON,
-                SoundSource.BLOCKS, bell ? .65f : .45f, bell ? .85f : .7f);
+        if (bell) {
+            listener.playNotifySound(SoundEvents.BELL_BLOCK, SoundSource.BLOCKS,.65f,.85f);
+        } else {
+            listener.playNotifySound(SoundEvents.WOOD_HIT, SoundSource.BLOCKS,.68f,.65f);
+            listener.playNotifySound(SoundEvents.WOODEN_BUTTON_CLICK_ON, SoundSource.BLOCKS,.28f,.8f);
+        }
         listener.displayClientMessage(Component.translatable(bell
                 ? "lastbahmut.02.departure.bell" : "lastbahmut.02.contract.signed"), true);
     }

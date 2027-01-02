@@ -42,6 +42,7 @@ public final class Link {
         AudioLink.register(channel);
         SurveyLink.register(channel);
         ArrivalLink.register(channel);
+        ReplayLink.register(channel);
         channel.playToServer(Action.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(36), Action::campaignId,
                 ByteBufCodecs.stringUtf8(36), Action::id, ByteBufCodecs.VAR_LONG, Action::revision,

@@ -22,6 +22,7 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.*;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import ru.lastbahmut.LastBahmut;
@@ -65,6 +66,7 @@ public final class MatchServer {
             try { tick(e); }
             finally { metrics.end(); }
         });
+        bus.addListener(MatchServer::startStation);
         bus.addListener(MatchServer::stop);
         bus.addListener(MatchServer::joinWorld);
         bus.addListener((net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent.Start event)->{
@@ -197,8 +199,10 @@ public final class MatchServer {
             return 1;
         }
         if(m.s.arrival!=null && (m.s.arrival.protectedPlayer(p)
-                || p.serverLevel().dimension().equals(ArrivalStation.STATION))
-                && (line.equals("menu") || line.equals("view")))return 0;
+                || p.serverLevel().dimension().equals(ArrivalStation.STATION))) {
+            // A field action has no contract version. A delayed click must never sign a new sheet.
+            if(action!=null || line.equals("menu") || line.equals("view"))return 0;
+        }
         if (line.equals("menu") || line.equals("view")) {
             Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
             return 1;
@@ -293,8 +297,16 @@ public final class MatchServer {
             if(action!=null && !m.active())p.displayClientMessage(notice,true);
         } catch (IllegalArgumentException ex) {
             refusal=Playtest.Refusal.ARGUMENTS;
-            response=result(m,action,Outcome.INVALID,"action.invalid","");
-            notice=message("action.invalid");
+            var invalid = ex instanceof Orders.InvalidArgument order ? order.receipt
+                    : Requests.Receipt.translated("action.invalid","Некорректный приказ.");
+            response=result(m,action,Outcome.INVALID,invalid.key(),invalid.argumentKey());
+            if (response!=null && !invalid.values().isEmpty()) {
+                var args = new ArrayList<>(response.args());
+                args.addAll(invalid.values());
+                response = new Reply(response.requestId(),response.campaignId(),response.revision(),
+                        response.outcome(),response.key(),args);
+            }
+            notice=receiptMessage(invalid);
             tell(p,notice);
         }
         var updated=Views.forPlayer(p,m);
@@ -343,12 +355,25 @@ public final class MatchServer {
         var title=Component.translatable("lastbahmut.06.chat.prefix").withStyle(net.minecraft.ChatFormatting.GOLD);
         p.sendSystemMessage(Component.empty().append(title).append(" ").append(text));
     }
+    /** Decide once before the first tick. Existing worlds keep their saved entry mode. */
+    private static void startStation(ServerStartedEvent event) {
+        var server = event.getServer();
+        if (!server.isDedicatedServer() || server.overworld().getGameTime()!=0
+                || !Boolean.parseBoolean(System.getProperty("lastbahmut.station","true"))) return;
+        var front = server.getLevel(FRONT);
+        if (front!=null && server.getLevel(ArrivalStation.STATION)!=null) Match.of(front).enableArrival();
+    }
+
     private static void connect(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer p)) return;
         var level = p.serverLevel().getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
         if(m.s.arrival!=null && m.s.arrival.connect(p)) {
+            if(m.s.phase==Match.Phase.FINISHED && m.s.team.containsKey(Match.id(p))) {
+                Link.send(p,Views.forPlayer(p,m),false);
+                sendReplay(m,p);
+            }
             if(m.active() && m.s.team.containsKey(Match.id(p)) && !m.s.arrival.protectedPlayer(p)
                     && p.serverLevel()==level) {
                 if(m.campaign!=null && m.campaign.reconnected(Match.id(p)))m.s.revision++;
@@ -372,8 +397,15 @@ public final class MatchServer {
         if (m.s.phase != Match.Phase.EMPTY || m.lead(p)) tell(p,message("arrival.start",Component.keybind("key.lastbahmut.hq")));
         var live=Views.forPlayer(p,m);
         Link.send(p,live,member!=null && m.s.paused);
+        sendReplay(m,p);
         if(member!=null && !member.needsRestore && p.serverLevel()==level)welcome(p,live);
     }
+    private static void sendReplay(Match match, ServerPlayer player) {
+        if (match.s.phase!=Match.Phase.FINISHED || match.campaign==null || player.isFakePlayer()) return;
+        var replay = match.campaign.publicReplay(Match.id(player));
+        if (replay!=null) ru.lastbahmut.network.ReplayLink.send(player,match.s.campaignId,replay);
+    }
+
     static Match.Member returnOrResume(ServerLevel level,Match m,ServerPlayer p) {
         var member=m.s.team.get(Match.id(p));
         if (Participants.enrolled(p) && (member==null || p.serverLevel()!=level)) Participants.leave(p);
@@ -490,7 +522,8 @@ public final class MatchServer {
             } else advance(level,m,players);
         } else if (m.s.phase == Match.Phase.FINISHED) {
             Medics.hold(level,m);
-            if(m.campaign!=null && m.s.returnIn>0 && !level.players().isEmpty() && --m.s.returnIn==0) {
+            if((m.campaign!=null || m.s.arrival!=null) && m.s.returnIn>0
+                    && !level.players().isEmpty() && --m.s.returnIn==0) {
                 m.replay(level);
                 m.checkpoint();
             }
@@ -570,7 +603,8 @@ public final class MatchServer {
         if(m.s.checkAttendance && m.campaign!=null) {
             m.s.checkAttendance=false;
             for(var id:m.s.team.keySet())if(players.stream().noneMatch(p->id.equals(Match.id(p)))) {
-                if(!Medics.awaitingBearer(m,id))m.s.transport.cancelOnResume(m,id);
+                if(!m.s.transport.reserved(UUID.fromString(id)) && !Medics.awaitingBearer(m,id))
+                    m.s.transport.cancelOnResume(m,id);
                 if(m.campaign.disconnected(id))m.s.revision++;
             }
         }
@@ -601,6 +635,7 @@ public final class MatchServer {
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator() && !m.s.transport.aboard(p))).toList(),m.s.transport.presence(m));
             m.returns.tick(m,players);
+            YardAudio.work(level,c);
             m.s.hamlet.tick(level,m);
             m.s.transport.update(level,m,players);
             m.rescue.update(level,c,players);
@@ -621,8 +656,13 @@ public final class MatchServer {
             m.s.transport.clear();
             Medics.clear(level,m);
             m.s.phase = Match.Phase.FINISHED;
-            if(m.campaign!=null)m.s.returnIn=1200;
+            if(m.campaign!=null || m.s.arrival!=null)m.s.returnIn=1200;
             m.s.revision++;
+            for (var player : players) {
+                if (player.isFakePlayer() || player.hasDisconnected()) continue;
+                Link.send(player,Views.forPlayer(player,m),false);
+                sendReplay(m,player);
+            }
             m.actors.clear();
             m.rescue.clear();
             Recon.clear(m);

@@ -163,6 +163,8 @@ neoForge {
         }
         configureEach {
             if (project.hasProperty('lbStation')) systemProperty 'lastbahmut.station', 'true'
+            else if (qa != null || smokeProfile != null || project.hasProperty('lbTerrainTests'))
+                systemProperty 'lastbahmut.station', 'false'
             if (qaMetrics && (qa != null || smokeProfile != null)) systemProperty 'lastbahmut.acceptance.metrics', 'true'
             if (qa != null || smokeProfile != null || project.hasProperty("lbPlaytest")) systemProperty "lastbahmut.playtest","true"
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id

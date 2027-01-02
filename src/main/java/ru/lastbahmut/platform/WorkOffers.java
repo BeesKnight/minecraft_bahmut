@@ -19,7 +19,6 @@ import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.engineering.clearance.Clearance;
 import ru.lastbahmut.engineering.roads.RoadNetwork;
 import ru.lastbahmut.maps.Grid;
-import ru.lastbahmut.maps.TerrainText;
 
 /** Member-local preview. Only TerrainWorks owns orders, material reservations and salvage. */
 final class WorkOffers {
@@ -71,18 +70,26 @@ final class WorkOffers {
                 return reply(p,"work.invalid");
             long id = Long.parseLong(args[2]);
             var offer = current(m,p);
-            if (!Review.valid(offer,id,m.time(),versions(m)))
+            if (!Review.valid(offer,id,m.time(),versions(m))) {
+                if (local.estimate != null && local.estimate.offer().offerId() == id
+                        && m.time() > local.estimate.offer().validUntilTick())
+                    return reply(p,"lastbahmut.06.works.expired");
                 return reply(p,"work.stale");
+            }
             if (args[1].equals("cancel-offer")) return local.cancel(level,p,m,offer);
             return local.accept(level,p,m,offer);
         } catch (IllegalArgumentException invalid) {
-            return reply(p,"work.invalid");
+            return reply(p,switch (String.valueOf(invalid.getMessage())) {
+                case "terrain.hidden", "terrain.window" -> "lastbahmut.03.plan.works.changed";
+                case "terrain.debris" -> "lastbahmut.03.plan.works.debrisHint";
+                case "terrain.sector" -> "lastbahmut.06.works.sector";
+                default -> "work.invalid";
+            });
         }
     }
 
     private static Receipt reply(ServerPlayer p, String key, Object... args) {
-        return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,
-                TerrainText.format(p.clientInformation().language(),PREFIX+key,args));
+        return TerrainWorks.localized(p,key,args);
     }
 
     private static TerrainWindow window(Match m, ServerPlayer p) {
@@ -103,9 +110,13 @@ final class WorkOffers {
         campaign = m.s.campaignId;
         plan = selected;
         estimate = fresh;
-        return fresh.offer().reasonKey().isEmpty()
-                ? reply(p,"work.plan",id)
-                : reply(p,fresh.offer().reasonKey().substring(PREFIX.length()));
+        var offer = fresh.offer();
+        if (!offer.reasonKey().isEmpty()) return reply(p,offer.reasonKey(),offer.reasonArgs().toArray());
+        if (selected.request().road())
+            return reply(p,"lastbahmut.06.works.road",id,offer.sections().size(),offer.cost(),offer.ticks());
+        var yield = offer.expected();
+        return reply(p,"lastbahmut.06.works.clearance",id,offer.objects(),yield.wood(),yield.stone(),
+                yield.iron(),offer.ticks());
     }
 
     private static Plan selection(Match m, TerrainWindow window, String[] args) {
@@ -227,9 +238,11 @@ final class WorkOffers {
 
     /** Recheck the whole job, including blocked cells and salvage, just before reserving resources. */
     private Receipt accept(ServerLevel level, ServerPlayer p, Match m, WorkOffer offer) {
-        if (!offer.canAccept() || offer.workId() != 0) return reply(p,"work.stale");
+        if (offer.workId() != 0) return reply(p,"lastbahmut.03.plan.works.job",offer.workId());
+        if (!offer.canAccept()) return offer.reasonKey().isEmpty() ? reply(p,"work.stale")
+                : reply(p,offer.reasonKey(),offer.reasonArgs().toArray());
         var window = window(m,p);
-        if (!visible(window,plan,m.map.length())) return reply(p,"work.stale");
+        if (!visible(window,plan,m.map.length())) return reply(p,"lastbahmut.03.plan.works.changed");
         var fresh = preview(level,m,window,plan,offer.offerId(),offer.validUntilTick());
         if (!fresh.equals(estimate)) return reply(p,"work.stale");
         var terrain = m.s.works.terrain;
@@ -252,14 +265,14 @@ final class WorkOffers {
                 default -> throw new IllegalArgumentException("terrain.kind");
             }
         }
-        var result = terrain.execute(level,p,m,command.toArray(String[]::new));
+        var result = terrain.issue(level,p,m,command.toArray(String[]::new));
         var next = jobs(terrain,road);
         next.removeAll(previous);
         if (next.size() == 1) {
             var active = status(terrain,offer,versions(m),next.iterator().next(),Stage.QUEUED,0,true,m.time()+TTL);
             estimate = new Estimate(active,estimate.details());
         }
-        return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,result);
+        return result;
     }
 
     private static boolean visible(TerrainWindow window, Plan plan, int length) {
@@ -280,13 +293,13 @@ final class WorkOffers {
         var terrain = m.s.works.terrain;
         boolean road = plan.request().road();
         long revision = road ? offer.versions().roadRevision() : offer.versions().clearanceRevision();
-        var text = terrain.execute(level,p,m,new String[]{road ? "road" : "clearance","cancel",
+        var result = terrain.issue(level,p,m,new String[]{road ? "road" : "clearance","cancel",
                 Long.toString(revision),Long.toString(offer.workId())});
         if ((road ? terrain.roads.revision() : terrain.clearance.revision()) != revision) {
             var closed = status(terrain,offer,versions(m),offer.workId(),Stage.CANCELLED,offer.progress(),false,m.time()+TTL);
             estimate = new Estimate(closed,estimate.details());
         }
-        return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,text);
+        return result;
     }
 
     private WorkOffer progress(Match m) {

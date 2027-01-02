@@ -289,14 +289,18 @@ final class Match extends SavedData {
     }
 
     String recover(ServerLevel level) {
-        if(!s.stalled || fallback==null)return "Нет доступной контрольной точки";
+        return recoverReceipt(level).reply();
+    }
+
+    Requests.Receipt recoverReceipt(ServerLevel level) {
+        if(!s.stalled || fallback==null)return Requests.Receipt.translated("orders.recover.unavailable","Нет доступной контрольной точки");
         try {
             var copy=fallback.read();
-            if(copy==null)return "Не найдено пригодной контрольной точки";
+            if(copy==null)return Requests.Receipt.translated("orders.recover.missing","Не найдено пригодной контрольной точки");
             var candidate=new Match();
             candidate.restore(copy.payload());
             if(!candidate.s.campaignId.equals(s.campaignId) || !candidate.active()
-                    || !candidate.s.team.keySet().equals(s.team.keySet()))return "Состав партии изменился";
+                    || !candidate.s.team.keySet().equals(s.team.keySet()))return Requests.Receipt.translated("orders.recover.roster","Состав партии изменился");
             var previous=s;
             actors.clear();
             rescue.clear();
@@ -317,7 +321,7 @@ final class Match extends SavedData {
                         && member.down==0 && member.respawn==0 && p.isSpectator())
                     Participants.spawn(level,p,map.spawn(true),member);
             }
-            return "Восстановлена последняя играбельная точка. Продолжить — /lb pause";
+            return Requests.Receipt.translated("orders.recover.restored","Восстановлена последняя играбельная точка. Продолжить — /lb pause");
         } catch(IOException ex) { throw new UncheckedIOException(ex); }
     }
 

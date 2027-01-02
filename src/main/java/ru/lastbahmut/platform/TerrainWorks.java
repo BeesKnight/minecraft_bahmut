@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.function.IntPredicate;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import ru.lastbahmut.core.Requests.Receipt;
 import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.engineering.clearance.Clearance;
 import ru.lastbahmut.engineering.clearance.Clearance.Status;
@@ -134,27 +135,56 @@ final class TerrainWorks {
         publish(m);
     }
 
+    /** Preserve the formatted reply for console callers and the keys for network delivery and replay. */
+    static Receipt localized(ServerPlayer player, String key, Object... values) {
+        return new Reply(player.clientInformation().language()).text(key,values);
+    }
+
     private record Reply(String language) {
-        String text(String key,Object... values) {
-            return TerrainText.format(language,"lastbahmut.01."+key,values);
+        private static String key(String name) {
+            return name.startsWith("lastbahmut.") ? name : "lastbahmut.01."+name;
         }
-        String reason(Enum<?> status) {
+
+        Receipt text(String name,Object... values) {
+            var id = key(name);
+            return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,
+                    TerrainText.format(language,id,values),id,"",
+                    java.util.Arrays.stream(values).map(String::valueOf).toList());
+        }
+
+        private Receipt withReason(String name, Receipt reason, Object... values) {
+            var id = key(name);
+            var arguments = new Object[values.length+1];
+            arguments[0] = reason.reply();
+            System.arraycopy(values,0,arguments,1,values.length);
+            return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,
+                    TerrainText.format(language,id,arguments),id,reason.key(),
+                    java.util.Arrays.stream(values).map(String::valueOf).toList());
+        }
+
+        Receipt reason(Enum<?> status) {
             String name = status instanceof Status ? "clearance." : "road.";
             return text(name+status.name().toLowerCase(Locale.ROOT));
         }
-        String road(RoadNetwork.Quote q) {
+
+        Receipt road(RoadNetwork.Quote q) {
             if (q.allowed()) return text("road.quote",q.revision(),q.sections().size(),q.cost(),q.ticks());
             var at = q.blockedAt();
-            return at == null ? reason(q.issue()) : text("road.at",reason(q.issue()),at.x(),at.z());
+            return at == null ? reason(q.issue()) : withReason("road.at",reason(q.issue()),at.x(),at.z());
         }
     }
 
     String execute(ServerLevel level,ServerPlayer p,Match m,String[] args) {
+        return issue(level,p,m,args).reply();
+    }
+
+    Receipt issue(ServerLevel level,ServerPlayer p,Match m,String[] args) {
         var reply = new Reply(p.clientInformation().language());
         String actor = Match.id(p);
         if (!authorized(m,actor) || p.isPassenger() || m.s.transport.aboard(p)) return reply.text("work.denied");
         if (!m.s.campaignId.equals(bound)) restore(m);
-        if (args.length == 2 && args[1].equals("status")) return status(args[0].equals("road"),reply);
+        if (args.length == 2 && args[1].equals("status"))
+            return new Receipt(ru.lastbahmut.core.Requests.Status.REPLY,status(args[0].equals("road"),reply));
         TerrainRequest r;
         try {
             r = TerrainRequest.parse(m.map,args);
@@ -175,7 +205,7 @@ final class TerrainWorks {
         return clearance.preview(request.area(),new ClearanceSite(level,m,this::work));
     }
 
-    private String road(ServerLevel level,Match m,String actor,TerrainRequest r,Reply reply) {
+    private Receipt road(ServerLevel level,Match m,String actor,TerrainRequest r,Reply reply) {
         if (r.preview()) return reply.road(previewRoad(level,m,r));
         var surface = new RoadSurface(level,m);
         if (r.revision()!=roads.revision()) return reply.text("work.stale");
@@ -198,7 +228,7 @@ final class TerrainWorks {
         return reply.text("work.accepted",order.id());
     }
 
-    private String clear(ServerLevel level,Match m,String actor,TerrainRequest r,Reply reply) {
+    private Receipt clear(ServerLevel level,Match m,String actor,TerrainRequest r,Reply reply) {
         if (r.preview()) {
             var q = previewClearance(level,m,r);
             if (q.status()!=Status.READY) return reply.reason(q.status());
@@ -214,7 +244,8 @@ final class TerrainWorks {
         return switch (result.status()) {
             case ACCEPTED -> reply.text("work.accepted",result.order());
             case CANCELLED -> reply.text("work.cancelled",result.order());
-            case EXISTING, REPEATED -> reply.reason(result.status())+" #"+result.order();
+            case EXISTING, REPEATED -> reply.withReason("lastbahmut.06.works.assigned",
+                    reply.reason(result.status()),result.order());
             default -> reply.reason(result.status());
         };
     }
@@ -222,13 +253,13 @@ final class TerrainWorks {
     private String status(boolean road,Reply reply) {
         long rev = road ? roads.revision() : clearance.revision();
         var rows = new ArrayList<String>();
-        rows.add(reply.text("work.plan",rev));
+        rows.add(reply.text("work.plan",rev).reply());
         if (road) {
             assignments.forEach((id,a) -> rows.add(reply.text("work.progress",id,a.priority(),
-                    roads.workLeft(id),reply.reason(issues.getOrDefault(id,RoadNetwork.Issue.NONE)))));
+                    roads.workLeft(id),reply.reason(issues.getOrDefault(id,RoadNetwork.Issue.NONE)).reply()).reply()));
         } else {
             for (var job : clearance.orders())
-                rows.add(reply.text("work.progress",job.id(),job.priority(),job.remaining(),reply.reason(job.status())));
+                rows.add(reply.text("work.progress",job.id(),job.priority(),job.remaining(),reply.reason(job.status()).reply()).reply());
         }
         return String.join(" · ",rows.subList(0,Math.min(rows.size(),7)));
     }

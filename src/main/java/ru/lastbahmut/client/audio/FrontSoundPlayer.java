@@ -18,9 +18,10 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import ru.lastbahmut.LastBahmut;
 import ru.lastbahmut.audio.BattleSound;
+import ru.lastbahmut.audio.SceneSound;
 import ru.lastbahmut.network.AudioLink;
 
-/** Runs exclusively on the main client thread, including the two packet callbacks. */
+/** Runs exclusively on the main client thread, including the packet callbacks. */
 public final class FrontSoundPlayer {
     private FrontSoundPlayer() {}
     private record Echo(long due, BattleSound sound) {}
@@ -33,6 +34,7 @@ public final class FrontSoundPlayer {
     public static void register(java.util.function.BooleanSupplier aboard) {
         BlastHearing.register();
         AudioLink.battle = FrontSoundPlayer::schedule;
+        AudioLink.scene = FrontSoundPlayer::scene;
         AudioLink.order = FrontSoundPlayer::intro;
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> tick(aboard.getAsBoolean()));
         NeoForge.EVENT_BUS.addListener(FrontSoundPlayer::caption);
@@ -55,6 +57,39 @@ public final class FrontSoundPlayer {
                 .then(Commands.literal("order").executes(c -> { intro(); return 1; }))
                 .then(Commands.literal("distant").executes(c -> { schedule(BattleSound.at(120,0,50,0)); return 1; }))
                 .then(Commands.literal("impact").executes(c -> { schedule(BattleSound.at(-4,1,1,6)); return 1; })));
+    }
+
+    private static void scene(SceneSound cue) {
+        var mc = Minecraft.getInstance();
+        if (mc.level==null || mc.player==null || !ru.lastbahmut.client.arrival.ArrivalClient.inScene()) return;
+        var listener = mc.gameRenderer.getMainCamera().getPosition();
+        double distance = listener.distanceTo(new net.minecraft.world.phys.Vec3(cue.x(),cue.y(),cue.z()));
+        if (distance>=cue.radius()) return;
+        float gain = (float)(1 - distance/cue.radius()) * (speaking() ? .35f : 1f);
+        switch (cue.beat()) {
+            case HARNESS -> {
+                play(cue,"block.chain.hit",gain*.32f,1.3f);
+                play(cue,"entity.horse.breathe",gain*.55f,.94f);
+            }
+            case AMBULANCE -> {
+                play(cue,"entity.horse.gallop",gain*.72f,.88f);
+                play(cue,"block.wood.hit",gain*.4f,.55f);
+            }
+            case HORSE -> play(cue,"entity.horse.angry",gain*.8f,1.12f);
+            case GATE -> {
+                play(cue,"block.iron_door.open",gain*.88f,.58f);
+                play(cue,"block.chain.place",gain*.7f,.63f);
+            }
+            case BRAKE -> play(cue,"block.wood.hit",gain*.65f,.56f);
+            case CARGO -> play(cue,"block.barrel.close",gain*.82f,.7f);
+        }
+    }
+
+    private static void play(SceneSound cue,String name,float gain,float pitch) {
+        Minecraft.getInstance().getSoundManager().play(new SimpleSoundInstance(
+                ResourceLocation.withDefaultNamespace(name),SoundSource.NEUTRAL,gain,pitch,
+                SoundInstance.createUnseededRandom(),false,0,SoundInstance.Attenuation.NONE,
+                cue.x(),cue.y(),cue.z(),false));
     }
 
     private static void schedule(BattleSound sound) {

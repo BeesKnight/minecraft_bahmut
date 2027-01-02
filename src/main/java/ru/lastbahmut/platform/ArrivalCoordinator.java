@@ -469,6 +469,7 @@ final class ArrivalCoordinator {
         var station = server.getLevel(ArrivalStation.STATION);
         if (station != null && !station.players().isEmpty()) {
             ArrivalStation.tick(station, travelling() || flow.station().view(null).remaining() > 0);
+            YardAudio.station(station, travelling());
             for (var p : List.copyOf(station.players())) if (!protectedPlayer(p)) drills.tick(p);
             if (server.getTickCount() % 5 == 0) {
                 ArrivalStationProps.departures(station, flow.station().view(null), flow.station().locked());
