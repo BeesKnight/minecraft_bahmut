@@ -36,6 +36,7 @@ public final class ArrivalStation {
     public static final float YAW = 180f;
     private static final Map<ServerLevel,Integer> gates = new WeakHashMap<>();
     private static final Map<ServerLevel,Boolean> departureSignal = new WeakHashMap<>();
+    private static final BlockPos SEMAPHORE = new BlockPos(23,69,18);
     private static final AABB EXIT = new AABB(-32,63,-42,30,78,-30);
     // Merely comparing dimension keys in a vanilla game must not build the railhead.
     private static final class Layout {
@@ -83,13 +84,23 @@ public final class ArrivalStation {
         // Keep the locomotive alive at the platform. Steam first escapes from
         // the cylinders, then rises from the stack as the departure signal comes in.
         boolean previous = Boolean.TRUE.equals(departureSignal.put(station, departureGateOpen));
+        if (departureGateOpen != previous) {
+            Block signal = departureGateOpen ? Blocks.GREEN_WOOL : Blocks.RED_WOOL;
+            station.setBlock(SEMAPHORE, signal.defaultBlockState(), FLAGS);
+        }
         if (departureGateOpen && !previous) {
             for (double x : new double[]{16.9,22.1})
                 station.sendParticles(ParticleTypes.CLOUD,x,64.75,6.1,14,.32,.12,.4,.046);
         }
+        // The small releases line up with the two valves on the station sound clock.
+        long steam = now % 96;
+        if (!departureGateOpen && (steam == 0 || steam == 11))
+            station.sendParticles(ParticleTypes.CLOUD, steam == 0 ? 16.9 : 22.1,64.75,6.1,
+                    8,.24,.08,.28,.035);
         if (departureGateOpen && now%5==0)
             station.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,19.5,73.6,5.5,4,.2,.3,.2,.041);
         if (now%4==0) {
+            ArrivalStationProps.animate(station, now, departureGateOpen);
             int open = gates.get(station);
             if (departureGateOpen && open<5) {
                 gatePair(station,open,true);
@@ -98,8 +109,8 @@ public final class ArrivalStation {
                 gatePair(station,open-1,false);
                 gates.put(station,open-1);
             }
-            station.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,19.5,73.6,5.5,2,.14,.12,.14,.025);
-            station.sendParticles(ParticleTypes.POOF,16.9,64.7,6.1,2,.14,.06,.12,.017);
+            if (now%12 == 0)
+                station.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,19.5,73.6,5.5,3,.24,.14,.2,.025);
             station.sendParticles(ParticleTypes.SMOKE,9.5,73.1,-1.5,1,.08,.08,.08,.012);
         }
         if (now%20==0) {
