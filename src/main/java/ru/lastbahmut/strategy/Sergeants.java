@@ -11,18 +11,20 @@ import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
+import ru.lastbahmut.military.EnemyCommand;
 import ru.lastbahmut.simulation.March;
 
 /** Decisions made in the field. Headquarters receives delayed observations, never this scan. */
 final class Sergeants {
     static final class State {
         String doctrine = "balanced";
-        long silence = -1, request = -1, gathered = -1;
+        long silence = -1, request = -1, gathered = -1, coverUntil;
         boolean recovering, trapped;
         int rallyX, rallyZ, operation;
         void validate(BattleMap map, long now) {
             if (!General.isDoctrine(doctrine) || silence < -1 || silence > now || request < -1
-                    || request > now+2400 || gathered < -1 || gathered > now || rallyX < 0 || rallyX >= map.width()
+                    || request > now+2400 || gathered < -1 || gathered > now || coverUntil < 0
+                    || coverUntil > now+300 || rallyX < 0 || rallyX >= map.width()
                     || rallyZ < 0 || rallyZ >= map.length() || (trapped && !recovering) || operation < 0)
                 throw new IllegalArgumentException("Повреждён приказ сержанта");
         }
@@ -32,7 +34,10 @@ final class Sergeants {
     private transient BiPredicate<Long,Long> seeUnit;
     private transient BiPredicate<Long,String> seePlayer;
     private transient March terrain;
+    private transient EnemyCommand observers;
     private transient boolean relay = true, command = true;
+
+    void observers(EnemyCommand observers) { this.observers = observers; }
 
     void conditions(March terrain, boolean relay, boolean command) {
         this.terrain = terrain;
@@ -142,6 +147,11 @@ final class Sergeants {
         for (Squad s : army.squads()) {
             if (s.leader == 0) continue;
             Fighter lead = army.lead(s);
+            State field = orders.get(s.id);
+            if (field != null && field.coverUntil > 0 && time >= field.coverUntil) {
+                field.coverUntil = 0;
+                if (!s.human && s.action.equals("cover")) withdraw(s,army,map,front,time,false);
+            }
             int direction = s.human ? -1 : 1;
             double own = 0, danger = 0, x = 0, z = 0, rearThreat = 0;
             int archers = 0, arrows = 0, count = 0;
@@ -184,8 +194,14 @@ final class Sergeants {
             if (!s.human && !command) link = false;
             if (!open && crossing) delay += 300;
             if (!s.human && command && s.assault() && s.obstruction!=null) s.obstruction.send(time,delay);
-            if (count > 0) {
-                (s.human ? human : enemy).send((int)(x/count),(int)(z/count),count,danger,time,delay);
+            if (count > 0 && (s.human || command)) {
+                boolean officer = !s.human && observers != null
+                        && (observers.commands(lead.id) || observers.officer(lead.id));
+                if (officer && link) delay = Math.max(100,delay-100);
+                // A group report locates its centre, not each individual soldier.
+                int uncertainty = count == 1 ? 1 : radius;
+                (s.human ? human : enemy).send((int)(x/count),(int)(z/count),count,danger,time,delay,
+                        officer ? Recon.Source.OFFICER : Recon.Source.PATROL,lead.id,uncertainty);
             }
             if (s.guard()) continue; // Fortress watches still send their observations.
             State v = state(s);

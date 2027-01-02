@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import ru.lastbahmut.campaign.opening.OpeningBattle;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
@@ -20,20 +21,43 @@ final class OperationPlan {
     private static final class Wing {
         int index;
         final List<String> owners=new ArrayList<>(List.of("","",""));
+        // A vacant task may be restored until anybody else takes it or its route changes.
+        final List<String> previous = new ArrayList<>(List.of("", "", ""));
         Wing(int index) {this.index=index;}
+
+        void release(String id) {
+            int task = owners.indexOf(id);
+            if (task < 0) return;
+            owners.set(task, "");
+            previous.set(task, id);
+        }
+
+        void restore(String id) {
+            int task = previous.indexOf(id);
+            if (task >= 0) duty(id, task + 1);
+        }
+
+        void forgetVacancies() {
+            previous.replaceAll(id -> "");
+        }
+
         boolean duty(String id,int task) {
             if(task<0 || task>owners.size() || task>0 && !owners.get(task-1).isEmpty())return false;
-            int previous=owners.indexOf(id);
-            if(previous<0 && task==0)return false;
-            if(previous>=0)owners.set(previous,"");
-            if(task>0)owners.set(task-1,id);
+            int oldTask=owners.indexOf(id);
+            if(oldTask<0 && task==0)return false;
+            if(oldTask>=0)owners.set(oldTask,"");
+            if (task>0) {
+                previous.set(task-1, "");
+                owners.set(task-1,id);
+            }
             return true;
         }
     }
-    private final Wing first=new Wing(4);
-    private final Wing second=new Wing(3);
+    private Wing first=new Wing(4);
+    private Wing second=new Wing(3);
     private final Set<String> right=new LinkedHashSet<>();
     private int priority=1;
+    private final Set<String> disconnected = new LinkedHashSet<>();
     private final transient Set<String> inactive=new HashSet<>();
     private long startAt;
     private long escort;
@@ -41,6 +65,8 @@ final class OperationPlan {
     private WinterGoals.Route handover;
 
     boolean member(String id) { return members.contains(id); }
+    boolean connected(String id) { return member(id) && !disconnected.contains(id); }
+    boolean active(String id) { return connected(id) && !inactive.contains(id); }
     boolean split() {return members.size()>=7;}
     private Wing group(String id) {return split() && right.contains(id)?second:first;}
     int number(String id) {return group(id)==first?1:2;}
@@ -58,6 +84,10 @@ final class OperationPlan {
         boolean wasSplit=split();
         var newcomers=new ArrayList<>(team);
         newcomers.removeAll(members);
+        for (String id : members) {
+            if (!team.contains(id)) group(id).release(id);
+        }
+        disconnected.retainAll(team);
         members.clear();
         members.addAll(team);
         inactive.retainAll(members);
@@ -70,9 +100,11 @@ final class OperationPlan {
                     if(right.size()>=members.size()/2)break;
                     if(!first.owners.contains(id))right.add(id);
                 }
-                if(handover==null && (first.index==second.index || front.flag(second.index).owner()==Front.HUMAN))
+                if(handover==null && (first.index==second.index || front.flag(second.index).owner()==Front.HUMAN)) {
+                    second.forgetVacancies();
                     second.index=WinterGoals.choices(front).stream().mapToInt(WinterGoals.Route::index)
                         .filter(i->i!=first.index).findFirst().orElse(first.index%3==0?4:3);
+                }
             } else {
                 int left=members.size()-right.size()-newcomers.size();
                 for(var id:newcomers) {
@@ -85,41 +117,66 @@ final class OperationPlan {
         } else {
             // At six the priority route becomes the common one. Keep the spare route for a return.
             if(wasSplit && priority==2) {
-                int old=first.index;
-                first.index=second.index;
-                second.index=old;
+                Wing old = first;
+                first = second;
+                second = old;
                 handover=null;
                 report="";
                 var left=new LinkedHashSet<>(members);
                 left.removeAll(right);
                 right.clear();
                 right.addAll(left);
-                for(int i=0;i<first.owners.size();i++)first.owners.set(i,second.owners.get(i));
+                second.forgetVacancies();
             }
             priority=1;
         }
         first.owners.replaceAll(id->members.contains(id) && group(id)==first?id:"");
         second.owners.replaceAll(id->members.contains(id) && group(id)==second?id:"");
+        for (String id : newcomers) restore(id);
         cancel();
     }
 
     void attendance(List<Campaign.Player> online) {
-        if(!split())return;
         inactive.clear();
-        inactive.addAll(members);
-        for(var player:online)if(player.active())inactive.remove(player.id());
+        if (split()) inactive.addAll(members);
+        for (var player : online) {
+            if (disconnected.contains(player.id())) reconnected(player.id());
+            if (player.active()) inactive.remove(player.id());
+        }
     }
-    void absent(String id) {inactive.add(id);}
+
+    void absent(String id) { inactive.add(id); }
+
+    boolean releaseDisconnected(String id) {
+        if (!disconnected.add(id)) return false;
+        group(id).release(id);
+        return true;
+    }
+
+    private void restore(String id) {
+        group(id).restore(id);
+        for (Wing wing : List.of(first, second)) {
+            wing.previous.replaceAll(who -> who.equals(id) ? "" : who);
+        }
+    }
+
+    boolean reconnected(String id) {
+        if (!disconnected.remove(id)) return false;
+        inactive.remove(id);
+        restore(id);
+        return true;
+    }
+
     boolean senior(String id,String chief,String deputy) {
-        if(!member(id) || inactive.contains(id))return false;
+        if (!active(id)) return false;
         var wing=group(id);
-        if(members.contains(chief) && group(chief)==wing && !inactive.contains(chief))return id.equals(chief);
-        if(members.contains(deputy) && group(deputy)==wing && !inactive.contains(deputy))return id.equals(deputy);
-        for(var who:members)if(group(who)==wing && !inactive.contains(who))return id.equals(who);
+        if (active(chief) && group(chief)==wing) return id.equals(chief);
+        if (active(deputy) && group(deputy)==wing) return id.equals(deputy);
+        for (var who:members) if (group(who)==wing && active(who)) return id.equals(who);
         return false;
     }
     boolean switchGroup(String id,int to) {
-        if(!split() || !member(id) || inactive.contains(id) || to<1 || to>2 || number(id)==to)return false;
+        if(!split() || !active(id) || to<1 || to>2 || number(id)==to)return false;
         if(to==1?right.size()==1:members.size()-right.size()==1)return false;
         group(id).duty(id,0);
         if(to==2)right.add(id);
@@ -133,7 +190,7 @@ final class OperationPlan {
         return true;
     }
     boolean assigned(String id) {return member(id) && group(id).owners.contains(id);}
-    boolean duty(String id,int task) {return member(id) && group(id).duty(id,task);}
+    boolean duty(String id,int task) {return connected(id) && group(id).duty(id,task);}
 
     /** A changed objective or roster requires fresh consent, even for the same three roles. */
     void cancel() {
@@ -141,7 +198,7 @@ final class OperationPlan {
         startAt=0;
     }
     boolean ready(String id,boolean yes,long now,long deadline) {
-        if(!member(id) || now>=deadline)return false;
+        if(!connected(id) || now>=deadline)return false;
         if(!yes) {
             if(!ready.remove(id))return false;
             startAt=0;
@@ -158,7 +215,10 @@ final class OperationPlan {
 
     void propose(String id,int target) {
         var wing=group(id);
-        if(wing.index!=target || wing==first && handover!=null)cancel();
+        if(wing.index!=target || wing==first && handover!=null) {
+            cancel();
+            wing.forgetVacancies();
+        }
         wing.index=target;
         if(wing==first) {
             handover=null;
@@ -170,6 +230,14 @@ final class OperationPlan {
         var f=front.flag(wing.index);
         return new WinterGoals.Route(wing.index,f.x,f.z,WinterGoals.name(wing.index),WinterGoals.benefit(wing.index));
     }
+    ArrivalBrief brief(String id, Campaign.Operation operation, Front front) {
+        var vacancies = new ArrayList<Integer>();
+        for (int i = 0; i < operation.owners().size(); i++) {
+            if (operation.owners().get(i).isEmpty()) vacancies.add(i+1);
+        }
+        return new ArrivalBrief(number(id), operation.target(), vacancies, WinterGoals.choices(front));
+    }
+
     Campaign.Wing wing(String id,Front front,boolean hq,int reserve,String shortage) {
         return new Campaign.Wing(number(id),priority,members.size()-right.size(),right.size(),
                 route(group(id)==first?second:first,front),hq,reserve,shortage);
@@ -209,7 +277,8 @@ final class OperationPlan {
         if(!front.bridgeOpen())state="Мост разрушен · путь через брод. "+state;
         return report.isEmpty() || wing!=first?state:state+" · "+report;
     }
-    Campaign.Operation view(String id,Front front,long now,boolean preparation,Army army,long currentEscort,PostWatch watch) {
+    Campaign.Operation view(String id,Front front,long now,boolean preparation,Army army,long currentEscort,
+                            PostWatch watch, OpeningBattle.View opening) {
         var wing=group(id);
         var f=front.flag(wing.index);
         var route=route(wing,front);
@@ -218,18 +287,38 @@ final class OperationPlan {
         var tasks=preparation?List.of("Собрать отряд","Подготовить обоз","Укрепить ворота"):
                 List.of(held?"Охранять знамя":"Занять знамя",held?"Прикрывать подвоз":"Доставить отряд","Укрепить рубеж");
         String text=summary(wing,front,now,preparation);
-        if(!preparation && held && watchPost()>=3)
+        var yard = WinterGoals.opening(opening, front);
+        if (yard != null) {
+            route = yard;
+            tasks = List.of("Охранять двор", "Прикрывать подвоз", "Укрепить ворота");
+            text = switch (opening.phase()) {
+                case ORIENT -> "Сбор у ворот · подготовьте отряд и припасы";
+                case PATROL -> "Дозор на подходе · прикройте внешний двор";
+                case ASSAULT -> "Штурм · удерживайте внешний двор";
+                default -> throw new IllegalStateException("Оборона завершена");
+            };
+        } else if(!preparation && held && watchPost()>=3)
             text+=" · "+(watch==null?"У ворот нет свободного караула":watch.status(army));
         return new Campaign.Operation(route,text,tasks,List.copyOf(owners),owners.indexOf(id)+1,
                 ready.contains(id),ready.size(),members.size(),countdown(now),currentEscort!=0?currentEscort:escort(army));
     }
     void validate(BattleMap map,Army army,long now,long deadline) {
         var unique=new HashSet<String>();
-        for(var wing:List.of(first,second))if(wing.index<0 || wing.index>=map.flags().size() ||
-                wing.owners.size()!=3 || wing.owners.stream().anyMatch(id->id==null ||
-                !id.isEmpty() && (!members.contains(id) || group(id)!=wing || !unique.add(id))))
-            throw new IllegalArgumentException("Неверные задачи группы");
+        for (var wing : List.of(first,second)) {
+            if (wing.index<0 || wing.index>=map.flags().size() || wing.owners.size()!=3 || wing.previous.size()!=3)
+                throw new IllegalArgumentException("Неверные задачи группы");
+            for (int i=0; i<3; i++) {
+                String owner = wing.owners.get(i);
+                String previous = wing.previous.get(i);
+                if (owner==null || previous==null || !owner.isEmpty()
+                        && (!connected(owner) || group(owner)!=wing || !unique.add(owner))
+                        || !previous.isEmpty() && (!owner.isEmpty() || !Campaign.validPlayer(previous)
+                        || connected(previous) || !unique.add(previous)))
+                    throw new IllegalArgumentException("Неверные задачи группы");
+            }
+        }
         if(members.size()>12 || priority<1 || priority>(split()?2:1) || !members.containsAll(right)
+                || !members.containsAll(disconnected) || !java.util.Collections.disjoint(disconnected, ready)
                 || split() && (right.isEmpty() || right.size()==members.size())
                 || members.stream().anyMatch(id->!Campaign.validPlayer(id)) || !members.containsAll(ready)
                 || startAt!=0 && (startAt<=now || startAt>now+DELAY || startAt>=deadline)

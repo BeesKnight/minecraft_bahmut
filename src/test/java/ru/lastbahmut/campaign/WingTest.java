@@ -258,6 +258,66 @@ class WingTest {
         assertEquals("",l.shortage());
     }
 
+    @Test void pausedDisconnectReleasesDutyAndRestoresOnlyAnUnclaimedPost() {
+        var c=party(12);
+        assertTrue(c.duty("p7",1,500,100));
+        assertTrue(c.duty("p8",2,500,100));
+        assertTrue(c.ready("p7",true));
+        c.pause(true);
+        assertTrue(c.disconnected("p7"));
+        assertTrue(c.disconnected("p8"));
+        c=reload(c);
+        assertFalse(c.mayPlan("p7"));
+        assertTrue(c.mayPlan("p9"));
+        assertEquals(0,c.operation("p7").readyCount());
+        assertEquals(List.of("","",""),c.operation("p9").owners());
+        c.pause(false);
+        assertFalse(c.duty("p7",1,500,100));
+        assertTrue(c.duty("p9",2,500,100));
+        assertTrue(c.reconnected("p7"));
+        assertFalse(c.reconnected("p7"));
+        assertTrue(c.reconnected("p8"));
+        assertEquals(List.of("p7","p9",""),c.operation("p7").owners());
+        assertTrue(c.mayPlan("p7"));
+        assertFalse(c.operation("p7").ready());
+        assertEquals(c.save(),reload(c).save());
+    }
+
+    @Test void aChangedObjectiveCancelsAnAbsentVolunteersPreviousAssignment() {
+        var c=party(7);
+        assertTrue(c.duty("p5",2,500,100));
+        assertTrue(c.disconnected("p5"));
+        assertTrue(c.openFront("p6",2));
+        assertTrue(c.reconnected("p5"));
+        assertEquals(0,c.operation("p5").duty());
+        assertEquals(5,c.operation("p5").target().index());
+    }
+
+    @Test void departingElevenPlayersKeepsOrdersAndTheOriginalBudget() {
+        var c=party(12);
+        assertTrue(c.prioritize("p1",2));
+        assertTrue(c.openFront("p7",2));
+        assertTrue(c.duty("p12",1,500,100));
+        assertTrue(c.duty("p1",1,500,100));
+        c.recruit("p12",6);
+        long squad=c.squads("p12").getFirst();
+        c.order("p12",squad,"hold",500,100);
+        int reserve=c.reserve();
+        var target=c.operation("p12").target();
+        var orders=c.assignments("p12");
+        c.roster(List.of("p12"));
+        c.commanders("p12","");
+        c=Campaign.load(c.save());
+        c.commanders("p12","");
+        assertEquals(orders,c.assignments("p12"));
+        assertEquals(reserve,c.reserve());
+        assertEquals(target,c.operation("p12").target());
+        assertEquals(1,c.operation("p12").duty());
+        assertNull(c.operation("p1"));
+        assertNull(c.wing("p12"));
+        assertTrue(c.mayPlan("p12"));
+    }
+
     @Test void damagedRolesAndUnknownMembershipRejected() {
         var c=party(7);
         assertTrue(c.duty("p1",1));

@@ -64,26 +64,21 @@ final class Actors {
     private final Map<String, Integer> flags = new HashMap<>();
     private final WagonModels carts = new WagonModels();
     private ServerLevel activeLevel;
-    private final Navigation.Probe survey=this::column;
+    private final Navigation.Probe3D survey=this::block;
 
     /** Sample only loaded cells on the next step. A missing chunk uses the deterministic map plan. */
-    private int column(int x,int z) {
+    private int block(int x,int y,int z) {
         var level=activeLevel;
         if (level==null) return -1;
         var chunk=level.getChunkSource().getChunkNow(x>>4,z>>4);
         if (chunk==null) return -1;
-        int mask=0;
-        var pos=new BlockPos.MutableBlockPos();
-        for (int i=0;i<6;i++) {
-            pos.set(x,61+i,z);
-            var state=chunk.getBlockState(pos);
-            if (state.isAir() || state.is(BlockTags.CLIMBABLE)) continue;
-            var shape=state.getCollisionShape(level,pos);
-            if (shape.isEmpty() || shape.max(Direction.Axis.Y)<=.125) continue;
-            mask|=1<<i;
-            if (i<3 && shape.max(Direction.Axis.Y)>=.5) mask|=1<<(i+6);
-        }
-        return mask;
+        var pos=new BlockPos(x,y,z);
+        var state=chunk.getBlockState(pos);
+        if (state.is(BlockTags.CLIMBABLE)) return 3;
+        if (state.isAir()) return 0;
+        var shape=state.getCollisionShape(level,pos);
+        if (shape.isEmpty() || shape.max(Direction.Axis.Y)<=.125) return 0;
+        return shape.max(Direction.Axis.Y)>=.5 ? 2 : 1;
     }
 
     boolean canSee(long from,long to) {
@@ -102,25 +97,34 @@ final class Actors {
     boolean inChamber(ServerLevel level,Campaign campaign,ru.lastbahmut.front.Front.Point point,
                       double x,double z,String player,long fighter) {
         Entity entity=player==null?soldiers.get(fighter):level.getPlayerByUUID(UUID.fromString(player));
+        var grid=campaign.navigation();
+        int floor=grid.map().point(point.id).y();
+        var room=ru.lastbahmut.maps.MagnetRoom.of(point.id);
         if(entity==null) {
             if(player!=null)return false;
-            var grid=campaign.navigation();
             // The lodestone occupies the last cell, so stop the virtual ray at its edge.
             double dx=point.x+.5-x,dz=point.z+.5-z;
             double scale=Math.max(0,1-1.1/Math.max(.01,Math.hypot(dx,dz)));
-            return ru.lastbahmut.front.Front.room(grid.floor(x,z),grid.clear(x,z,x+dx*scale,z+dz*scale));
+            double y=campaign.fighterY(fighter);
+            return room.canCapture(x-point.x,y-floor,z-point.z,
+                    grid.visible(x,y+1.6,z,x+dx*scale,floor+.5,z+dz*scale));
         }
-        return inChamber(level,point,entity);
+        return room.canCapture(entity.getX()-point.x,entity.getY()-floor,entity.getZ()-point.z,
+                clearToMagnet(level,point,entity,floor));
     }
 
     static boolean inChamber(ServerLevel level,ru.lastbahmut.front.Front.Point point,Entity entity) {
+        return ru.lastbahmut.front.Front.room(entity.getY(),clearToMagnet(level,point,entity,64));
+    }
+
+    private static boolean clearToMagnet(ServerLevel level,ru.lastbahmut.front.Front.Point point,Entity entity,int floor) {
         if(!entity.isAlive() || entity.isSpectator() || entity.level()!=level)return false;
-        var block=new BlockPos(point.x,64,point.z);
+        var block=new BlockPos(point.x,floor,point.z);
         if(!level.getBlockState(block).is(Blocks.LODESTONE))return false;
         var hit=level.clip(new net.minecraft.world.level.ClipContext(entity.getEyePosition(),
                 net.minecraft.world.phys.Vec3.atCenterOf(block),net.minecraft.world.level.ClipContext.Block.COLLIDER,
                 net.minecraft.world.level.ClipContext.Fluid.NONE,entity));
-        return ru.lastbahmut.front.Front.room(entity.getY(),hit.getBlockPos().equals(block));
+        return hit.getBlockPos().equals(block);
     }
 
     boolean canTreat(long id,ServerPlayer casualty) {
@@ -146,12 +150,14 @@ final class Actors {
         soldiers.entrySet().removeIf(entry->{
             Mob mob=entry.getValue();
             if (activeLevel==null || !mob.isAlive() || !activeLevel.isPositionEntityTicking(mob.blockPosition())) {
+                if (mob.isAlive()) result.add(new Campaign.Presence(entry.getKey(), mob.getX(), mob.getY(),
+                        mob.getZ(), mob.getHealth()));
                 bands.remove(entry.getKey());
                 fight.discard(mob);
                 if (mob.isAlive()) mob.discard();
                 return true;
             }
-            result.add(new Campaign.Presence(entry.getKey(), mob.getX(), mob.getZ(), mob.getHealth()));
+            result.add(new Campaign.Presence(entry.getKey(), mob.getX(), mob.getY(), mob.getZ(), mob.getHealth()));
             return false;
         });
         return result;
@@ -203,7 +209,7 @@ final class Actors {
             var mob=soldiers.get(entry.getKey());
             var next=entry.getValue();
             if(mob==null || !mob.isAlive() || now>=next.until()
-                    || Math.hypot(mob.getX()-next.x(),mob.getZ()-next.z())<CORNER_EPSILON)return true;
+                    || mob.distanceToSqr(next.x(),next.y(),next.z())<CORNER_EPSILON*CORNER_EPSILON)return true;
             mob.getMoveControl().setWantedPosition(next.x(),next.y(),next.z(),next.speed());
             return false;
         });
@@ -213,7 +219,7 @@ final class Actors {
         turns.forEach(List::clear);
         activeLevel=level;
         if(m.time()%100==0)fight.prune(level);
-        m.campaign.navigation().probe(survey);
+        m.campaign.navigation().probe3d(survey);
         shipments(level,m.campaign,players);
         var units = m.campaign.units();
         Set<Long> live = new HashSet<>();
@@ -227,13 +233,17 @@ final class Actors {
             }
             if (old==null && distance>Projection.FAR*Projection.FAR) continue;
             boolean active=loaded(level,u.x(),u.z())
-                    && level.isPositionEntityTicking(BlockPos.containing(u.x(),64,u.z()));
+                    && level.isPositionEntityTicking(BlockPos.containing(u.x(),u.y(),u.z()));
             var band=bands.computeIfAbsent(u.id(),id->new Projection());
             if (band.sample(distance,active,m.time())==Projection.Band.MODEL) continue;
             live.add(u.id());
             if (old == null || !old.isAlive()) {
                 var spawned = soldier(level,u,m.campaign.navigation());
-                if (spawned != null) soldiers.put(u.id(),spawned);
+                if (spawned != null) {
+                    if (old != null) fight.discard(old);
+                    soldiers.put(u.id(),spawned);
+                    fight.bind(spawned,m.campaign.engagement(u.id()));
+                }
             }
             Mob actor = soldiers.get(u.id());
             if (actor == null) continue;
@@ -274,24 +284,33 @@ final class Actors {
     }
 
     private static void rank(Mob mob,Campaign.Unit u,Campaign campaign) {
-        if (u.human()) return;
+        if (u.human()) {
+            var profile=campaign.serviceRecord(u.id());
+            String marker="lb.uniform.guard:"+u.id()+(profile.sergeant()?":sergeant":":regular");
+            String name=campaign.squadName(u.squad());
+            String emblem="◆●▲■✦✚".substring(campaign.squadEmblem(u.squad()),campaign.squadEmblem(u.squad())+1);
+            var label=Component.literal("§b"+emblem+" "+profile.name()+" · "+(name.isEmpty()?u.squad():name))
+                    .withStyle(s->s.withInsertion(marker));
+            if (!label.equals(mob.getCustomName())) mob.setCustomName(label);
+            return;
+        }
         if (campaign.isGeneral(u.id()) && !mob.getTags().contains(GENERAL)) {
             mob.removeTag(OFFICER);
             mob.addTag(GENERAL);
             mob.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.GOLDEN_HELMET));
             mob.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.GOLDEN_CHESTPLATE));
             mob.setCustomName(Component.literal("§6★ Генерал • " + u.squad())
-                    .withStyle(s->s.withInsertion("lb.uniform.general")));
+                    .withStyle(s->s.withInsertion("lb.uniform.general:"+u.id()+":sergeant")));
         } else if (campaign.isOfficer(u.id()) && !mob.getTags().contains(OFFICER)) {
             mob.addTag(OFFICER);
             mob.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.IRON_HELMET));
             mob.setCustomName(Component.literal("§c✦ Офицер • " + u.squad())
-                    .withStyle(s->s.withInsertion("lb.uniform.officer")));
+                    .withStyle(s->s.withInsertion("lb.uniform.officer:"+u.id()+":sergeant")));
         }
     }
 
     private Mob soldier(ServerLevel level, Campaign.Unit u, Navigation nav) {
-        if (!nav.canProject(u.role(),u.x(),u.z())) return null;
+        if (!nav.canProject(u.role(),u.x(),u.y(),u.z())) return null;
         Mob mob = u.human() ? EntityType.VINDICATOR.create(level) : switch (u.role()) {
             case "archer" -> EntityType.SKELETON.create(level);
             case "pillager", "gunner" -> EntityType.PILLAGER.create(level);
@@ -327,13 +346,13 @@ final class Actors {
         mob.goalSelector.removeAllGoals(g -> true);
         mob.targetSelector.removeAllGoals(g -> true);
         mob.goalSelector.addGoal(0, new FloatGoal(mob));
-        var title=Component.literal((u.human() ? "§b" : "§c") + "◆ " + u.squad());
-        title.withStyle(s->s.withInsertion(u.human() ? "lb.uniform.guard" : "lb.uniform.line"));
+        var title=Component.literal((u.human() ? "§b" : "§c") + "◆ " + u.squad())
+                .withStyle(s->s.withInsertion("lb.uniform.line:"+u.id()+":regular"));
         mob.setCustomName(title);
         mob.setCustomNameVisible(u.human());
         mob.getAttribute(Attributes.MAX_HEALTH).setBaseValue(20);
         mob.setHealth((float)u.health());
-        double y=nav.floor(u.x(),u.z());
+        double y=u.y();
         var at=BlockPos.containing(u.x(),y,u.z());
         var carpet=level.getBlockState(at).getCollisionShape(level,at);
         if (!carpet.isEmpty() && carpet.max(Direction.Axis.Y)<=.125) y+=carpet.max(Direction.Axis.Y);
@@ -351,13 +370,14 @@ final class Actors {
         boolean heavy=u.role().equals("heavy");
         double speed=c.movement(mob.getX(),mob.getZ());
         double toPost=mob.distanceToSqr(u.targetX(),mob.getY(),u.targetZ());
-        if(shelter || c.withdrawing(u.id()) || c.preparationLeft()>0 || c.atPost(u.id()) && toPost>2.25) {
+        if(c.medicTarget(u.id())!=null || shelter || c.withdrawing(u.id()) || c.preparationLeft()>0
+                || c.atPost(u.id()) && toPost>2.25) {
             lower(mob,duel);
             advance(mob,u,c,speed);
             return;
         }
         LivingEntity target=null;
-        double reach=u.role().equals("ravager")?10:5;
+        double reach=Engagement.reachSquared(u.role());
         double chase=c.pursuit(u.id());
         boolean bound=c.anchored(u.id());
         double range=archer?c.sightRange(24):heavy?c.sightRange(18):Math.min(c.sightRange(32),Math.max(3.2,chase));
@@ -367,7 +387,7 @@ final class Actors {
             double d=mob.distanceToSqr(player);
             if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,player,chase)))continue;
             // Keep a drawn bow on the same target. Close threats still outrank a distant runner.
-            double threat=d*(duel.aimingAt(player.getId())?.24:player.isSprinting()?.56:.8);
+            double threat=d*(duel.aimingAt(Skirmish.identity(player))?.24:player.isSprinting()?.56:.8);
             if(threat<score && visible(c,mob,player)) { score=threat;best=d;target=player; }
         }
         int cx=mob.getBlockX()>>5,cz=mob.getBlockZ()>>5;
@@ -378,7 +398,7 @@ final class Actors {
                 if(!other.isAlive() || other.getTags().contains(ALLY)==u.human())continue;
                 double d=mob.distanceToSqr(other);
                 if(d>=range*range || (!archer && !heavy && d>=reach && bound && outside(u,other,chase)))continue;
-                double threat=duel.aimingAt(other.getId())?d*.24:d;
+                double threat=duel.aimingAt(Skirmish.identity(other))?d*.24:d;
                 if(threat<score && visible(c,mob,other)) { score=threat;best=d;target=other; }
             }
         }
@@ -395,9 +415,10 @@ final class Actors {
             ranged(level,mob,u,tick,c,target,best,speed,post,duel);
             return;
         }
-        boolean strike=best<reach && (tick/THINK_PERIOD+u.id())%2==0;
+        duel.lower();
+        boolean strike=best<reach && duel.strike(tick,u.id());
         // Front-facing guards alternate real blocking with attack windows, never both in the same tick.
-        boolean brace=heavy && !strike && duel.canBlock(tick) && (tick/THINK_PERIOD+u.id())%3!=0;
+        boolean brace=heavy && !strike && duel.brace(tick,u.id());
         if(brace && !mob.isUsingItem())mob.startUsingItem(InteractionHand.OFF_HAND);
         if(!brace && mob.isUsingItem())mob.stopUsingItem();
         if(best<reach) {
@@ -405,12 +426,7 @@ final class Actors {
             if(!strike)return;
             c.served(u.id());
             mob.swing(InteractionHand.MAIN_HAND);
-            target.hurt(level.damageSources().mobAttack(mob),switch(u.role()) {
-                case "ravager" -> 7;
-                case "heavy", "vindicator" -> 5;
-                case "gunner", "witch", "sapper" -> 2;
-                default -> 3;
-            });
+            target.hurt(level.damageSources().mobAttack(mob),Engagement.melee(u.role()));
             if(u.role().equals("ravager"))target.knockback(.75,mob.getX()-target.getX(),mob.getZ()-target.getZ());
         } else if(best<chase*chase && (!bound || !outside(u,target,chase))) {
             // Outside men turn around a player's guard instead of waiting behind the first sword.
@@ -430,7 +446,8 @@ final class Actors {
     }
 
     private static boolean visible(Campaign c,Mob mob,LivingEntity target) {
-        return c.visible(mob.getX(),mob.getZ(),target.getX(),target.getZ()) && mob.hasLineOfSight(target);
+        return c.visible(mob.getX(),mob.getEyeY(),mob.getZ(),target.getX(),target.getEyeY(),target.getZ())
+                && mob.hasLineOfSight(target);
     }
 
     private static void lower(Mob mob,Engagement state) {
@@ -441,24 +458,22 @@ final class Actors {
 
     private void ranged(ServerLevel level,Mob mob,Campaign.Unit u,long tick,Campaign c,LivingEntity target,
                         double best,double speed,boolean post,Engagement state) {
-        if(!state.aimingAt(target.getId()))lower(mob,state);
+        if(!state.aimingAt(Skirmish.identity(target)))lower(mob,state);
         if(!post && best<49 && best>1) {
             double back=4/Math.sqrt(best);
             mob.getNavigation().moveTo(mob.getX()+(mob.getX()-target.getX())*back,mob.getY(),
                     mob.getZ()+(mob.getZ()-target.getZ())*back,speed);
         } else mob.getNavigation().stop();
-        if(!state.canAim(tick))return;
-        if(!state.aiming()) {
-            state.start(target.getId(),tick,target.getX(),target.getZ());
+        var draw=state.draw(tick,Skirmish.identity(target),target.getX(),target.getZ());
+        if(draw==Engagement.Draw.WAIT)return;
+        if(draw==Engagement.Draw.AIM) {
             mob.setAggressive(true);
             mob.startUsingItem(InteractionHand.MAIN_HAND);
             if(target instanceof ServerPlayer p)fight.warn(p,tick,"§eПод прицелом  ·  щит или укрытие");
             return;
         }
-        if(!state.due(target.getId(),tick))return;
         double d=Math.sqrt(best);
         mob.stopUsingItem();
-        state.shoot(tick);
         if(!c.shoot(u.id()))return;
         c.served(u.id());
         mob.swing(InteractionHand.MAIN_HAND);
@@ -476,19 +491,19 @@ final class Actors {
     private void advance(Mob mob,Campaign.Unit u,Campaign c,double speed) {
         if(c.solo()!=null)speed*=Math.min(1.42,c.solo().pace(u.squad(),mob.getX(),mob.getZ()));
         double dx=u.targetX()-mob.getX(),dz=u.targetZ()-mob.getZ();
-        if(dx*dx+dz*dz<.64 && c.navigation().canProject(u.role(),mob.getX(),mob.getZ())) {
+        if(dx*dx+dz*dz<.64 && (u.targetY()==0 || Math.abs(u.targetY()-mob.getY())<.5)
+                && c.navigation().canProject(u.role(),mob.getX(),Math.rint(mob.getY()),mob.getZ())) {
             mob.getNavigation().stop();
             return;
         }
-        var next=bands.get(u.id()).band()==Projection.Band.LOCAL && !c.atPost(u.id())
-                ? c.navigation().shared(u.squad(),u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ())
-                : c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getZ(),u.targetX(),u.targetZ());
+        var next=c.navigation().waypoint(u.id(),u.role(),mob.getX(),mob.getY(),mob.getZ(),
+                u.targetX(),u.targetY(),u.targetZ());
         double remaining=Math.hypot(next.x()-mob.getX(),next.z()-mob.getZ());
-        if(next.y()==0 || remaining<CORNER_EPSILON) {
+        if(next.y()==0 || remaining<CORNER_EPSILON && Math.abs(next.y()-mob.getY())<.5) {
             mob.getNavigation().stop();
             return;
         }
-        if(!next.arrived() && remaining<=1.5) {
+        if(!next.arrived() && remaining<=1.5 && Math.abs(next.y()-mob.getY())<.5) {
             mob.getNavigation().stop();
             corners.put(u.id(),new Corner(next.x(),next.y(),next.z(),Math.min(.85,speed),c.ticks()+THINK_PERIOD));
             return;
@@ -498,7 +513,7 @@ final class Actors {
     }
 
     /** Displays have no inventory. The signed-off manifest in Convoys owns every remaining item. */
-    private void fragment(ServerLevel level,Set<String> seen,Campaign.Wreck w,int part,Block block,
+    private void fragment(ServerLevel level,Set<String> seen,Campaign.Wreck w,double y,int part,Block block,
                           double dx,double dy,double dz,double width,double height,double depth,double angle) {
         String key="wreck-"+w.id()+"-"+part;
         seen.add(key);
@@ -519,24 +534,60 @@ final class Actors {
             display.addTag(ACTOR);
             display.addTag("lb.wreck");
             display.setInvulnerable(true);
-            display.moveTo(w.x(),64,w.z());
+            display.moveTo(w.x(),y,w.z());
             if (part==0) {
                 display.setCustomName(Component.literal("§6Обломки №"+w.id()+" • /lb salvage"));
                 display.setCustomNameVisible(true);
             }
             if (!level.addFreshEntity(display)) return;
             props.put(key,display);
-        } else entity.moveTo(w.x(),64,w.z());
+        } else entity.moveTo(w.x(),y,w.z());
     }
 
     private void shipments(ServerLevel level, Campaign campaign, List<ServerPlayer> players) {
         Set<String> seen = new HashSet<>();
+        for (var person : campaign.settlement().staff()) {
+            if (!person.active() || !near(players,person.x(),person.z(),64) || !loaded(level,person.x(),person.z())
+                    || !campaign.navigation().canProject("worker",person.x(),person.y(),person.z())) continue;
+            String key="staff-"+person.id();
+            seen.add(key);
+            Entity worker=props.get(key);
+            if (worker == null || !worker.isAlive()) {
+                var actor=EntityType.VINDICATOR.create(level);
+                if (actor == null) continue;
+                actor.addTag(ACTOR);
+                actor.addTag("lb.staff");
+                actor.getPersistentData().putLong("lbStaff",person.id());
+                actor.setNoAi(true);
+                actor.setInvulnerable(true);
+                actor.setSilent(true);
+                actor.setCustomNameVisible(true);
+                actor.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(switch (person.duty()) {
+                    case "builder" -> Items.IRON_PICKAXE;
+                    case "worker" -> Items.IRON_AXE;
+                    default -> Items.AIR;
+                }));
+                actor.moveTo(person.x(),person.y(),person.z());
+                if (!level.addFreshEntity(actor)) continue;
+                props.put(key,actor);
+                worker=actor;
+            }
+            double dx=person.x()-worker.getX(), dz=person.z()-worker.getZ();
+            if (dx!=0 || dz!=0) worker.setYRot((float)Math.toDegrees(Math.atan2(-dx,dz)));
+            worker.moveTo(person.x(),person.y(),person.z());
+            var title=Component.translatable("lastbahmut.04.settlement."+person.duty())
+                    .append(" · ").append(Component.translatable("lastbahmut.04.settlement."
+                            +person.activity().name().toLowerCase(Locale.ROOT)));
+            if (!title.equals(worker.getCustomName())) worker.setCustomName(title);
+        }
         for (var wreck : campaign.wrecks()) {
             if (!near(players,wreck.x(),wreck.z(),64) || !loaded(level,wreck.x(),wreck.z())) continue;
-            fragment(level,seen,wreck,0,Blocks.BARREL,.15,.65,0,.8,.82,.8,-.35);
-            fragment(level,seen,wreck,1,Blocks.DARK_OAK_PLANKS,0,.22,.12,1.9,.18,1.1,-.13);
-            fragment(level,seen,wreck,2,Blocks.SPRUCE_TRAPDOOR,-.6,.38,-.55,.88,.86,.92,1.12);
-            fragment(level,seen,wreck,3,Blocks.STRIPPED_SPRUCE_LOG,-.54,.12,-.9,.24,.18,1.4,.15);
+            double y=campaign.navigation().floor(wreck.x(),wreck.z());
+            if (y==0) continue;
+            fragment(level,seen,wreck,y,0,Blocks.BARREL,.15,.65,0,.8,.82,.8,-.35);
+            fragment(level,seen,wreck,y,1,Blocks.DARK_OAK_PLANKS,0,.22,.12,1.9,.18,1.1,-.13);
+            fragment(level,seen,wreck,y,2,Blocks.SPRUCE_TRAPDOOR,-.6,.38,-.55,.88,.86,.92,1.12);
+            fragment(level,seen,wreck,y,3,Blocks.STRIPPED_SPRUCE_LOG,-.54,.12,-.9,.24,.18,1.4,.15);
         }
         for (var convoy : campaign.convoys()) {
             double x=convoy.x(), z=convoy.z();

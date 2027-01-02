@@ -26,7 +26,8 @@ public final class FireSafety {
         for(var u:units) {
             if(u.health()<=0 || taken.contains(u.id()) || u.id()==first)continue;
             double dx=u.x()-gun.x()-.5,dz=u.z()-gun.z()-.5;
-            if(dx*dx+dz*dz>36 || !eligible.test(u))continue;
+            double dy=u.y()==0?0:u.y()-gun.feet();
+            if(dx*dx+dy*dy+dz*dz>36 || !eligible.test(u))continue;
             if(first==0)first=u.id();
             else {
                 taken.add(first);
@@ -52,6 +53,22 @@ public final class FireSafety {
     public static boolean near(List<Integer> cells,int x,int z,int radius) {
         for(int cell:cells)if(Math.hypot((cell>>>16)-x,(cell&65535)-z)<=radius+5)return true;
         return false;
+    }
+
+    public static boolean clear(FireControl.Order order,List<Campaign.Unit> units,List<Campaign.Convoy> convoys) {
+        if(order.round()==FireControl.Round.SMOKE)return true;
+        double margin=order.round().radius+5;
+        for(var u:units) {
+            if(u.human()!=order.human() || u.health()<=0)continue;
+            double dy=u.y()==0?0:u.y()-order.targetY();
+            double dx=u.x()-order.x()-.5,dz=u.z()-order.z()-.5;
+            if(dx*dx+dz*dz+dy*dy<=margin*margin)return false;
+        }
+        for(var cart:convoys) {
+            if(cart.human()==order.human() && Math.hypot(cart.x()-order.x()-.5,cart.z()-order.z()-.5)<=margin)
+                return false;
+        }
+        return true;
     }
 
     /** Only the caller's own observations, publications at their post, and delivered patrol reports. */

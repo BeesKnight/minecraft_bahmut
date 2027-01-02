@@ -17,13 +17,20 @@ import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import ru.lastbahmut.api.FieldCue;
 import ru.lastbahmut.simulation.Engagement;
 
-/** Bound to a match. IDs are local to the live entities, so rejoining cannot inherit another fighter's hit. */
+/** Live soldiers use their campaign engagement. Players keep a separate state for the current life. */
 final class Skirmish {
     private final Map<Integer,Engagement> exchanges=new HashMap<>();
     private final Map<Integer,Long> tips=new HashMap<>();
 
     Engagement of(LivingEntity who) {
         return exchanges.computeIfAbsent(who.getId(),k->new Engagement());
+    }
+    void bind(LivingEntity who,Engagement state) {
+        exchanges.put(who.getId(),java.util.Objects.requireNonNull(state));
+    }
+
+    static long identity(LivingEntity who) {
+        return soldier(who)?who.getPersistentData().getLong("lbUnit"):-2L-who.getId();
     }
     void clear() { exchanges.clear();tips.clear(); }
     void discard(LivingEntity who) { exchanges.remove(who.getId()); }
@@ -93,7 +100,7 @@ final class Skirmish {
         var fight=m.actors.fight;
         var state=fight.of(who);
         var dir=bearing(who,src);
-        float damage=state.damage(event.getNewDamage(),src.getEntity().getId(),m.time(),dir.x,dir.z);
+        float damage=state.damage(event.getNewDamage(),identity((LivingEntity)src.getEntity()),m.time(),dir.x,dir.z);
         if (src.getEntity() instanceof ServerPlayer p && src.getDirectEntity()==p) {
             var berserker=Classes.active(p,m,"viking");
             if( berserker!=null && berserker.rageEnd>m.time() ) {
@@ -137,7 +144,7 @@ final class Skirmish {
         }
         var state=m.actors.fight.of(who);
         var dir=bearing(who,src);
-        if(state.hit(src.getEntity().getId(),m.time(),dir.x,dir.z)) {
+        if(state.hit(identity((LivingEntity)src.getEntity()),m.time(),dir.x,dir.z)) {
             who.stopUsingItem();
             if(src.getEntity() instanceof ServerPlayer p)cue(p,SoundEvents.ITEM_BREAK,FieldCue.INTERRUPT);
         } else if(src.getEntity() instanceof ServerPlayer p) {

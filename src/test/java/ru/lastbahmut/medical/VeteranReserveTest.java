@@ -63,7 +63,7 @@ class VeteranReserveTest {
         restore();
     }
 
-    @Test void legacyWoundsKeepAggregateRecoveryAndCorruptIdentitiesAreRejected(){
+    @Test void aWoundMustRetainItsOwnVeteranIdentity(){
         var s=army.form("chief",4,250,105,true);
         long id=s.members.getLast();
         wound(id);
@@ -72,12 +72,7 @@ class VeteranReserveTest {
         wound.getAsJsonObject("veteran").addProperty("id",s.leader);
         assertThrows(IllegalArgumentException.class,()->gson.fromJson(data,Rescue.class).validate(map,army,time));
         wound.remove("veteran");
-        rescue=gson.fromJson(data,Rescue.class);
-        restore();
-        run(2300);
-        assertEquals(1,rescue.saved());
-        assertTrue(army.veterans().roster().isEmpty());
-        assertEquals(0,army.losses(true));
+        assertThrows(IllegalArgumentException.class,()->gson.fromJson(data,Rescue.class).validate(map,army,time));
     }
 
     @Test void duplicateIdentityCannotBeRedeemedByTwoUnits(){

@@ -53,17 +53,20 @@ public final class BattleDamage {
 
     public static boolean bridge(BattleMap map,double x,double y,double z) {
         var at=map.point("bridge");
-        return Math.abs(x-at.x()-.5)<=5 && Math.abs(z-at.z()-.5)<=5 && Math.abs(y-64)<4;
+        return Math.abs(x-at.x()-.5)<=5 && Math.abs(z-at.z()-.5)<=5 && Math.abs(y-at.y())<4;
     }
 
     /** Match the arch and gate towers at both ends of each campaign fortress. */
     public static Gate gate(BattleMap map,double x,double y,double z) {
-        if (y<62 || y>73 || map.sectors()==0) return null;
+        if (map.sectors()==0) return null;
         for (boolean human : new boolean[]{true,false}) {
             var at=map.spawn(human);
             double dx=x-at.x()-.5, dz=z-at.z()-.5;
-            if (Math.abs(dx)<=11 && Math.abs(Math.abs(dz)-34)<=4)
-                return new Gate(at.x(),at.z()+(dz>0?34:-34),dx<0?-1:1);
+            if (Math.abs(dx)<=11 && Math.abs(Math.abs(dz)-34)<=4) {
+                int gateZ=at.z()+(dz>0?34:-34);
+                int floor=map.feet(at.x(),gateZ);
+                if(y>=floor-2 && y<=floor+9)return new Gate(at.x(),gateZ,dx<0?-1:1);
+            }
         }
         return null;
     }
@@ -119,6 +122,14 @@ public final class BattleDamage {
         return breaches.removeIf(d -> d.id==repair.damage);
     }
 
+    /** Settlement owns the work and its materials. The terrain adapter owns the final cell check. */
+    public boolean restoreGate(long id,boolean clear) {
+        var site=damage(id);
+        if(!clear || site==null || !site.gate || repairs.stream().anyMatch(r->r.damage==id))return false;
+        watches.remove(id);
+        return breaches.remove(site);
+    }
+
     /** The garrison needs 45 clear seconds. Booking the same tick twice cannot speed up the job. */
     public boolean mend(long id,long now,boolean clear,Runnable pay) {
         var site=damage(id);
@@ -143,18 +154,19 @@ public final class BattleDamage {
         var positions = new HashSet<Long>();
         for (Damage d : breaches) {
             require(d.id>0 && d.id<next && ids.add(d.id) && !d.cells.isEmpty() && d.cells.size()<=96);
-            Gate gate = gate(map,d.x+.5,65,d.z+.5);
+            Gate gate = gate(map,d.x+.5,map.feet(d.x,d.z)+1,d.z+.5);
             if (d.gate) require(gate!=null && d.x==gate.x+gate.side*7 && d.z==gate.z);
             else require(road(map,d.x,d.z));
             for (var c : d.cells) {
                 require(c.original!=null && c.x>=1 && c.z>=1 && c.x<map.width()-1 && c.z<map.length()-1
-                        && c.y>=63 && c.y<=69 && positions.add(((long)c.x<<32)+((long)c.z<<8)+c.y));
+                        && c.y>=-64 && c.y<320 && positions.add(((long)c.x<<32)+((long)c.z<<10)+c.y+64));
                 if (d.gate) {
                     int dx=(c.x-gate.x)*gate.side;
+                    int height=c.y-map.feet(gate.x,gate.z);
                     require(c.original!=Surface.ROAD && c.original!=Surface.RUT
-                            && ((dx>=6 && dx<=9 && Math.abs(c.z-gate.z)<=3 && c.y>=64 && c.y<=66)
-                            || (dx>=1 && dx<=5 && c.z==gate.z && c.y==69 && c.original==Surface.BARS)));
-                } else require(c.y==63 && (c.original==Surface.ROAD || c.original==Surface.RUT)
+                            && ((dx>=6 && dx<=9 && Math.abs(c.z-gate.z)<=3 && height>=0 && height<=2)
+                            || (dx>=1 && dx<=5 && c.z==gate.z && height==5 && c.original==Surface.BARS)));
+                } else require(c.y==map.feet(c.x,c.z)-1 && (c.original==Surface.ROAD || c.original==Surface.RUT)
                         && road(map,c.x,c.z) && d.distance2(c.x+.5,c.z+.5)<=9);
             }
         }
@@ -168,7 +180,7 @@ public final class BattleDamage {
                     && w.last<=now && w.last-w.since<45*20);
         }
         for (var c : clouds) require(c.x>=0 && c.x<map.width() && c.z>=0 && c.z<map.length()
-                && c.y>=63 && c.y<=104 && c.until>=now && c.until<=now+SMOKE_TICKS);
+                && c.y>=-64 && c.y<320 && c.until>=now && c.until<=now+SMOKE_TICKS);
     }
 
     private static void require(boolean valid) {

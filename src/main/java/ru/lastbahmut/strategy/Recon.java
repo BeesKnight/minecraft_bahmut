@@ -11,7 +11,10 @@ public final class Recon {
     static final int FRESH = 2400;
     private static final String[] LANES = {"Запад", "Центр", "Восток"};
 
-    public record Contact(int x, int z, long seen, long due, int count, double strength) {
+    public enum Source { SCOUT, PATROL, OFFICER }
+
+    public record Contact(int x, int z, long seen, long due, int count, double strength,
+                          Source source, long observer, int uncertainty) {
         public long expires() { return seen + FRESH; }
         public String label() {
             return count == 0 ? "Доклад разведчика" : "Дозор • замечено " + count;
@@ -32,6 +35,11 @@ public final class Recon {
 
     /** At most one packet per lane per observation, even if several guards see the same group. */
     void send(int x, int z, int count, double strength, long seen, int delay) {
+        send(x,z,count,strength,seen,delay,Source.PATROL,0,1);
+    }
+
+    void send(int x, int z, int count, double strength, long seen, int delay,
+              Source source, long observer, int uncertainty) {
         if (delay < 1 || delay >= FRESH || count == 0) return;
         for (int i = mail.size() - 1; i >= 0; --i) {
             Contact old = mail.get(i);
@@ -41,12 +49,12 @@ public final class Recon {
             mail.remove(i);
             break;
         }
-        mail.add(new Contact(x,z,seen,seen+delay,count,strength));
+        mail.add(new Contact(x,z,seen,seen+delay,count,strength,source,observer,uncertainty));
     }
 
     public void publish(int x, int z, long seen, long time) {
         if (seen >= 0 && seen <= time && time - seen < FRESH)
-            receive(new Contact(x,z,seen,time,0,0));
+            receive(new Contact(x,z,seen,time,0,0,Source.SCOUT,0,1));
     }
 
     private void receive(Contact c) {
@@ -159,6 +167,9 @@ public final class Recon {
         if (c.x < 0 || c.x >= map.width() || c.z < 0 || c.z >= map.length() || lane(c.x) != i
                 || c.seen < 0 || c.seen > time || c.due < c.seen || c.due >= c.expires()
                 || (!pending && c.due > time) || c.count < 0 || c.count > 36000
+                || c.source == null || c.observer < 0 || c.uncertainty < 1 || c.uncertainty > 32
+                || (c.source == Source.SCOUT) != (c.count == 0)
+                || c.source == Source.OFFICER && c.observer == 0
                 || !(c.strength >= 0 && c.strength <= 3*c.count))
             throw new IllegalArgumentException("Повреждено донесение");
     }
