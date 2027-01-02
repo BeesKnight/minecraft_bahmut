@@ -20,11 +20,25 @@ class MillCartTest {
     private static String established,rolling,loaded,waiting;
 
     private static void run(Campaign c,int ticks,int human,int enemy) {
+        run(c,ticks,human,enemy,0);
+    }
+
+    /** A search shares the frame budget with other traffic. Count only its bounded waiting time separately. */
+    private static void run(Campaign c,int ticks,int human,int enemy,long shipment) {
         var friend=human<0?MAP.spawn(true):MAP.flags().get(human);
         var foe=enemy<0?MAP.spawn(false):MAP.flags().get(enemy);
         var party=List.of(new Campaign.Player("manager",friend.x(),friend.z(),true));
         var presence=List.of(new Campaign.Presence(attacker,foe.x(),foe.z(),20));
-        for(int i=0;i<ticks;i++)c.tick(party,presence);
+        int planning=0;
+        for(int i=0;i<ticks+planning;i++) {
+            c.tick(party,presence);
+            if(shipment==0)continue;
+            var cart=c.logistics().traffic().collection(MILL,shipment);
+            if(cart==null)break;
+            assertNotEquals(FirstDelivery.Motion.NO_PATH,cart.motion(),cart::toString);
+            if(cart.motion()==FirstDelivery.Motion.CALCULATING)
+                assertTrue(++planning<=6000,"Mill wagon exceeded five minutes of route planning");
+        }
     }
 
     private static Depot.Progress flour(Campaign c) { return c.logistics().progress(MILL); }
@@ -64,7 +78,7 @@ class MillCartTest {
         rolling=c.save();
         var early=Campaign.load(rolling);
         long id=request(early);
-        run(early,5000,-1,-1);
+        run(early,5000,-1,-1,id);
         assertEquals(0,flour(early).eta());
         assertEquals(0,early.logistics().incoming(0,FLOUR));
         assertTrue(early.convoys().stream().anyMatch(t->t.id()==id && t.boxes()==0 && t.cargo().contains("ждёт")));
@@ -119,7 +133,7 @@ class MillCartTest {
         assertEquals("mob",c.objectives().get(7).owner());
         assertEquals(0,flour(c).lost());
         c=Campaign.load(c.save());
-        run(c,3600,-1,-1);
+        run(c,3600,-1,-1,flour(c).trip());
         assertEquals(80,stock(c,FLOUR));
         assertEquals(1,flour(c).rear());
         assertTrue(choice(c).lines().stream().anyMatch(line->line.contains("доставлено 80")));
@@ -189,11 +203,19 @@ class MillCartTest {
         assertTrue(c.logistics().deposit(0,Map.of(GRAIN,80)));
         FacilityBook.order(c,MAP,"mill",true,"MILL",3,store,1,1);
         run(c,1,-1,-1);
-        request(c);
-        run(c,16500,-1,-1);
+        long trip=request(c);
+        var bay=c.navigation().cartBay(540.5,125.5);
+        assertNotNull(bay);
+        assertTrue(c.navigation().cartFits(bay.x(),bay.z()));
+        run(c,16500,-1,-1,trip);
         assertEquals(0,stock(c,FLOUR));
         assertEquals(80,c.logistics().available(store).get(FLOUR));
         assertEquals(2,Logistics.slots(c.logistics().store(store).goods()));
+        var receipt=c.logistics().receiptsAfter(0).stream().filter(r->r.trip()==trip).findFirst().orElseThrow();
+        assertEquals(store,receipt.destination());
+        assertEquals(2,receipt.boxes());
+        assertEquals((int)bay.y(),receipt.y());
+        assertTrue(Math.hypot(receipt.x()+.5-bay.x(),receipt.z()+.5-bay.z())<=10);
         assertEquals(0,flour(c).rear());
         assertEquals(0,flour(c).trip());
     }
@@ -207,7 +229,9 @@ class MillCartTest {
         long trip=flour(c).trip();
         assertTrue(trip>0);
         c=Campaign.load(c.save());
-        run(c,8500,4,-1);
+        run(c,8500,4,-1,trip);
+        assertTrue(c.ready("mill"));
+        assertEquals(1,c.logistics().receiptsAfter(0).stream().filter(r->r.trip()==trip).count());
         assertEquals(1,flour(c).rear());
         assertEquals(0,flour(c).lost());
         assertEquals(80,stock(c,FLOUR));
