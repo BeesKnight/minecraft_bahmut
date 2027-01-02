@@ -117,7 +117,16 @@ public final class SmokeAssault {
         m.builder=null;
         m.s.team.put(Match.id(p),new Match.Member("Observer"));
         m.start();
+        // The observer is already beyond the preparation line. Close preparation
+        // before the paused warm-up so the server keeps this battlefield loaded.
+        m.campaign.skipPreparation();
+        // skipPreparation leaves the signal tick pending. Run it before adding
+        // the benchmark squads, at the same refresh boundary used by Actors.
+        m.campaign.tick(List.of(new ru.lastbahmut.campaign.Campaign.Player(
+                Match.id(p),p.getX(),p.getZ(),false)),List.of());
+        if(TruceLine.closed(m))throw new IllegalStateException("Assault started before the signal");
         army=get(m.campaign,"army");
+        System.out.println("RAID initial roster="+army.fighters().size()+" observer="+p.position());
         sites=get(m.s.works,"sites");control=get(m.s.works.siege,"control");
         for(int x:guns)site(l,GUN,x,438);
         for(int x:new int[]{61,80,99})site(l,BUNKER,x,486);
@@ -165,13 +174,37 @@ public final class SmokeAssault {
         }
         m.s.works.tick(l,m);
         m.actors.update(l,m,List.of(p));
-        if (m.actors.presence().size()!=250 || tracked.size()!=250)
-            throw new IllegalStateException("Expected 250 active combatants");
-        System.out.println("RAID deployed "+m.actors.presence().size()+" tracked "+tracked.size());
+        verifyDeployment(l,m,"setup");
+    }
+
+    private static void verifyDeployment(ServerLevel level, Match m, String phase) {
+        var active=m.actors.presence();
+        var missing=new TreeSet<>(tracked);
+        var extra=new TreeSet<Long>();
+        for(var unit:active)if(!missing.remove(unit.id()))extra.add(unit.id());
+        System.out.println("RAID "+phase+" local="+active.size()+" tracked="+tracked.size()
+                +" missing="+missing.size()+" extra="+extra.size()+" observer="+level.players().getFirst().position());
+        if(tracked.size()!=250 || !missing.isEmpty() || !extra.isEmpty()) {
+            var nav=m.campaign.navigation();
+            for(long id:missing.stream().limit(8).toList()) {
+                var f=army.fighter(id);
+                if(f==null) { System.out.println("RAID missing fighter "+id);continue; }
+                System.out.println("RAID missing "+id+" "+f.role+" at "+f.x+","+f.z
+                        +" ticking="+level.isPositionEntityTicking(BlockPos.containing(f.x,64,f.z))
+                        +" fits="+nav.canProject(f.role,f.x,f.z)+" floor="+nav.floor(f.x,f.z));
+            }
+            throw new IllegalStateException("Expected 250 active combatants at "+phase+
+                    ", local="+active.size()+", tracked="+tracked.size()+", missing="+missing+", extra="+extra);
+        }
+    }
+
+    private static boolean arenaReady(ServerLevel level) {
+        for(int x=3;x<=6;x++)for(int z=27;z<=31;z++)
+            if(!level.isPositionEntityTicking(new BlockPos(x*16,64,z*16)))return false;
+        return true;
     }
 
     static void launch(Match m) {
-        m.campaign.skipPreparation();
         for(int i=0;i<wave.size();i++) {
             var s=wave.get(i);
             s.issue("assault",78.5+(i%7-3)*1.85,498.5+i%3,army.lead(s));
@@ -289,12 +322,16 @@ public final class SmokeAssault {
         var m=Match.of(l);
         if(stage==1){
             if(++gap<38)return;
-            if(!l.isPositionEntityTicking(new BlockPos(80,64,480)) && gap<120)return;
+            if(!arenaReady(l)) {
+                if(gap<240)return;
+                throw new IllegalStateException("Assault arena did not begin ticking");
+            }
             System.out.println("RAID setup ticking "+l.isPositionEntityTicking(new BlockPos(80,64,480)));
             setup(l,m);m.s.paused=true;stage=2;frame=-80;return;
         }
         if(stage==2) {
             if(++frame<0)return;
+            verifyDeployment(l,m,"after warm-up");
             tally(l,m);
             m.s.paused=false;
             launch(m);
