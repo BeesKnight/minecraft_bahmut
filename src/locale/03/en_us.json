@@ -1335,6 +1335,7 @@
   "lastbahmut.03.plan.works.blocked": "Route blocked",
   "lastbahmut.03.plan.works.cancel": "Stop work?",
   "lastbahmut.03.plan.works.cancelled": "Cancelled",
+  "lastbahmut.03.plan.works.changed": "Check the points and their elevation. Select the area again.",
   "lastbahmut.03.plan.works.choose": "Select a work site on the map.",
   "lastbahmut.03.plan.works.clear": "Clear",
   "lastbahmut.03.plan.works.credited": "Received · wood %s, stone %s, iron %s",

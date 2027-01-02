@@ -1335,6 +1335,7 @@
   "lastbahmut.03.plan.works.blocked": "Путь перекрыт",
   "lastbahmut.03.plan.works.cancel": "Остановить работы?",
   "lastbahmut.03.plan.works.cancelled": "Отменено",
+  "lastbahmut.03.plan.works.changed": "Проверьте видимость и высоту точек. Выберите участок заново.",
   "lastbahmut.03.plan.works.choose": "Укажите место работ на карте.",
   "lastbahmut.03.plan.works.clear": "Сбросить",
   "lastbahmut.03.plan.works.credited": "Зачислено · дерево %s, камень %s, железо %s",

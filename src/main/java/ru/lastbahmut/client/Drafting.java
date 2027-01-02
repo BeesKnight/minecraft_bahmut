@@ -115,6 +115,11 @@ final class Drafting {
         }
         var selected=selection();
         var offer=source.offer(selected);
+        if(selected.complete() && (offer==null || offer.stage()==WorkOffer.Stage.QUOTE) && !source.visible(selected)) {
+            p.wrap(tr("works.changed"),GOLD);
+            p.tile(0,1,tr("works.clear"),CommandPanel.DEFAULT,this::clear);
+            return;
+        }
         if(offer==null) {
             p.wrap(tr(switch(work) {
                 case AREA -> "works.rectangle";
@@ -172,13 +177,10 @@ final class Drafting {
 
     private boolean markPoint(int x,int z,boolean drag) {
         var survey=map.survey();
-        var cell=survey==null?null:survey.at(x,z,map.floor());
-        if(cell==null)return false;
-        var column=survey.column(x,z);
-        if(column!=null && column.feet()==0 && work!=WorkOffer.Kind.DEBRIS && work!=WorkOffer.Kind.AREA
-                && work!=WorkOffer.Kind.SECTOR)return false;
+        var column=survey==null?null:survey.column(x,z);
+        if(column==null || map.floor()!=0)return false;
         if(work==WorkOffer.Kind.DEBRIS) {
-            if(column==null || column.debrisId().isBlank()) {
+            if(column.debrisId().isBlank()) {
                 points.clear();
                 debrisId="";
                 return false;
@@ -186,7 +188,7 @@ final class Drafting {
             debrisId=column.debrisId();
         }
         var point=work==WorkOffer.Kind.SECTOR?new Cell(0,0,Grid.sector(z,map.chart.map.length())):
-                new Cell(x,cell.y(),z);
+                new Cell(x,column.feet(),z);
         if(drag && work==WorkOffer.Kind.AREA) {
             if(points.size()==2)points.removeLast();
         } else if(work!=WorkOffer.Kind.ROAD)points.clear();

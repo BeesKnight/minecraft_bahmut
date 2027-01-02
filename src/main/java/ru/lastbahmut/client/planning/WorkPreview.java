@@ -32,6 +32,18 @@ public final class WorkPreview {
             };
         }
     }
+    public boolean visible(Selection selection) {
+        var survey=MapSurvey.forMap(frame.campaignId(),frame.profile());
+        if(survey==null || survey.versions()==null || survey.empty() || !selection.complete())return false;
+        if(selection.kind()==Kind.SECTOR)return survey.seesSector(selection.points().getFirst().z());
+        for(var point:selection.points()) {
+            var column=survey.column(point.x(),point.z());
+            if(column==null || column.feet()!=point.y())return false;
+            if(selection.kind()==Kind.DEBRIS && !column.debrisId().equals(selection.debrisId()))return false;
+        }
+        return true;
+    }
+
     public static int firstBlocked(WorkOffer offer) {
         for(int i=0;i<offer.sections().size();i++)if(offer.sections().get(i).blocked())return i+1;
         return 0;
@@ -126,13 +138,7 @@ public final class WorkPreview {
     String command(Board now,Selection selection,Action action) {
         if(sent || waiting() || current(now)!=this || selection==null || !supports(selection.kind)
                 || !allowed(action,selection,offer(selection),now.ticks()))return null;
-        var survey=MapSurvey.forMap(now.campaignId(),now.profile());
-        if(survey==null || survey.empty() || survey.versions()==null)return null;
-        if(selection.kind()==Kind.DEBRIS && action!=Action.CANCEL) {
-            var point=selection.points().getFirst();
-            var column=survey.column(point.x(),point.z());
-            if(column==null || !column.debrisId().equals(selection.debrisId()))return null;
-        }
+        if(action!=Action.CANCEL && !visible(selection))return null;
         if(action==Action.INSPECT && !fits(selection))return null;
         String line=encode.apply(new Request(action,selection,action==Action.INSPECT?0:offer.offerId()));
         if(line==null || line.isBlank() || line.length()>160 || line.chars().anyMatch(Character::isISOControl))return null;
