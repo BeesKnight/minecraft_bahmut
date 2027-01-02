@@ -135,4 +135,32 @@ class TeamSignalsTest {
         assertEquals(0,signals.nextSignalTick("b"));
         assertTrue(signals.send(c,MEDIC,MARK,FIELD,GATE,0)>0);
     }
+
+    @Test void shortCampaignsHaveOneTeamAndRevokeAssignmentsOnDeparture() {
+        for(String profile:List.of("blitz","normal")) {
+            var c=Campaign.start(profile,1,3,4107);
+            c.roster(List.of("a","b","c"));
+            var gate=new Point(100,64,100);
+            var caller=new Campaign.Player("a",100,100,false);
+            var helper=new Campaign.Player("b",100,100,true);
+            var signals=c.teamSignals();
+            long id=signals.send(c,caller,HELP,FIELD,gate,0);
+            assertTrue(id>0);
+            assertTrue(signals.reply(c,helper,id,ACCEPTED));
+            assertTrue(c.disconnected("b"));
+            c=Campaign.load(c.save());
+            assertEquals(0,c.operationWing("b"));
+            assertEquals(CANCELLED,c.teamSignals().view(c,"a").getFirst().status());
+            assertTrue(c.reconnected("b"));
+            assertEquals(1,c.operationWing("b"));
+            for(int i=0;i<60;i++)c.tick(List.of(caller,helper),List.of());
+            id=c.teamSignals().send(c,caller,HELP,FIELD,gate,0);
+            assertTrue(c.teamSignals().reply(c,helper,id,ACCEPTED));
+            c.tick(List.of(caller,new Campaign.Player("b",100,100,false)),List.of());
+            assertEquals(CANCELLED,c.teamSignals().view(c,"a").getFirst().status());
+            c.roster(List.of("a","c"));
+            assertTrue(c.teamSignals().view(c,"b").isEmpty());
+            assertEquals(0,c.operationWing("stranger"));
+        }
+    }
 }
