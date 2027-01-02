@@ -39,6 +39,7 @@ final class Siege {
     private static final String USAGE="fire X Z [he|siege|smoke] [1–6] [0–300 с], cancel номер, status, clear.";
     private final FireControl control=new FireControl();
     private final BattleDamage terrain=new BattleDamage();
+    BattleDamage damageLedger() { return terrain; }
     private final Map<Long,Long> checked=new HashMap<>();
     private final SiegeBunkers bunkers=new SiegeBunkers();
     private final MapPlan.YardProjection yard=new MapPlan.YardProjection();

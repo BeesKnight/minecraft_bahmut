@@ -191,6 +191,7 @@ final class Match extends SavedData {
         campaign.chronicle(s.chronicle);
     }
     private void connectRoutes() {
+        if(campaign!=null)campaign.fieldDamage(s.works.siege.damageLedger());
         s.transport.terrain(campaign!=null && "long".equals(s.profile)
                 ? ru.lastbahmut.maps.routing.TerrainWagons.provider(campaign.navigation()) : null);
     }

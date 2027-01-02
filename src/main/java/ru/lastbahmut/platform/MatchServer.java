@@ -350,7 +350,7 @@ public final class MatchServer {
         else m.s.transport.disconnect(p.serverLevel(),p,m);
         var member=m.s.team.get(Match.id(p));
         if (member!=null) {
-            if(!m.s.paused && m.campaign!=null && m.campaign.disconnected(Match.id(p)))m.s.revision++;
+            if(m.campaign!=null && m.campaign.disconnected(Match.id(p)))m.s.revision++;
             if(Participants.enrolled(p) && !member.needsRestore)Participants.capture(p,member);
             m.checkpoint();
         }
