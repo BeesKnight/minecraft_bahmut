@@ -167,6 +167,7 @@ public final class MapSurvey {
         if(p!=null)p.runs=null;
     }
 
+    public Versions versions(){return versions;}
     public boolean empty(){return terrain.isEmpty();}
 
     public Cell at(int x,int z,int floor) {
