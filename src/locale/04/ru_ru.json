@@ -14,6 +14,9 @@
   "lastbahmut.04.duty.preparation.1": "Собрать отряд",
   "lastbahmut.04.duty.preparation.2": "Подготовить обоз",
   "lastbahmut.04.duty.preparation.3": "Укрепить ворота",
+  "lastbahmut.04.duty.yard.1": "Охранять двор",
+  "lastbahmut.04.duty.yard.2": "Прикрывать подвоз",
+  "lastbahmut.04.duty.yard.3": "Укрепить ворота",
   "lastbahmut.04.order.accepted": "Приказ получен",
   "lastbahmut.04.order.advancing": "В пути",
   "lastbahmut.04.order.blocked": "Путь закрыт",
@@ -84,5 +87,6 @@
   "lastbahmut.04.solo.winter.9": "Угольная шахта · захватить рубеж  %s%%",
   "lastbahmut.04.solo.winter.center": "Центр · сектор %s · захватить рубеж  %s%%",
   "lastbahmut.04.solo.winter.east": "Восток · сектор %s · захватить рубеж  %s%%",
-  "lastbahmut.04.solo.winter.west": "Запад · сектор %s · захватить рубеж  %s%%"
+  "lastbahmut.04.solo.winter.west": "Запад · сектор %s · захватить рубеж  %s%%",
+  "lastbahmut.04.solo.yard": "Удержите внешний двор"
 }

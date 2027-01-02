@@ -473,7 +473,7 @@ public final class Campaign {
     public Operation operation(String id) {
         if(plan==null || !plan.member(id))return null;
         return plan.view(id,front,time,time<battleAt,army,
-                solo!=null && army.squad(solo.escort())!=null?solo.escort():0,postWatch);
+                solo!=null && army.squad(solo.escort())!=null?solo.escort():0,postWatch,openingBattle());
     }
     public ArrivalBrief arrivalBrief(String id) {
         return plan==null || !plan.member(id) || finished() ? null : plan.brief(id,operation(id),front);
