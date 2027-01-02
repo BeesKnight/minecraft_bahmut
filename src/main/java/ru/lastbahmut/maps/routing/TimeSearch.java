@@ -24,7 +24,7 @@ final class TimeSearch {
     // Allocate primitive pages only where reached, not a graph for the entire winter map.
     private static final class Page {
         final double[] cost=new double[1024];
-        final byte[] back=new byte[1024], cover=new byte[1024];
+        final byte[] back=new byte[1024], cover=new byte[1024], floor=new byte[1024];
         Page() { Arrays.fill(cost,Double.POSITIVE_INFINITY); }
     }
     private final HashMap<Long,Page> pages=new HashMap<>();
@@ -40,7 +40,7 @@ final class TimeSearch {
     private final Profile profile;
     private final Conditions conditions;
     private final long revision;
-    private final boolean centred;
+    private final boolean centreGoal;
     private int peak;
     private Route result;
 
@@ -54,8 +54,7 @@ final class TimeSearch {
         this.conditions=conditions;
         this.revision=revision;
         maximum=profile.maxSpeed();
-        centred=radius==0 && start.x()==start.u()+.5 && start.z()==start.v()+.5
-                && end.x()==end.u()+.5 && end.z()==end.v()+.5;
+        centreGoal=radius==0 && centred(end);
         int x=start.u(), y=(int)Math.round(start.y()), z=start.v();
         if (!inside(x,z) || map.floor(x,y,z)!=y || !map.clear(start,start,profile)) {
             fail(Failure.START);
@@ -88,17 +87,36 @@ final class TimeSearch {
                 if (!inside(x,z) || !conditions.allows(x,(int)Math.round(p.y()),z)) return false;
         return true;
     }
+    private static boolean centred(Position p) {
+        return p.x()==p.u()+.5 && p.z()==p.v()+.5;
+    }
     private double estimate(Position p) {
+        // A saved axle may be between centres. Only its first edge is fractional:
+        // after that an eight-connected path cannot beat the octile distance.
+        // The start itself has zero cost and cannot be revisited by a cheaper route.
+        boolean lattice=centreGoal && (p!=start || centred(p));
         double dx=Math.abs(end.x()-p.x()),dz=Math.abs(end.z()-p.z());
-        double length=centred?Math.max(dx,dz)+(DIAGONAL-1)*Math.min(dx,dz):Math.max(0,Math.hypot(dx,dz)-radius);
+        double length=lattice?Math.max(dx,dz)+(DIAGONAL-1)*Math.min(dx,dz):Math.max(0,Math.hypot(dx,dz)-radius);
         if (radius==0 && map instanceof MapTerrain field)
-            length=Math.max(length,field.fordBound(p,end,centred));
+            length=Math.max(length,field.fordBound(p,end,lattice));
         return length/maximum;
     }
     private Position position(int x,int y,int z) {
         if (x==start.u() && z==start.v() && y==Math.round(start.y())) return start;
         if (radius==0 && x==end.u() && z==end.v() && y==end.y()) return end;
         return new Position(x+.5,y,z+.5);
+    }
+    // Neighbours at the same elevation ask for the same support. Scope the cache
+    // to this search and to the incoming level: bridges and underpasses stay distinct.
+    private int floor(Page page,int cell,int x,int previous,int z) {
+        int code=page.floor[cell];
+        if (code==0) {
+            int feet=map.floor(x,previous,z);
+            int rise=feet-previous;
+            code=feet==0 || Math.abs(rise)>profile.step() ? -1 : rise+2;
+            page.floor[cell]=(byte)code;
+        }
+        return code<0?0:previous+code-2;
     }
     private Surface surface(Position p) {
         int x=p.u(),y=(int)Math.round(p.y()),z=p.v();
@@ -140,18 +158,21 @@ final class TimeSearch {
                 if (dx==0 && dz==0) continue;
                 int x=n.x+dx,z=n.z+dz;
                 if (!inside(x,z)) continue;
-                int y=map.floor(x,n.y,z);
-                int rise=y-n.y;
-                if (y==0 || Math.abs(rise)>profile.step()) continue;
                 int cell=cell(x,z);
-                var page=page(x,y,z);
+                var page=page(x,n.y,z);
+                int y=floor(page,cell,x,n.y,z);
+                if (y==0) continue;
+                int rise=y-n.y;
+                if (rise!=0) page=page(x,y,z);
                 if (page.cost[cell]<=n.spent) continue;
                 var b=position(x,y,z);
-                double horizontal=centred?(dx*dz==0?1:DIAGONAL):Math.hypot(a.x()-b.x(),a.z()-b.z());
+                double horizontal=centred(a) && centred(b)?(dx*dz==0?1:DIAGONAL):Math.hypot(a.x()-b.x(),a.z()-b.z());
                 if (Math.abs(rise)>profile.slope()*horizontal || n.spent+horizontal/maximum>=page.cost[cell]) continue;
                 double length=Math.hypot(horizontal,a.y()-b.y());
                 double spent=edge(a,b,length,speed,n.spent,null);
-                if (spent>=page.cost[cell] || !access(b)) continue;
+                // Equivalent permutations of road and diagonal steps can differ by a few
+                // rounding units. Keep the existing deterministic parent in that case.
+                if (spent>=page.cost[cell] || page.cost[cell]-spent<=8*Math.ulp(spent) || !access(b)) continue;
                 if (conditions!=Conditions.OPEN && dx!=0 && dz!=0 &&
                         (!access(new Position(x+.5,y,n.z+.5)) || !access(new Position(n.x+.5,y,z+.5)))) continue;
                 if (!map.clear(a,b,profile)) continue;
@@ -169,7 +190,7 @@ final class TimeSearch {
      * cross x and z boundaries at different instants, visiting three different surfaces. */
     private double edge(Position a,Position b,double length,double firstSpeed,double time,List<Segment> out) {
         double left=.5,right=.5;
-        if (!centred) {
+        if (!centred(a) || !centred(b)) {
             double u=a.u()==b.u()?Double.NaN:(Math.max(a.u(),b.u())-a.x())/(b.x()-a.x());
             double v=a.v()==b.v()?Double.NaN:(Math.max(a.v(),b.v())-a.z())/(b.z()-a.z());
             if (Double.isNaN(u) && Double.isNaN(v)) left=right=1;

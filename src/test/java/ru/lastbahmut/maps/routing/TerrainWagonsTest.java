@@ -6,6 +6,7 @@ import ru.lastbahmut.campaign.Winter;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.maps.SiteAccess;
 import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.simulation.March;
 import ru.lastbahmut.transport.PassengerRoad;
@@ -54,6 +55,59 @@ class TerrainWagonsTest {
         }
         assertNotNull(plan, "Medical approach failed with "+roads.status());
         assertEquals(end,plan.path().getLast());
+    }
+
+    private WagonRoute.Plan poll(Stop from,Stop... via) {
+        for (int i=0;i<64;i++) {
+            nav.advance();
+            var plan=roads.plan(from,List.of(via),0,(a,b)->true);
+            if (!roads.calculating()) return plan;
+        }
+        throw new AssertionError("Search still pending");
+    }
+
+    @Test void coachCannotSwingItsNoseThroughABlockAtAMandatoryCorner() {
+        var start=new Stop(500.5,170.5);
+        var pivot=new Stop(500.5,182.5);
+        var end=new Stop(488.5,182.5);
+        assertNotNull(poll(start,pivot,end));
+        // South to west. Both straight legs miss the block. The nose at 45 degrees does not.
+        nav.changes("corner",List.of(new MapPlan.Change(496,64,186,MapPlan.Tile.STONE_BRICKS)));
+        assertNotNull(poll(start,pivot));
+        assertNotNull(poll(pivot,end));
+        assertNull(poll(start,pivot,end));
+        assertEquals(Routing.Status.NO_PATH,roads.status());
+        nav.changes("corner",List.of());
+        assertNotNull(poll(start,pivot,end));
+    }
+
+    @Test void cachedClearanceDependsOnFrontAndRearEvenWhenLengthMatches() {
+        var standard=WagonRoute.COACH;
+        var reversed=new WagonRoute.Profile(standard.width(),standard.rear(),standard.front(),
+                standard.height(),standard.maxGrade(),standard.speed());
+        var start=new Stop(500.5,220.5);
+        var end=new Stop(500.5,230.5);
+        nav.changes("post",List.of(new MapPlan.Change(500,64,235,MapPlan.Tile.STONE_BRICKS)));
+        for (int i=0;i<64;i++) {
+            nav.advance();
+            if (!roads.fastest(start,end,0,reversed).isEmpty()) break;
+        }
+        assertEquals(Routing.Status.READY,roads.status());
+        assertTrue(roads.fastest(start,end,0,standard).isEmpty());
+        assertEquals(Routing.Status.NO_PATH,roads.status());
+    }
+
+    @Test void opposingStraightCoachSweepsFitSideBySideAtTheGate() {
+        var gate=SiteAccess.entrances(map,"fort").getFirst();
+        double centre=gate.x()+.5,offset=1.5;
+        var profile=WagonRoute.COACH;
+        assertTrue(2*offset>profile.width());
+        for (int i=-6;i<=6;i++) {
+            var south=new Stop(centre-offset,gate.z()+.5+i);
+            var north=new Stop(centre+offset,gate.z()+.5-i);
+            assertTrue(roads.speed(south,0,0,profile)>0,south.toString());
+            assertTrue(roads.speed(north,180,0,profile)>0,north.toString());
+        }
     }
 
     @Test void batteryDepartureRequiresRoomForTheRearOfTheCoach() {
