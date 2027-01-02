@@ -113,11 +113,16 @@ public final class WorkPreview {
         pending=null;
         return true;
     }
-    public WorkOffer offer(Selection selection) {
+    public WorkOffer offer() {
         var survey=MapSurvey.forMap(frame.campaignId(),frame.profile());
-        return offer!=null && survey!=null && !survey.empty() && offer.versions()!=null
-                && offer.versions().equals(survey.versions()) && frame.ticks()<=offer.validUntilTick()
-                && matches(selection,offer)?offer:null;
+        return offer!=null && supports(offer.kind()) && survey!=null && !survey.empty()
+                && offer.versions()!=null && offer.versions().equals(survey.versions())
+                && frame.ticks()<=offer.validUntilTick()?offer:null;
+    }
+
+    public WorkOffer offer(Selection selection) {
+        var current=offer();
+        return current!=null && matches(selection,current)?current:null;
     }
 
     public static boolean allowed(Action action,Selection selection,WorkOffer offer,long tick) {

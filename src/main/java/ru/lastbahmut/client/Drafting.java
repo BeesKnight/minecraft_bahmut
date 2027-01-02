@@ -98,15 +98,30 @@ final class Drafting {
     void workPanel(CommandPanel p) {
         var source=WorkPreview.current(board);
         if(!active || source==null || map.survey()==null || map.survey().empty())return;
-        for(var kind:WorkOffer.Kind.values())if(source.supports(kind)) {
-            p.tile(0,1,tr("works."+kind.name().toLowerCase(java.util.Locale.ROOT)),
-                    work==kind?CommandPanel.ACTIVE:CommandPanel.DEFAULT,()->{
-                boolean picked=kind==work;
-                stop();
-                if(!picked)work=kind;
-            });
+        if(work==null) {
+            var current=source.offer();
+            if(current!=null && current.workId()>0) {
+                p.tile(0,1,tr("works.job",current.workId())+" · "+current.progress()+"%",CommandPanel.ACTIVE,()->{
+                    if(source!=WorkPreview.current(board) || source.offer()!=current)return;
+                    stop();
+                    work=current.kind();
+                    points.addAll(current.points());
+                    debrisId=current.debrisId();
+                });
+            }
+            var kinds=java.util.Arrays.stream(WorkOffer.Kind.values()).filter(source::supports).toList();
+            for(int i=0;i<kinds.size();i++) {
+                var kind=kinds.get(i);
+                int columns=i==kinds.size()-1 && i%2==0?1:2;
+                p.tile(i%2,columns,tr("works."+kind.name().toLowerCase(java.util.Locale.ROOT)),CommandPanel.DEFAULT,()->{
+                    stop();
+                    work=kind;
+                });
+            }
+            return;
         }
-        if(work==null || !source.supports(work))return;
+        if(!source.supports(work))return;
+        p.tile(0,1,tr("works."+work.name().toLowerCase(java.util.Locale.ROOT)),CommandPanel.ACTIVE,this::stop);
         if(work==WorkOffer.Kind.SECTOR && !points.isEmpty())
             p.label(ru.lastbahmut.client.ui.Texts.get("map.sector",points.getFirst().z()+1),GOLD);
         if(source.waiting()) {
@@ -145,8 +160,10 @@ final class Drafting {
             if(blocked!=null)p.wrap(tr("works.obstacle",blocked.x(),blocked.y(),blocked.z()),RED);
             int section=WorkPreview.firstBlocked(offer);
             if(section!=0)p.wrap(tr("works.section",section),RED);
-            p.wrap(tr("works.details",offer.cost(),offer.available(),offer.reserved()),PAPER);
-            p.wrap(tr("works.crew",offer.crew(),time(offer.ticks())),PAPER);
+            if(offer.stage()==WorkOffer.Stage.QUOTE) {
+                p.wrap(tr("works.price",offer.cost(),offer.available()),PAPER);
+                p.wrap(tr("works.crew",offer.crew(),time(offer.ticks())),PAPER);
+            }
             if(offer.trip()!=null) {
                 var trip=offer.trip();
                 p.wrap(tr("works.length",trip.length(),offer.sections().stream().filter(WorkOffer.Section::junction).count(),
@@ -157,10 +174,7 @@ final class Drafting {
             if(offer.objects()>0) {
                 p.wrap(tr("works.objects",offer.objects()),PAPER);
                 var estimate=offer.expected();
-                var credited=offer.credited();
                 if(estimate!=null)p.wrap(tr("works.expected",estimate.wood(),estimate.stone(),estimate.iron()),SOFT);
-                if(credited!=null && offer.stage()!=WorkOffer.Stage.QUOTE)
-                    p.wrap(tr("works.credited",credited.wood(),credited.stone(),credited.iron()),SEA);
             }
             if(WorkPreview.allowed(WorkPreview.Action.ACCEPT,selected,offer,board.ticks())) {
                 p.wrap(tr("works.refund"),SOFT);
