@@ -1,5 +1,6 @@
 package ru.lastbahmut.simulation;
 
+import com.google.gson.Gson;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +33,67 @@ class NavigationTest {
         f.z+=.7;
         nav.observe(f);
         assertEquals("",nav.halt(f));
+    }
+
+    @Test void recoilUsesMatchTimeAcrossReloadAndEndsAtTheHeldPost() {
+        var march=new March(map);
+        var army=new Army();
+        var squad=army.form("a",List.of("infantry"),250.5,175.5);
+        var f=army.lead(squad);
+        f.x=250.5; f.z=175.5;
+        squad.issue("hold",f.x,f.z,f);
+        army.bind(march.navigation());
+        march.tactics.recoil(f,0,-1,100);
+        march.weather(101);
+        march.tactics.update(army,101);
+        march.move(army,true,false);
+        assertEquals(175.9,f.z,1e-8);
+
+        var gson=new Gson();
+        var copy=gson.fromJson(gson.toJson(army),Army.class);
+        var resumed=new March(map);
+        copy.bind(resumed.navigation());
+        var restored=copy.fighter(f.id);
+        for(int tick=102;tick<=111;tick++) {
+            march.weather(tick);
+            march.tactics.update(army,tick);
+            march.move(army,true,false);
+            resumed.weather(tick);
+            resumed.tactics.update(copy,tick);
+            resumed.move(copy,true,false);
+            assertEquals(f.x,restored.x);
+            assertEquals(f.z,restored.z);
+            if(tick==102)assertEquals(175.9+.364,f.z,1e-8);
+            if(tick==110)assertEquals(176.7,f.z,1e-8);
+        }
+        assertEquals(176.7-.139,f.z,1e-8);
+    }
+
+    @Test void recoilCannotAccelerateShelterOrdersOrMoveLocalEntities() {
+        var march=new March(map);
+        var army=new Army();
+        var squad=army.form("a",List.of("infantry"),250.5,175.5);
+        var f=army.lead(squad);
+        f.x=250.5; f.z=175.5;
+        army.bind(march.navigation());
+        march.tactics.recoil(f,0,-1,100);
+        march.weather(101);
+        march.tactics.update(army,101);
+        f.local=true;
+        march.move(army,true,false);
+        assertEquals(175.5,f.z);
+        f.local=false;
+        f.shelterUntil=105;
+        f.shelterX=f.x; f.shelterZ=170.5;
+        march.move(army,true,false);
+        assertEquals(175.5-.139,f.z,1e-8);
+        f.shelterUntil=0;
+        march.navigation().changes("barrier",List.of(new MapPlan.Change(250,64,176,STONE_BRICKS)));
+        march.weather(102);
+        march.tactics.update(army,102);
+        march.move(army,true,false);
+        assertTrue(f.z<176);
+        assertTrue(march.navigation().canProject(f.role,f.x,f.y,f.z));
     }
 
     @Test void medicLeaderLeavesFormationStopsAtFourAndResumesAfterCare() {
