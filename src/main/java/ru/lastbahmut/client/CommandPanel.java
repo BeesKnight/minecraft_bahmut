@@ -1245,12 +1245,12 @@ final class CommandPanel {
         if(casualty) {
             var post=board.returnPoint();
             if(post!=null) {
-                tile(0,1,post.label(),ACTIVE,()->focus(post.x(),post.z()));
+                tile(0,1,SoloHud.markLabel(post),ACTIVE,()->focus(post.x(),post.z()));
                 wrap(care.carryCommand().equals("carry front")?get("desk.label.you_chose_to_return_at_the_fortress"):
                         get("desk.label.your_return_point_is_checked_before_depl"),SOFT);
             }
             if(!care.giveUpCommand().isEmpty()) {
-                wrap(care.giveUpCost(),GOLD);
+                wrap(CareText.price(care),GOLD);
                 // Keep confirmation away from the original click, including a fast double click.
                 if(confirming) {
                     primary(get("desk.label.keep_waiting_for_help"),"giveup cancel");
