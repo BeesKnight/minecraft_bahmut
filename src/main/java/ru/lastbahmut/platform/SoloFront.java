@@ -71,11 +71,24 @@ final class SoloFront {
         if(member.down>0 || member.respawn>0) {
             var care=member.injury==null?null:member.injury.care;
             String aid=Medics.status(m,member);
-            if(member.down>0 && care!=null && care.phase()==FieldCare.Phase.BLEEDING && care.helper()==null)
-                aid=member.fieldRevived?"Повторный подъём после госпиталя":
-                        mode.work()>0?"Медик рядом · "+Math.ceilDiv(Solo.TREATMENT-mode.work(),20)+" с":
-                        mode.medic()?"Медик идёт к вам":"Нет медика рядом";
-            marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),aid,0xffdae7c8,"soloStatus"));
+            String key="";
+            List<String> args=List.of();
+            if(member.down>0 && care!=null && care.phase()==FieldCare.Phase.BLEEDING && care.helper()==null) {
+                if(member.fieldRevived) {
+                    key="repeat";
+                    aid="Повторный подъём после госпиталя";
+                } else if(mode.work()>0) {
+                    key="nearby";
+                    int seconds=Math.ceilDiv(Solo.TREATMENT-mode.work(),20);
+                    aid="Медик рядом · "+seconds+" с";
+                    args=List.of(Integer.toString(seconds));
+                } else {
+                    key=mode.medic()?"approaching":"absent";
+                    aid=mode.medic()?"Медик идёт к вам":"Нет медика рядом";
+                }
+            }
+            marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),aid,0xffdae7c8,"soloStatus",false,false,
+                    key.isEmpty()?"":"lastbahmut.06.medic."+key,args));
             return;
         }
         if(shift!=null && m.time()-shift.captured()<1200 && Math.hypot(player.getX()-shift.x(),player.getZ()-shift.z())<=20) {

@@ -1,4 +1,8 @@
 {
+  "lastbahmut.06.medic.repeat": "Return to hospital before another revival",
+  "lastbahmut.06.medic.nearby": "Medic nearby · %s s",
+  "lastbahmut.06.medic.approaching": "A medic is on the way",
+  "lastbahmut.06.medic.absent": "No medic nearby",
   "lastbahmut.06.return.fort": "Fortress · %s / %s",
   "lastbahmut.06.return.rear": "Rear · post unavailable · %s / %s",
   "lastbahmut.06.return.post": "Forward post · %s / %s",

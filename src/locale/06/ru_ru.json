@@ -1,4 +1,8 @@
 {
+  "lastbahmut.06.medic.repeat": "Повторный подъём после госпиталя",
+  "lastbahmut.06.medic.nearby": "Медик рядом · %s с",
+  "lastbahmut.06.medic.approaching": "Медик идёт к вам",
+  "lastbahmut.06.medic.absent": "Нет медика рядом",
   "lastbahmut.06.return.fort": "Крепость · %s / %s",
   "lastbahmut.06.return.rear": "Тыл · пост недоступен · %s / %s",
   "lastbahmut.06.return.post": "Передовой пост · %s / %s",
