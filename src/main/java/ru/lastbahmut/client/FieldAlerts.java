@@ -14,7 +14,12 @@ final class FieldAlerts {
     enum Key { AID, CARRY, REPORT }
 
     /** A key cannot spend a bandage, honey or a pigeon on a different offer between frames. */
-    record Offer(Key key,long revision,String command,String hint) {
+    record Offer(Key key,long revision,String command,String hint,Board.Report report,int destination) {
+        Offer(Key key,long revision,String command,String hint) {
+            this(key,revision,command,hint,null,0);
+        }
+        boolean present() { return key==Key.REPORT ? report!=null : !hint.isEmpty(); }
+
         static Offer care(Key key,Triage.Prompt care,long revision) {
             return key==Key.AID?new Offer(key,revision,care.aidCommand(),care.aidHint()):
                     new Offer(key,revision,care.carryCommand(),care.carryHint());
@@ -23,7 +28,7 @@ final class FieldAlerts {
         static Offer report(Board.Post mail,long revision) {
             String command=mail.latest()>0 && mail.destination()>0?
                     "reportmark "+mail.latest()+" "+mail.destination():"";
-            return new Offer(Key.REPORT,revision,command,ReportText.hint(mail));
+            return new Offer(Key.REPORT,revision,command,"",mail.report(),mail.destination());
         }
     }
 
@@ -81,7 +86,7 @@ final class FieldAlerts {
         // Every accepted request advances the server revision. A second tap must neither
         // consume the next pigeon nor immediately undo picking up a stretcher.
         if(current.revision()<=submitted || now<blockedUntil[current.key().ordinal()])return false;
-        if(current.hint().isEmpty() || current.command().isEmpty() || !current.equals(onPress)
+        if(!current.present() || current.command().isEmpty() || !current.equals(onPress)
                 || !current.equals(shown)) {
             request(current.key(),now);
             return false;

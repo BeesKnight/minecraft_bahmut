@@ -517,14 +517,17 @@ public final class FrontClient {
         var key=switch(offer.key()) { case AID->AID;case CARRY->CARRY;case REPORT->SPOT; };
         // Preserve the original offer for the server check. Patient names, costs and deadlines
         // in free-form hints remain literal until the server can send them as arguments.
-        String text=offer.hint().isEmpty()?get(offer.key()==Key.REPORT?"hint.report":"hint.nearby"):
+        if(offer.key()==Key.REPORT) {
+            String hint=ReportText.hint(offer.report(),offer.destination());
+            return keyName(key)+" · "+(hint.isEmpty()?get("hint.report"):offer.command().isBlank()?hint:get("hint.send",hint));
+        }
+        String text=offer.hint().isEmpty()?get("hint.nearby"):
                 switch(offer.command()) {
                     case "carry home" -> get("hint.home");
                     case "carry front" -> get("hint.front");
                     case "aid request" -> get(board.field().care().giveUpCommand().isEmpty()?
                             "hint.reserve":"hint.request");
-                    default -> offer.key()==Key.REPORT && !offer.command().isBlank()?
-                            get("hint.send",offer.hint()):offer.hint();
+                    default -> offer.hint();
                 };
         return keyName(key)+" · "+text;
     }

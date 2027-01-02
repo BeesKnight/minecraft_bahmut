@@ -79,6 +79,10 @@ class FieldAlertsTest {
         var post=mark(33,2);
         var report=Offer.report(post,11);
         assertEquals("reportmark 33 2",report.command());
+        assertEquals(post.report(),report.report());
+        assertEquals(2,report.destination());
+        assertTrue(report.present());
+        assertFalse(Offer.report(Board.Post.EMPTY,11).present());
         assertFalse(alerts.take(report,null,100));
         assertEquals(report,alerts.prompt(CARE,post,11,true,101));
         alerts.display(report);

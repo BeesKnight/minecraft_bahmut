@@ -25,8 +25,8 @@ final class FieldReport {
         if(screen.tab!=3 || !board.member() || board.paused() || !board.phase().equals("ACTIVE")
                 || board.profile().equals("mill") || board.field().casualty())return false;
         var offer=Offer.report(board.field().mail(),board.revision());
-        if(offer.command().isEmpty() || offer.hint().isEmpty())return false;
-        String label=get("use.report.after",FieldBindings.keyName(FrontClient.SPOT),offer.hint());
+        if(offer.command().isEmpty() || !offer.present())return false;
+        String label=get("use.report.after",FieldBindings.keyName(FrontClient.SPOT),ReportText.hint(offer.report(),offer.destination()));
         if(Ink.len(label)>width)return false;
         Ink.text(g,label,12,y,Ink.GOLD);
         alerts.display(offer);
