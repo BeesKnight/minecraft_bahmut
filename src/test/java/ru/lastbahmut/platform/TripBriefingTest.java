@@ -8,6 +8,7 @@ import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.economy.Logistics;
 import ru.lastbahmut.logistics.Transport;
 import ru.lastbahmut.transport.PassengerTrip;
+import ru.lastbahmut.transport.TripText;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -52,7 +53,9 @@ class TripBriefingTest {
         for(int i=0;i<20;i++)c.tick(online,List.of());
         int target=c.logistics().create(540,125,100);
         c.withdraw("a",("withdraw move 0 "+target+" 180 1 bridge 1 food").split(" "));
+        for(int i=0;i<1200 && c.withdrawal().wagons().getFirst().staging();i++)c.tick(online,List.of());
         var wagon=c.withdrawal().wagons().getFirst();
+        assertFalse(wagon.staging(),"The cart has not reached a physical position");
         c.withdrawal().impact(wagon.x(),wagon.z(),5,c.ticks(),t->{});
         c.withdraw("a","withdraw tow 1".split(" "));
         long casualty=c.units().stream().filter(Campaign.Unit::human).findFirst().orElseThrow().id();
@@ -62,6 +65,9 @@ class TripBriefingTest {
         assertTrue(lines.stream().anyMatch(s->s.contains("Санитарный №1")),lines.toString());
         assertTrue(lines.stream().anyMatch(s->s.contains("Отход №1")));
         assertTrue(lines.stream().anyMatch(s->s.contains("Помощь №1")));
+        var english=TripBriefing.lines(c,Map.of(),id->id,null,TripText.forLanguage("en_us"));
+        assertTrue(english.stream().anyMatch(s->s.contains("Withdrawal 1")),english.toString());
+        assertTrue(english.stream().anyMatch(s->s.contains("Relief 1")),english.toString());
         assertEquals(lines,TripBriefing.lines(Campaign.load(c.save()),Map.of(),id->id,null));
     }
 

@@ -81,22 +81,6 @@ final class WagonModels {
         return nearest;
     }
 
-    private static CarriageFrame campaign(ServerLevel level,double x,double z,float yaw) {
-        // Standalone scenes have no Match attached to their level. Do not create a second
-        // campaign save just to draw a cart. On the front always use the selected road deck.
-        if (!MatchServer.FRONT.equals(level.dimension())) {
-            int top=level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,(int)Math.floor(x),(int)Math.floor(z));
-            return CarriageScene.frame(level,x,top,z,yaw);
-        }
-        return campaign(level,Match.of(level),x,z,yaw);
-    }
-
-    private static CarriageFrame campaign(ServerLevel level,Match match,double x,double z,float yaw) {
-        if (match.campaign==null) return null;
-        double surface=match.campaign.navigation().floor(x,z);
-        return !Double.isFinite(surface) ? null : CarriageScene.frame(level,x,surface,z,yaw);
-    }
-
     private void retain(Set<String> seen) {
         carts.entrySet().removeIf(entry->{
             if(seen.contains(entry.getKey()))return false;
@@ -210,21 +194,18 @@ final class WagonModels {
     void withdrawal(ServerLevel level,List<Withdrawal.Wagon> wagons,List<ServerPlayer> players) {
         Set<String> seen=new HashSet<>();
         for(var w:wagons) {
-            double a=Math.toRadians(w.yaw());
-            double lane=switch(w.id()%100){case 2->-2.15; case 3->2.15; default->0;};
-            double x=w.x()+.5+lane*Math.cos(a);
-            double z=w.z()+.5+lane*Math.sin(a);
-            if(w.relief()) {
-                x-=Math.sin(a)*4.7;
-                z+=Math.cos(a)*4.7;
-            }
+            if(w.staging())continue;
+            double x=w.x()+.5,z=w.z()+.5;
             double nearest=nearest(players,x,z);
-            String id="withdraw-"+w.id();
+            String id="withdraw-"+w.tripId();
             if(nearest>96*96 || !loaded(level,x,z) || !seen.add(id))continue;
             var cart=carts.computeIfAbsent(id,key->new Cart(w.id()%2!=0));
             Kind kind=w.broken()?Kind.WRECK:w.passengers()>0?Kind.MEDICAL:Kind.FREIGHT;
-            cart.update(level,campaign(level,x,z,w.yaw()),nearest,kind,Math.min(3,w.passengers()),
-                    w.boxes(),0,label("withdrawal",w.id(),w.boxes(),w.passengers()),false);
+            var state=Component.translatable(w.labelKey(),w.labelArgs().toArray());
+            var caption=w.relief()?state:label("withdrawal",state,w.boxes(),w.passengers());
+            cart.update(level,CarriageScene.frame(level,x,w.y(),z,w.yaw()),nearest,kind,Math.min(3,w.passengers()),
+                    w.boxes(),0,caption,false);
+            if(!w.broken())cart.identify(-1,new Convoy.Crew(w.driverId(),Convoy.Role.DRIVER));
         }
         retain(seen);
     }
