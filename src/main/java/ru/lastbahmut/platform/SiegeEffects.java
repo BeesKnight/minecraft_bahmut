@@ -149,14 +149,16 @@ final class SiegeEffects {
                 x,y+.32,z,32,.72,.26,.72,.36);
         FrontAudio.artillery(level,x,y,z,round.radius);
         boolean human=impact.shot().human();
+        boolean friendly=human && m.campaign.friendlyFire();
         double radius=round.radius;
         var projected=new HashSet<Long>();
         var area=new AABB(x-radius,y-radius,z-radius,x+radius,y+radius,z+radius);
         for (var target : level.getEntitiesOfClass(LivingEntity.class,area,e -> e.isAlive() && !e.isSpectator())) {
             if (target instanceof ServerPlayer player) {
-                if (human || !m.s.team.containsKey(Match.id(player))) continue;
+                if ((human && !friendly) || !m.s.team.containsKey(Match.id(player))) continue;
             } else {
-                if (!target.getTags().contains(human?Actors.ENEMY:Actors.ALLY)
+                if ((!target.getTags().contains(human?Actors.ENEMY:Actors.ALLY)
+                        && !(friendly && target.getTags().contains(Actors.ALLY)))
                         || !target.getPersistentData().contains("lbUnit")) continue;
                 projected.add(target.getPersistentData().getLong("lbUnit"));
             }
@@ -164,15 +166,11 @@ final class SiegeEffects {
             if (distance<radius) target.hurt(level.damageSources().explosion(null,null),
                     (float)(round.damage*(1-distance/radius)));
         }
-        double dy=Math.abs(y-64);
-        if (dy<radius) {
-            // Both the radius on the ground and the centre damage shrink on a roof hit.
-            m.campaign.shell(x,z,projected,human,round.damage*(1-dy/radius),Math.sqrt(radius*radius-dy*dy));
-            for (var cart : m.campaign.convoys()) {
-                if (cart.human()==human) continue;
-                double dx=cart.x()-x,dz=cart.z()-z;
-                if (dx*dx+dz*dz+dy*dy<9) m.campaign.destroyConvoy(cart.id());
-            }
+        m.campaign.shell(x,y,z,projected,human,round.damage,radius);
+        for (var cart : m.campaign.convoys()) {
+            if(cart.human()==human && !friendly)continue;
+            double dx=cart.x()-x,dy=cart.y()-y,dz=cart.z()-z;
+            if(dx*dx+dz*dz+dy*dy<9)m.campaign.destroyConvoy(cart.id());
         }
         m.s.works.impact(level,m,pos,round.structure);
         SiegeTerrain.strike(level,m,ledger,pos,round);

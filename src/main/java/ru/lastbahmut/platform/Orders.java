@@ -95,6 +95,7 @@ final class Orders {
                 me.respawn=respawn;
                 me.fieldRevived=revived;
                 Participants.reconcile(level,player,me);
+                if(!me.needsRestore && m.active() && m.campaign!=null)m.campaign.reconnected(key);
                 TruceLine.check(level,m,player);
                 return translated("lobby.restored","Позиция в матче восстановлена.");
             }
@@ -111,7 +112,10 @@ final class Orders {
             if(s.phase==Match.Phase.LOBBY && s.leader.isEmpty())s.leader=key;
             if(m.campaign!=null && m.campaign.solo()!=null &&
                     (s.team.size()>1 || !m.campaign.solo().owns(key)))m.campaign.solo(null);
-            if(m.campaign!=null)m.campaign.roster(s.team.keySet());
+            if(m.campaign!=null) {
+                m.campaign.roster(s.team.keySet());
+                m.campaign.reconnected(key);
+            }
             int down = me.down, respawn = me.respawn;
             boolean revived = me.fieldRevived;
             Participants.enter(level, player, m, me);

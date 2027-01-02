@@ -237,7 +237,7 @@ public final class MatchServer {
             });
             if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) {
                 updateChannels(level,m);
-                if(line.equals("save") || line.equals("pause") || line.startsWith("pause ") || line.startsWith("create ") || line.equals("start")
+                if(line.equals("save") || line.equals("join") || line.equals("pause") || line.startsWith("pause ") || line.startsWith("create ") || line.equals("start")
                         || line.startsWith("replay "))m.checkpoint();
                 else m.commit(id);
             }
@@ -322,6 +322,11 @@ public final class MatchServer {
         var member=returnOrResume(level,m,p);
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,message("arrival.restore"));
+        if(member!=null && !member.needsRestore && p.serverLevel()==level && m.active()
+                && m.campaign!=null && m.campaign.reconnected(Match.id(p))) {
+            m.s.revision++;
+            m.checkpoint();
+        }
         if(p.serverLevel()==level) {
             TruceLine.check(level,m,p);
             if(m.s.paused)holdPosition(m,p);
@@ -612,7 +617,14 @@ public final class MatchServer {
         if (!m.active() || m.s.paused || (m.campaign!=null && m.campaign.preparationLeft()>0)
                 || src instanceof ServerPlayer rider && m.s.transport.aboard(rider)
                 || target instanceof ServerPlayer passenger && m.s.transport.aboard(passenger) ||
-                (src != null && sameTeam(src,target))) e.setCanceled(true);
+                (src != null && sameTeam(src,target) && !allowsFriendlyFire(m,src,target))) e.setCanceled(true);
+    }
+    private static boolean allowsFriendlyFire(Match m,Entity source,Entity target) {
+        return m.campaign!=null && m.campaign.friendlyFire() && participant(m,source) && participant(m,target);
+    }
+    private static boolean participant(Match m,Entity entity) {
+        return entity instanceof ServerPlayer p ? m.s.team.containsKey(Match.id(p))
+                : entity.getTags().contains(Actors.ALLY);
     }
     private static boolean sameTeam(Entity a,Entity b) {
         boolean friendly = a instanceof ServerPlayer || a.getTags().contains(Actors.ALLY);
