@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class CampaignBalanceTest {
     private static final String LEADER = "leader";
     private static final long SEED = 7;
+    private static final int OBSERVATION_TICK = 13_000;
+    private static final int DELIVERY_LIMIT = 15_000;
 
     @ParameterizedTest
     @EnumSource(Profile.class)
@@ -71,7 +73,7 @@ class CampaignBalanceTest {
         assertTrue(campaign.startShift(LEADER, 1));
         assertFalse(campaign.startShift(LEADER, 1));
         int timber = stock(campaign, Item.TIMBER);
-        while (campaign.ticks() < 13000 && !campaign.logistics().progress(Recipe.LUMBER).loaded()) {
+        while (campaign.ticks() < DELIVERY_LIMIT && !campaign.logistics().progress(Recipe.LUMBER).loaded()) {
             campaign.tick(holding, List.of());
         }
         var load = campaign.logistics().progress(Recipe.LUMBER);
@@ -85,10 +87,41 @@ class CampaignBalanceTest {
         intercepted.destroyConvoy(load.trip());
         intercepted.destroyConvoy(load.trip());
         intercepted = Campaign.load(intercepted.save());
-        while (delivered.ticks() < 13000) {
+        long received = -1;
+        long estimateAt = -1;
+        int estimateSeconds = -1;
+        int calculating = 0;
+        while (delivered.ticks() < DELIVERY_LIMIT) {
+            var view = receipt(delivered, load.trip());
+            if (delivered.ticks() == OBSERVATION_TICK) {
+                System.out.printf("QA tick=%d difficulty=%d phase=%s x=%d z=%d etaSeconds=%d timber=%d%n",
+                        delivered.ticks(), difficulty, view.phase(), view.x(), view.z(), view.seconds(),
+                        stock(delivered, Item.TIMBER));
+            }
+            if (view.phase() == FirstDelivery.Phase.RECEIVED) {
+                if (received < 0) received = delivered.ticks();
+                if (delivered.ticks() >= OBSERVATION_TICK) break;
+            } else {
+                assertEquals(FirstDelivery.Phase.HAUL, view.phase(), "Unexpected first shipment outcome");
+                assertEquals(timber, stock(delivered, Item.TIMBER), "Timber before unloading");
+                if (view.seconds() < 0) {
+                    calculating++;
+                    estimateAt = -1;
+                } else if (estimateAt < 0) {
+                    estimateAt = delivered.ticks();
+                    estimateSeconds = view.seconds();
+                }
+            }
             delivered.tick(holding, List.of());
             intercepted.tick(holding, List.of());
         }
+        assertTrue(received >= 0, "First shipment did not reach the store before the limit");
+        assertTrue(estimateAt >= 0, "No travel estimate for the delivered shipment");
+        long travelTicks = received - estimateAt;
+        System.out.printf("QA difficulty=%d loaded=%d received=%d predictedSeconds=%d travelTicks=%d calculating=%d%n",
+                difficulty, campaign.ticks(), received, estimateSeconds, travelTicks, calculating);
+        // The dashboard rounds up to whole seconds. A new search invalidates the previous estimate.
+        assertEquals(estimateSeconds, Math.ceilDiv(travelTicks, 20L), "Arrival estimate after the last search");
         assertEquals(1, delivered.logistics().progress(Recipe.LUMBER).rear());
         assertEquals(0, intercepted.logistics().progress(Recipe.LUMBER).rear());
         assertEquals(1, intercepted.logistics().progress(Recipe.LUMBER).lost());
@@ -119,10 +152,14 @@ class CampaignBalanceTest {
         return campaign.logistics().available(0).getOrDefault(item, 0);
     }
 
-    private static void checkReceipt(Campaign campaign, long trip, FirstDelivery.Phase phase) {
+    private static FirstDelivery.View receipt(Campaign campaign, long trip) {
         var rows = campaign.logistics().firstDeliveries(campaign::ready);
         assertEquals(1, rows.size());
         assertEquals(trip, rows.getFirst().trip());
-        assertEquals(phase, rows.getFirst().phase());
+        return rows.getFirst();
+    }
+
+    private static void checkReceipt(Campaign campaign, long trip, FirstDelivery.Phase phase) {
+        assertEquals(phase, receipt(campaign, trip).phase());
     }
 }
