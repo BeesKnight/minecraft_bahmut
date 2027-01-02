@@ -1,0 +1,69 @@
+package ru.lastbahmut.maps.routing;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.simulation.Navigation;
+import ru.lastbahmut.transport.PassengerRoad;
+import ru.lastbahmut.transport.PassengerTrip;
+import ru.lastbahmut.transport.PassengerTrip.Stop;
+import ru.lastbahmut.transport.WagonRoute;
+import static org.junit.jupiter.api.Assertions.*;
+
+class TerrainWagonsTest {
+    private final BattleMap map = BattleMap.load("long");
+    private final Navigation nav = new Navigation(map);
+    private final TerrainWagons roads = TerrainWagons.provider(nav);
+
+    @Test void driverChecksHorseAndRearAndReactsToAnObstruction() {
+        var start = new Stop(500.5,230.5);
+        var profile = WagonRoute.COACH;
+        assertEquals(profile.speed(),roads.speed(start,0,0,profile),1e-8);
+        long version = roads.revision();
+        nav.changes("barrier",List.of(new MapPlan.Change(500,64,235,MapPlan.Tile.STONE_BRICKS)));
+        assertNotEquals(version,roads.revision());
+        assertEquals(0,roads.speed(start,0,0,profile));
+        nav.changes("barrier",List.of(new MapPlan.Change(500,64,228,MapPlan.Tile.STONE_BRICKS)));
+        assertEquals(0,roads.speed(start,0,0,profile));
+        nav.changes("barrier",List.of());
+        assertEquals(profile.speed(),roads.speed(start,0,0,profile),1e-8);
+    }
+
+    @Test void closedGateAndNewRouteInvalidateTheCachedPreview() {
+        var start = new Stop(500.5,160.5);
+        var end = new Stop(500.5,134.5);
+        var profile = WagonRoute.COACH;
+        for (int i=0;i<50 && roads.fastest(start,end,0,profile).isEmpty();i++) nav.advance();
+        assertEquals(Routing.Status.READY,roads.status());
+        nav.changes("barrier",List.of(new MapPlan.Change(500,64,134,MapPlan.Tile.STONE_BRICKS)));
+        assertTrue(roads.fastest(start,end,0,profile).isEmpty());
+        assertEquals(Routing.Status.NO_PATH,roads.status());
+        nav.changes("barrier",List.of());
+        for (int i=0;i<50 && roads.fastest(start,end,0,profile).isEmpty();i++) nav.advance();
+        assertEquals(Routing.Status.READY,roads.status());
+        assertTrue(roads.fastest(start,start,0,profile).isEmpty());
+        assertEquals(Routing.Status.ARRIVED,roads.status());
+    }
+
+    @Test void passengerReachesTheGateInTheDisplayedTime() {
+        var start = new Stop(500.5,273.5);
+        var end = new Stop(500.5,134.5);
+        WagonRoute.Plan plan = null;
+        for (int i=0;i<100 && plan==null;i++) {
+            nav.advance();
+            plan = roads.plan(start,List.of(end),0,(a,b)->true);
+        }
+        assertNotNull(plan);
+        assertEquals((int)Math.ceil(139/WagonRoute.COACH.speed()),plan.ticks());
+        var route = new PassengerRoad.Route(List.of(end),139,false,0,plan);
+        var trip = PassengerTrip.scheduled(map,nav,start.x(),start.z(),route,"test",List.of(),-1);
+        for (int tick=0;tick<plan.ticks();tick++) {
+            nav.advance();
+            assertEquals(plan.ticks()-tick,trip.remainingTicks(tick));
+            assertEquals(tick+1==plan.ticks()?PassengerTrip.Result.ARRIVED:PassengerTrip.Result.MOVING,
+                    trip.advance(map,nav,true,null,(x,z)->true,(x,z)->true,tick,roads));
+        }
+        assertEquals(end.z(),trip.z(),1e-8);
+    }
+}
