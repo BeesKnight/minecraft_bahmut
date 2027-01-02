@@ -16,6 +16,22 @@ class TerrainWagonsTest {
     private final Navigation nav = new Navigation(map);
     private final TerrainWagons roads = TerrainWagons.provider(nav);
 
+    @Test void firstPollOfALongRouteWaitsUntilSearchFinishes() {
+        var start = new Stop(500.5,100.5);
+        var end = new Stop(500.5,4900.5);
+        var profile = new WagonRoute.Profile(1.95,.975,.975,3,1,.4);
+        assertTrue(roads.fastest(start,end,0,profile).isEmpty());
+        assertTrue(roads.calculating());
+        List<WagonRoute.Segment> path = List.of();
+        for (int i=0;i<100 && roads.calculating();i++) {
+            nav.advance();
+            path = roads.fastest(start,end,0,profile);
+        }
+        assertFalse(roads.calculating());
+        assertEquals(Routing.Status.READY,roads.status());
+        assertEquals(end,path.getLast().end().stop());
+    }
+
     @Test void driverChecksHorseAndRearAndReactsToAnObstruction() {
         var start = new Stop(500.5,230.5);
         var profile = WagonRoute.COACH;
