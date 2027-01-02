@@ -35,6 +35,7 @@ import java.util.stream.Stream;
 /** Player casualties remain in the campaign even when their network connection is absent. */
 final class Medics {
     private static final String MARKER = "lb.casualty";
+    private static final int CONFIRM_TICKS = 200;
     private static final List<String> HOSPITALS = List.of("hospital", "fieldHospital", "cityHospital");
 
     static final class Injury {
@@ -54,7 +55,7 @@ final class Medics {
 
         void request(Triage.Refusal cost,long now) {
             confirmation=cost;
-            confirmationUntil=now+200;
+            confirmationUntil=now+CONFIRM_TICKS;
         }
 
         boolean prompted(Triage.Refusal cost,long now) {
@@ -296,13 +297,22 @@ final class Medics {
                 +". Госпиталь "+ward.x()+", "+ward.z()+". /lb carry — отпустить.";
     }
 
+    static ru.lastbahmut.core.Requests.Receipt confirmationReceipt(ServerLevel level, ServerPlayer player,
+                                                                  Match match, Match.Member me) {
+        var offer = prompt(level, player, match);
+        if (offer.giveUpCommand().isEmpty())
+            return new ru.lastbahmut.core.Requests.Receipt(ru.lastbahmut.core.Requests.Status.REPLY,
+                    "Отказ доступен только раненому до госпитализации.");
+        me.injury.request(offer.refusal(), match.time());
+        var result = "На подтверждение есть "+(CONFIRM_TICKS/20)+" с. Без него продолжаем ждать помощь.";
+        return new ru.lastbahmut.core.Requests.Receipt(ru.lastbahmut.core.Requests.Status.REPLY, result,
+                "lastbahmut.04.care.confirmation", "", List.of(Integer.toString(CONFIRM_TICKS / 20)));
+    }
+
     static String giveUp(ServerLevel level, ServerPlayer player, Match match, Match.Member me,String[] args) {
+        if (args.length == 1) return confirmationReceipt(level, player, match, me).reply();
         var offer=prompt(level,player,match);
         if(offer.giveUpCommand().isEmpty())return "Отказ доступен только раненому до госпитализации.";
-        if(args.length==1) {
-            me.injury.request(refusal(match,me.injury),match.time());
-            return "На подтверждение есть 10 с. Без него продолжаем ждать помощь.";
-        }
         if(args.length==2 && args[1].equals("cancel")) {
             me.injury.confirmation=null;
             return "Отказ отменён. Ждём помощь.";

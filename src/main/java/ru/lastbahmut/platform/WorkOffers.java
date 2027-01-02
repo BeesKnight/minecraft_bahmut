@@ -23,7 +23,7 @@ import ru.lastbahmut.maps.TerrainText;
 
 /** Member-local preview. Only TerrainWorks owns orders, material reservations and salvage. */
 final class WorkOffers {
-    private static final long TTL = 60;
+    private static final long TTL = 200;
     private static final Materials NONE = new Materials(0,0,0);
     private static final String PREFIX = "lastbahmut.01.";
     private static final List<Kind> KINDS = List.of(Kind.values());

@@ -158,6 +158,8 @@ public final class ArrivalFlowGameTest {
             run.drive();
         } finally {
             if (run.scene != null) run.scene.clear();
+            if (run.port != null && run.match.s.departure != null && run.match.s.openedGate == 0)
+                run.port.openGate(OPERATION);
             Battlefield.detach(run.level);
         }
         test.succeed();

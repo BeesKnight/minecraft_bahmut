@@ -7,6 +7,7 @@ import java.util.Locale;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.phys.AABB;
@@ -236,6 +237,12 @@ final class SawmillGame {
         player.setPos(gate.x()+4.5,gate.y(),gate.z()+.5);
         for (int cz=(gate.z()-12)>>4;cz<=(gate.z()+12)>>4;cz++)
             ChunkFixture.paint(level,match.map,gate.x()>>4,cz);
+        // The game tests share a world. A previously stamped chunk can still contain a closed grille.
+        for(int dx=-4;dx<=4;dx++)for(int dy=0;dy<4;dy++) {
+            var cell=new BlockPos(gate.x()+dx,gate.y()+dy,gate.z());
+            var state=level.getBlockState(cell);
+            test.assertTrue(state.isAir(),"Blocked fortress opening before "+stage+" at "+cell+": "+state);
+        }
         try {
             return measure(stage);
         } finally {

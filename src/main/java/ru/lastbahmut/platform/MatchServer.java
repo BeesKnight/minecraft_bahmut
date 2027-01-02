@@ -128,7 +128,7 @@ public final class MatchServer {
     private static Reply result(Match m,Link.Action action,Outcome outcome,String key,String arg) {
         if(action==null)return null;
         return new Reply(UUID.fromString(action.id()),m.s.campaignId,m.s.revision,outcome,
-                key.isEmpty()?"":"lastbahmut.06."+key,arg.isEmpty()?List.of():List.of("lastbahmut.06."+arg));
+                key.isEmpty()?"":translationKey(key),arg.isEmpty()?List.of():List.of(translationKey(arg)));
     }
 
     public static void arrivalInput(ServerPlayer player,String campaignId,
@@ -327,8 +327,12 @@ public final class MatchServer {
         return message(receipt.key(),args.toArray());
     }
 
+    private static String translationKey(String key) {
+        return key.startsWith("lastbahmut.") ? key : "lastbahmut.06."+key;
+    }
+
     private static Component message(String key,Object... arguments) {
-        return Component.translatable("lastbahmut.06."+key,arguments);
+        return Component.translatable(translationKey(key),arguments);
     }
     private static void tell(ServerPlayer p,String text) {
         tell(p,Component.literal(text));

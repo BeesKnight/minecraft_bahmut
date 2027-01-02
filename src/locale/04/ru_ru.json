@@ -5,6 +5,7 @@
   "lastbahmut.04.actors.wreck": "Обломки №%s · /lb salvage",
   "lastbahmut.04.care.ally_wounded": "%1$s ранен у %2$s, %3$s. Подойдите и нажмите %4$s.",
   "lastbahmut.04.care.bearer_lost": "Носилки оставлены. Носильщик отошёл.",
+  "lastbahmut.04.care.confirmation": "На подтверждение есть %s с. Без него продолжаем ждать помощь.",
   "lastbahmut.04.care.headline.approaching": "Медик %s идёт к вам",
   "lastbahmut.04.care.headline.bleeding": "До перевязки",
   "lastbahmut.04.care.headline.calculating": "%s · расчёт пути",
