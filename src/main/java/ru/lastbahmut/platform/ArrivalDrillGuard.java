@@ -22,6 +22,7 @@ import net.neoforged.neoforge.event.entity.player.ArrowLooseEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerContainerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import ru.lastbahmut.arrival.drill.DrillRound.Lane;
 
@@ -86,7 +87,7 @@ public final class ArrivalDrillGuard {
             if (!(event.getEntity() instanceof ServerPlayer player) || !trainee(player)) return;
             var drills = yard.apply(player.serverLevel().getServer());
             var stack = event.getItemStack();
-            if (drills != null && ArrivalKits.issuedTo(player, stack)) {
+            if (drills != null && drills.issued(player, stack)) {
                 if (stack.is(Items.BOW) && drills.practicing(player, Lane.BOW)) return;
                 if ((stack.is(Items.SHIELD) || stack.is(Items.IRON_SWORD))
                         && drills.practicing(player, Lane.MELEE)) return;
@@ -99,7 +100,7 @@ public final class ArrivalDrillGuard {
             if (!(event.getEntity() instanceof ServerPlayer player) || !trainee(player)) return;
             event.setCanceled(true);
             var drills = yard.apply(player.serverLevel().getServer());
-            if (drills != null && event.hasAmmo() && event.getBow().is(Items.BOW))
+            if (drills != null && event.hasAmmo() && event.getBow().is(Items.BOW) && drills.issued(player, event.getBow()))
                 drills.release(player, event.getCharge());
         });
         bus.addListener((AttackEntityEvent event) -> {
@@ -117,7 +118,9 @@ public final class ArrivalDrillGuard {
             if (event.getPlayer() instanceof ServerPlayer player && trainee(player)) {
                 event.setCanceled(true);
                 // Toss already removed the stack. Return that same stack once, never mint a replacement.
-                if (ArrivalKits.temporary(stack)) {
+                var drills = yard.apply(player.serverLevel().getServer());
+                if (ArrivalKits.owned(player, stack)
+                        && (!ArrivalKits.training(stack) || drills != null && drills.issued(player, stack))) {
                     player.getInventory().add(stack);
                     player.inventoryMenu.broadcastFullState();
                 }
@@ -152,6 +155,25 @@ public final class ArrivalDrillGuard {
             if (trainee(event.getEntity()) || event.getEntity().getTags().contains(ArrivalDrillProps.TAG))
                 event.setCanceled(true);
         });
+        bus.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> {
+            if (event.getFrom().equals(ArrivalStation.STATION) && event.getEntity() instanceof ServerPlayer player)
+                leave(yard, player);
+        });
+        bus.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player && station(player)) leave(yard, player);
+        });
+        bus.addListener((PlayerEvent.Clone event) -> {
+            if (event.getOriginal() instanceof ServerPlayer previous && station(previous)) {
+                leave(yard, previous);
+                if (event.getEntity() instanceof ServerPlayer replacement) ArrivalKits.removePractice(replacement);
+            }
+        });
+    }
+
+    private static void leave(Function<MinecraftServer, ArrivalDrills> yard, ServerPlayer player) {
+        var drills = yard.apply(player.serverLevel().getServer());
+        if (drills != null) drills.leave(player);
+        ArrivalKits.removePractice(player);
     }
 
     /** Suppress vanilla predictions in the dedicated station without referencing physical client classes. */
