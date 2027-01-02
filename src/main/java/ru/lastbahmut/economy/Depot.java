@@ -242,6 +242,18 @@ public final class Depot {
         }
         return missing;
     }
+    int arrowSource(long squad,int need) {
+        var unit=staff.squad(squad);
+        if(unit==null || !unit.human || need<=0)return -1;
+        var lead=staff.lead(unit);
+        int source=network.source(lead.x,lead.z,Item.ARROWS,need,Double.MAX_VALUE,true);
+        return source>=0?source:network.source(lead.x,lead.z,Item.ARROWS,1,Double.MAX_VALUE,true);
+    }
+    boolean sendArrows(long squad,int count) {
+        var unit=staff.squad(squad);
+        return unit!=null && unit.human && count>0 && count<=arrowNeed(squad)
+                && network.traffic().sendArrows(network.map(),this,staff,unit,count);
+    }
     public Map<Long,Long> driverTrips() { return Map.copyOf(driverTrips); }
     public long driverId(long trip) {
         if(trip<=0)return 0;
@@ -397,6 +409,9 @@ public final class Depot {
     }
 
     int recipient(Recipe type) { return jobs.get(type).recipient; }
+    void redirect(int source,int target) {
+        for(var job:jobs.values())if(job.recipient==source)job.recipient=target;
+    }
     String location(Recipe type) {
         var selected=jobs.get(type).location;
         return selected==null?type.site:selected;
@@ -413,7 +428,10 @@ public final class Depot {
     int earmarked(int destination,Item item) {
         for (var entry:jobs.entrySet()) if (entry.getKey().product==item) {
             var job=entry.getValue();
-            return job.recipient==destination && job.reserved ? entry.getKey().quantity : 0;
+            if(job.recipient!=destination)return 0;
+            if(job.reserved)return entry.getKey().quantity;
+            // The first outbound cart already reserves the waiting batch via Convoys.incoming.
+            return job.waiting>0 && (network==null || !network.traffic().collecting(entry.getKey()))?job.waiting:0;
         }
         return 0;
     }
@@ -477,10 +495,12 @@ public final class Depot {
         if (job.team==0) return "нет рабочих";
         if (!available.test(location(type))) return "нет снабжения";
         if(network!=null && !network.open(job.recipient))return "склад №"+job.recipient+" закрыт";
+        if(network!=null && !network.supplied(job.recipient))return "склад №"+job.recipient+" отрезан";
         if (!room(type,job)) return "склад №"+job.recipient+" заполнен";
         if (!job.reserved) for (var material : type.inputs.entrySet())
-            if (get(material.getKey())<material.getValue()) return "не хватает · "+Logistics.name(material.getKey())+
-                    " × "+(material.getValue()-get(material.getKey()));
+            if (get(material.getKey())-protectedStock(material.getKey())<material.getValue())
+                return "не хватает · "+Logistics.name(material.getKey())+
+                        " × "+(material.getValue()+protectedStock(material.getKey())-get(material.getKey()));
         return "в работе · "+job.work*100/(type.team*CYCLE)+"%";
     }
 
@@ -509,7 +529,7 @@ public final class Depot {
             if (job.team == 0 || job.remaining < type.quantity || !available.test(location(type))) continue;
             if (job.waiting > 0 || job.limit>0 && job.completed>=job.limit || !room(type,job)) continue;
             if (!job.reserved) {
-                if (type.inputs.entrySet().stream().anyMatch(e -> get(e.getKey()) < e.getValue())) continue;
+                if (!affordable(type)) continue;
                 pay(type,job);
             }
             job.work += job.team*rate(type,job);

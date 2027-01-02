@@ -200,6 +200,10 @@ public final class Convoys {
         return network;
     }
     int players() { return players; }
+    boolean carrying(long trip) {
+        var t=trips.get(trip);
+        return t!=null && t.human && t.loaded && t.boxes()>0;
+    }
     boolean open() { return open; }
     long allocate() { return next++; }
     long nextTrip() { return next; }
@@ -637,6 +641,16 @@ public final class Convoys {
         return trips.values().stream().filter(t->t.route==Route.SUPPLY && t.human && !t.returning
                 && t.squad==squad).mapToInt(t->t.quantity).sum();
     }
+    boolean arrowBusy(long squad) {
+        return trips.values().stream().anyMatch(t->t.squad==squad);
+    }
+    int arrowEta(long squad) {
+        for(var t:trips.values())if(t.squad==squad && !t.returning) {
+            int eta=t.haul.eta();
+            return eta<0?-1:eta+Math.ceilDiv(t.loading,Profile.SECOND);
+        }
+        return -1;
+    }
 
     String millOrder(int made,int destination) { return "millcart_"+made+"_"+destination+"_"+lastMillCart; }
 
@@ -648,6 +662,7 @@ public final class Convoys {
     }
 
     private long pickup(BattleMap map,Depot depot,Recipe type) {
+        if(network!=null && (!network.supplied(0) || !network.supplied(depot.recipient(type))))return 0;
         if(!depot.driver(next))return 0;
         var t = new Trip(next++,Route.COLLECTION,map.spawn(true),true);
         t.type = type;
@@ -671,6 +686,7 @@ public final class Convoys {
         for (Recipe type : depot.production()) {
             if (!depot.waiting(type) || !available.test(depot.location(type))) continue;
             if (collecting(type)) continue;
+            if(network!=null && !network.supplied(depot.recipient(type)))continue;
             if (pickup(map,depot,type)==0) break;
         }
 
@@ -681,27 +697,35 @@ public final class Convoys {
                 var f = army.fighter(id);
                 if (f.archer() && (priority || f.arrows < 6)) need += 24-f.arrows;
             }
-            if (need == 0 || trips.values().stream().anyMatch(t -> t.squad == s.id)) continue;
-            Fighter lead = army.lead(s);
-            int origin=0;
-            if (s.human) {
-                var l=logistics(map,depot);
-                origin=l.source(lead.x,lead.z,Item.ARROWS,need,Double.MAX_VALUE,true);
-                if (origin<0 || !depot.driver(next)) continue;
-                if (!l.withdraw(origin,Map.of(Item.ARROWS,need))) { depot.releaseDriver(next,true); continue; }
-            } else {
-                if (weapons < 1) continue;
-                weapons--;
-            }
-            var start=s.human?network.point(origin):map.spawn(false);
-            var t = new Trip(next++, Route.SUPPLY,start,s.human);
-            t.destination=origin;
-            t.squad = s.id;
-            t.quantity = need;
-            t.loading = 20;
-            t.travel(map,new BattleMap.Point((int)lead.x,64,(int)lead.z),open);
-            trips.put(t.id,t);
+            if(need>0)sendArrows(map,depot,army,s,need);
         }
+    }
+
+    boolean sendArrows(BattleMap map,Depot depot,Army army,Army.Squad s,int need) {
+        if(arrowBusy(s.id))return false;
+        Fighter lead=army.lead(s);
+        int origin=0;
+        if(s.human) {
+            var l=logistics(map,depot);
+            origin=l.source(lead.x,lead.z,Item.ARROWS,need,Double.MAX_VALUE,true);
+            if(origin<0 || !depot.driver(next))return false;
+            if(!l.withdraw(origin,Map.of(Item.ARROWS,need))) {
+                depot.releaseDriver(next,true);
+                return false;
+            }
+        } else {
+            if(weapons<1)return false;
+            weapons--;
+        }
+        var start=s.human?network.point(origin):map.spawn(false);
+        var t=new Trip(next++,Route.SUPPLY,start,s.human);
+        t.destination=origin;
+        t.squad=s.id;
+        t.quantity=need;
+        t.loading=20;
+        t.travel(map,new BattleMap.Point((int)lead.x,64,(int)lead.z),open);
+        trips.put(t.id,t);
+        return true;
     }
 
     public void bridge(BattleMap map, Depot depot, boolean intact, Consumer<String> message) {
@@ -787,6 +811,7 @@ public final class Convoys {
             if (t.route==Route.SUPPLY && t.loading>0) { t.loading--; continue; }
             if (t.leg < t.path.size() && time%3 != 0 && crater != null && crater.test(t.x,t.z)) continue;
             if (!(t.timber==null ? t.move(navigation) : t.moveTimber(navigation))) continue;
+            if(t.human && t.returning && !network.supplied(t.destination))continue;
             if (!t.human && !receiving && t.route != Route.SUPPLY && (t.route != Route.SALVAGE || t.returning))
                 continue;
             switch (t.route) {
@@ -807,7 +832,7 @@ public final class Convoys {
                         home(t,map);
                         continue;
                     }
-                    if (!network.open(t.destination) || !t.cargo.goods.isEmpty() && !credit(t,t.cargo.goods,available)) continue;
+                    if (!t.cargo.goods.isEmpty() && !credit(t,t.cargo.goods,available)) continue;
                     if (t.refit) {
                         network.freight().park(t.cargo.chassis,t.destination);
                         message.accept("Повозка №"+t.cargo.chassis+" возвращена в строй · склад №"+t.destination

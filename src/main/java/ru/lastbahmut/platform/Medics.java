@@ -17,6 +17,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.TeamSignals;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.medical.FieldCare;
 import ru.lastbahmut.medical.MedicalStation;
@@ -164,6 +165,30 @@ final class Medics {
         return Triage.aimed(x-eye.x,y+.75-eye.y,z-eye.z,direction.x,direction.y,direction.z);
     }
 
+    static BattleMap.Point personalHelp(ServerLevel level,ServerPlayer player,Match match) {
+        if(match.campaign==null || !match.active() || match.s.paused || match.s.stalled
+                || player.level()!=level || !player.isAlive() || !Participants.enrolled(player)
+                || match.s.transport.aboard(player))return null;
+        var member=match.s.team.get(Match.id(player));
+        if(member==null || member.needsRestore || member.respawn>0)return null;
+        if(member.down>0) {
+            var injury=member.injury;
+            if(injury==null || injury.care==null || injury.care.phase()==FieldCare.Phase.IN_BED)return null;
+            return new BattleMap.Point((int)Math.floor(injury.x),(int)Math.floor(injury.y),(int)Math.floor(injury.z));
+        }
+        return player.isSpectator()?null:new BattleMap.Point(player.getBlockX(),player.getBlockY(),player.getBlockZ());
+    }
+
+    /** Recheck the actual contact point and sightline before publishing a soldier's position. */
+    static TeamSignals.Target localHelp(ServerLevel level,ServerPlayer player,Match match,long targetId) {
+        if(targetId<=0 || personalHelp(level,player,match)==null || player.isSpectator()
+                || match.s.team.get(Match.id(player)).down>0)return null;
+        var rescue=match.campaign.rescue();
+        var patient=rescue.helpPatient(targetId,match.time());
+        if(patient==null || !npcReachable(level,player,patient.x(),patient.y(),patient.z()))return null;
+        return new TeamSignals.Target(TeamSignals.Kind.HELP,targetId,rescue.helpAddress(targetId,match.time()));
+    }
+
     private static List<Triage.Target> nearby(ServerLevel level,ServerPlayer player,Match match) {
         var targets=new java.util.ArrayList<Triage.Target>();
         if(match.campaign!=null) {
@@ -181,8 +206,7 @@ final class Medics {
             var w=member.injury;
             if(entry.getKey().equals(Match.id(player)) || member.down<=0 || w==null || w.care==null
                     || w.care.phase()==FieldCare.Phase.IN_BED || !reachable(level,player,w))return;
-            var lead=online(level,match,w.care.lead());
-            boolean inTransit=lead!=null && match.s.transport.aboard(lead);
+            boolean inTransit=w.care.lead()!=null && match.s.transport.reserved(UUID.fromString(w.care.lead()));
             targets.add(new Triage.Target("p"+entry.getKey(),member.name,member.down,w.distance(player),
                     aimed(player,w.x,w.y,w.z),w.care.phase()==FieldCare.Phase.BLEEDING,
                     w.care.helper()!=null || w.care.partner()!=null || inTransit,!member.fieldRevived,w.care.lead()!=null));
@@ -411,7 +435,7 @@ final class Medics {
         }
         for(String key:HOSPITALS) {
             var at=match.map.points().get(key);
-            if(at==null || !friendly(match,at))continue;
+            if(at==null || !friendly(match,key,at))continue;
             int free=6-(int)beds.stream().filter(b->b.startsWith(key+"/")).count();
             String reason=free==0?"Все койки заняты":Rescue.stocked(at,supplies)?"":"Нет припасов";
             String title=switch(key) {
@@ -432,13 +456,9 @@ final class Medics {
                 .forEach(w->w.anchor(bearer));
     }
 
-    private static boolean friendly(Match match, BattleMap.Point site) {
+    private static boolean friendly(Match match,String id,BattleMap.Point site) {
         if (match.campaign == null) return true;
-        return match.campaign.objectives().stream().anyMatch(obj -> !obj.magnet()
-                && ru.lastbahmut.maps.Grid.sector(obj.z(),match.map.length())==
-                        ru.lastbahmut.maps.Grid.sector(site.z(),match.map.length())
-                && ru.lastbahmut.maps.Grid.lane(obj.x(),match.map.width())==1
-                && obj.owner().equals("human") && obj.progress() == 0);
+        return match.campaign.friendlyAt(site.x(),site.z()) && match.campaign.ready(id);
     }
 
     private static String hospitalAt(Match match, double x, double y, double z) {
@@ -446,13 +466,13 @@ final class Medics {
             var rescue=match.campaign.rescue();
             var f=rescue.field();
             if(f!=null && Math.hypot(f.x()+.5-x,f.z()+.5-z)<=4
-                    && Math.abs(y-match.campaign.navigation().floor(f.x()+.5,f.z()+.5))<3
+                    && Math.abs(y-f.y())<1.5
                     && rescue.fieldOpen(match.campaign.logistics()))return "field";
         }
         for (String id : HOSPITALS) {
             var site = match.map.points().get(id);
             if (site != null && Math.abs(site.x() + .5 - x) <= 7 && Math.abs(site.z() + .5 - z) <= 7
-                    && Math.abs(site.y() - y) < 3 && friendly(match, site)) return id;
+                    && Math.abs(site.y() - y) < 1.5 && friendly(match,id,site)) return id;
         }
         return null;
     }
@@ -470,7 +490,13 @@ final class Medics {
         if (id == null) return false;
         boolean field=id.equals("field");
         var site = field?match.campaign.rescue().field().site():match.map.point(id);
-        for (int index = 0; index < (field?2:6); index++) {
+        int earlier=0;
+        if(match.campaign!=null && (field || id.equals("hospital")))
+            earlier=match.campaign.rescue().waitingBefore(field,match.time()+patient.down);
+        int capacity=field?2:6;
+        int free=capacity;
+        for(int i=0;i<capacity;i++)if(occupied.contains(id+"/"+i))free--;
+        for (int index = 0; index < capacity && free>earlier; index++) {
             String bed = id + "/" + index;
             if (occupied.contains(bed)) continue;
             String lead=wound.care.lead(),partner=wound.care.partner();
@@ -500,7 +526,7 @@ final class Medics {
             message(player, "Койка занята. Лечение займёт минуту"+cost);
             return true;
         }
-        wound.queuePosition=queuePosition(match,patient,id);
+        wound.queuePosition=queuePosition(match,patient,id)+earlier;
         wound.waitingForBed=true;
         if(player!=null && previousPosition!=wound.queuePosition)
             player.sendSystemMessage(Component.translatable("lastbahmut.04.care.queue",wound.queuePosition));
@@ -512,6 +538,7 @@ final class Medics {
             var other=entry.getValue();
             var injury=other.injury;
             return other.down>0 && injury!=null && injury.care!=null && injury.care.canAdmit()
+                    && (injury.care.lead()==null || !match.s.transport.reserved(UUID.fromString(injury.care.lead())))
                     && ward.equals(hospitalAt(match,injury.x,injury.y,injury.z));
         }).sorted(Comparator.<Map.Entry<String,Match.Member>>comparingInt(e->e.getValue().down)
                 .thenComparing(Map.Entry::getKey)).map(Map.Entry::getValue).toList();

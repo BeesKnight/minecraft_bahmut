@@ -4,6 +4,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.Item;
@@ -54,7 +56,11 @@ final class Classes {
                 default -> Items.IRON_SWORD;
             })>0;
         int food=count(p,Items.BREAD);
-        int arrows=Math.min(64,count(p,Items.ARROW));
+        int arrows=count(p,Items.ARROW);
+        for(var item:p.getInventory().items) {
+            if(item.is(Items.CROSSBOW) && net.minecraft.world.item.CrossbowItem.isCharged(item))arrows++;
+        }
+        arrows=Math.min(64,arrows);
         // Keep unused specialist supplies at the barracks for this life only.
         int paper=me.sparePaper+count(p,Items.PAPER);
         int medicine=me.spareMedicine+count(p,Items.HONEY_BOTTLE);
@@ -67,6 +73,8 @@ final class Classes {
         if(!c.exchangeKit(intact,arrows,ammunition(kit)))
             return "Арсенал · комплектов "+c.kits()+", стрел "+c.arrows()+". Пополните запасы или выберите ближний бой.";
         p.stopUsingItem();
+        me.aimedAt=-1;
+        me.rageEnd=0;
         me.kit=kit;
         me.basicKit=false;
         Participants.equip(p,kit);
@@ -104,12 +112,20 @@ final class Classes {
         m.campaign.setOfficer(Match.id(p),!me.basicKit && me.kit.equals("officer"));
     }
 
-    static Match.Member active(ServerPlayer p, Match m, String kit) {
+    static Match.Member available(ServerPlayer p, Match m) {
         Match.Member me=m.s.team.get(Match.id(p));
-        return me!=null && me.kit.equals(kit) && !me.basicKit && !p.isSpectator() && p.isAlive()
+        return me!=null && !p.isSpectator() && p.isAlive()
             && me.down==0 && me.respawn==0 && !me.needsRestore && !p.isPassenger() && m.campaign!=null
-            && m.active() && !m.s.paused && !m.s.transport.aboard(p)
-            && m.campaign.preparationLeft()==0 ? me : null;
+            && m.active() && !m.s.paused && !m.s.stalled && !m.campaign.paused() && !m.campaign.finished()
+            && !m.s.transport.aboard(p) && (m.s.arrival==null || !m.s.arrival.protectedPlayer(p)) ? me : null;
+    }
+    static Match.Member participant(ServerPlayer p, Match m) {
+        var me=available(p,m);
+        return me!=null && m.campaign.preparationLeft()==0?me:null;
+    }
+    static Match.Member active(ServerPlayer p, Match m, String kit) {
+        var me=participant(p,m);
+        return me!=null && me.role().equals(kit)?me:null;
     }
     static void draw(ServerPlayer player,Match match) {
         if(player.isUsingItem() && player.getUseItem().is(Items.BOW) && player.getTicksUsingItem()==35
@@ -131,11 +147,15 @@ final class Classes {
         if(me==null || me.aimedAt!=p.level().getGameTime())return;
         me.aimedAt=-1;
         arrow.setBaseDamage(arrow.getBaseDamage()*1.35);
-        p.displayClientMessage(Component.literal("§6Прицельный выстрел · +35%"),true);
+        p.displayClientMessage(Component.translatable("lastbahmut.04.combat.aimed").withColor(0xFFAA00),true);
     }
     static void charge(PlayerInteractEvent.RightClickBlock e) {
         if(!(e.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(MatchServer.FRONT)
-                || !e.getItemStack().is(Items.FIRE_CHARGE))return;
+                || e.isCanceled() || !e.getItemStack().is(Items.FIRE_CHARGE))return;
+        // Never allow the block interaction to fall through to vanilla ignition.
+        e.setCancellationResult(InteractionResult.SUCCESS);
+        e.setCanceled(true);
+        if(e.getHand()!=InteractionHand.MAIN_HAND || FieldUse.busy(p))return;
         var level=p.serverLevel();
         var m=Match.of(level);
         var at=e.getPos();
@@ -146,7 +166,7 @@ final class Classes {
         if(m.s.works.siege.breach(level,m,at.getX(),at.getZ(),true)) {
             e.getItemStack().shrink(1);
             level.playSound(null,at,SoundEvents.GENERIC_EXPLODE.value(),SoundSource.BLOCKS,1,.9f);
-            p.displayClientMessage(Component.literal("§6Сапёрный заряд сработал"),true);
-        } else p.displayClientMessage(Component.literal("Цель · вражеские ворота или бункер"),true);
+            p.displayClientMessage(Component.translatable("lastbahmut.04.combat.charge").withColor(0xFFAA00),true);
+        } else p.displayClientMessage(Component.translatable("lastbahmut.04.combat.target"),true);
     }
 }

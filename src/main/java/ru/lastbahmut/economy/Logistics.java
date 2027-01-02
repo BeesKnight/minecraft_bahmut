@@ -227,6 +227,8 @@ public final class Logistics {
     public int wagons(int store) { return freight.parked(store); }
     /** The first crew member is the driver. Empty, enemy and external reinforcement crews have no local ID. */
     public long driverId(long trip) { return depot.driverId(trip); }
+    /** A reserved load is still in the warehouse until boarding has completed. */
+    public boolean carrying(long trip) { return traffic.carrying(trip) || freight.carrying(trip); }
     public String vehicleAt(double x,double z) { return traffic.vehicleAt(x,z); }
     /** A withdrawal wagon already applied damage. Do not halve survivors a second time. */
     public void wreck(double x,double z,Map<Item,Integer> goods) {

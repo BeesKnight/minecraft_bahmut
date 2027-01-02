@@ -18,7 +18,14 @@ public final class Dispatch {
         private Spot copy(long number, long when, String text) {
             return new Spot(author,label,x,z,seen,expires,when,number,target,text);
         }
-        public boolean observed() { return !label.startsWith("Со слов"); }
+        public boolean observed() {
+            if (target.startsWith("word:") || label == null) return false;
+            return switch (label) {
+                case "Пехота", "Обоз", "Командир", "Генерал", "Пушка", "Батарея", "Штаб",
+                        "Башня перевала", "Лагерь", "Бункер" -> true;
+                default -> false;
+            };
+        }
         public boolean confirmed(long now) {
             return seen<=now && now<expires && observed();
         }
@@ -85,6 +92,7 @@ public final class Dispatch {
     }
 
     private Spot create(String author, String target, String label, int x, int z, long now, long arrival) {
+        if (target != null && target.startsWith("word:")) label = "Со слов";
         long ttl = lifetime(label);
         return new Spot(author,label,x,z,now,ttl == Long.MAX_VALUE ? ttl : now + ttl,arrival,next++,target,"");
     }
@@ -349,6 +357,7 @@ public final class Dispatch {
     }
 
     static boolean same(Spot a, Spot b) {
+        if (a.observed() != b.observed()) return false;
         if (!a.target.isEmpty() && !b.target.isEmpty()) return a.target.equals(b.target);
         return a.label.equals(b.label) && a.x == b.x && a.z == b.z;
     }

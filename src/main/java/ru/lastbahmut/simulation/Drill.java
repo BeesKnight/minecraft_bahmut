@@ -13,6 +13,7 @@ final class Drill {
     private double dx,dz;
     private int shields,shield,infantry,archer,medical;
     private boolean hasMedic;
+    private Army army;
     private Fighter previous,leader;
     private Formation shape;
     double x,z;
@@ -23,7 +24,18 @@ final class Drill {
     }
 
     void begin(Army army,Squad s,double tx,double tz) {
+        this.army=army;
         leader=army.lead(s);
+        if(!marching(leader)) {
+            leader=null;
+            for(long id:s.members) {
+                var candidate=army.fighter(id);
+                if(marching(candidate)) {
+                    leader=candidate;
+                    break;
+                }
+            }
+        }
         previous=null;
         var plan=s.plan();
         dx=tx-(s.patrolBack?s.x:s.originX);
@@ -33,19 +45,25 @@ final class Drill {
         else {dx/=n;dz/=n;}
         int tick=grid.tick();
         if(!plan.assigned || tick%5==1) {
-            double goalX=leader.post==null?tx:leader.post.x()+.5;
-            double goalZ=leader.post==null?tz:leader.post.z()+.5;
-            if(passage(leader,goalX,goalZ)) plan.columnUntil=tick+24;
-            plan.narrow=plan.columnUntil>=tick;
+            if(leader!=null && passage(leader,tx,tz)) {
+                // Veterans regroup sooner after clearing a choke point. Keep the same pace and spacing.
+                plan.columnUntil=tick+24-(int)(leader.cohesion()*6);
+            }
+            plan.narrow=leader!=null && plan.columnUntil>=tick;
         }
         shape=plan.narrow?Formation.COLUMN:plan.formation;
         shield=infantry=archer=shields=medical=0;
         hasMedic=false;
         if(shape==Formation.SHIELD)for(long id:s.members) {
             var f=army.fighter(id);
+            if(!marching(f))continue;
             if(f.heavy())shields++;
             if("medic".equals(f.duty))hasMedic=true;
         }
+    }
+
+    private boolean marching(Fighter f) {
+        return f.post==null && !army.passenger(f.id) && army.medicTarget(f.id)==null;
     }
 
     private boolean passage(Fighter leader,double tx,double tz) {
@@ -73,6 +91,10 @@ final class Drill {
     private static int alternate(int i) {return (i+1)/2*(i%2==0?1:-1);}
 
     void offset(Fighter f,int slot) {
+        if(!marching(f)) {
+            x=z=0;
+            return;
+        }
         double side=0,depth=0;
         switch(shape) {
             case COLUMN -> depth=slot*1.12;
@@ -101,7 +123,10 @@ final class Drill {
         if (f.post!=null) {
             f.targetX=f.post.x()+.5;
             f.targetZ=f.post.z()+.5;
-        } else if (f!=leader && leader.distance2(tx,tz)>16*16 && shape!=Formation.COLUMN) {
+            return;
+        }
+        if (!marching(f))return;
+        if (f!=leader && leader.distance2(tx,tz)>16*16 && shape!=Formation.COLUMN) {
             // Keep a moving front instead of converging on distant final slots from the same spawn.
             f.targetX=leader.x+x+dx*2;
             f.targetZ=leader.z+z+dz*2;

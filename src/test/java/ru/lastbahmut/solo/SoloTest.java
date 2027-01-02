@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.google.gson.JsonParser;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.campaign.Campaign.Player;
@@ -143,6 +144,41 @@ class SoloTest {
         assertEquals(100,c.assignments(HERO).getFirst().targetZ());
     }
 
+    @Test void aLostFighterDoesNotCancelTheInitialYardWatch() {
+        var c=Campaign.reserveWinter(23,List.of(HERO),1,4107,true);
+        assertTrue(c.land(23));
+        var squad=c.solo().escort();
+        var far=at(BattleMap.load("long").flags().get(4),true);
+        c.tick(far,List.of());
+        long casualty=c.units().stream().filter(u->u.squad()==squad && !c.isCommander(u.id()))
+                .findFirst().orElseThrow().id();
+        c.killed(casualty);
+        c=Campaign.load(c.save());
+        c.tick(far,List.of());
+        assertEquals(c.openingBattle().z(),c.assignments(HERO).getFirst().targetZ());
+        assertEquals(5,c.units().stream().filter(u->u.squad()==squad).count());
+    }
+
+    @Test void aSeatedEscortStopsTreatingAndKeepsItsOrderUntilDismount() {
+        var c=Campaign.start("normal",1,1,21);
+        var base=BattleMap.load("normal").spawn(true);
+        c.solo(HERO);
+        c.tick(at(base,false),List.of());
+        assertFalse(c.soloAid(base.x(),base.z(),fighter->true));
+        assertEquals(1,c.solo().work());
+        var riders=Set.copyOf(c.passengerEscort(HERO));
+        c.passengerRoster(riders);
+        c.tick(at(base,false),List.of());
+        assertEquals(0,c.solo().work());
+        assertFalse(c.soloAid(base.x(),base.z(),fighter->true));
+        assertEquals(0,c.solo().work());
+        assertEquals("lastbahmut.04.solo.status.aboard",c.solo().statusHint().key());
+        c=Campaign.load(c.save());
+        assertEquals("follow",c.assignments(HERO).getFirst().action());
+        assertEquals(riders,Set.copyOf(c.passengerEscort(HERO)));
+        assertEquals("lastbahmut.04.solo.status.aboard",c.solo().statusHint().key());
+    }
+
     @Test void winterPreparationOffersTheFrontWithoutTouringRearFlags() {
         var map=BattleMap.load("long");
         var c=Campaign.start("long",1,1,2);
@@ -216,6 +252,10 @@ class SoloTest {
         var first=c.solo().order();
         assertEquals("lastbahmut.04.solo.muster",first.key());
         assertEquals(List.of("0"),first.args());
+        var escort=c.solo().statusHint();
+        assertEquals("lastbahmut.04.solo.status.escort.medical",escort.key());
+        assertEquals(List.of(Long.toString(c.solo().escort()),"6","2","3"),escort.args());
+        assertEquals(escort,Campaign.load(c.save()).solo().statusHint());
         c.solo().skip(c.ticks());
         for(int i=0;i<10;i++)c.tick(at(map.spawn(true),true),List.of());
         assertNotEquals(first.caption(),c.solo().order().caption());
@@ -288,6 +328,8 @@ class SoloTest {
         }
         assertNull(c.solo().order());
         assertTrue(c.solo().waiting(c.ticks()).contains("119 с"));
+        assertEquals("lastbahmut.04.solo.status.deferred",c.solo().waitingHint(c.ticks()).key());
+        assertEquals(List.of("119"),c.solo().waitingHint(c.ticks()).args());
         for(int t=30;t<2399;t++)c.tick(player,List.of());
         assertEquals(start+2399,c.ticks());
         assertNull(c.solo().order());

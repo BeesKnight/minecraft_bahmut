@@ -159,4 +159,37 @@ class HospitalSupplyTest {
         assertFalse(rescue.useField(true,stores,map,time));
         assertEquals(Rescue.Supply.MISSING,rescue.payField(stores));
     }
+
+    @Test void aTransferKeepsTheOriginalDeadlineAndCannotBeReversedByAReplay() {
+        dispatch();
+        rescue.playerBeds(Set.of("hospital/0","hospital/1","hospital/2","hospital/3","hospital/4","hospital/5"));
+        run(900);
+        var patient=rescue.patients().getFirst();
+        assertTrue(rescue.queued(patient.id()));
+        int reserve=depot.reserve();
+        rescue.transfer(patient.id(),time,map,true,stores,depot,messages::add);
+        assertEquals(reserve,depot.reserve());
+        assertTrue(stores.deposit(1,Map.of(Item.BANDAGE,4,Item.MATERIAL,8)));
+        rescue.ward("1",stores,map);
+        rescue.transfer(patient.id(),time,map,true,stores,depot,messages::add);
+        rescue.transfer(patient.id(),time,map,true,stores,depot,messages::add);
+        assertEquals(reserve-3,depot.reserve());
+        assertEquals(1,rescue.wagons().size());
+        assertEquals(patient.deadline(),rescue.patients().getFirst().deadline());
+        rescue.playerBeds(Set.of("field/0","field/1"));
+        run(1400);
+        assertEquals(reserve,depot.reserve());
+        assertTrue(rescue.queued(patient.id()));
+        assertTrue(rescue.careStatus(patient.id(),time).field());
+        assertEquals(patient.deadline(),rescue.patients().getFirst().deadline());
+        rescue.transfer(patient.id(),time,map,true,stores,depot,messages::add);
+        assertEquals(reserve,depot.reserve());
+        assertEquals(0,rescue.staff());
+        rescue.playerBeds(Set.of());
+        run(1);
+        assertEquals(6,rescue.patients().getFirst().bed());
+        assertEquals(1,stores.store(1).goods().get(Item.BANDAGE));
+        run(1200);
+        assertEquals(1,rescue.saved());
+    }
 }

@@ -23,9 +23,9 @@ public final class FieldRequests {
         }
     }
     record Origin(Kind kind,long source) {}
-    record Need(Kind kind,long source,int x,int z,String title,String action,String ignored,Text text) {
+    record Need(Kind kind,long source,int x,int z,String title,String action,String ignored,Text text,long expires) {
         Need(Kind kind,long source,int x,int z,String title,String action,String ignored) {
-            this(kind,source,x,z,title,action,ignored,null);
+            this(kind,source,x,z,title,action,ignored,null,Long.MAX_VALUE);
         }
         Origin origin(){return new Origin(kind,source);}
         View show(long id){return new View(id,kind,source,x,z,title,action,ignored,text);}
@@ -48,7 +48,8 @@ public final class FieldRequests {
         }
         void update(List<Need> nearby,Set<Origin> used,FieldRequests ledger,long now,Handoff incoming) {
             // A nearby casualty can interrupt a quiet-period suggestion.
-            var offer=nearby.stream().filter(n->n.kind()!=last && (!used.contains(n.origin())
+            var offer=nearby.stream().filter(n->(n.kind()!=last || n.text()!=null) && n.expires()>now
+                            && (!used.contains(n.origin())
                             || incoming!=null && incoming.origin.equals(n.origin())))
                     .min(java.util.Comparator.comparing(Need::kind)).orElse(null);
             if(current!=null) {
@@ -65,7 +66,7 @@ public final class FieldRequests {
             last=offer.kind;
             boolean transfer=incoming!=null && incoming.origin.equals(offer.origin());
             current=offer.show(transfer?incoming.id:++ledger.sequence);
-            until=transfer?incoming.until:now+SHOW;
+            until=Math.min(offer.expires(),transfer?incoming.until:now+SHOW);
         }
     }
     private final Slot first=new Slot(),second=new Slot();
@@ -81,23 +82,28 @@ public final class FieldRequests {
     private static List<Need> offers(List<Need> original, List<Campaign.Player> online, OperationPlan plan,
                                      int number, Campaign campaign) {
         var offers = new java.util.ArrayList<>(original);
+        var stores = campaign.logistics();
+        boolean command = online.stream().anyMatch(p -> p.active() && plan.number(p.id()) == number
+                && campaign.signalHeadquarters(p.id()));
         for (var event : campaign.settlement().incidents().active()) {
             var cause = event.cause();
             if (online.stream().noneMatch(p -> p.active() && plan.connected(p.id()) && plan.number(p.id()) == number
                     && Math.hypot(p.x() - cause.x(), p.z() - cause.z()) <= 128)) continue;
-            boolean command = online.stream().anyMatch(p -> p.active() && plan.connected(p.id())
-                    && campaign.headquarters(p.id()));
             Need choice = switch (cause.kind()) {
                 case PATROL -> prompt(event, MISSING, "Дозор №" + cause.source() + " не вернулся",
                         "Проверьте последнее место дозора или отправьте туда другой отряд.",
                         "Через 90 с поиск по старому донесению прекратится.");
-                case ISOLATED -> command ? prompt(event, ISOLATED, "Отрезан отряд №" + cause.source(),
+                case ISOLATED -> command && online.stream().anyMatch(p -> p.active() && plan.number(p.id()) == number
+                        && campaign.squads(p.id()).contains(cause.source()))
+                        ? prompt(event, ISOLATED, "Отрезан отряд №" + cause.source(),
                         "Прикажите отойти или верните знамя на пути к тылу.",
                         "Подвоз к отряду остаётся прерванным.") : null;
                 case BANDAGES -> prompt(event, BANDAGES, "Госпиталь ждёт перевязочные материалы",
                         "Подвезите бинты к госпиталю или пополните запас стройматериалов в крепости.",
                         "Новые пациенты ждут свободного комплекта.");
-                case CARGO -> campaign.friendlyAt(cause.x(),cause.z()) ? prompt(event, CARGO,
+                case CARGO -> campaign.friendlyAt(cause.x(),cause.z()) && campaign.roadSafe(cause.x(),cause.z())
+                        && stores.stores().stream().anyMatch(s -> stores.supplied(s.id()))
+                        ? prompt(event, CARGO,
                         "Разбит обоз №" + cause.source(),
                         "Отправьте возницу за грузом или прикройте место до прибытия помощи.",
                         "Пока груз у дороги, склад его не получит.") : null;
@@ -116,7 +122,7 @@ public final class FieldRequests {
 
     private static Need prompt(Incidents.Event e, Kind kind, String title, String action, String ignored) {
         var text = text(kind, e.cause().source(), e.cause().x(), e.cause().z());
-        return new Need(kind, e.id(), e.cause().x(), e.cause().z(), title, action, ignored, text);
+        return new Need(kind, e.id(), e.cause().x(), e.cause().z(), title, action, ignored, text, e.until());
     }
 
     private static Text text(Kind kind, long source, int x, int z) {

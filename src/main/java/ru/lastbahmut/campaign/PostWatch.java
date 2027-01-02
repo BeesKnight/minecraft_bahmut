@@ -20,6 +20,8 @@ final class PostWatch {
         for(int i=0;i<3;i++) {
             var f=front.flag(i);
             if(f.owner()!=Front.HUMAN || f.challenger()!=Front.NEUTRAL || f.disputed())return false;
+            if (army.fighters().stream().anyMatch(unit -> !unit.human && unit.distance2(f.x,f.z) <= 48*48))
+                return false;
         }
         for(var f:front.magnets())if(f.owner()==Front.HUMAN &&
                 (f.disabled() || f.challenger()!=Front.NEUTRAL || f.disputed()))return false;
@@ -40,7 +42,8 @@ final class PostWatch {
 
     void update(Army army,BattleMap map,Front front,long time,int objective) {
         var patrol=army.squad(team);
-        if(patrol==null || patrol.members.size()<2 || objective<3 || !homeSecure(army,front)) {
+        if(patrol==null || patrol.members.size()<2 || objective<3 || objective>=front.flags().size()
+                || !homeSecure(army,front)) {
             recall(army,map);
             return;
         }

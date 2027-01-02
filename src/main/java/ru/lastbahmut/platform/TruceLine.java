@@ -12,7 +12,8 @@ final class TruceLine {
 
     static boolean closed(Match match) {
         return match.map!=null && match.map.sectors()>0 && (match.s.phase==Match.Phase.LOBBY
-                || match.active() && match.campaign!=null && match.campaign.preparationLeft()>0);
+                || match.active() && match.campaign!=null && match.campaign.openingBattle()==null
+                    && match.campaign.preparationLeft()>0);
     }
 
     static void check(ServerLevel level, Match m, ServerPlayer player) {
@@ -25,14 +26,15 @@ final class TruceLine {
                     && player.getZ()<line-1 && player.getZ()>=0 && player.getX()>=0 && player.getX()<m.map.width())
                 member.trucePosition=player.position();
             if(player.getZ()>=line-12 && player.tickCount%40==0)
-                player.displayClientMessage(Component.literal("Перемирие · граница по Z "+line+" до сигнала"),true);
+                player.displayClientMessage(Component.translatable("lastbahmut.04.truce.boundary",line),true);
             return;
         }
         // Walking back across the line is not a logout. Keep a carried casualty with its bearer.
         if(m.s.transport.aboard(player))m.s.transport.disconnect(level,player,m);
         player.stopRiding();
         Vec3 at=member.trucePosition;
-        if(at==null || !level.noCollision(player,player.getBoundingBox().move(at.subtract(player.position())))
+        if(at==null || at.z >= line || at.z < 0 || at.x < 0 || at.x >= m.map.width()
+                || !level.noCollision(player,player.getBoundingBox().move(at.subtract(player.position())))
                 || !level.getBlockState(net.minecraft.core.BlockPos.containing(at.x,at.y-.1,at.z)).blocksMotion()) {
             var spawn=m.map.spawn(true);
             at=new Vec3(spawn.x()+.5,spawn.y(),spawn.z()+.5);
@@ -43,6 +45,6 @@ final class TruceLine {
         Medics.anchorStretcher(m,player);
         var wound=member.injury;
         if(wound!=null && wound.z>=line)wound.anchor(player);
-        player.displayClientMessage(Component.literal("До сигнала оставайтесь в первом секторе · Z < "+line),true);
+        player.displayClientMessage(Component.translatable("lastbahmut.04.truce.return",line),true);
     }
 }

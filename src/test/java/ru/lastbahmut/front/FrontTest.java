@@ -93,6 +93,48 @@ class FrontTest {
         assertFalse(front.supplyLink(0,front.flags().size()-1,false));
     }
 
+    @Test void anUnseenBasementCannotContestAndAGenuineDisputeSurvivesReload() {
+        var front = setup(true);
+        var flag = front.flag(4);
+        front.flagAccess((point,x,z,actor,unit) -> !"basement".equals(actor));
+        front.present(flag.x,flag.z,true,true,"guard",0);
+        front.present(flag.x,flag.z,false,true,"basement",0);
+        front.advance(1,events::add);
+        assertFalse(flag.disputed());
+        assertTrue(flag.ready(1));
+        front.present(flag.x,flag.z,true,true,"guard",0);
+        front.present(flag.x,flag.z,false,true,"attacker",0);
+        front.advance(2,events::add);
+        assertTrue(flag.disputed());
+        assertFalse(flag.ready(2));
+        var json = new com.google.gson.Gson();
+        var restored = json.fromJson(json.toJson(front),Front.class);
+        restored.validate(setup(true),2);
+        assertTrue(restored.flag(4).disputed());
+        assertFalse(restored.flag(4).ready(2));
+        restored.present(flag.x,flag.z,true,true);
+        restored.advance(3,events::add);
+        assertTrue(restored.flag(4).ready(3));
+    }
+
+    @Test void simultaneousFightingOnTwoFlanksSharesNeitherProgressNorOpponents() {
+        var front = setup(true);
+        var west = front.flag(3);
+        var east = front.flag(5);
+        for (int time=1; time<=Front.PLANT+Front.FLAG; time++) {
+            front.present(west.x,west.z,true,true);
+            front.present(east.x,east.z,true,true);
+            front.present(east.x,east.z,false,true);
+            front.advance(time,events::add);
+        }
+        assertEquals(Front.HUMAN,west.owner());
+        assertEquals(Front.NEUTRAL,east.owner());
+        assertTrue(east.disputed());
+        assertEquals(0,east.progress());
+        assertEquals(1,front.gains(true));
+        assertEquals(Front.NEUTRAL,front.winner());
+    }
+
     @Test void controlSurvivesIsolationAndRequiresAPlantAndAFullMinute() {
         var f = setup(false);
         assertTrue(f.flag(4).supplied());

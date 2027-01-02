@@ -181,7 +181,8 @@ class OperationPlanTest {
         var c=party();
         assertTrue(c.openFront("lead",1));
         assertTrue(c.skipPreparation());
-        var squad=List.of(new Campaign.Player("lead",508,750,true),new Campaign.Player("scout",508,750,true));
+        var squad=List.of(new Campaign.Player("lead",508,750,true),new Campaign.Player("scout",508,750,true),
+                new Campaign.Player("engineer",500,100,true));
         for(int i=0;i<1910;i++) {
             if(i%20==0)for(var f:c.units())
                 if(!f.human() && Math.hypot(f.x()-508,f.z()-750)<24)c.killed(f.id());

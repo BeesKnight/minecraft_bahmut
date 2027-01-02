@@ -170,6 +170,24 @@ class LogisticsTest {
         traffic.validate(map,depot,true);
     }
 
+    @Test void manualShiftCannotConsumeProtectedMaterialsAndOnlyPaysOnceAfterReplenishment() {
+        assertTrue(depot.opening(0,0,0,1,1,20));
+        assertTrue(depot.spend(Item.MATERIAL,depot.get(Item.MATERIAL)-20));
+        assertTrue(network.production(Recipe.REINFORCED,4,0,1,1));
+        int iron=depot.get(Item.IRON);
+        depot.second(0,site->true);
+        assertFalse(network.progress(Recipe.REINFORCED).reserved());
+        assertEquals(iron,depot.get(Item.IRON));
+        assertEquals(20,depot.get(Item.MATERIAL));
+        assertTrue(network.deposit(0,Map.of(Item.MATERIAL,20)));
+        depot.second(0,site->true);
+        assertTrue(network.progress(Recipe.REINFORCED).reserved());
+        assertEquals(iron-10,depot.get(Item.IRON));
+        assertEquals(20,depot.get(Item.MATERIAL));
+        depot.second(0,site->true);
+        assertEquals(iron-10,depot.get(Item.IRON));
+    }
+
     @Test void reattachingTheSameFieldStoreCannotCreditItsBuildingStockAgain() {
         int id=network.field(7,163,120,30,true,8,2,158,120);
         assertTrue(network.withdraw(id,Map.of(Item.MATERIAL,3)));
@@ -191,6 +209,7 @@ class LogisticsTest {
         assertTrue(order(Mode.ONCE,0,1,128,Transport.WAGON)>0);
         run(20);
         long trip=network.trips().getFirst().id();
+        assertFalse(network.carrying(trip));
         var source=network.store(0);
         var flag=front.flag(front.slot(source.x(),source.z()));
         front.present(flag.x,flag.z,true,true);
@@ -205,7 +224,10 @@ class LogisticsTest {
         assertEquals(128,network.incoming(1,Item.ARROWS));
         front.advance(121,events::add);
         assertTrue(network.supplied(0));
+        run(30);
+        assertTrue(network.carrying(trip));
         run(1200);
+        assertFalse(network.carrying(trip));
         assertEquals(stock-128,stock(0,Item.ARROWS));
         assertEquals(128,stock(1,Item.ARROWS));
         assertEquals(0,depot.drivers());

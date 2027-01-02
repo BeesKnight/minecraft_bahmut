@@ -138,6 +138,7 @@ final class Quartermaster {
                     var lock=ProductionPlan.access(m.campaign,l.location(recipe));
                     if(!lock.isEmpty())return lock;
                     if(!l.open(num(a[4])))return "Этот склад закрыт";
+                    if(!l.supplied(num(a[4])))return "Этот склад отрезан";
                 }
                 boolean ok=l.production(recipe,num(a[3]),num(a[4]),num(a[5]),num(a[6]));
                 return ok?"Смена назначена · склад №"+a[4]:"Проверьте штат, лимит, склад и ожидающую партию.";

@@ -12,6 +12,34 @@ import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
 
 class RearPlannerTest {
+    @Test void manualArrowApprovalSuppliesTheSelectedSquadOnceEvenAcrossReload() {
+        var c=Campaign.start("long",1,3,4107);
+        c.roster(java.util.List.of("a","b","c"));
+        c.commanders("a","");
+        assertTrue(c.skipPreparation());
+        var archer=c.units().stream().filter(u->u.human() && u.role().equals("archer")).findFirst().orElseThrow();
+        for(int i=0;i<5;i++)assertTrue(c.shoot(archer.id()));
+        var l=c.logistics();
+        var planner=l.planner();
+        planner.mode(RearPlanner.Mode.MANUAL);
+        assertTrue(planner.request(c,new RearPlanner.Request(ARROWS,archer.squad(),1,4)));
+        var quote=planner.quotes(c).getFirst();
+        assertEquals(RearPlanner.Status.READY,quote.status());
+        assertEquals(5,quote.need());
+        assertEquals(5,quote.shipment());
+        int arrows=l.depot().get(Depot.Item.ARROWS);
+        assertTrue(planner.approve(c,ARROWS,quote.revision(),quote.made()));
+        assertFalse(planner.approve(c,ARROWS,quote.revision(),quote.made()));
+        assertEquals(arrows-5,l.depot().get(Depot.Item.ARROWS));
+        var loaded=Campaign.load(c.save());
+        var waiting=loaded.logistics().planner().quotes(loaded).getFirst();
+        assertEquals(RearPlanner.Status.WAITING,waiting.status());
+        assertEquals(5,waiting.incoming());
+        assertTrue(loaded.arrowDelivery(archer.squad()));
+        assertFalse(loaded.logistics().planner().approve(loaded,ARROWS,waiting.revision(),waiting.made()));
+        assertEquals(arrows-5,loaded.logistics().depot().get(Depot.Item.ARROWS));
+    }
+
     @Test void depletedEmergencyBandagesStillAllowTheClothSupplyChainToBePlanned() {
         var c=Campaign.reserveWinter(1,java.util.List.of("player"),3,4107,true);
         assertTrue(c.land(1));

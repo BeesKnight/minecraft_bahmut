@@ -66,7 +66,7 @@ final class CampaignRescue {
     }
 
     private static String stage(Rescue.Wagon wagon) {
-        if(wagon.leg()!=Leg.UNLOAD && wagon.leg()!=Leg.LOAD) {
+        if(wagon.leg()!=Leg.LOAD) {
             if(wagon.routeStatus()==ru.lastbahmut.maps.routing.Routing.Status.NO_PATH)return "путь закрыт";
             if(wagon.routeStatus()==ru.lastbahmut.maps.routing.Routing.Status.CALCULATING)return "расчёт пути";
         }
@@ -109,7 +109,9 @@ final class CampaignRescue {
                 boolean aisle = t.leg() == Leg.UNLOAD;
                 double x = t.teamX()+(aisle ? 0 : direction*1.25);
                 double z = t.teamZ()+(aisle ? direction : 0);
-                actor(level,"team"+t.id()+"/"+direction,x,t.teamY(),z,"§a✚ Санитар",true);
+                long id=t.crew().isEmpty()?0:t.crew().get(direction<0?1:2);
+                var member=campaign.serviceRecord(id);
+                if(member!=null)actor(level,"team"+id,x,t.teamY(),z,"§a✚ "+member.name(),true);
             }
         }
         for (var p : rescue.patients()) {

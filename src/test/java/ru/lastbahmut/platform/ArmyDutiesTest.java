@@ -7,6 +7,25 @@ import ru.lastbahmut.api.Board;
 import ru.lastbahmut.campaign.Campaign;
 
 class ArmyDutiesTest {
+    @Test void shortCampaignsUseTheFirstFrontAndStopGuidanceAfterDeparture() {
+        for(var profile:List.of("blitz","normal")) {
+            var c=Campaign.start(profile,1,2,4107);
+            c.roster(List.of("a","b"));
+            c.skipPreparation();
+            var flag=c.objectives().stream().filter(f->!f.magnet() && !f.owner().equals("human"))
+                    .findFirst().orElseThrow();
+            for(var kit:Board.KITS) {
+                var duty=ArmyDuties.forKit(c,"a",kit,true);
+                assertEquals("lastbahmut.04.duty.march."+kit,duty.key());
+                assertEquals(flag.x(),duty.x());
+                assertEquals(flag.z(),duty.z());
+            }
+            assertNull(ArmyDuties.forKit(c,"outsider","medic",true));
+            c.disconnected("a");
+            assertNull(ArmyDuties.forKit(c,"a","medic",true));
+        }
+    }
+
     @Test void allNineKitsHaveFieldWorkDuringTheOpeningAndOnTheMarch() {
         var c=Campaign.reserveWinter(91,List.of("a","b"),1,4107,true);
         assertTrue(c.land(91));

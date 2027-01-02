@@ -13,16 +13,16 @@ public final class ArmyDuties {
 
     static Duty forPlayer(ServerPlayer player,Match match) {
         var id=Match.id(player);
-        var member=match.s.team.get(id);
-        if(member==null || !match.active() || match.s.paused || member.down>0 || member.respawn>0
-                || member.needsRestore || !player.isAlive() || player.isSpectator() || player.isPassenger()
-                || match.s.transport.aboard(player))return null;
+        var member=Classes.available(player,match);
+        if(member==null)return null;
         var inventory=player.getInventory();
         boolean equipped=!member.basicKit && switch(member.kit) {
             case "viking" -> inventory.countItem(Items.IRON_AXE)>0;
             case "knight" -> inventory.countItem(Items.SHIELD)>0;
             case "sniper" -> inventory.countItem(Items.BOW)>0 && inventory.countItem(Items.ARROW)>0;
-            case "archer" -> inventory.countItem(Items.CROSSBOW)>0 && inventory.countItem(Items.ARROW)>0;
+            case "archer" -> inventory.countItem(Items.CROSSBOW)>0 && (inventory.countItem(Items.ARROW)>0
+                    || inventory.items.stream().anyMatch(stack -> stack.is(Items.CROSSBOW)
+                    && net.minecraft.world.item.CrossbowItem.isCharged(stack)));
             case "medic" -> inventory.countItem(Items.PAPER)>0;
             case "engineer" -> inventory.countItem(Items.IRON_SHOVEL)>0;
             case "scout" -> inventory.countItem(Items.SPYGLASS)>0;
@@ -37,8 +37,8 @@ public final class ArmyDuties {
         if(campaign==null || actor==null || kit==null || campaign.finished() || campaign.paused()
                 || !Board.KITS.contains(kit))return null;
         var operation=campaign.operation(actor);
-        if(operation==null || operation.target()==null)return null;
         var map=campaign.navigation().map();
+        if(campaign.operationWing(actor)==0 || operation==null && map.id().equals("long"))return null;
         String prefix="lastbahmut.04.duty.";
         if(!equipped) {
             if(!campaign.armoryOpen())return null;
@@ -47,8 +47,21 @@ public final class ArmyDuties {
         }
         var opening=campaign.openingBattle();
         boolean gate=opening!=null && opening.active();
-        int x=gate?opening.x():operation.target().x();
-        int z=gate?opening.z():operation.target().z();
+        int x,z;
+        if(gate) {
+            x=opening.x();
+            z=opening.z();
+        } else if(operation!=null && operation.target()!=null) {
+            x=operation.target().x();
+            z=operation.target().z();
+        } else {
+            // Short campaigns have no operation plan. Use the first contested or unclaimed flag.
+            var flag=campaign.objectives().stream().filter(f->!f.magnet() && !f.disabled()
+                    && (!f.owner().equals("human") || f.progress()>0)).findFirst().orElse(null);
+            if(flag==null)return null;
+            x=flag.x();
+            z=flag.z();
+        }
         if(gate && kit.equals("engineer")) {
             var start=map.spawn(true);
             x=start.x();

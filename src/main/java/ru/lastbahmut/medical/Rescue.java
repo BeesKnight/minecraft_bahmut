@@ -42,7 +42,9 @@ public final class Rescue {
     public record Patient(long id, long squad, Phase phase, long deadline, double x, double y, double z, int bed, int cart) {}
     public record Wagon(int id, Leg leg, double x, double y, double z, float yaw, int aboard,
                         double teamX, double teamY, double teamZ, int reserved, long unloading,
-                        Routing.Status routeStatus) {}
+                        Routing.Status routeStatus,List<Long> crew) {
+        public Wagon { crew=List.copyOf(crew); }
+    }
     public record Dressing(long id, String player, double x, double y, double z, long attempt) {}
     public record CareStatus(long helper, String volunteer, long remaining, int queuePosition,
                              boolean field, boolean approaching) {}
@@ -105,7 +107,7 @@ public final class Rescue {
         VeteranReserve.Record veteran;
         long id, squad, deadline, helper, ready, approachUntil, attempt;
         int bed = -1, cart, arrows;
-        boolean atField,leader;
+        boolean atField,leader,transferred;
         double x,y,z;
         Phase phase = Phase.BLEEDING;
         String player,dressedBy;
@@ -118,11 +120,12 @@ public final class Rescue {
 
     private static final class Trip {
         int id, work;
-        boolean toField;
+        boolean toField,transfer;
         Routing.Status routeStatus=Routing.Status.CALCULATING;
         double x,y,z,teamX,teamY,teamZ,stop;
         float yaw;
         Leg leg = Leg.OUT;
+        List<Long> crew=List.of();
         final List<Long> pickups = new ArrayList<>(), aboard = new ArrayList<>();
     }
 
@@ -240,6 +243,32 @@ public final class Rescue {
         return w!=null && w.leader && w.available() && w.player==null;
     }
     public boolean wounded(long id) { return roster.containsKey(id); }
+    public boolean queued(long id) {
+        var wound=roster.get(id);
+        return wound!=null && wound.phase==Phase.QUEUED;
+    }
+
+    /** A player and a soldier share the ward. At equal deadlines the soldier is first. */
+    public int waitingBefore(boolean atField,long deadline) {
+        int earlier=0;
+        for(var patient:roster.values())if(patient.phase==Phase.QUEUED && patient.atField==atField
+                && patient.deadline<=deadline)earlier++;
+        return earlier;
+    }
+
+    /** A help signal names the current casualty, never a departed fighter or a treatment bed. */
+    public BattleMap.Point helpAddress(long id,long now) {
+        var wound=helpPatient(id,now);
+        if(wound==null)return null;
+        return new BattleMap.Point((int)Math.floor(wound.x),(int)Math.floor(wound.y),(int)Math.floor(wound.z));
+    }
+
+    public Patient helpPatient(long id,long now) {
+        var wound=roster.get(id);
+        if(wound==null || !wound.available() || wound.deadline<=now || wound.player!=null
+                || wound.helper!=0 || wound.y<=0)return null;
+        return patient(wound);
+    }
     public boolean busy(String player) {
         return roster.values().stream().anyMatch(w -> player.equals(w.player));
     }
@@ -338,7 +367,7 @@ public final class Rescue {
     public List<Wagon> wagons() {
         return trips.stream().map(t -> new Wagon(t.id,t.leg,t.x,t.y,t.z,t.yaw,t.aboard.size(),
                 t.teamX,t.teamY,t.teamZ,t.pickups.size(),t.leg == Leg.UNLOAD && t.work > 0 && !t.aboard.isEmpty()
-                        ? t.aboard.getFirst() : 0,t.routeStatus)).toList();
+                        ? t.aboard.getFirst() : 0,t.routeStatus,t.crew)).toList();
     }
 
     public void down(Army.Fighter f, long time, Consumer<String> message) {
@@ -417,13 +446,13 @@ public final class Rescue {
 
     private boolean canReach(Wound wound,Trip trip,long now,BattleMap map,boolean local) {
         var start=new Routing.Position(trip.x,trip.y,trip.z);
-        var patient=new Routing.Position(wound.x,wound.y,wound.z);
+        var patient=pickup(trip,wound,map);
         var ward=destination(map,local);
         long revision=navigation.routing().revision();
         var preview=wound.preview;
         if(preview==null || preview.revision!=revision || !preview.start.equals(start)
                 || !preview.patient.equals(patient) || !preview.ward.equals(ward)) {
-            var search=navigation.routing().search(start,patient,5,AMBULANCE,Routing.Conditions.OPEN);
+            var search=navigation.routing().search(start,patient,pickupRadius(trip),AMBULANCE,Routing.Conditions.OPEN);
             preview=wound.preview=new Preview(start,patient,ward,revision,search,null);
         }
         var out=preview.outbound.advance(1024,1_000_000L);
@@ -435,7 +464,7 @@ public final class Rescue {
         }
         var back=preview.inbound.advance(1024,1_000_000L);
         if(back.status()!=Routing.Status.READY && back.status()!=Routing.Status.ARRIVED)return false;
-        double distance=Math.hypot(pickup.x()-patient.x(),pickup.z()-patient.z());
+        double distance=Math.hypot(pickup.x()-wound.x,pickup.z()-wound.z);
         long ticks=(long)Math.ceil(out.ticks())+(long)Math.ceil(back.ticks())
                 +(long)Math.ceil(distance/.2)+(long)Math.ceil(distance/.125)+240;
         return now+ticks<wound.deadline;
@@ -443,20 +472,16 @@ public final class Rescue {
 
     public String request(long id, long now, BattleMap map, boolean bridge, Depot depot, Consumer<String> message) {
         if (trips.size() >= FLEET) return "Обе санитарные повозки в рейсе";
-        var candidates = roster.values().stream().filter(Wound::available)
+        var candidates = roster.values().stream().filter(w->w.available() && w.deadline>now)
                 .sorted(URGENCY).toList();
         var first = id == 0 && !candidates.isEmpty() ? candidates.getFirst() : roster.get(id);
-        if (first == null || !first.available()) return "Нет свободной заявки на эвакуацию";
-        if (!depot.enlist(3,false)) return "Нужны два носильщика и возница из резерва";
+        if (first == null || !first.available() || first.deadline<=now) return "Нет свободной заявки на эвакуацию";
         var trip=outbound(first,map);
+        if(!dispatch(trip,first,depot))return "Нужны два носильщика и возница из резерва";
         double river=map.point("bridge").z();
-        trips.add(trip);
-        trip.pickups.add(first.id);
-        first.cart = trip.id;
-        first.preview=null;
         for (var w : candidates) {
             if (trip.pickups.size() >= CAPACITY) break;
-            if (w != first && Math.hypot(w.x-first.x,w.z-first.z) <= 12
+            if (w != first && w.deadline>now && Math.abs(w.y-first.y)<=2 && Math.hypot(w.x-first.x,w.z-first.z) <= 12
                     && (first.z - river)*(w.z - river) >= 0) {
                 trip.pickups.add(w.id);
                 w.cart = trip.id;
@@ -477,6 +502,43 @@ public final class Rescue {
         return order;
     }
 
+    private boolean dispatch(Trip trip,Wound first,Depot depot) {
+        if(!depot.enlist(3,false))return false;
+        if(army!=null)trip.crew=List.of(army.issueStaff("ambulance_driver"),
+                army.issueStaff("stretcher"),army.issueStaff("stretcher"));
+        trips.add(trip);
+        trip.pickups.add(first.id);
+        first.cart=trip.id;
+        first.preview=null;
+        return true;
+    }
+
+    /** A transfer is an explicit single-patient order. It retains the original medical deadline. */
+    public String transfer(long id,long now,BattleMap map,boolean hospital,Logistics stores,
+                           Depot depot,Consumer<String> message) {
+        var patient=roster.get(id);
+        if(patient==null || patient.phase!=Phase.QUEUED || patient.deadline<=now || patient.cart!=0)
+            return "Пациент больше не ждёт койку";
+        if(patient.transferred)return "Перевод этого раненого уже выполнен";
+        if(trips.size()>=FLEET)return "Обе санитарные повозки в рейсе";
+        boolean local=!patient.atField;
+        if(local ? !useField(false,stores,map,now)
+                : !hospital || (occupied(now)&63)==63 || !stocked(map.point("hospital"),stores))
+            return "Нет доступной койки с припасами для перевода";
+        var trip=outbound(patient,map);
+        trip.toField=local;
+        trip.transfer=true;
+        if(navigation!=null && !canReach(patient,trip,now,map,local))
+            return "Проверьте дорогу и оставшийся срок эвакуации";
+        if(!dispatch(trip,patient,depot))return "Нужны два носильщика и возница из резерва";
+        patient.phase=Phase.STABLE;
+        patient.atField=false;
+        patient.transferred=true;
+        String order="Санитарная повозка "+trip.id+" • перевод №"+id+" в "+(local?"лазарет":"госпиталь");
+        message.accept(order);
+        return order;
+    }
+
     public void tick(long now, BattleMap map, boolean bridge, boolean hospital, Army army, Depot depot,
                      Consumer<String> message) {
         tick(now,map,bridge,hospital,army,depot,null,message);
@@ -489,7 +551,7 @@ public final class Rescue {
         dress(now,army,depot,message);
         for (var iter = trips.iterator(); iter.hasNext();) {
             var t=iter.next();
-            if(field!=null && (t.leg==Leg.RETURN && now%20==0 || t.leg==Leg.UNLOAD && t.work==0)){
+            if(!t.transfer && field!=null && (t.leg==Leg.RETURN && now%20==0 || t.leg==Leg.UNLOAD && t.work==0)){
                 boolean redirect=useField(hospital,stores,map,now);
                 if(redirect!=t.toField){
                     t.toField=redirect;
@@ -499,6 +561,7 @@ public final class Rescue {
             }
             if (advance(t,map,bridge,now,message)) {
                 if(navigation!=null)navigation.routing().forget(routeId(t));
+                for(long id:t.crew)if(!army.releaseStaff(id))throw new IllegalStateException("Нет санитара №"+id);
                 depot.releaseStaff(3);
                 iter.remove();
             }
@@ -578,7 +641,8 @@ public final class Rescue {
     }
 
     private boolean reachable(Army.Fighter f,double x,double y,double z,long now) {
-        return f!=null && f.human && f.shelterUntil<=now && (soloBusy==null || !soloBusy.test(f.id))
+        return f!=null && f.human && f.shelterUntil<=now && (army==null || !army.passenger(f.id))
+                && (soloBusy==null || !soloBusy.test(f.id))
                 && (visibility==null || Math.abs(f.y-y)<=2 && visibility.visible(f.x,f.y+1.6,f.z,x,y+.75,z));
     }
 
@@ -651,6 +715,15 @@ public final class Rescue {
         return new Routing.Position(ward.x()+.5,ward.y(),ward.z()-(local?4.5:13.5));
     }
 
+    private Routing.Position pickup(Trip trip,Wound patient,BattleMap map) {
+        if(trip.transfer)return destination(map,!trip.toField);
+        return new Routing.Position(patient.x,patient.y,patient.z);
+    }
+
+    private static double pickupRadius(Trip trip) {
+        return !trip.transfer?5:trip.toField?0:3;
+    }
+
     private boolean travel(Trip trip,BattleMap map,boolean bridge,boolean home,Consumer<String> message) {
         navigation.bridge(bridge);
         var routes=navigation.routing();
@@ -662,8 +735,8 @@ public final class Rescue {
             radius=trip.toField?3:0;
         } else {
             var first=roster.get(trip.pickups.getFirst());
-            destination=new Routing.Position(first.x,first.y,first.z);
-            radius=5;
+            destination=pickup(trip,first,map);
+            radius=pickupRadius(trip);
         }
         var next=routes.step(routeId(trip),from,destination,radius,AMBULANCE,Routing.Conditions.OPEN);
         var status=routes.status(routeId(trip));
@@ -777,19 +850,24 @@ public final class Rescue {
                 }
             }
             case UNLOAD -> {
-                if (t.aboard.isEmpty()) return true;
+                if (t.aboard.isEmpty()) return walk(t,t.x,t.y,t.z,.225);
                 var p = roster.get(t.aboard.getFirst());
-                // A six-second handoff carries the litter through the front door and back.
-                double f = Math.min(1,++t.work/60.0);
                 var ward = t.toField?field.site():map.point("hospital");
-                p.x = t.x + (ward.x()-t.x)*Math.min(1,f*3);
-                p.z = t.z + (ward.z()-t.z)*f;
-                p.y = feet(p.x,p.y,p.z);
-                double team = Math.min(f,(120-t.work)/60.0);
-                t.teamX = t.x + (ward.x()-t.x)*Math.min(1,team*3);
-                t.teamZ = t.z + (ward.z()-t.z)*team;
-                t.teamY = feet(t.teamX,t.teamY,t.teamZ);
-                if (t.work < 120) return false;
+                if(t.work<60) {
+                    boolean arrived=walk(t,ward.x()+.5,ward.y(),ward.z()+.5,.225);
+                    if(navigation!=null && (t.routeStatus==Routing.Status.NO_PATH
+                            || t.routeStatus==Routing.Status.CALCULATING))return false;
+                    p.x=t.teamX;
+                    p.y=t.teamY;
+                    p.z=t.teamZ;
+                    if(!arrived) {
+                        t.work=1;
+                        return false;
+                    }
+                    t.work=60;
+                    return false;
+                }
+                if(!walk(t,t.x,t.y,t.z,.225))return false;
                 t.work = 0;
                 p.phase = Phase.QUEUED;
                 p.atField=t.toField;
@@ -817,10 +895,16 @@ public final class Rescue {
             else if(!roster.containsKey(smith))require(lost>0);
         }
         Set<Integer> carts = new HashSet<>(), beds = new HashSet<>();
-        Set<Long> assigned = new HashSet<>(), helpers = new HashSet<>();
+        Set<Long> assigned = new HashSet<>(), helpers = new HashSet<>(), crew = new HashSet<>();
         Set<String> players = new HashSet<>();
         for (var t : trips) {
             require(!t.toField || field!=null);
+            require(!t.transfer || t.aboard.size()+t.pickups.size()<=1);
+            require(t.crew!=null && (t.crew.isEmpty() || t.crew.size()==3));
+            for(int i=0;i<t.crew.size();i++) {
+                var id=t.crew.get(i);
+                require(id!=null && crew.add(id) && army.staff(id,i==0?"ambulance_driver":"stretcher"));
+            }
             require(t.id >= 1 && t.id <= FLEET && carts.add(t.id) && t.leg != null && t.routeStatus!=null
                     && t.work >= 0 && t.work < 120 && Float.isFinite(t.yaw)
                     && t.stop >= 0 && t.stop < map.length() && inside(map,t.x,t.z) && inside(map,t.teamX,t.teamZ)
@@ -828,10 +912,12 @@ public final class Rescue {
                     && t.aboard.size()+t.pickups.size() <= CAPACITY);
             for (long id : t.aboard) {
                 var w = roster.get(id);
+                require(!t.transfer || w!=null && w.transferred);
                 require(assigned.add(id) && w != null && w.cart == t.id && w.phase == Phase.RIDING);
             }
             for (long id : t.pickups) {
                 var w = roster.get(id);
+                require(!t.transfer || w!=null && w.transferred);
                 require(assigned.add(id) && w != null && w.cart == t.id
                         && (w.phase == Phase.BLEEDING || w.phase == Phase.STABLE || w.phase == Phase.CARRIED));
                 boolean carrying = (t.leg == Leg.CARRY || t.leg == Leg.LOAD) && t.pickups.getFirst() == id;

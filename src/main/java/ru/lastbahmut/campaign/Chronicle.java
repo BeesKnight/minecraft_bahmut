@@ -39,10 +39,14 @@ public final class Chronicle {
             earlier = List.copyOf(earlier);
         }
     }
+    private static final int PUBLIC_POINTS = 64;
+    private static final int PUBLIC_CHANGES = 96;
     private static final int CAPACITY = 2048;
     private Initial initial;
     private final Map<String,FrontState> latest = new LinkedHashMap<>();
     private final List<Delta> changes = new ArrayList<>();
+    private final Map<PublicKind,PublicTotal> folded = new EnumMap<>(PublicKind.class);
+    private final Map<String,Map<PublicKind,PublicTotal>> foldedPersonal = new LinkedHashMap<>();
     private long sequence;
     private Campaign.Outcome outcome;
 
@@ -78,6 +82,18 @@ public final class Chronicle {
         if (changes.size() == CAPACITY) {
             // Fold evicted ownership changes into the replay's base so its first frame remains valid.
             var old = changes.removeFirst();
+            var held = new HashSet<PublicPoint>();
+            if (old.front() != null) {
+                for (var point : initial.front()) {
+                    if (heldByUs(point)) held.add(new PublicPoint(point.x(), point.z()));
+                }
+            }
+            var visible = project(old, old.actor(), held);
+            if (visible != null) {
+                var totals = !visible.personal() ? folded : foldedPersonal.computeIfAbsent(old.actor(),
+                        id -> new EnumMap<>(PublicKind.class));
+                count(totals, visible);
+            }
             var points = initial.front();
             if (old.front() != null) points = points.stream()
                     .map(p -> p.id().equals(old.front().id()) ? old.front() : p).toList();
@@ -123,6 +139,81 @@ public final class Chronicle {
 
     public Replay replay() {
         return new Replay(initial, sequence - changes.size() + 1, List.copyOf(changes), outcome);
+    }
+
+    /** Project only the recipient's service and changes to friendly territory. No actor, squad,
+     * convoy, warehouse or enemy identifiers cross the boundary. Filter before trimming. */
+    public PublicReplay publicReplay(String player) {
+        if (outcome == null || initial == null || player == null || player.isBlank()) return null;
+        var contribution = outcome.contributions().get(player);
+        if (contribution == null) return null;
+        var held = new java.util.LinkedHashSet<PublicPoint>();
+        for (var point : initial.front()) {
+            if (heldByUs(point)) held.add(new PublicPoint(point.x(), point.z()));
+        }
+        var visible = new ArrayList<PublicChange>();
+        var current = new HashSet<>(held);
+        for (var delta : changes) {
+            var change = project(delta, player, current);
+            if (change != null) visible.add(change);
+        }
+        int skip = Math.max(0, visible.size() - PUBLIC_CHANGES);
+        var shared = new EnumMap<PublicKind, PublicTotal>(PublicKind.class);
+        shared.putAll(folded);
+        var own = new EnumMap<PublicKind, PublicTotal>(PublicKind.class);
+        own.putAll(foldedPersonal.getOrDefault(player, Map.of()));
+        long start = initial.tick();
+        for (int i = 0; i < skip; i++) {
+            var change = visible.get(i);
+            count(change.personal() ? own : shared, change);
+            start = change.tick();
+            if (change.kind() == PublicKind.CLAIM) held.add(new PublicPoint(change.x(), change.z()));
+            if (change.kind() == PublicKind.LOST) held.remove(new PublicPoint(change.x(), change.z()));
+        }
+        if (held.size() > PUBLIC_POINTS || current.size() > PUBLIC_POINTS) return null;
+        var earlier = new ArrayList<>(shared.values());
+        earlier.addAll(own.values());
+        return new PublicReplay(start, outcome.tick(), !earlier.isEmpty(), List.copyOf(held),
+                visible.subList(skip, visible.size()), contribution.service(), contribution.captures(),
+                List.copyOf(earlier.values()));
+    }
+
+    private static void count(Map<PublicKind,PublicTotal> totals, PublicChange change) {
+        var previous = totals.get(change.kind());
+        long events = 1, quantity = change.quantity();
+        if (previous != null) {
+            events += previous.events();
+            quantity += previous.quantity();
+        }
+        totals.put(change.kind(), new PublicTotal(change.kind(), events, quantity, change.personal()));
+    }
+
+    private static boolean heldByUs(FrontState point) {
+        return "human".equals(point.owner()) && !point.disabled();
+    }
+
+    private static PublicChange project(Delta delta, String player, Set<PublicPoint> current) {
+        boolean personal = delta.actor() != null && !delta.actor().isBlank() && !delta.actor().startsWith("@");
+        if (personal && !delta.actor().equals(player)) return null;
+        if (delta.kind() == Change.FRONT) {
+            var point = delta.front();
+            var at = new PublicPoint(point.x(), point.z());
+            boolean ours = heldByUs(point);
+            if (!(ours ? current.add(at) : current.remove(at))) return null;
+            return new PublicChange(delta.tick(), ours ? PublicKind.CLAIM : PublicKind.LOST, at.x(), at.z(), 1, false);
+        }
+        var kind = switch (delta.kind()) {
+            case LOSS -> delta.quantity() > 0 ? PublicKind.CASUALTY : null;
+            case RETURN -> PublicKind.RETURN;
+            case CARE -> PublicKind.CARE;
+            case DELIVERY -> PublicKind.DELIVERY;
+            case CONSTRUCTION -> PublicKind.CONSTRUCTION;
+            case EVACUATION -> PublicKind.EVACUATION;
+            case FINISH -> PublicKind.FINISH;
+            case INCIDENT, FRONT -> null;
+        };
+        int quantity = kind == PublicKind.EVACUATION && delta.quantity() == 0 ? 1 : delta.quantity();
+        return kind == null ? null : new PublicChange(delta.tick(), kind, -1, -1, quantity, personal);
     }
 
     /** Kept on the participant so leaving and rejoining cannot reset or duplicate service. */
@@ -227,10 +318,17 @@ public final class Chronicle {
         }).toList();
     }
     public void validate(long tick) {
+        validateTotals(folded, false);
+        for (var entry : foldedPersonal.entrySet()) {
+            if (entry.getKey().isBlank() || entry.getKey().length() > 128)
+                throw new IllegalStateException("Неверный участник хроники");
+            validateTotals(entry.getValue(), true);
+        }
         if (changes.size() > CAPACITY || sequence < changes.size()
+                || sequence == changes.size() && (!folded.isEmpty() || !foldedPersonal.isEmpty())
                 || initial == null && (sequence != 0 || !latest.isEmpty())
                 || initial != null && (initial.tick() < 0 || initial.tick() > tick
-                    || initial.front() == null || initial.people() == null))
+                    || initial.front() == null || initial.people() == null || initial.front().size() > PUBLIC_POINTS))
             throw new IllegalStateException("Неверная история кампании");
         long previous = initial == null ? 0 : initial.tick();
         long number = sequence - changes.size();
@@ -247,5 +345,14 @@ public final class Chronicle {
         if(first.values().stream().anyMatch(e->e==null || e.tick()<0 || e.tick()>tick || e.text()==null
                 || e.text().isBlank()) || depleted.stream().anyMatch(id->id==null || id<=0))
             throw new IllegalStateException("Неверная хроника кампании");
+    }
+
+    private static void validateTotals(Map<PublicKind,PublicTotal> totals, boolean personal) {
+        for (var entry : totals.entrySet()) {
+            var value = entry.getValue();
+            if (value == null || value.kind() != entry.getKey() || value.events() <= 0 || value.quantity() < 0
+                    || value.personal() != personal || value.kind() == PublicKind.FINISH)
+                throw new IllegalStateException("Неверные итоги событий хроники");
+        }
     }
 }

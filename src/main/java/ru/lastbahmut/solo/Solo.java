@@ -23,8 +23,8 @@ public final class Solo {
     private int work;
     private transient boolean following;
     private transient double targetX,targetZ;
-    private String status="";
-    private String update="";
+    private Hint status;
+    private Hint update;
     private long until;
     private transient boolean medic;
     private final java.util.Set<Recipe> reported=new java.util.HashSet<>();
@@ -62,25 +62,51 @@ public final class Solo {
     public boolean medic() { return medic; }
     public int completed() { return objectives.completed(); }
     public boolean defendingYard() { return objectives.defendingYard(); }
+    /** A translated field hint and the original wording used by the campaign log. */
+    public record Hint(String text, String key, List<String> args) {
+        public Hint { args = List.copyOf(args); }
+
+        static Hint of(String text, String suffix, String... args) {
+            return new Hint(text, "lastbahmut.04.solo.status." + suffix, List.of(args));
+        }
+
+        boolean valid() {
+            return text != null && text.length() <= 256 && key != null && key.startsWith("lastbahmut.04.solo.status.")
+                    && args != null && args.size() <= 4 && args.stream().allMatch(s -> s != null && s.length() <= 24);
+        }
+    }
+
     public record Order(int x, int z, String caption, String status, String key, List<String> args) {
         public Order { args = List.copyOf(args); }
     }
     public Order order() {
         var target=objectives.current();
         if(target==null)return null;
-        return new Order(target.x(), target.z(), objectives.caption(), status, objectives.key(), objectives.args());
+        return new Order(target.x(), target.z(), objectives.caption(), status == null ? "" : status.text(),
+                objectives.key(), objectives.args());
     }
     public String skip(long now) { return objectives.skip(now); }
     public void openFront(int index,Front.Point flag,long tick,Consumer<String> log) {
         objectives.openFront(index,flag,tick,log);
     }
-    public String waiting(long now) { return now<until?update:objectives.waiting(now); }
-    public String lastMessage() { return update.isEmpty()?status:update; }
+    public Hint waitingHint(long now) {
+        if (now < until) return update;
+        long seconds = objectives.waitingSeconds(now);
+        return seconds == 0 ? null : Hint.of("Задачи отложены · " + seconds + " с", "deferred", Long.toString(seconds));
+    }
+    public Hint statusHint() { return status; }
+    public String waiting(long now) {
+        var hint = waitingHint(now);
+        return hint == null ? "" : hint.text();
+    }
+    public String lastMessage() { return status == null ? "" : status.text(); }
 
     /** Recalling an existing squad is an explicit new order. Never silently replace a user's route. */
     public String call(Campaign c) {
         var before=c.squads(owner);
         if(before.contains(escort))return c.order(owner,escort,"follow",0,0);
+        if (escort != 0 && c.units().stream().anyMatch(unit -> unit.squad() == escort))
+            return "Охранение под другим командованием";
         String result=c.recruit(owner,size);
         for(long id:c.squads(owner))if(!before.contains(id)) {
             escort=id;
@@ -115,11 +141,17 @@ public final class Solo {
         }
         var s=army.squad(escort);
         long now=c.ticks();
+        if (s != null && s.members.stream().anyMatch(army::passenger)) {
+            interrupt();
+            medic = false;
+            status = Hint.of("Охранение в повозке", "aboard");
+            return;
+        }
         if(now-treatedAt>1 || p.active())interrupt();
         if(s!=null && owns(s.controller()) && s.action.equals("follow")) {
             following=true;
             var battle = c.openingBattle();
-            if (yardOrderRevision != 0 && (s.revision() != yardOrderRevision || battle == null || !battle.active()))
+            if (yardOrderRevision != 0 && (s.orderRevision() != yardOrderRevision || battle == null || !battle.active()))
                 yardOrderRevision = 0;
             if (yardOrderRevision != 0 && Math.hypot(p.x()-battle.x(),p.z()-battle.z()) > 64) {
                 s.x = battle.x();
@@ -138,7 +170,7 @@ public final class Solo {
         }
         if(now%10!=1)return;
         medic=false;
-        if(s==null)status="B → Штаб · набрать охранение";
+        if(s==null)status=Hint.of("B → Штаб · набрать охранение", "recruit");
         else {
             var lead=army.lead(s);
             int bandages=0;
@@ -148,8 +180,16 @@ public final class Solo {
                 return "medic".equals(fighter.duty) && fighter.dressings > 0
                         && fighter.shelterUntil <= now && c.rescue().medicTarget(id) == null;
             });
-            status=(following?"Охрана":"Отряд")+" №"+s.id+"   "+s.members.size()+" чел. · "+
-                    (int)Math.sqrt(lead.distance2(p.x(),p.z()))+" м"+(bandages>0?" · бинты "+bandages:"");
+            int distance = (int)Math.sqrt(lead.distance2(p.x(),p.z()));
+            String text = (following?"Охрана":"Отряд")+" №"+s.id+"   "+s.members.size()+" чел. · "+
+                    distance+" м"+(bandages>0?" · бинты "+bandages:"");
+            String kind = following ? "escort" : "squad";
+            String squad = Long.toString(s.id);
+            String size = Integer.toString(s.members.size());
+            String range = Integer.toString(distance);
+            status = bandages > 0
+                    ? Hint.of(text,kind+".medical",squad,size,range,Integer.toString(bandages))
+                    : Hint.of(text,kind,squad,size,range);
         }
         if(!p.active())return;
         var completed=objectives.tick(c,army,map,front,p,s,log);
@@ -161,9 +201,11 @@ public final class Solo {
             for(var type:OPENING) {
                 if(reported.contains(type) || c.logistics().progress(type).rear()==0)continue;
                 reported.add(type);
-                update="В тылу +"+type.quantity+" · "+Logistics.name(type.product)
+                String text="В тылу +"+type.quantity+" · "+Logistics.name(type.product)
                         +(type==Recipe.LUMBER?" · B → Штаб":"");
-                log.accept(update);
+                update = Hint.of(text, "delivery." + type.name().toLowerCase(java.util.Locale.ROOT),
+                        Integer.toString(type.quantity));
+                log.accept(text);
                 until=now+160;
                 break;
             }
@@ -176,7 +218,8 @@ public final class Solo {
         long now=c.ticks();
         if (treatedAt == now) return false;
         var s=army.squad(escort);
-        if(s==null || !s.action.equals("follow") || !owns(s.controller())) { interrupt();return false; }
+        if(s==null || !s.action.equals("follow") || !owns(s.controller())
+                || s.members.stream().anyMatch(army::passenger)) { interrupt();return false; }
         for(var f:army.fighters()) if(!f.human && f.distance2(x,z)<25 && c.visible(f.x,f.z,x,z)) {
             interrupt();
             return false;
@@ -202,11 +245,12 @@ public final class Solo {
         if(owner==null || owner.isBlank() || owner.length()>128 || owner.startsWith("@")
                 || escort<0 || escort!=0 && s==null && !army.wasIssued(escort)
                 || s!=null && (!s.human || !owner.equals(s.owner) || s.guard()) || size!=(map.sectors()==3?3:6)
-                || yardOrderRevision < 0 || yardOrderRevision > 0 && (escort == 0 || s != null && yardOrderRevision > s.revision())
+                || yardOrderRevision < 0 || yardOrderRevision > 0 && (escort == 0 || s != null && yardOrderRevision > s.orderRevision())
                 || work<0 || work>=TREATMENT || orderly<0 || (work==0)!=(orderly==0)
-                || status==null || status.length()>256 || update==null || update.length()>256
+                || status!=null && !status.valid() || update!=null && !update.valid() || time < until && update == null
                 || until<0 || until>time+160 || treatedAt<0 || treatedAt>time || objectives==null)
             throw new IllegalArgumentException("Повреждено охранение");
         objectives.validate(map,time);
     }
+
 }

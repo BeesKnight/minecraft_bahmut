@@ -49,6 +49,11 @@ class AssaultSupportTest {
         helpers.issue("assault",252.5,410.5,sapper);
         run(180);
         assertEquals(sapper.id,squad.obstruction.helper);
+        var resumed=new March(map);
+        resumed.support.restore(army,now);
+        resumed.support.direct(sapper,helpers);
+        assertEquals(squad.obstruction.approachX,sapper.targetX);
+        assertEquals(squad.obstruction.approachZ,sapper.targetZ);
         assertFalse(march.support.strike(army,sapper,(x,z)->true));
         run(80);
         assertFalse(march.support.strike(army,sapper,(x,z)->false));

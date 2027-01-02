@@ -42,6 +42,13 @@ public final class EnemyWithdrawal {
         guard.issue("cover",at.x(),at.z()-10,army.lead(guard));
     }
 
+    private static void withdraw(BattleMap map, Army army, Army.Squad guard) {
+        if (guard == null) return;
+        var yard = map.spawn(false);
+        if (!guard.action.equals("cover") || guard.x != yard.x() || guard.z != yard.z()-10)
+            watch(army,guard,yard);
+    }
+
     private static int quantity(String site,int players,int difficulty) {
         int full=switch(site) {
             case "siege" -> 6+difficulty*2;
@@ -59,6 +66,11 @@ public final class EnemyWithdrawal {
             var flag=front.flag(front.slot(at.x(),at.z()));
             var guard=army.squad(plant.guard);
             if(flag.owner()!=Front.MOB) {
+                if (plant.order != General.DepotOrder.EVACUATE && plant.order != General.DepotOrder.ABANDON) {
+                    if (plant.work > 0 || guard != null) abandoned++;
+                    plant.order = General.DepotOrder.ABANDON;
+                    withdraw(map,army,guard);
+                }
                 plant.work=0;
                 continue;
             }
@@ -73,10 +85,7 @@ public final class EnemyWithdrawal {
                     guard.issue("cover",flag.x,flag.z,army.lead(guard));
                     continue;
                 }
-                if(guard!=null) {
-                    var yard=map.spawn(false);
-                    guard.issue("cover",yard.x(),yard.z()-10,army.lead(guard));
-                }
+                withdraw(map,army,guard);
                 if(decision==General.DepotOrder.EVACUATE) {
                     if(goods>0)traffic.dispatchEnemy(map,site,goods,true);
                     evacuated++;

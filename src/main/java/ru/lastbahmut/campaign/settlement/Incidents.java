@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
 import ru.lastbahmut.campaign.Profile;
 
 /** One opening per observed episode. A persistent deficit cannot renew its own deadline. */
@@ -37,15 +38,15 @@ public final class Incidents {
         for (var e : List.copyOf(current.values())) {
             var cause = seen.remove(e.cause.origin());
             boolean live = cause != null;
-            if (live && e.result == Result.OPEN && !cause.equals(e.cause))
-                current.put(e.id, new Event(e.id, cause, e.start, e.until, e.result));
             if (e.result == Result.OPEN && (!live || time >= e.until)) {
-                var closed = new Event(e.id, e.cause, e.start, e.until,
+                var closed = new Event(e.id, live ? cause : e.cause, e.start, e.until,
                         time >= e.until ? Result.EXPIRED : Result.CLEARED);
                 if (history.size() == CAPACITY) history.removeFirst();
                 history.add(closed);
                 closedEvents.add(closed);
                 current.put(e.id, closed);
+            } else if (live && e.result == Result.OPEN && !cause.equals(e.cause)) {
+                current.put(e.id, new Event(e.id, cause, e.start, e.until, e.result));
             }
             if (!live) current.remove(e.id);
         }
@@ -57,21 +58,29 @@ public final class Incidents {
     }
 
     void validate(long time) {
-        if (sequence < 0 || history.size() > CAPACITY)
+        if (sequence < 0 || sequence == Long.MAX_VALUE || history.size() > CAPACITY)
             throw new IllegalArgumentException("Invalid incident ledger");
+        var origins = new HashSet<Origin>();
+        var ids = new HashSet<Long>();
         for (var item : current.entrySet()) {
             var event = item.getValue();
-            if (item.getKey() != event.id || event.result == Result.CLEARED) invalid();
             validate(event, time);
+            if (item.getKey() != event.id || event.result == Result.CLEARED || !origins.add(event.cause.origin())
+                    || event.result == Result.OPEN && event.until < time
+                    || event.result == Result.EXPIRED && event.until > time) invalid();
         }
         for (var event : history) {
-            if (event.result == Result.OPEN) invalid();
             validate(event, time);
+            if (event.result == Result.OPEN || !ids.add(event.id)
+                    || event.result == Result.EXPIRED && event.until > time
+                    || event.result == Result.CLEARED && current.containsKey(event.id)) invalid();
+            if (event.result == Result.EXPIRED && current.containsKey(event.id)
+                    && !event.equals(current.get(event.id))) invalid();
         }
     }
 
     private void validate(Event e, long time) {
-        if (e.id <= 0 || e.id > sequence || e.cause == null || e.cause.kind == null
+        if (e == null || e.id <= 0 || e.id > sequence || e.cause == null || e.cause.kind == null
                 || e.cause.source <= 0 || e.cause.x < 0 || e.cause.z < 0 || e.start < 0
                 || e.start > time || e.until != e.start + DURATION || e.result == null) invalid();
     }

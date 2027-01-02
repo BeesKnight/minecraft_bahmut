@@ -48,7 +48,7 @@ public final class ProductionPlan {
             return flag.owner()==Front.MOB ? Restriction.of("enemy","Отбейте знамя противника")
                     : Restriction.of("neutral","Захватите нейтральное знамя");
         }
-        if(flag.contested())return Restriction.of("contested","Отразите атаку на знамя");
+        if(flag.contested() || flag.disputed())return Restriction.of("contested","Отразите атаку на знамя");
         if(!flag.supplied())return Restriction.of("supply","Восстановите дорогу к тылу");
         if(c.withdrawal().closed(at.x(),at.z()))return Restriction.of("withdraw","Идёт эвакуация");
         if(flag.capturedAt()>0 && flag.capturedAt()+600>c.ticks()) {
@@ -65,7 +65,7 @@ public final class ProductionPlan {
 
     static String missing(Recipe recipe,Depot depot) {
         for(var e:recipe.inputs().entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
-            int need=e.getValue()-depot.get(e.getKey());
+            int need=e.getValue()+depot.protectedStock(e.getKey())-depot.get(e.getKey());
             if(need>0)return "Не хватает · "+Logistics.name(e.getKey())+" × "+need;
         }
         return "";
@@ -81,6 +81,7 @@ public final class ProductionPlan {
         if(d.waiting()>0)return l.depot().readyDrivers()==0?"Нужен возница из резерва":"Партия ждёт вывоза";
         if(d.reserved() && (d.destination()!=0 || !l.location(recipe).equals(site)))return "Завершите начатую партию";
         if(!l.open(0))return "Тыловой склад закрыт";
+        if(!l.supplied(0))return "Тыловой склад отрезан";
         if(!l.room(0,recipe.product,recipe.quantity,d.reserved()))return "Освободите место в тылу";
         if(!l.depot().canProduce(recipe))return "Месторождение истощено";
         int free=l.depot().availableWorkers();

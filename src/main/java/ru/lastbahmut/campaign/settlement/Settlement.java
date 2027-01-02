@@ -26,7 +26,7 @@ import ru.lastbahmut.simulation.Navigation;
 
 /** Positions and work in progress for paid staff. Army issues IDs and Depot owns headcounts. */
 public final class Settlement {
-    public enum Activity { IDLE, WALK, WORK, SHELTER, WAITING, REST }
+    public enum Activity { IDLE, WALK, WORK, SHELTER, WAITING, REST, UNLOADING }
     public record Assignment(long id, String duty, String site) {}
     public record Person(long id, double x, double y, double z, String duty, boolean active,
                          Activity activity, String site) {}
@@ -34,6 +34,8 @@ public final class Settlement {
     public record Repair(long damage, int done, int total, int material, int timber, boolean blocked) {}
     public record Hospital(int queued, int occupied, boolean shortage) {}
     public record Unloading(long trip, int boxes, int work, long worker) {}
+    public enum ResidentState { QUEUED, TREATMENT, WOUNDED, WORKSHOP, RESERVE, SERVING, DEAD }
+    public record Villager(int index, long id, ResidentState state, long squad) {}
     private static final int SECOND = Profile.SECOND;
     private static final int FRAME = 15 * SECOND;
     private static final int TOTAL = 45 * SECOND;
@@ -72,6 +74,7 @@ public final class Settlement {
     private final Map<Long,Staff> people = new LinkedHashMap<>();
     private final Map<Long,Job> repairs = new LinkedHashMap<>();
     private final Map<Long,Unloading> unloading = new LinkedHashMap<>();
+    private final Map<Integer,Long> residents = new LinkedHashMap<>();
     private boolean opened, alarm;
     private long lastTick, lastThreat, signals;
     private Signal lastSignal;
@@ -92,6 +95,40 @@ public final class Settlement {
     public List<Repair> repairs() { return repairs.values().stream().map(Job::view).toList(); }
     public Hospital hospital() { return hospital; }
     public List<Unloading> unloading() { return List.copyOf(unloading.values()); }
+
+    /** Keep the village identity even when the same patient changes squads or returns to a bed. */
+    public void admitVillager(long id, int index) {
+        if (index < 0 || index > 1 || id <= 0 || residents.containsValue(id)
+                || residents.putIfAbsent(index, id) != null)
+            throw new IllegalArgumentException("Invalid village admission");
+    }
+
+    public List<Villager> villagers(Army army, Rescue rescue) {
+        var result = new ArrayList<Villager>();
+        for (var entry : residents.entrySet()) {
+            long id = entry.getValue();
+            var service = army.serviceRecord(id);
+            var state = switch (service.state()) {
+                case SERVING -> ResidentState.SERVING;
+                case DEAD -> ResidentState.DEAD;
+                case RESERVE -> id == rescue.availableSmith(army.veterans()) && smithAvailable(id)
+                        ? ResidentState.WORKSHOP : ResidentState.RESERVE;
+                case WOUNDED -> rescue.patients().stream().filter(p -> p.id() == id).findFirst()
+                        .map(p -> switch (p.phase()) {
+                            case QUEUED -> ResidentState.QUEUED;
+                            case IN_BED -> ResidentState.TREATMENT;
+                            default -> ResidentState.WOUNDED;
+                        }).orElse(ResidentState.WOUNDED);
+                default -> throw new IllegalStateException("Invalid village service");
+            };
+            result.add(new Villager(entry.getKey(), id, state, state == ResidentState.SERVING ? service.squad() : 0));
+        }
+        return List.copyOf(result);
+    }
+
+    public int villagerMask() {
+        return (residents.containsKey(0) ? 1 : 0) | (residents.containsKey(1) ? 2 : 0);
+    }
     public int busyStorekeepers() {
         int occupied = 0;
         for (var task : unloading.values()) if (task.worker() != 0) occupied++;
@@ -113,7 +150,10 @@ public final class Settlement {
         return true;
     }
 
-    public void cancelUnloading(long trip) { unloading.remove(trip); }
+    public void cancelUnloading(long trip) {
+        var task = unloading.remove(trip);
+        if (task != null && task.worker() != 0) people.get(task.worker()).activity = Activity.IDLE;
+    }
 
     private static boolean storekeeper(Staff p) {
         return p.duty.equals("worker") && p.site.equals("store");
@@ -123,7 +163,10 @@ public final class Settlement {
         if (unloading.isEmpty()) return;
         var available = new ArrayList<Long>();
         for (var p : people.values())
-            if (storekeeper(p) && p.activity == Activity.WORK) available.add(p.id);
+            if (storekeeper(p) && p.activity == Activity.WORK) {
+                p.activity = Activity.IDLE;
+                available.add(p.id);
+            }
         for (var entry : unloading.entrySet()) {
             var task = entry.getValue();
             if (task.work() >= task.boxes() * SECOND) {
@@ -134,6 +177,7 @@ public final class Settlement {
             if (available.remove(task.worker())) worker = task.worker();
             else if (!available.isEmpty()) worker = available.removeFirst();
             int done = task.work() + (worker == 0 ? 0 : 1);
+            if (worker != 0 && done < task.boxes() * SECOND) people.get(worker).activity = Activity.UNLOADING;
             entry.setValue(new Unloading(task.trip(), task.boxes(), done, done == task.boxes() * SECOND ? 0 : worker));
         }
     }
@@ -146,6 +190,12 @@ public final class Settlement {
 
     public void validate(long time, BattleMap map, Army army) {
         validate(time);
+        for (var entry : residents.entrySet()) {
+            var record = army.serviceRecord(entry.getValue());
+            if (!map.id().equals("long") || record == null || record.tours() == 0
+                    || !record.role().equals("infantry") || record.duty() != null)
+                throw new IllegalArgumentException("Invalid village service");
+        }
         for (var person : people.values()) {
             if (person.x >= map.width() || person.z >= map.length()
                     || !validAssignment(map, new Assignment(person.id, person.duty, person.site))
@@ -306,7 +356,7 @@ public final class Settlement {
             if (damage != null) syncRepairs(map, damage);
         }
         long smithId = rescue.availableSmith(army.veterans());
-        if (smithId == 0) smith = null;
+        if (smith != null && smith.id != smithId) smith = null;
         if (smithId != 0 && smith == null) {
             var ward = map.point("hospital");
             var start = navigation.nearestFree(ward.x() + .5, ward.z() + 8.5);
@@ -551,6 +601,11 @@ public final class Settlement {
     }
 
     public void validate(long time) {
+        var villageIds = new HashSet<Long>();
+        for (var entry : residents.entrySet()) {
+            if (entry.getKey() < 0 || entry.getKey() > 1 || entry.getValue() <= 0 || !villageIds.add(entry.getValue()))
+                throw new IllegalArgumentException("Invalid village identities");
+        }
         if (lastTick < 0 || lastTick > time || lastThreat < 0 || lastThreat > lastTick
                 || signals < 0 || (lastSignal == null) != (signals == 0)
                 || lastSignal != null && (lastSignal.id() != signals || lastSignal.tick() > lastTick
@@ -582,8 +637,12 @@ public final class Settlement {
             if (task == null || entry.getKey() != task.trip() || task.trip() <= 0 || task.boxes() <= 0
                     || task.boxes() > 1000 || task.work() < 0 || task.work() > task.boxes() * SECOND
                     || task.worker() != 0 && (!workers.add(task.worker()) || !people.containsKey(task.worker())
-                    || !storekeeper(people.get(task.worker()))))
+                    || !storekeeper(people.get(task.worker())) || people.get(task.worker()).activity != Activity.UNLOADING))
                 throw new IllegalArgumentException("Invalid unloading queue");
+        }
+        for (var person : people.values()) {
+            if (person.activity == Activity.UNLOADING && !workers.contains(person.id))
+                throw new IllegalArgumentException("Unassigned warehouse worker");
         }
         if (smith != null && (smith.id <= 0 || !ids.add(smith.id) || !("smith".equals(smith.duty))
                 || !("workshop".equals(smith.site)) || !Double.isFinite(smith.x)

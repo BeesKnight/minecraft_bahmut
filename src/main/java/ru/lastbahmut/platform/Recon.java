@@ -12,6 +12,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.TeamSignals;
 import ru.lastbahmut.core.Requests.Receipt;
 import ru.lastbahmut.core.Requests.Status;
 import ru.lastbahmut.engineering.Blueprint;
@@ -63,6 +64,41 @@ final class Recon {
 
     private static Point here(ServerPlayer p) { return new Point(p.getX(),p.getY(),p.getZ()); }
 
+    /** Field signals refer only to a currently visible enemy projection, never a remote unit or a stale mark. */
+    static List<TeamSignals.Target> contacts(Match m, ServerPlayer player) {
+        var level = player.serverLevel();
+        if (!level.dimension().equals(MatchServer.FRONT) || m.campaign == null || !m.active()
+                || m.s.paused || m.s.stalled || !fit(level,player,m)
+                || m.campaign.operationWing(Match.id(player)) == 0) return List.of();
+        var result = new ArrayList<TeamSignals.Target>();
+        var eye = player.getEyePosition();
+        for (var enemy : level.getEntitiesOfClass(LivingEntity.class,player.getBoundingBox().inflate(12),
+                e -> e.isAlive() && !e.isSpectator() && e.getTags().contains(Actors.ACTOR)
+                        && e.getTags().contains(Actors.ENEMY) && !e.isInvisibleTo(player))) {
+            long id = enemy.getPersistentData().getLong("lbUnit");
+            if (id <= 0 || player.distanceToSqr(enemy) > 144 || m.s.transport.embarked(id)
+                    || !player.hasLineOfSight(enemy)
+                    || !m.campaign.visible(eye.x,eye.y,eye.z,enemy.getX(),enemy.getEyeY(),enemy.getZ())) continue;
+            var point = m.campaign.contactTarget(id);
+            if (point == null || point.x() != enemy.getBlockX() || point.y() != enemy.getBlockY()
+                    || point.z() != enemy.getBlockZ()) continue;
+            double dx = player.getX()-point.x()-.5, dy = player.getBlockY()-point.y(), dz = player.getZ()-point.z()-.5;
+            if (dx*dx+dy*dy+dz*dz > 144) continue;
+            result.add(new TeamSignals.Target(TeamSignals.Kind.CONTACT,id,point));
+        }
+        result.sort(java.util.Comparator.comparingDouble((TeamSignals.Target target) -> {
+            var point = target.point();
+            return player.distanceToSqr(point.x()+.5,point.y(),point.z()+.5);
+        }).thenComparingLong(TeamSignals.Target::id));
+        return List.copyOf(result);
+    }
+
+    static TeamSignals.Target contact(Match m, ServerPlayer player, long targetId) {
+        if (targetId < 0) return null;
+        return contacts(m,player).stream().filter(target -> targetId == 0 || target.id() == targetId)
+                .findFirst().orElse(null);
+    }
+
     static PostOffice office(Match m) {
         var office = m.s.intel.office();
         var home = m.map.spawn(true);
@@ -106,7 +142,7 @@ final class Recon {
         if (entity != null) {
             var e = entity.getEntity();
             if (!e.getTags().contains(Actors.ENEMY) || e.isInvisibleTo(player)
-                    || m.campaign != null && !m.campaign.visible(player.getX(),player.getZ(),e.getX(),e.getZ())) return null;
+                    || m.campaign != null && !m.campaign.visible(eye.x,eye.y,eye.z,e.getX(),e.getEyeY(),e.getZ())) return null;
             var data = e.getPersistentData();
             boolean wagon = data.contains("lbConvoy");
             boolean commander = m.campaign != null && data.contains("lbUnit")
@@ -209,7 +245,10 @@ final class Recon {
                 }
             }
         }
-        for (var mail : post.advance(now,online,level.isThundering())) {
+        boolean storm = m.campaign != null && m.map.id().equals("long")
+                ? m.campaign.weather().now() == ru.lastbahmut.campaign.Winter.Weather.BLIZZARD
+                : level.isThundering();
+        for (var mail : post.advance(now,online,storm)) {
             if (mail.approved()) informCommand(m,mail.items());
             else if(mail.address()>0)for(var spot:mail.items())m.s.chronicle.received(spot.author());
             for (var p : players) {
@@ -230,7 +269,7 @@ final class Recon {
     }
 
     private static void informCommand(Match m, List<Dispatch.Spot> changes) {
-        if (m.campaign != null) for (var s : changes) if (s.expires() > m.time())
+        if (m.campaign != null) for (var s : changes) if (s.confirmed(m.time()))
             m.campaign.intelligence(m.s.intel,s);
     }
 
@@ -242,8 +281,8 @@ final class Recon {
             boolean enemy = false, friendly = online.values().stream().anyMatch(at -> at.distance(site.at()) <= 6);
             for (var unit : units) {
                 if (friendly) break;
-                double dx = unit.x()-site.at().x(), dz = unit.z()-site.at().z();
-                if (dx*dx + dz*dz > 36 || unit.health() <= 0) continue;
+                double dx = unit.x()-site.at().x(), dy = unit.y()-site.at().y(), dz = unit.z()-site.at().z();
+                if (dx*dx + dy*dy + dz*dz > 36 || unit.health() <= 0 || m.s.transport.embarked(unit.id())) continue;
                 if (unit.human()) friendly = true;
                 else enemy = true;
             }
@@ -422,7 +461,7 @@ final class Recon {
         }
         if (op.equals("repair")) {
             if (m.campaign != null && m.campaign.units().stream().anyMatch(u -> !u.human() && u.health()>0
-                    && Math.hypot(u.x()-local.at().x(),u.z()-local.at().z()) <= 6))
+                    && !m.s.transport.embarked(u.id()) && new Point(u.x(),u.y(),u.z()).distance(local.at()) <= 6))
                 return "Сначала отбейте штаб.";
             office.active(local.id(),true);
             return "Голубятня №" + local.id() + " снова принимает почту.";

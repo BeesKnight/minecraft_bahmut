@@ -99,6 +99,12 @@ public final class Engagement {
     double moveZ() { return moveZ; }
     public boolean standing(long tick) { return standUntil>0 && standUntil>=tick; }
 
+    /** A new order drops pursuit and cover movement but leaves the attack and hurt windows intact. */
+    public void redirect() {
+        standUntil=recoilUntil=0;
+        lower();
+    }
+
     /** Minecraft's hurt window accepts only excess damage from a stronger follow-up. */
     float recentDamage(long tick) { return tick-hurtAt<10?damageTaken:0; }
     public void recordDamage(long tick,float damage) {
@@ -131,7 +137,7 @@ public final class Engagement {
         return flank(source,tick,dx,dz)?amount+Math.min(2,amount*.35f):amount;
     }
 
-    void validate(long tick) {
+    public void validate(long tick) {
         if(aim==0 || previous==0 || release<0 || release>tick+DRAW || ready<0 || ready>tick+RELOAD
                 || openUntil<0 || openUntil>tick+OPENING || hitAt<0 || hitAt>tick
                 || hurtAt<0 || hurtAt>tick || !(damageTaken>=0 && damageTaken<=1000)

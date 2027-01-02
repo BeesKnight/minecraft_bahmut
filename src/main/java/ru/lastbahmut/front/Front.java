@@ -25,7 +25,7 @@ public final class Front {
         private long started, captured;
         private boolean disabled, supplied;
         private transient int human, mob, attackHuman, attackMob;
-        private transient boolean disputed;
+        private boolean disputed;
 
         public Point(String id, int x, int z, boolean magnet, int owner) {
             this.id = id;
@@ -47,12 +47,11 @@ public final class Front {
         public int required() { return magnet ? MAGNET : FLAG; }
         public boolean contested() { return challenger != NEUTRAL && (magnet || plant == PLANT); }
         public boolean ready(long time) {
-            return supplied && !contested() && (captured == 0 || time - captured >= 600);
+            return supplied && !disputed && !contested() && (captured == 0 || time - captured >= 600);
         }
 
-        private void count(double px, double pz, boolean friendly, boolean assault) {
-            double dx = px - x, dz = pz - z;
-            if (disabled || !magnet && dx * dx + dz * dz > 144) return;
+        private void count(boolean friendly, boolean assault) {
+            if (disabled) return;
             if (friendly) {
                 human++;
                 if (!magnet || assault) attackHuman++;
@@ -118,7 +117,8 @@ public final class Front {
                 && plant >= 0 && plant <= PLANT && away >= 0 && away <= GRACE + MAGNET
                 && started >= 0 && started <= now && captured >= 0 && captured <= now
                 && (challenger != NEUTRAL || (progress == 0 && plant == 0 && started == 0))
-                && (challenger == NEUTRAL || challenger != owner);
+                && (challenger == NEUTRAL || challenger != owner)
+                && (!disputed || now > 0 && !disabled);
         }
     }
 
@@ -137,8 +137,9 @@ public final class Front {
     public interface Access {
         boolean inside(Point point, double x, double z, String player, long fighter);
     }
-    private transient Access access;
+    private transient Access access, flagAccess;
     public void access(Access check) { access=check; }
+    public void flagAccess(Access check) { flagAccess=check; }
 
     public static boolean room(double feetY, boolean clear) {
         return clear && feetY>=63.5 && feetY<65.5;
@@ -197,10 +198,17 @@ public final class Front {
                 && (access==null || access.inside(point,x,z,player,fighter));
     }
 
+    /** Use the same physical test for occupation, contesting and individual capture credit. */
+    public boolean inFlag(Point point,double x,double z,String player,long fighter) {
+        if (point.magnet || !Double.isFinite(x) || !Double.isFinite(z)) return false;
+        double dx = x - point.x, dz = z - point.z;
+        return dx*dx + dz*dz <= 144 && (flagAccess == null || flagAccess.inside(point,x,z,player,fighter));
+    }
+
     public void present(double x,double z,boolean human,boolean assault,String player,long fighter) {
-        if(!Double.isFinite(x) || !Double.isFinite(z))return;
-        for (Point p : flags) p.count(x, z, human, assault);
-        for(Point p:magnets)if(!p.disabled && inRoom(p,x,z,player,fighter))p.count(x,z,human,assault);
+        if(winner != NEUTRAL || !Double.isFinite(x) || !Double.isFinite(z))return;
+        for (Point p : flags) if (inFlag(p,x,z,player,fighter)) p.count(human, assault);
+        for(Point p:magnets)if(!p.disabled && inRoom(p,x,z,player,fighter))p.count(human,assault);
     }
 
     public void advance(long now, Consumer<String> message) {

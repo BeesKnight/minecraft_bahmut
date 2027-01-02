@@ -32,6 +32,10 @@ final class OperationPlan {
             previous.set(task, id);
         }
 
+        boolean hasVacancyFor(String id) {
+            return previous.contains(id);
+        }
+
         void restore(String id) {
             int task = previous.indexOf(id);
             if (task >= 0) duty(id, task + 1);
@@ -94,11 +98,15 @@ final class OperationPlan {
         right.retainAll(members);
         if(split()) {
             if(!wasSplit) {
-                // Keep existing volunteers on the original operation when the seventh player joins.
+                // Keep the original volunteers and returning members with a still vacant task.
                 right.removeAll(first.owners);
+                right.removeAll(first.previous);
+                for (String id : newcomers) {
+                    if (second.hasVacancyFor(id) && !first.hasVacancyFor(id)) right.add(id);
+                }
                 for(var id:new ArrayList<>(members).reversed()) {
                     if(right.size()>=members.size()/2)break;
-                    if(!first.owners.contains(id))right.add(id);
+                    if(!first.owners.contains(id) && !first.hasVacancyFor(id))right.add(id);
                 }
                 if(handover==null && (first.index==second.index || front.flag(second.index).owner()==Front.HUMAN)) {
                     second.forgetVacancies();
@@ -108,7 +116,7 @@ final class OperationPlan {
             } else {
                 int left=members.size()-right.size()-newcomers.size();
                 for(var id:newcomers) {
-                    if(right.size()<left)right.add(id);
+                    if(second.hasVacancyFor(id) || !first.hasVacancyFor(id) && right.size()<left)right.add(id);
                     else left++;
                 }
             }
@@ -126,7 +134,12 @@ final class OperationPlan {
                 left.removeAll(right);
                 right.clear();
                 right.addAll(left);
-                second.forgetVacancies();
+            }
+            if (wasSplit && first.index == second.index && handover == null) {
+                for (int i=0; i<first.owners.size(); i++) {
+                    String volunteer = second.owners.get(i);
+                    if (!volunteer.isEmpty() && first.owners.get(i).isEmpty()) first.duty(volunteer,i+1);
+                }
             }
             priority=1;
         }
@@ -190,7 +203,7 @@ final class OperationPlan {
         return true;
     }
     boolean assigned(String id) {return member(id) && group(id).owners.contains(id);}
-    boolean duty(String id,int task) {return connected(id) && group(id).duty(id,task);}
+    boolean duty(String id,int task) {return active(id) && group(id).duty(id,task);}
 
     /** A changed objective or roster requires fresh consent, even for the same three roles. */
     void cancel() {
@@ -198,7 +211,7 @@ final class OperationPlan {
         startAt=0;
     }
     boolean ready(String id,boolean yes,long now,long deadline) {
-        if(!connected(id) || now>=deadline)return false;
+        if(!connected(id) || now>=deadline || yes && !active(id))return false;
         if(!yes) {
             if(!ready.remove(id))return false;
             startAt=0;

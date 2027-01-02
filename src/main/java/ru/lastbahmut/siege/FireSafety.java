@@ -56,7 +56,12 @@ public final class FireSafety {
     }
 
     public static boolean clear(FireControl.Order order,List<Campaign.Unit> units,List<Campaign.Convoy> convoys) {
-        if(order.round()==FireControl.Round.SMOKE)return true;
+        return clear(order,units,convoys,false);
+    }
+
+    public static boolean clear(FireControl.Order order,List<Campaign.Unit> units,List<Campaign.Convoy> convoys,
+                                boolean friendlyFire) {
+        if(order.round()==FireControl.Round.SMOKE || order.human() && friendlyFire)return true;
         double margin=order.round().radius+5;
         for(var u:units) {
             if(u.human()!=order.human() || u.health()<=0)continue;

@@ -29,15 +29,28 @@ public record Muster(long departure, State state, List<String> roster, boolean d
         cuts = List.copyOf(cuts);
         if (departure <= 0 || state == null || roster.isEmpty() || roster.size() > 12
                 || roster.stream().distinct().count() != roster.size()
-                || groups < 1 || groups > 5 || size < 3 || size > 6
-                || builders < 0 || workers < 0 || drivers < 0
+                || roster.stream().anyMatch(id -> id.isBlank() || id.startsWith("@") || id.length() > 128)
+                || groups < 1 || groups > 5 || size < 5 || size > 6
+                || builders < 2 || builders > 6 || workers < 0 || workers > 16 || drivers < 1 || drivers > 5
+                || shifts.entrySet().stream().anyMatch(e -> e.getValue() <= 0 || e.getValue() > e.getKey().team)
+                || shifts.values().stream().mapToInt(Integer::intValue).sum() > workers
                 || protectedPeople < 0 || protectedBandages < 0 || protectedMaterials < 0
                 || crew.size() != groups * size + builders + drivers || crew.size() > 64
                 || crew.stream().anyMatch(c -> c.id <= 0 || c.role == null)
                 || crew.stream().map(Crew::id).distinct().count() != crew.size()
                 || lots.size() > 128 || lots.stream().anyMatch(l -> l.id <= 0 || l.quantity <= 0 || l.item == null)
-                || lots.stream().map(Lot::id).distinct().count() != lots.size())
+                || lots.stream().map(Lot::id).distinct().count() != lots.size()
+                || lots.stream().map(Lot::item).distinct().count() != lots.size()
+                || cuts.stream().distinct().count() != cuts.size())
             throw new IllegalArgumentException("Invalid winter muster");
+        for (int i = 0; i < crew.size(); i++) {
+            var current = crew.get(i);
+            Role expected = i < groups * size ? (i % size == 1 ? Role.MEDIC : Role.SOLDIER)
+                    : i < groups * size + builders ? Role.BUILDER : Role.DRIVER;
+            int increment = i < groups * size && i % size == 0 ? 2 : 1;
+            if (current.role != expected || i > 0 && current.id != crew.get(i-1).id + increment)
+                throw new IllegalArgumentException("Invalid crew assignment");
+        }
     }
 
     public int kits() { return groups * size; }

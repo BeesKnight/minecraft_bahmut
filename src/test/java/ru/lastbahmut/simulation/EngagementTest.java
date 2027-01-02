@@ -4,6 +4,43 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 class EngagementTest {
+    @Test void restorationKeepsTheDrawGuardFlankAndHurtWindowOnTheSameClock() {
+        var state=new Engagement();
+        state.hit(9,100,1,0);
+        state.recordDamage(100,4);
+        state.breakGuard(100);
+        state.recoil(100,17,19);
+        state.start(8,101,25,30);
+        var gson=new com.google.gson.Gson();
+        var restored=gson.fromJson(gson.toJson(state),Engagement.class);
+        restored.validate(105);
+        assertTrue(restored.standing(105));
+        assertEquals(17,restored.moveX());
+        assertEquals(state.recoilSpeed(105),restored.recoilSpeed(105));
+        assertEquals(4,restored.recentDamage(109));
+        assertEquals(0,restored.recentDamage(110));
+        assertFalse(restored.canBlock(149));
+        assertTrue(restored.canBlock(150));
+        assertTrue(restored.flank(11,150,0,1));
+        assertFalse(restored.flank(11,151,0,1));
+        assertEquals(Engagement.Draw.WAIT,restored.draw(110,8,25,30));
+        assertEquals(Engagement.Draw.FIRE,restored.draw(111,8,25,30));
+        assertEquals(Engagement.Draw.WAIT,restored.draw(111,8,25,30));
+    }
+
+    @Test void replacementOrderCancelsPursuitWithoutForgivingReloadOrARecentWound() {
+        var state=new Engagement();
+        state.start(1,10,3,7);
+        state.recordDamage(12,5);
+        state.hit(1,12,0,1);
+        state.stand(12,4,7);
+        state.redirect();
+        assertFalse(state.standing(12));
+        assertFalse(state.canAim(26));
+        assertTrue(state.canAim(27));
+        assertEquals(5,state.recentDamage(13));
+    }
+
     @Test void onlyDifferentAttackersFromSeparateDirectionsGainAnOpening() {
         var duel=new Engagement();
         assertEquals(6,duel.damage(6,1,1,1,0));

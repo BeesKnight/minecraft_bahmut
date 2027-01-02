@@ -28,7 +28,7 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
                 p.x()>=0 && p.x()<map.width() && p.z()>=0 && p.z()<map.length()).toList();
         if(team.isEmpty())return List.of();
         var result=new ArrayList<Need>();
-        boolean command=online.stream().anyMatch(p->p.active() && plan.connected(p.id()) && c.headquarters(p.id()));
+        boolean command=team.stream().anyMatch(p->c.signalHeadquarters(p.id()));
         if(command)for(var cart:c.withdrawal().breakdowns(c.logistics())) {
             var transfer=cart.transfer();
             if(c.reserve()<=0 && transfer==null)continue;
@@ -79,10 +79,15 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
         }
         var outlook=general.friendly().outlook(c.ticks(),front,map);
         if(outlook==null || outlook.primary()==0)for(var seen:general.friendly().reports(c.ticks())) {
-            if(seen.count()<=0 || Grid.lane(seen.x(),map.width())!=0)continue;
+            if(seen.count()<=0)continue;
+            String lane = switch (Grid.lane(seen.x(),map.width())) {
+                case 0 -> "Запад";
+                case 1 -> "Центр";
+                default -> "Восток";
+            };
             if(team.stream().anyMatch(p->near(p,seen.x(),seen.z(),200)))
-                result.add(new Need(PATROL,seen.seen()+1,seen.x(),seen.z(),"Запад · донесение дозора",
-                        "Проверьте подходы и устройте засаду или продвигайтесь по центру.",
+                result.add(new Need(PATROL,seen.seen()+1,seen.x(),seen.z(),lane+" · донесение дозора",
+                        "Проверьте подходы и устройте засаду или продвигайтесь по соседнему направлению.",
                         "Противник продолжит свой манёвр. Донесение может устареть."));
         }
         long rest=general.pauseLeft(c.ticks());

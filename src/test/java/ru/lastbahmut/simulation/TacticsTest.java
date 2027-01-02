@@ -7,6 +7,45 @@ import ru.lastbahmut.military.Approach.Task;
 import ru.lastbahmut.military.Army;
 
 class TacticsTest {
+    @Test void aPostAndAnAssignedShelterOverrideAStalePursuit() {
+        var squad=add(82,455);
+        var f=army.lead(squad);
+        f.local=false;
+        march.tactics.update(army,1);
+        f.engagement.stand(1,90,460);
+        f.post=new ru.lastbahmut.military.CommandPlan.Post(f.id,"Бойница",82,456);
+        march.tactics.position(squad,f,0,0);
+        assertEquals(82.5,f.targetX);
+        assertEquals(456.5,f.targetZ);
+        f.post=null;
+        squad.issue("shelter",81,451,f);
+        f.targetX=81.5;
+        f.targetZ=451.5;
+        march.tactics.position(squad,f,0,0);
+        assertEquals(81.5,f.targetX);
+        assertEquals(451.5,f.targetZ);
+    }
+
+    @Test void aColumnDoesNotFollowAPassengerOrAStationaryPost() {
+        var squad=add(82,455);
+        var lead=army.lead(squad);
+        lead.post=new ru.lastbahmut.military.CommandPlan.Post(lead.id,"Бойница",82,455);
+        var passenger=army.fighter(squad.members.get(1));
+        army.passengerRoster(java.util.Set.of(passenger.id));
+        var first=army.fighter(squad.members.get(2));
+        var second=army.fighter(squad.members.get(3));
+        first.x=85;
+        second.x=83;
+        var plan=squad.plan();
+        plan.formation=ru.lastbahmut.military.CommandPlan.Formation.COLUMN;
+        var drill=new Drill(march.navigation());
+        drill.begin(army,squad,80,500);
+        for(long id:squad.members.subList(0,4))drill.assign(plan,army.fighter(id),80,500);
+        assertEquals(82.5,lead.targetX);
+        assertEquals(first.x,second.targetX);
+        assertEquals(first.z,second.targetZ);
+    }
+
     private final Army army=new Army();
     private final March march=new March(BattleMap.load("blitz"));
     private Army.Squad add(int x,int z) {

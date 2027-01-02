@@ -19,7 +19,9 @@ import ru.lastbahmut.simulation.March;
 public final class General {
     public static final int MIN_WAVE=3;
     public record Scout(double x, double z) {}
-    public record Witness(String id, double x, double z) {}
+    public record Witness(String id, double x, double y, double z) {
+        public Witness(String id, double x, double z) { this(id,x,Double.NaN,z); }
+    }
     public enum Character { AGGRESSIVE, CAUTIOUS, MANEUVER, SIEGE }
     private Character character;
     private long preparationUntil, diversion, diversionUntil;
@@ -60,7 +62,9 @@ public final class General {
             if(!starting && forward && safeMuster.test(rear.x(),rear.z()-26))return rear.offset(0,0,-26);
             return safeMuster.test(rear.x(),rear.z())?rear:null;
         }
-        return starting || !forward ? rear : rear.offset(0,0,-26);
+        var departure = starting || !forward ? rear : rear.offset(0,0,-26);
+        if (safeMuster == null || safeMuster.test(departure.x(),departure.z())) return departure;
+        return null;
     }
     public Crossing crossing() { return crossing; }
 
@@ -123,6 +127,17 @@ public final class General {
         return (int)(cost[index] * Math.max(0,1.0-(time-lastFailure[index])/(20.0*Profile.MINUTE)));
     }
 
+    /** A lost factory only becomes a priority when the post itself changed hands. */
+    private static boolean recoveryTarget(Front front, BattleMap map, Point target, long time) {
+        if (target.magnet || target.owner() != Front.HUMAN || target.capturedAt() <= 0
+                || time-target.capturedAt() > 5L*Profile.MINUTE) return false;
+        for (String id : List.of("siege","foundry","camp","necropolis","enemyStore","enemyBarracks")) {
+            var site = map.points().get(id);
+            if (site != null && front.flag(front.slot(site.x(),site.z())) == target) return true;
+        }
+        return false;
+    }
+
     private int bestLane(Front front, BattleMap map, long time, int available, int equipment) {
         int chosen = lane;
         double best = Double.POSITIVE_INFINITY;
@@ -136,6 +151,7 @@ public final class General {
             double supplySeconds = distance/6.0;
             double threat = enemy.defenders(i,target.z,time) / Math.max(1,available + .5*Math.min(equipment,available));
             double priority = target.magnet ? 18 : target.z >= map.length()-Grid.depth(map.length()) ? 14 : 0;
+            if (character != null && recoveryTarget(front,map,target,time)) priority += 12;
             // Keep a viable supply corridor. A broken bridge still leaves the western ford.
             double pressure = character == Character.AGGRESSIVE ? 10 : character == Character.CAUTIOUS ? 32 : 20;
             double flank = character == Character.MANEUVER && i != 1 ? 8 : 0;
@@ -276,6 +292,7 @@ public final class General {
                     boolean siege, boolean relay, boolean evacuating) {
         if (command != null && !command.active()) return 0;
         if (command != null) character(seed);
+        if (supplies != null) reserve = supplies.available(reserve);
         int temperament = character == Character.AGGRESSIVE ? 1 : character == Character.CAUTIOUS ? -1 : 0;
         // A defeated force can still break off. Its rest starts now, not when the last cart arrives.
         boolean hold=evacuating || time<nextOperation;
@@ -323,7 +340,10 @@ public final class General {
             Point current = objective(front,lane,profile.sectors);
             boolean resistance = current != null && !current.magnet
                 && enemy.defenders(lane,current.z,time) >= Math.max(3,size*1.25);
-            if (preferred != lane && ((bridgeAtStart && !front.bridgeOpen()) || (resistance && !redirected))) {
+            var alternative = objective(front,preferred,profile.sectors);
+            boolean retake = character != null && alternative != null
+                    && recoveryTarget(front,map,alternative,time);
+            if (preferred != lane && ((bridgeAtStart && !front.bridgeOpen()) || (resistance || retake) && !redirected)) {
                 lane = preferred;
                 failures = 0;
                 redirected = true;

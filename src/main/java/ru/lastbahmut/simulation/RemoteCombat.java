@@ -184,7 +184,7 @@ public final class RemoteCombat {
         int cx=(int)f.x/CELL,cz=(int)f.z/CELL;
         int sight=field.sight(shoot?RANGE:18);
         double limit=shoot || f.role.equals("heavy")?sight*sight:
-                Math.max(Engagement.reachSquared(f.role),chase*chase);
+                Math.min(sight*sight,Math.max(Engagement.reachSquared(f.role),chase*chase));
         double best=limit;
         double y=field.navigation().feet(f);
         Fighter result=null;

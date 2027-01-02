@@ -100,6 +100,23 @@ class FireSafetyTest {
         assertFalse(FireSafety.clear(order,List.of(),List.of(new Campaign.Convoy(1,true,250,200,1,""))));
     }
 
+    @Test void onlyHumanBatteriesCanWaiveTheFriendlyFireInterlock() {
+        var station=new FireControl.Station(GUN,6,0,true,true);
+        for(boolean human:List.of(true,false)) {
+            var fire=new FireControl();
+            var owner=human?"p":FireControl.ENEMY;
+            var order=fire.schedule(station,owner,250,200,FireControl.Round.HE,1,0,0,true);
+            var soldier=new Campaign.Unit(1,human,"infantry",1,250,64,200,20,250,64,200);
+            var troops=List.of(soldier);
+            assertFalse(FireSafety.clear(order,troops,List.of(),false));
+            assertEquals(human,FireSafety.clear(order,troops,List.of(),true));
+            assertNull(fire.step(order.id(),station,0,false,FireSafety.clear(order,troops,List.of(),true)));
+            assertEquals(FireControl.Status.NO_REPORT,fire.at(GUN).status());
+            assertEquals(1,fire.at(GUN).left());
+            assertEquals(0,fire.airborne());
+        }
+    }
+
     @Test void mapUsesTheSameFreshEvidenceAndAgeAsTheGun() {
         var patrol=new Campaign.Report(250,200,40,90,"Конница",true);
         var spot=new Dispatch.Spot("scout","Пушка",254,205,10,140,12);

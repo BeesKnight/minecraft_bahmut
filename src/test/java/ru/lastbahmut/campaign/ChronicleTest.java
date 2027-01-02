@@ -10,6 +10,72 @@ import ru.lastbahmut.maps.BattleMap;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChronicleTest {
+    @Test void onlyFriendlyControlTransitionsAreVisibleAndDisabledMagnetsLeaveTheMap() {
+        var log = new Chronicle();
+        var ours = new Campaign.Objective("magnet", true, "human", 20, 40, 0, 600, false, true);
+        var disabled = new Campaign.Objective("magnet", true, "human", 20, 40, 0, 600, true, true);
+        var hidden = new Campaign.Objective("hidden", false, "mob", 50, 80, 0, 1200, false, true);
+        log.snapshot(0, List.of(ours, hidden), List.of());
+        log.front(2, List.of(disabled, hidden));
+        log.front(3, List.of(ours, hidden));
+        log.loss(4, 9, 3, false);
+        log.evacuation(5, 2, 1, "medic", 0);
+        log.finish(new Campaign.Outcome(6, "none", 1, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+                List.of(), List.of(ours, hidden), java.util.Map.of("medic", new Campaign.Contribution(0, null))));
+        var view = log.publicReplay("medic");
+        assertEquals(List.of(new Chronicle.PublicPoint(20,40)),view.initial());
+        assertEquals(List.of(Chronicle.PublicKind.LOST, Chronicle.PublicKind.CLAIM,
+                Chronicle.PublicKind.EVACUATION, Chronicle.PublicKind.FINISH),
+                view.changes().stream().map(Chronicle.PublicChange::kind).toList());
+        assertEquals(1,view.changes().get(2).quantity());
+        assertTrue(view.changes().get(2).personal());
+        assertEquals(0,view.changes().getLast().quantity());
+        assertFalse(view.truncated());
+    }
+
+    @Test void publicReplayFiltersBeforeTrimmingAndRetainsPersonalTotalsAcrossReload() {
+        var log = new Chronicle();
+        var home = new Campaign.Objective("home", false, "human", 20, 40, 0, 1200, false, true);
+        var hidden = new Campaign.Objective("secret", true, "mob", 999, 777, 0, 600, true, true);
+        var secret = new Campaign.Unit(10, false, "general", 11, 999, 777, 20, 999, 777);
+        log.snapshot(0, List.of(home, hidden), List.of(secret));
+        log.loss(1, secret.id(), secret.squad(), false);
+        log.revived(2, "other", "private-name");
+        log.revived(3, "medic", "patient");
+        log.front(4, List.of(new Campaign.Objective("home", false, "mob", 20, 40, 0, 1200, false, false)));
+        for (int tick = 5; tick < 2100; tick++) log.receipt(tick, tick, 0, 1);
+        log.revived(2100, "other", "another");
+        log.revived(2101, "medic", "patient");
+        assertNull(log.publicReplay("medic"));
+        var service = new Chronicle.Personal(0, 2, 0, 0, 0, 0, 0, 0);
+        log.finish(new Campaign.Outcome(2102, "none", 1, 0, 0, 1, 2095, 0, 12, 0, 0, 0,
+                List.of(), List.of(), java.util.Map.of("medic", new Campaign.Contribution(2, service),
+                "other", new Campaign.Contribution(0, null))));
+        assertNull(log.publicReplay("stranger"));
+        var replay = log.publicReplay("medic");
+        assertTrue(replay.truncated());
+        assertTrue(replay.initial().isEmpty());
+        assertEquals(96, replay.changes().size());
+        assertEquals(2, replay.captures());
+        assertEquals(service, replay.personal());
+        assertEquals(1, replay.changes().stream().filter(Chronicle.PublicChange::personal).count());
+        assertEquals(1, replay.earlier().stream().filter(Chronicle.PublicTotal::personal)
+                .mapToLong(Chronicle.PublicTotal::events).sum());
+        assertEquals(2095, replay.earlier().stream().filter(e -> e.kind() == Chronicle.PublicKind.DELIVERY)
+                .mapToLong(Chronicle.PublicTotal::quantity).sum()
+                + replay.changes().stream().filter(e -> e.kind() == Chronicle.PublicKind.DELIVERY)
+                .mapToLong(Chronicle.PublicChange::quantity).sum());
+        assertTrue(replay.changes().stream().allMatch(e -> e.x() == -1 && e.z() == -1));
+        var codec = new Gson();
+        var saved = codec.fromJson(codec.toJson(log), Chronicle.class);
+        saved.validate(2102);
+        assertEquals(replay, saved.publicReplay("medic"));
+        String packet = codec.toJson(replay);
+        for (var secretValue : List.of("999", "777", "secret", "general", "patient", "other", "medic"))
+            assertFalse(packet.contains(secretValue), secretValue);
+        assertTrue(packet.length() < 16_384);
+    }
+
     @Test void boundedReplayFoldsOldChangesIntoItsFirstFrame() {
         var log = new Chronicle();
         var start = new Campaign.Objective("flag1", false, "human", 20, 40, 0, 1200, false, true);

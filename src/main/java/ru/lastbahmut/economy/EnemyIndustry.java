@@ -16,6 +16,8 @@ public final class EnemyIndustry {
         hit(map,x,z,damage,radius,true);
     }
     public void hit(BattleMap map,double x,double z,double damage,double radius,boolean humanGun) {
+        if (!Double.isFinite(x) || !Double.isFinite(z) || !Double.isFinite(damage)
+                || !Double.isFinite(radius) || damage <= 0 || radius <= 0) return;
         for (String id : SITES) {
             if(!humanGun && !id.equals("largeSawmill"))continue;
             var p = map.points().get(id);

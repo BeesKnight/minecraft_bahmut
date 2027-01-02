@@ -318,6 +318,36 @@ class WingTest {
         assertTrue(c.mayPlan("p12"));
     }
 
+    @Test void returningVolunteerKeepsTheSameWingWhenItsRouteIsStillAvailable() {
+        var c=party(7);
+        assertTrue(c.duty("p7",2,500,100));
+        var original=c.operation("p7").target();
+        c.roster(team(6));
+        c=reload(c);
+        var reordered=new ArrayList<>(team(6));
+        reordered.addFirst("p7");
+        c.roster(reordered);
+        assertEquals(2,c.wing("p7").number());
+        assertEquals(2,c.operation("p7").duty());
+        assertEquals(original,c.operation("p7").target());
+        assertEquals(c.save(),reload(c).save());
+    }
+
+    @Test void inactiveVolunteerCannotTakeAJobOrAcceptTheOffensive() {
+        var c=party(6);
+        c.tick(List.of(new Campaign.Player("p1",500,100,false),
+                new Campaign.Player("p2",500,100,true)),List.of());
+        assertFalse(c.mayPlan("p1"));
+        assertFalse(c.duty("p1",2));
+        assertFalse(c.ready("p1",true));
+        assertTrue(c.duty("p2",2));
+        assertTrue(c.ready("p2",true));
+        c.tick(online(team(6)),List.of());
+        assertTrue(c.mayPlan("p1"));
+        assertTrue(c.duty("p1",3));
+        assertTrue(c.ready("p1",true));
+    }
+
     @Test void damagedRolesAndUnknownMembershipRejected() {
         var c=party(7);
         assertTrue(c.duty("p1",1));

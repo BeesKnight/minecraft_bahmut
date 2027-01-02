@@ -38,6 +38,38 @@ class RelayTest {
         assertEquals(new Point(508,64,718),Relay.select(road(-1),new Army(),600,508,1450,rear,p->p.z()<1000));
     }
 
+    @Test void aBlockedCrossStreetCannotBeBypassedByAForwardSpawn() {
+        var front=road(-1);
+        var army=new Army();
+        var rear=new Point(500,64,100);
+        assertTrue(front.supplyLink(6,7,false));
+        assertEquals(new Point(508,64,1218),Relay.select(front,army,600,508,1450,rear,0,p->true));
+        assertTrue(front.supplyLink(6,7,true));
+        assertEquals(new Point(160,64,1218),Relay.select(front,army,600,508,1450,rear,0,p->true));
+    }
+
+    @Test void aPostUsesTheActualFloorAndSkipsAColumnWithoutClearance() {
+        var map=BattleMap.load("long");
+        var nav=new ru.lastbahmut.simulation.Navigation(map);
+        var front=road(-1);
+        var rear=new Point(500,64,100);
+        var army=new Army();
+        var original=Relay.select(front,army,600,508,1450,rear,1,p->true,nav);
+        assertNotEquals(rear,original);
+        assertEquals(nav.floor(original.x()+.5,original.y(),original.z()+.5),original.y());
+        var blocked=new ru.lastbahmut.maps.MapPlan.Change(original.x(),original.y(),original.z(),
+                ru.lastbahmut.maps.MapPlan.Tile.STONE_BRICKS);
+        var cover=new ru.lastbahmut.maps.MapPlan.Change(original.x(),original.y()+1,original.z(),
+                ru.lastbahmut.maps.MapPlan.Tile.STONE_BRICKS);
+        var roof=new ru.lastbahmut.maps.MapPlan.Change(original.x(),original.y()+2,original.z(),
+                ru.lastbahmut.maps.MapPlan.Tile.STONE_BRICKS);
+        nav.changes("post",List.of(blocked,cover,roof));
+        var replacement=Relay.select(front,army,600,508,1450,rear,1,p->true,nav);
+        assertNotEquals(original,replacement);
+        assertNotEquals(rear,replacement);
+        assertTrue(nav.fits(replacement.x()+.5,replacement.y(),replacement.z()+.5,.3,2));
+    }
+
     @Test void theTwoWingsUseTheirOwnOperationAfterSavingWithoutSpendingReserveOnPreview() {
         var c=Campaign.start("long",1,7,4107);
         c.roster(List.of("a","b","c","d","e","f","g"));

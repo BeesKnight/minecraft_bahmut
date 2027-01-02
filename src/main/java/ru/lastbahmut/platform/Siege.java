@@ -148,10 +148,14 @@ final class Siege {
     }
 
     private static boolean operator(ServerPlayer p,Match m,Blueprint gun) {
-        if (p==null || !p.isAlive() || p.isSpectator() || p.isPassenger() || m.s.transport.aboard(p)) return false;
-        var member=m.s.team.get(Match.id(p));
-        return member!=null && member.down==0 && member.respawn==0
+        return p!=null && Classes.available(p,m)!=null
                 && p.distanceToSqr(gun.x()+.5,gun.feet(),gun.z()+.5)<=36;
+    }
+
+    private static boolean crew(Match m, Blueprint gun, List<Campaign.Unit> units, HashSet<Long> taken) {
+        return FireSafety.crew(gun,units,taken,id->m.s.transport.embarked(id)
+                || m.campaign.sheltering(id) || m.campaign.withdrawing(id)
+                || m.campaign.medicTarget(id)!=null || m.campaign.atPost(id));
     }
 
     record Batteries(List<Board.Gun> guns,List<Integer> allies) {}
@@ -163,19 +167,19 @@ final class Siege {
         var positions=FireSafety.allies(units,m.campaign.convoys());
         String id=Match.id(p);
         var member=m.s.team.get(id);
-        boolean active=member!=null && member.down==0 && member.respawn==0 && p.isAlive()
-                && !p.isSpectator() && !p.isPassenger() && !m.s.transport.aboard(p);
+        boolean active=Classes.available(p,m)!=null;
         boolean remote=active && (m.lead(p) || member.role().equals("officer"));
         return new Batteries(guns.stream().map(s->{
             var order=control.at(s.plan);
             boolean local=operator(p,m,s.plan);
-            boolean crew=local || FireSafety.crew(s.plan,units,new HashSet<>(),m.s.transport::embarked);
+            boolean crew=local || crew(m,s.plan,units,new HashSet<>());
             boolean cancel=order!=null && order.human() && (m.lead(p) || order.owner().equals(id));
             int supply=m.campaign.logistics().accessibleBatch(s.plan.x(),s.plan.z(),
                     ru.lastbahmut.economy.Depot.Item.SHELLS,24);
             int refill=active && member.role().equals("engineer")?m.s.works.refill(p,m,s,supply):0;
             return new Board.Gun(s.key,s.plan,s.ammunition,s.nextShot,crew,
-                    order==null && crew && (local || remote),order==null?0:order.id(),order==null?0:order.left(),
+                    m.campaign.preparationLeft()==0 && order==null && crew && (local || remote),
+                    order==null?0:order.id(),order==null?0:order.left(),
                     cancel,supply,refill);
         }).toList(),positions);
     }
@@ -200,10 +204,7 @@ final class Siege {
     private boolean confirmed(ServerLevel level,ServerPlayer p,String owner,Match m,int x,int z) {
         long now=m.time();
         if(FireSafety.reported(m.s.intel.visible(owner,now),m.campaign.reports(),now,x,z))return true;
-        var member=m.s.team.get(owner);
-        if(p==null || member==null || member.down>0 || member.respawn>0 || member.needsRestore
-                || p.serverLevel()!=level || !p.isAlive() || p.isSpectator() || p.isPassenger()
-                || m.s.transport.aboard(p))return false;
+        if(p==null || p.serverLevel()!=level || Classes.participant(p,m)==null)return false;
         Vec3 eye=p.getEyePosition(),target=new Vec3(x+.5,m.map.feet(x,z)+1.5,z+.5);
         int sightRange=m.campaign.sightRange(96);
         if (eye.distanceToSqr(target)>sightRange*sightRange || !m.campaign.visible(eye.x,eye.y,eye.z,target.x,target.y,target.z)
@@ -215,8 +216,9 @@ final class Siege {
     }
 
     private static boolean clear(ServerLevel level,Match m,Order order,List<Campaign.Unit> units) {
-        if(!FireSafety.clear(order,units,m.campaign.convoys()))return false;
-        if(!order.human() || order.round()==Round.SMOKE)return true;
+        boolean friendly=m.campaign.friendlyFire();
+        if(!FireSafety.clear(order,units,m.campaign.convoys(),friendly))return false;
+        if(!order.human() || order.round()==Round.SMOKE || friendly)return true;
         double margin=order.round().radius+5;
         for(var player:level.players()) {
             if(player.isAlive() && !player.isSpectator() && m.s.team.containsKey(Match.id(player))
@@ -234,7 +236,7 @@ final class Siege {
                             +(s.nextShot>m.time()?"перезарядка "+Math.ceilDiv(s.nextShot-m.time(),20)+" с":"готова")));
             return summary()+"\n"+String.join("\n",lines)+"\n"+USAGE;
         }
-        if ((p.isPassenger() || m.s.transport.aboard(p)) && !args[1].equals("cancel"))
+        if (Classes.available(p,m)==null && !args[1].equals("cancel"))
             return "Сначала высадитесь с повозки.";
         if (args.length==2 && args[1].equals("clear")) {
             String result=m.s.team.get(id).role().equals("engineer")?bunkers.assign(p,m,terrain):null;
@@ -265,7 +267,7 @@ final class Siege {
             if(selected!=0 && s.key!=selected)continue;
             if(selected!=0 && control.at(s.plan)!=null)return "Эта батарея уже выполняет задачу.";
             if (operator(p,m,s.plan)) { gun=s; break; }
-            if (!commander || control.at(s.plan)!=null || !FireSafety.crew(s.plan,units,new HashSet<>(),m.s.transport::embarked)) continue;
+            if (!commander || control.at(s.plan)!=null || !crew(m,s.plan,units,new HashSet<>())) continue;
             try { Shell.fire(s.plan,x,z,m.time()); }
             catch (IllegalArgumentException outside) { continue; }
             gun=s;
@@ -304,7 +306,7 @@ final class Siege {
             target=FireControl.target(gun,c.breachTargets(),now,lastReport);
             support=target!=null;
         }
-        if(target==null)target=FireControl.target(gun,reports,now,lastReport);
+        if(target==null && !c.enemyPreparation())target=FireControl.target(gun,reports,now,lastReport);
         if (target==null) return;
         if (enemyAmmo==0) {
             int amount=Math.min(FireControl.MAGAZINE,c.enemyShells());
@@ -383,7 +385,7 @@ final class Siege {
                         operator=true;
                         break;
                     }
-                    boolean crew=operator || FireSafety.crew(site.plan,units,taken,m.s.transport::embarked);
+                    boolean crew=operator || crew(m,site.plan,units,taken);
                     mount=new Station(site.plan,site.ammunition,site.nextShot,crew,true);
                 } else {
                     mount=new Station(gun,enemyAmmo,enemyReload,FireSafety.gunners(gun,units,taken,c.enemyGunners()),hostileGun());
@@ -391,7 +393,7 @@ final class Siege {
                 boolean ready=mount.crew() && mount.intact() && mount.ammunition()>0
                         && now>=order.due() && now>=mount.reload();
                 boolean fresh=!ready || confirmed(level,m,order);
-                boolean clear=!ready || !fresh || (order.human() && c.friendlyFire()) || clear(level,m,order,units);
+                boolean clear=!ready || !fresh || clear(level,m,order,units);
                 var shot=control.step(order.id(),mount,now,fresh,clear);
                 if(!fresh && !order.human())control.retire(order.gun());
                 if (shot==null) continue;

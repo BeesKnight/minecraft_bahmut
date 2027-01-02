@@ -29,6 +29,10 @@ final class SoloFront {
     static String command(ServerPlayer player,Match m,String[] args) {
         var mode=mode(player,m);
         if(mode==null || m.campaign.paused())return "Доступно в одиночной кампании";
+        var member=m.s.team.get(Match.id(player));
+        if(member.needsRestore || member.down>0 || member.respawn>0 || !player.isAlive()
+                || player.isSpectator() || player.isPassenger() || m.s.transport.aboard(player))
+            return "Для приказа нужно быть на ногах";
         if(args.length!=2)return "/lb solo next · другая задача. /lb solo escort · собрать охранение";
         return switch(args[1]) {
             case "next" -> mode.skip(m.time());
@@ -71,47 +75,64 @@ final class SoloFront {
         if(member.down>0 || member.respawn>0) {
             var care=member.injury==null?null:member.injury.care;
             String aid=Medics.status(m,member);
-            String key="";
-            List<String> args=List.of();
+            var prompt = Medics.prompt(player.serverLevel(),player,m);
+            String key=prompt.headlineKey();
+            List<String> args=prompt.headlineArgs();
             if(member.down>0 && care!=null && care.phase()==FieldCare.Phase.BLEEDING && care.helper()==null) {
                 if(member.fieldRevived) {
-                    key="repeat";
+                    key="lastbahmut.06.medic.repeat";
+                    args=List.of();
                     aid="Повторный подъём после госпиталя";
                 } else if(mode.work()>0) {
-                    key="nearby";
+                    key="lastbahmut.06.medic.nearby";
                     int seconds=Math.ceilDiv(Solo.TREATMENT-mode.work(),20);
                     aid="Медик рядом · "+seconds+" с";
                     args=List.of(Integer.toString(seconds));
                 } else {
-                    key=mode.medic()?"approaching":"absent";
+                    key=mode.medic()?"lastbahmut.06.medic.approaching":"lastbahmut.06.medic.absent";
+                    args=List.of();
                     aid=mode.medic()?"Медик идёт к вам":"Нет медика рядом";
                 }
             }
             marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),aid,0xffdae7c8,"soloStatus",false,false,
-                    key.isEmpty()?"":"lastbahmut.06.medic."+key,args));
+                    key,args));
             return;
         }
         if(shift!=null && m.time()-shift.captured()<1200 && Math.hypot(player.getX()-shift.x(),player.getZ()-shift.z())<=20) {
             String hint=shift.waitSeconds()>0?"Закрепление · "+shift.waitSeconds()+" с":"B → Штаб · первая смена";
-            marks.add(new Board.Mark(shift.x(),shift.z(),shift.name()+"   "+hint,0xffdae7c8,"soloStatus"));
+            boolean waiting=shift.waitSeconds()>0;
+            String key="lastbahmut.04.solo.status.shift."+shift.lane()+(waiting?".waiting":".ready");
+            var args=waiting?List.of(Integer.toString(shift.waitSeconds())):List.<String>of();
+            marks.add(new Board.Mark(shift.x(),shift.z(),shift.name()+"   "+hint,0xffdae7c8,"soloStatus",
+                    false,false,key,args));
             return;
         }
         var goal=mode.order();
         if(goal==null) {
-            String wait=mode.waiting(m.time());
-            if(wait.isEmpty() && m.campaign.preparationLeft()>0)wait=m.s.profile.equals("long")
-                    ?"B → Штаб · выбрать рубеж и начать бой":"До начала боя можно укрепить рубеж";
-            if(!wait.isEmpty())marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),wait,0xffdae7c8,"soloStatus"));
+            var wait=mode.waitingHint(m.time());
+            if(wait != null) status(marks,player.getBlockX(),player.getBlockZ(),wait);
+            else if(m.campaign.preparationLeft()>0) {
+                boolean winter=m.s.profile.equals("long");
+                String text=winter?"B → Штаб · выбрать рубеж и начать бой":"До начала боя можно укрепить рубеж";
+                String key="lastbahmut.04.solo.status."+(winter?"prepare_winter":"prepare");
+                marks.add(new Board.Mark(player.getBlockX(),player.getBlockZ(),text,0xffdae7c8,"soloStatus",
+                        false,false,key,List.of()));
+            }
             return;
         }
         marks.add(new Board.Mark(goal.x(),goal.z(),goal.caption(),0xffffc96b,"mission",false,false,goal.key(),goal.args()));
-        marks.add(new Board.Mark(goal.x(),goal.z(),goal.status(),0xffdae7c8,"soloStatus"));
+        status(marks,goal.x(),goal.z(),mode.statusHint());
+    }
+
+    private static void status(List<Board.Mark> marks, int x, int z, Solo.Hint hint) {
+        if (hint != null) marks.add(new Board.Mark(x,z,hint.text(),0xffdae7c8,"soloStatus",
+                false,false,hint.key(),hint.args()));
     }
 
     static Point post(ServerLevel level,Match m,ServerPlayer player,Medics.Injury wound) {
         var pos=choose(level,m,player,wound,false);
         if(m.campaign!=null && !pos.equals(m.campaign.reinforcementPoint()))
-            player.sendSystemMessage(Component.literal("Сбор у передового знамени · "+pos.x()+" / "+pos.z()));
+            player.sendSystemMessage(Component.translatable("lastbahmut.04.solo.status.post",pos.x(),pos.z()));
         return pos;
     }
 

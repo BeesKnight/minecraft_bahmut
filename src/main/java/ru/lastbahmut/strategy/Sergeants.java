@@ -50,6 +50,16 @@ final class Sergeants {
         seePlayer = player;
     }
 
+    private boolean visible(Fighter observer,double x,double y,double z,int radius) {
+        if (observer.distance2(x,z) > radius*radius) return false;
+        if (terrain == null) return true;
+        var navigation = terrain.navigation();
+        double from = observer.y == 0 ? navigation.floor(observer.x,observer.z) : observer.y;
+        double to = Double.isNaN(y) || y == 0 ? navigation.floor(x,z) : y;
+        return from != 0 && to != 0 && observer.distance2(x,z)+(from-to)*(from-to) <= radius*radius
+                && terrain.visible(observer.x,from+1.5,observer.z,x,to+1.5,z);
+    }
+
     State state(Squad s) { return orders.computeIfAbsent(s.id,id -> new State()); }
 
     String status(Squad s, long time) {
@@ -140,7 +150,8 @@ final class Sergeants {
         orders.keySet().removeIf(id -> army.squad(id) == null);
         human.geography(map);
         enemy.geography(map);
-        int radius=map.id().equals("long") ? ru.lastbahmut.campaign.Winter.at(time).sight(32) : 32;
+        int radius = terrain != null ? terrain.sight(32)
+                : map.id().equals("long") ? ru.lastbahmut.campaign.Winter.at(time).sight(32) : 32;
         human.deliver(time);
         enemy.deliver(time);
         int river = map.point("bridge").z(), ford = map.point("westA").x();
@@ -162,8 +173,7 @@ final class Sergeants {
                     if (f.archer()) { archers++; arrows += f.arrows; }
                     continue;
                 }
-                if (f.human == s.human || lead.distance2(f.x,f.z) > radius*radius
-                        || (terrain != null && !terrain.visible(lead.x,lead.z,f.x,f.z))
+                if (f.human == s.human || !visible(lead,f.x,f.y,f.z,radius)
                         || (seeUnit != null && !seeUnit.test(lead.id,f.id))) continue;
                 count++;
                 x += f.x;
@@ -175,7 +185,7 @@ final class Sergeants {
             for (var p : players) {
                 if (lead.distance2(p.x(),p.z()) > radius*radius) continue;
                 if (s.human) { link = true; continue; }
-                if (terrain != null && !terrain.visible(lead.x,lead.z,p.x(),p.z())) continue;
+                if (!visible(lead,p.x(),p.y(),p.z(),radius)) continue;
                 if (seePlayer != null && !seePlayer.test(lead.id,p.id())) continue;
                 count++;
                 x += p.x();

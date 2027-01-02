@@ -31,7 +31,10 @@ final class Skirmish {
     }
 
     static long identity(LivingEntity who) {
-        return soldier(who)?who.getPersistentData().getLong("lbUnit"):-2L-who.getId();
+        if(soldier(who))return who.getPersistentData().getLong("lbUnit");
+        var id=who.getUUID();
+        // Keep player IDs negative and disjoint from the no-target sentinel -1.
+        return ((id.getMostSignificantBits() ^ id.getLeastSignificantBits()) | Long.MIN_VALUE) & ~1L;
     }
     void clear() { exchanges.clear();tips.clear(); }
     void discard(LivingEntity who) { exchanges.remove(who.getId()); }
@@ -53,6 +56,8 @@ final class Skirmish {
                 || defender.isSpectator() || attacker.isSpectator())return null;
         Match m=Match.of(level);
         if(m.campaign==null || !m.active() || m.s.paused || m.campaign.preparationLeft()>0)return null;
+        if(attacker instanceof ServerPlayer p && Classes.participant(p,m)==null
+                || defender instanceof ServerPlayer player && Classes.participant(player,m)==null)return null;
         return m;
     }
 
@@ -63,8 +68,12 @@ final class Skirmish {
     }
 
     void warn(ServerPlayer p,long now,String text) {
+        warn(p,now,Component.literal(text));
+    }
+
+    private void warn(ServerPlayer p,long now,Component text) {
         if(now<tips.getOrDefault(p.getId(),0L))return;
-        p.displayClientMessage(Component.literal(text),true);
+        p.displayClientMessage(text,true);
         tips.put(p.getId(),now+35);
     }
 
@@ -108,20 +117,21 @@ final class Skirmish {
         var fight=m.actors.fight;
         var state=fight.of(who);
         var dir=bearing(who,src);
-        float damage=state.damage(event.getNewDamage(),identity((LivingEntity)src.getEntity()),m.time(),dir.x,dir.z);
+        float original=event.getNewDamage();
+        float damage=state.damage(original,identity((LivingEntity)src.getEntity()),m.time(),dir.x,dir.z);
+        boolean flanked=damage>original;
         if (src.getEntity() instanceof ServerPlayer p && src.getDirectEntity()==p) {
             var berserker=Classes.active(p,m,"viking");
             if( berserker!=null && berserker.rageEnd>m.time() ) {
                 damage*=1.35f;
-                event.setNewDamage(damage);
             }
         }
-        if(damage>event.getNewDamage()) {
-            event.setNewDamage(damage);
+        if(damage>original)event.setNewDamage(damage);
+        if(flanked) {
             if(who instanceof ServerPlayer p)
-                p.displayClientMessage(Component.literal("§cУдар с фланга  ·  уйдите за укрытие"),true);
+                p.displayClientMessage(Component.translatable("lastbahmut.04.combat.flanked").withColor(0xFF5555),true);
             else if(src.getEntity() instanceof ServerPlayer p)
-                fight.warn(p,m.time(),"§6Удар с фланга  ·  дополнительный урон");
+                fight.warn(p,m.time(),Component.translatable("lastbahmut.04.combat.flank").withColor(0xFFAA00));
         }
     }
 
@@ -152,7 +162,7 @@ final class Skirmish {
             if(me!=null && me.nextRage<=m.time()) {
                 me.rageEnd=m.time()+100;
                 me.nextRage=m.time()+600;
-                p.displayClientMessage(Component.literal("§6Ярость · +35% к ближнему урону на 5 с"),true);
+                p.displayClientMessage(Component.translatable("lastbahmut.04.combat.rage").withColor(0xFFAA00),true);
             }
         }
         var state=m.actors.fight.of(who);

@@ -224,6 +224,10 @@ public final class Freight {
                     t.label(),t.x,t.height(nav),t.z,end.x,end.z,yaw,t.boxes(),20.0/t.type.ticksFor(20,Surface.DIRT,t.boxes())));
         }
     }
+    boolean carrying(long trip) {
+        var t=vehicles.get(trip);
+        return t!=null && !t.booked && t.count>0;
+    }
     void views(List<Convoys.View> into,Navigation nav) {
         for (var t:vehicles.values()) into.add(new Convoys.View(t.id,true,t.x,
             t.height(nav),t.z,t.boxes(),
@@ -492,6 +496,11 @@ public final class Freight {
     }
 
     private void arrive(Trip t,Logistics l,long now,Navigation nav,Consumer<String> message) {
+        if(!l.supplied(t.target)) {
+            var o=orders.get(t.order);
+            if(o!=null)o.status="Получатель отрезан";
+            return;
+        }
         if (t.count>0 && !l.deliver(t.id,t.target,Map.of(t.item,t.count),t.x,t.height(nav),t.z)) {
             t.stuck=60;
             var o=orders.get(t.order);
@@ -512,7 +521,7 @@ public final class Freight {
             int old=t.target;
             t.source=old; t.target=l.destination(t.home); t.count=0; t.returning=true;
             t.order=0; t.driver=""; t.reroute=true; t.wait=20;
-            if (t.back!=null && l.open(old) && l.open(t.target) && old!=t.target) {
+            if (t.back!=null && l.supplied(old) && l.supplied(t.target) && old!=t.target) {
                 int n=Math.min(l.amount(old,t.back),Math.min(l.space(t.target,t.back),Logistics.units(t.back)*t.type.slots()));
                 if(old==0)n=Math.max(0,n-l.depot().protectedStock(t.back));
                 if (n>0 && l.withdraw(old,Map.of(t.back,n))) {
@@ -535,11 +544,16 @@ public final class Freight {
                 if (t.danger>=3) { destroy(t.id,l,message); continue; }
             }
             if (t.paused || now%3!=0 && l.traffic().crater(t.x,t.z)) continue;
-            if (t.booked && (t.wait==0 || !l.open(t.source) || t.source==t.target)) {
+            if (t.booked && t.source!=t.target && !l.supplied(t.source) && l.canWaitForPickup(t.source)) {
+                var order=orders.get(t.order);
+                if(order!=null)order.status="Погрузка приостановлена · склад №"+t.source;
+                continue;
+            }
+            if (t.booked && (t.wait==0 || !l.supplied(t.source) || t.source==t.target)) {
                 var goods=Map.of(t.item,t.count);
-                l.release(t.source,goods);
                 t.booked=false;
-                if (!l.open(t.source) || t.source==t.target || !l.withdraw(t.source,goods)) {
+                if (t.source==t.target || !l.issue(t.source,goods)) {
+                    l.release(t.source,goods);
                     reopen(t);
                     if (t.chassis>0) park(t.chassis,t.source);
                     vehicles.remove(t.id);

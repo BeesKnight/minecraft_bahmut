@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.campaign.Winter;
 import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.BattleMap;
@@ -81,6 +82,28 @@ class CrossingTest {
 
     @Test void campaignActuallyMarchesToBankAndOpensOnce() {
         for(var mode:List.of("blitz","normal","long"))march(mode);
+    }
+
+    @Test void aForcedBlizzardReducesTheRangeOfTheRepairWatch() {
+        var winter = BattleMap.load("long");
+        var bridge = winter.point("bridge");
+        var line = new Front(true,winter);
+        for (var flag : winter.flags()) line.addFlag(flag.x(),flag.z(),Front.MOB);
+        line.bridge(false);
+        var troops = new Army();
+        var team = troops.form(Army.ENEMY,3,bridge.x(),bridge.z()+winter.riverRadius()+2,true);
+        var supply = new Convoys(6);
+        var work = new Crossing();
+        work.connect(()->true);
+        assertEquals(team.id,work.dispatch(List.of(team),troops,line,winter,supply,0));
+        var player = new Campaign.Player("a",bridge.x()+16,bridge.z(),true);
+        var clear = Winter.at(6600,Winter.Mode.CLEAR);
+        var storm = Winter.at(2200,Winter.Mode.BLIZZARD);
+        assertFalse(work.advance(troops,List.of(player),line,winter,supply,1,clear));
+        for (int tick=2;tick<=Crossing.DURATION;tick++)
+            assertFalse(work.advance(troops,List.of(player),line,winter,supply,tick,storm));
+        assertTrue(work.advance(troops,List.of(player),line,winter,supply,Crossing.DURATION+1,storm));
+        assertFalse(supply.bridgeKitsReady());
     }
 
     private void march(String mode) {

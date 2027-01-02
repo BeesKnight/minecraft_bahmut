@@ -96,12 +96,16 @@ public final class RearPlanner {
 
     private static int incoming(Logistics l,Recipe recipe) {
         var progress=l.progress(recipe);
-        int waiting=progress.waiting()>0 && progress.destination()==0 && progress.trip()==0?progress.waiting():0;
+        int waiting=l.depot().recipient(recipe)==0 && !l.traffic().collecting(recipe)?progress.waiting():0;
         return l.incoming(0,recipe.product)+waiting+l.depot().scheduled(recipe);
     }
 
     private Destination destination(Campaign c,Request request) {
         var l=c.logistics();
+        if(request.goal==Goal.ARROWS) {
+            for(var unit:c.units())if(unit.human() && unit.squad()==request.squad && unit.role().equals("archer"))
+                return new Destination(0,(int)unit.x(),(int)unit.z(),l.depot().arrowNeed(request.squad));
+        }
         if(request.goal==Goal.HOSPITAL) {
             var field=c.rescue().field();
             if(field!=null && c.rescue().prefersField())
@@ -152,7 +156,7 @@ public final class RearPlanner {
     /** A quote never advances a path search while a client is reading a snapshot. */
     private void preview(Campaign c,Request request) {
         var quote=quote(c,request);
-        if(quote.shipment<=0)return;
+        if(quote.shipment<=0 || request.goal==Goal.ARROWS)return;
         if(previews==null)previews=new EnumMap<>(Goal.class);
         var nav=c.navigation();
         int seconds=c.logistics().freight().preview(nav,c.logistics(),quote.destination,
@@ -169,15 +173,22 @@ public final class RearPlanner {
         int reserved=store<0?0:l.store(store).goods().getOrDefault(product,0)-available;
         int incoming=store<0?0:store==0?incoming(l,goal.recipe):l.incoming(store,product)+l.freight().pending(store,product);
         int target=destination.target;
-        if(goal==Goal.ARROWS) {
-            target=l.depot().arrowNeed(request.squad);
-            incoming+=l.traffic().arrowCargo(request.squad);
-        }
-        int need=Math.max(0,target-available-incoming);
+        boolean arrows=goal==Goal.ARROWS;
+        if(arrows)incoming=l.traffic().arrowCargo(request.squad);
+        int need=Math.max(0,target-(arrows?0:available)-incoming);
         int supply=store>0?Math.max(0,l.depot().get(product)-l.depot().protectedStock(product)
                 -l.freight().outgoing(0,product)):0;
+        if(arrows) {
+            int origin=l.depot().arrowSource(request.squad,need);
+            supply=origin<0?0:l.amount(origin,product);
+            if(origin>=0) {
+                store=origin;
+                available=supply;
+                reserved=l.store(origin).goods().getOrDefault(product,0)-available;
+            }
+        }
         int shipment=Math.min(need,supply);
-        int expected=store>0?incoming(l,goal.recipe):0;
+        int expected=store>0 || arrows?incoming(l,goal.recipe):0;
         int toProduce=Math.max(0,need-shipment-expected);
         int batches=Math.ceilDiv(toProduce,goal.recipe.quantity);
         int output=batches*goal.recipe.quantity;
@@ -192,8 +203,9 @@ public final class RearPlanner {
         else if(!targetPresent(c,request))status=Status.STALE;
         else if(need==0)status=goal==Goal.ARROWS && target>0 || available<target?Status.WAITING:Status.SATISFIED;
         else if(store<0)status=Status.NO_STORE;
-        else if(!l.open(0))status=Status.CLOSED;
-        else if(store>0 && l.space(store,product)<need)status=Status.CAPACITY;
+        else if(arrows && l.traffic().arrowBusy(request.squad))status=Status.WAITING;
+        else if(!l.supplied(0) && (!arrows || shipment==0))status=Status.CLOSED;
+        else if(!arrows && store>0 && l.space(store,product)<need)status=Status.CAPACITY;
         else if(shipment>0)status=l.depot().readyDrivers()==0?Status.DRIVER:Status.READY;
         else if(toProduce==0)status=Status.WAITING;
         else if(!(reason=ProductionPlan.restriction(c,site)).text().isEmpty())status=Status.SUPPLY;
@@ -205,9 +217,10 @@ public final class RearPlanner {
             status=Status.WORKERS;
         else if(!site.equals("workshop") && l.depot().readyDrivers()==0)status=Status.DRIVER;
         int seconds=shipment>0?0:progress.workers()>0?progress.left():progress.seconds();
-        int eta=store>0?l.freight().eta(store,product):progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
+        int eta=arrows && (shipment>0 || incoming>0)?l.traffic().arrowEta(request.squad):
+                store>0?l.freight().eta(store,product):progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
         var preview=previews==null?null:previews.get(goal);
-        if(shipment>0 && preview!=null && preview.store==store && preview.amount==shipment
+        if(!arrows && shipment>0 && preview!=null && preview.store==store && preview.amount==shipment
                 && preview.revision==c.navigation().routing().revision()) {
             if(preview.seconds==-2 && status==Status.READY)status=Status.NO_PATH;
             if(eta<0)eta=Math.max(-1,preview.seconds);
@@ -227,6 +240,11 @@ public final class RearPlanner {
         if(quote.status!=Status.READY)return false;
         if(quote.shipment>0) {
             var l=c.logistics();
+            if(quote.request.goal==Goal.ARROWS) {
+                if(!l.depot().sendArrows(quote.request.squad,quote.shipment))return false;
+                revision++;
+                return true;
+            }
             int id=l.order(Logistics.Mode.ONCE,0,quote.destination,quote.next.product,quote.shipment,quote.shipment,
                     quote.request.priority,ru.lastbahmut.logistics.Transport.WAGON,0,
                     Logistics.Path.AUTO,null,15,"");

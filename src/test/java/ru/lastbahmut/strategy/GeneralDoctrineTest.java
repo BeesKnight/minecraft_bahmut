@@ -4,11 +4,13 @@ import com.google.gson.Gson;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.campaign.Winter;
 import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.military.EnemyCommand;
+import ru.lastbahmut.simulation.March;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -195,5 +197,57 @@ class GeneralDoctrineTest {
                 }
             }
         }
+    }
+
+    @Test void weatherModeAndHeightConstrainSightBeforeTheReportIsSent() {
+        var winter = BattleMap.load("long");
+        var field = new March(winter);
+        var staff = new General(0);
+        var troops = new Army();
+        var patrol = troops.form(Army.ENEMY,3,502,4800,true);
+        troops.lead(patrol).y = field.navigation().floor(502,4800);
+        staff.conditions(field,true,true);
+        field.weather(2200,Winter.Mode.BLIZZARD);
+        staff.observe(troops,List.of(new General.Scout(500,4780)),winter,2200,true,msg->{});
+        staff.observe(troops,List.of(),winter,2600,true,msg->{});
+        assertTrue(staff.reports(2600).isEmpty());
+        var line = new Front(true,winter);
+        for (var post : winter.flags()) line.addFlag(post.x(),post.z(),Front.MOB);
+        line.supply();
+        staff.observe(troops,List.of(new General.Witness("a",502,troops.lead(patrol).y+24,4800)),winter,2700,line,msg->{});
+        staff.observe(troops,List.of(),winter,3100,line,msg->{});
+        assertTrue(staff.reports(3100).isEmpty());
+        field.weather(6600,Winter.Mode.CLEAR);
+        staff.observe(troops,List.of(new General.Scout(500,4780)),winter,6600,true,msg->{});
+        staff.observe(troops,List.of(),winter,7100,true,msg->{});
+        assertEquals(4780,staff.reports(7100).getFirst().z());
+    }
+
+    @Test void theColumnTriesToRetakeARecentlyLostFactoryWithoutInventingASecondWave() {
+        plan(0,2);
+        assertNotEquals(1,general.lane());
+        var foundry = map.point("foundry");
+        var post = front.flag(front.slot(foundry.x(),foundry.z()));
+        for (int tick=1;tick<=Front.FLAG+Front.PLANT;tick++) {
+            front.present(post.x,post.z,true,true);
+            front.advance(tick,msg->{});
+        }
+        assertEquals(Front.HUMAN,post.owner());
+        int stock = reserve;
+        int cost = plan(1500,2);
+        assertEquals(stock-cost,reserve);
+        assertEquals(1,general.lane());
+        assertTrue(army.squads().stream().filter(Army.Squad::assault)
+                .allMatch(s->s.x==post.x && s.z==post.z));
+    }
+
+    @Test void aBlockedDepartureNeverSpendsSuppliesOnAnyProfile() {
+        general.deployment((x,z)->false);
+        String stock = stores.enemyReport();
+        assertEquals(0,plan(0,1));
+        assertEquals(0,general.operation());
+        assertEquals(stock,stores.enemyReport());
+        general.deployment((x,z)->true);
+        assertTrue(plan(300,1)>0);
     }
 }

@@ -95,6 +95,19 @@ final class DispatchTest {
         assertTrue(mail.requests("gunner",3).isEmpty());
     }
 
+    @Test void aVerbalMarkCannotClaimTheIdentityOfAnObservedUnitOrReplaceIt() {
+        var mail = new Dispatch();
+        var rumour = mail.record("scout","word:5:4","Генерал",110,90,100);
+        assertFalse(rumour.observed());
+        assertFalse(rumour.confirmed(100));
+        var seen = mail.record("scout","site:gunEast","Батарея",110,90,200);
+        var falseReport = mail.record("scout","site:gunEast","Со слов разведчика",110,90,201);
+        assertTrue(seen.confirmed(202));
+        assertFalse(falseReport.confirmed(202));
+        assertTrue(mail.visible("scout",202).contains(seen));
+        assertTrue(mail.visible("scout",202).contains(falseReport));
+    }
+
     @Test void uninterruptedSightOfSameTargetIsRequiredAndDoesNotTrackAfterwards() {
         var eye = new Observation();
         var a = new Observation.Target("unit:1","Пехота",52,98);

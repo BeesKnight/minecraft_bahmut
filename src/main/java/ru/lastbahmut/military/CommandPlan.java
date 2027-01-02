@@ -63,8 +63,13 @@ public final class CommandPlan {
         int y = (int)nav.floor(x+.5,z+.5);
         if (y == 0) return Map.of();
         var occupied = new java.util.HashSet<>(reserved);
-        for (Squad s : army.squads()) if (s.plan != null && !selected.contains(s))
-            occupied.addAll(s.plan.cover.values());
+        for (Squad s : army.squads()) if (!selected.contains(s)) {
+            if (s.plan != null) occupied.addAll(s.plan.cover.values());
+            for (long id : s.members) {
+                var f = army.fighter(id);
+                if (f.post != null) occupied.add(new Cover(f.post.x,f.postY,f.post.z));
+            }
+        }
         var candidates = new ArrayList<Cover>();
         for (int dz=-6; dz<=6; dz++) for (int dx=-6; dx<=6; dx++) {
             var cell = new Cover(x+dx,y,z+dz);
@@ -86,12 +91,13 @@ public final class CommandPlan {
         var plan = squad.plan;
         for (long id : squad.members) {
             var f = army.fighter(id);
-            if (plan != null && plan.assigned && !f.waitingForRear && (f.local || !f.engagement.standing(time))
+            if (plan != null && plan.assigned && !army.passenger(id) && !f.waitingForRear
+                    && (f.local || !f.engagement.standing(time))
                     && (squad.pinned() || f.distance2(squad.x,squad.z)<22*22)
                     && f.distance2(f.targetX,f.targetZ) <= 2.25
                     && (f.targetY == 0 || Math.abs(f.targetY-f.y) < 1)
                     && f.shelterUntil <= time && army.medicTarget(id) == null) present++;
-            if (blocked != null) continue;
+            if (blocked != null || army.passenger(id) || army.medicTarget(id)!=null) continue;
             var spot = plan == null ? null : plan.cover.get(id);
             if (spot != null && !sheltered(nav, spot)) reason = "lastbahmut.04.order.shelter";
             else reason = nav.haltKey(f);
@@ -107,6 +113,14 @@ public final class CommandPlan {
         double x = blocked == null ? squad.x : blocked.x;
         double z = blocked == null ? squad.z : blocked.z;
         double y = blocked == null ? nav.floor(x,z) : blocked.y;
+        if (blocked == null && plan != null && plan.waitingForCover) {
+            var destination = plan.queue.getFirst();
+            progress = Progress.BLOCKED;
+            reason = "lastbahmut.04.order.shelter";
+            x = destination.x;
+            z = destination.z;
+            y = nav.floor(x,z);
+        }
         return new Status(squad.id,squad.revision(),progress,reason,x,y,z,present,total);
     }
     public record View(Formation formation,boolean narrow,int radius,List<Stage> queue,
@@ -123,8 +137,9 @@ public final class CommandPlan {
     public boolean narrow;
     private List<Stage> queue=new ArrayList<>();
     private boolean released;
+    private boolean waitingForCover;
     private long reached=-1,quietUntil;
-    public transient boolean assigned;
+    public boolean assigned;
     public transient int columnUntil;
 
     void replace() {
@@ -134,6 +149,7 @@ public final class CommandPlan {
     private void reset() {
         reached=-1;
         released=false;
+        waitingForCover=false;
         narrow=false;
         columnUntil=0;
         assigned=false;
@@ -146,7 +162,8 @@ public final class CommandPlan {
     // The squad moves as one unit. Do not send its wounded members into a quick group order.
     private static boolean mobile(Army army,Squad squad) {
         if(squad.pinned() || squad.demobilizing || squad.leader==0)return false;
-        for(long id:squad.members)if(army.fighter(id).health<20)return false;
+        for(long id:squad.members)if(army.fighter(id).health<20 || army.passenger(id)
+                || army.medicTarget(id)!=null)return false;
         return true;
     }
 
@@ -216,6 +233,7 @@ public final class CommandPlan {
                     if (p.queue.isEmpty()) {
                         p.reached=-1;
                         p.released=false;
+                        p.waitingForCover=false;
                     }
                 }
                 s.changed();
@@ -239,6 +257,7 @@ public final class CommandPlan {
         if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
         for (Squad s:selected) {
             if (s.leader==0) return "Ждём нового сержанта отряда №"+s.id;
+            if (s.members.stream().anyMatch(army::passenger)) return "Отряд №"+s.id+" в пути на повозке";
             if (append && s.demobilizing) return "Сначала отмените роспуск отряда №"+s.id;
             if (append && s.plan!=null && s.plan.queue.size()>=LIMIT) return "У отряда №"+s.id+" уже "+LIMIT+" этапов";
             if (!append && action.equals("assault") && !assaultAllowed.test(s)) return "Отряд №"+s.id+" ещё собирается после отхода";
@@ -317,13 +336,14 @@ public final class CommandPlan {
             double distance=f.distance2(squad.x,squad.z);
             // A long column can have its rear well outside the capture circle. Compare to the assigned
             // slot as well, but never trust a stale waypoint from another order on the first tick.
-            if (f.waitingForRear || !f.local && f.engagement.standing(time)) {
+            if (army.passenger(id)) return false;
+            if (f.waitingForRear || army.medicTarget(id)!=null || !f.local && f.engagement.standing(time)) {
                 if (everyone || id==squad.leader) return false;
                 continue;
             }
             if (squad.action.equals("gather") || squad.action.equals("shelter")) {
                 if (!squad.plan.assigned || f.distance2(f.targetX,f.targetZ)>2.25
-                        || f.targetY!=0 && Math.abs(f.targetY-f.y)>=1 || army.medicTarget(id)!=null) return false;
+                        || f.targetY!=0 && Math.abs(f.targetY-f.y)>=1) return false;
                 count++;
             } else if (distance<=16 || (distance<22*22 && f.distance2(f.targetX,f.targetZ)<=2.25
                     && f.shelterUntil<=time && squad.plan.assigned && !squad.plan.narrow)) count++;
@@ -333,7 +353,7 @@ public final class CommandPlan {
     }
 
     private boolean ready(Army army,Squad s,long time,boolean prep,int boundary,Predicate<Squad> assaultAllowed) {
-        if (queue.isEmpty() || s.leader==0) return false;
+        if (queue.isEmpty() || s.leader==0 || s.members.stream().anyMatch(army::passenger)) return false;
         Stage first=queue.getFirst();
         if (reached<0 && arrived(army,s,first.gate==Gate.GROUP,time)) {
             reached=time;
@@ -393,7 +413,10 @@ public final class CommandPlan {
             CommandPlan p=s.plan;
             Stage next = p.queue.getFirst();
             Map<Long,Cover> locations = reservations.getOrDefault(next.batch,Map.of());
-            if (next.action.equals("shelter") && locations.isEmpty()) continue;
+            if (next.action.equals("shelter") && locations.isEmpty()) {
+                p.waitingForCover = true;
+                continue;
+            }
             Stage step=p.queue.removeFirst();
             p.reset();
             s.advance(step.action,step.x,step.z,army.lead(s));
@@ -417,12 +440,13 @@ public final class CommandPlan {
     public static void aid(Army army,long time,March march) {
         if (time%100!=0) return;
         for (Fighter medic:army.fighters()) {
-            if (medic.dressings==0 || !stationed(medic,time) || army.medicTarget(medic.id)!=null) continue;
+            if (medic.dressings==0 || !stationed(medic,time) || army.medicTarget(medic.id)!=null
+                    || army.passenger(medic.id)) continue;
             Fighter patient=null;
             for (long id:army.squad(medic.squad).members) {
                 Fighter f=army.fighter(id);
-                if (f.health>17 || f.healedAt==time || f.distance2(medic.x,medic.z)>25
-                        || !march.visible(medic.x,medic.z,f.x,f.z)) continue;
+                if (f.health>17 || f.healedAt==time || f.distance2(medic.x,medic.z)>25 || army.passenger(id)
+                        || Math.abs(f.y-medic.y)>1 || !march.visible(medic.x,medic.z,f.x,f.z)) continue;
                 if (patient==null || f.health<patient.health) patient=f;
             }
             if (patient!=null) {
@@ -434,7 +458,7 @@ public final class CommandPlan {
     }
 
     public static boolean engineeringAt(Army army,int x,int z,long time) {
-        for (Fighter f:army.fighters()) if ("engineer".equals(f.duty) && stationed(f,time)
+        for (Fighter f:army.fighters()) if ("engineer".equals(f.duty) && !army.passenger(f.id) && stationed(f,time)
                 && f.post.role.equals("Ремонт") && f.dutyX==x && f.dutyZ==z) return true;
         return false;
     }
@@ -447,7 +471,8 @@ public final class CommandPlan {
     void validate(Squad s,int width,int length,long nextStage) {
         if (!playable(s,s.controller()) || formation==null || radius!=2 && radius!=4 && radius!=7
                 || queue==null || queue.size()>LIMIT || reached< -1 || quietUntil<0
-                || queue.isEmpty() && reached!=-1 || released && (queue.isEmpty() || queue.getFirst().gate!=Gate.SIGNAL))
+                || queue.isEmpty() && reached!=-1 || released && (queue.isEmpty() || queue.getFirst().gate!=Gate.SIGNAL)
+                || waitingForCover && (queue.isEmpty() || !queue.getFirst().action.equals("shelter")))
             throw new IllegalArgumentException("Повреждён план отряда");
         if (!cover.isEmpty() && !s.action.equals("shelter") || s.action.equals("shelter")
                 && (!cover.keySet().containsAll(s.members) || cover.size()!=s.members.size()))

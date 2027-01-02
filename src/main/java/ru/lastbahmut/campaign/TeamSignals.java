@@ -102,14 +102,48 @@ public final class TeamSignals {
     /** Returns the signal ID, or zero when rejected. A live assignment must be closed first. */
     public long send(Campaign campaign, Campaign.Player actor, Kind kind, Channel channel,
                      BattleMap.Point point, long targetId) {
-        if (kind == Kind.DONE) return 0;
+        if (kind == Kind.DONE || channel != Channel.FIELD || targetId != 0) return 0;
         return issue(campaign, actor, kind, channel, point, targetId, Status.SENT);
+    }
+
+    /** The adapter computes visible again from live server objects for each command. */
+    public long send(Campaign campaign, Campaign.Player actor, BattleMap.Point origin, boolean radio,
+                     List<Target> visible, Kind kind, Channel channel, BattleMap.Point point, long targetId) {
+        if (kind == null || kind == Kind.DONE || channel == null || point == null
+                || channel == Channel.RADIO && !radio || !campaign.signalOrigin(actor,origin)) return 0;
+        if (targetId == 0) {
+            if (!point.equals(origin)) return 0;
+        } else if (targetId < 0 || !targets(campaign,actor,origin,visible).contains(new Target(kind,targetId,point))) {
+            return 0;
+        }
+        return issue(campaign, actor, kind, channel, point, targetId, Status.SENT);
+    }
+
+    private List<Target> targets(Campaign campaign, Campaign.Player actor, BattleMap.Point origin,
+                                 List<Target> visible) {
+        if (visible == null || !actor.active() || !campaign.canAssist(actor.id())) return List.of();
+        var candidates = campaign.signalTargets(actor,origin);
+        var result = new LinkedHashMap<String,Target>();
+        for (var target : visible) {
+            if (target == null || !campaign.signalRange(actor,origin,target)) continue;
+            boolean available = switch (target.kind) {
+                case CONTACT -> target.point.equals(campaign.contactTarget(target.id));
+                case REPAIR -> target.id%2==1 || candidates.contains(target);
+                case SUPPLY -> target.id%3==0 && target.id>3 || candidates.contains(target);
+                case HELP -> candidates.contains(target);
+                default -> false;
+            };
+            if (!available) continue;
+            result.putIfAbsent(target.kind.name()+":"+target.id,target);
+            if (result.size() == 32) break;
+        }
+        return List.copyOf(result.values());
     }
 
     /** A volunteer's report confirms the current duty without releasing the post or awarding goods. */
     public long report(Campaign campaign, Campaign.Player actor, Channel channel,
                        BattleMap.Point point, int objective, int task) {
-        if (actor == null || task <= 0) return 0;
+        if (actor == null || task <= 0 || channel != Channel.FIELD) return 0;
         var operation = campaign.operation(actor.id());
         if (operation == null || operation.duty() != task || operation.target().index() != objective) return 0;
         return issue(campaign, actor, Kind.DONE, channel, point, task, Status.COMPLETED);
@@ -138,9 +172,13 @@ public final class TeamSignals {
 
     /** Assignments have one helper. A reply is always tied to the original signal, never the latest one. */
     public boolean reply(Campaign campaign, Campaign.Player actor, long id, Status reply) {
+        return reply(campaign, actor, id, reply, false);
+    }
+
+    public boolean reply(Campaign campaign, Campaign.Player actor, long id, Status reply, boolean radio) {
         if (actor == null || reply == null) return false;
         var signal = signals.values().stream().filter(s -> s.id == id).findFirst().orElse(null);
-        if (signal == null || !canReply(campaign, actor, signal, reply)) return false;
+        if (signal == null || !canReply(campaign, actor, signal, reply, radio)) return false;
         signals.put(signal.sender, signal.reply(reply, reply == Status.ACCEPTED ? actor.id() : signal.helper));
         cooldowns.put(actor.id(), campaign.ticks() + COOLDOWN);
         return true;
@@ -154,10 +192,13 @@ public final class TeamSignals {
         return signals.size() < MAX_SIGNALS || signals.values().stream().anyMatch(s -> !s.open());
     }
 
-    private boolean canReply(Campaign campaign, Campaign.Player actor, Signal signal, Status reply) {
+    private boolean canReply(Campaign campaign, Campaign.Player actor, Signal signal, Status reply, boolean radio) {
         if (!campaign.signalLive() || reply != Status.CANCELLED && !available(campaign, actor.id())
                 || !signal.open() || signal.expires() <= campaign.ticks()
-                || signal.wing != campaign.operationWing(actor.id())) return false;
+                || signal.channel == Channel.RADIO && !radio
+                || signal.wing != campaign.operationWing(actor.id())
+                || signal.wing != campaign.operationWing(signal.sender)
+                || !campaign.signalTask(signal.kind,signal.targetId)) return false;
         boolean sender = actor.id().equals(signal.sender);
         boolean helper = actor.id().equals(signal.helper);
         return switch (reply) {
@@ -171,30 +212,51 @@ public final class TeamSignals {
 
     /** The platform also checks local targets and the radio link before offering a transmission. */
     public Options options(Campaign campaign, Campaign.Player actor) {
+        return options(campaign, actor, null, false, List.of());
+    }
+
+    public Options options(Campaign campaign, Campaign.Player actor, BattleMap.Point origin, boolean radio,
+                           List<Target> visible) {
         if (actor == null || campaign.operationWing(actor.id()) == 0 || campaign.finished())
             return new Options(Map.of(), List.of(), List.of(), 0);
         var replies = new LinkedHashMap<Long,List<Status>>();
         for (Signal signal : signals.values()) {
             var allowed = new ArrayList<Status>();
             for (Status reply : Status.values())
-                if (canReply(campaign, actor, signal, reply)) allowed.add(reply);
+                if (canReply(campaign, actor, signal, reply, radio)) allowed.add(reply);
             if (!allowed.isEmpty()) replies.put(signal.id, List.copyOf(allowed));
         }
         var kinds = new ArrayList<Kind>();
-        for (Kind kind : Kind.values())
-            if (kind != Kind.DONE && canIssue(campaign, actor, kind)) kinds.add(kind);
+        var targets = campaign.signalOrigin(actor,origin) && canIssue(campaign,actor,Kind.HELP)
+                ? targets(campaign,actor,origin,visible) : List.<Target>of();
+        for (Kind kind : Kind.values()) {
+            if (kind == Kind.DONE || !canIssue(campaign, actor, kind)) continue;
+            if (kind == Kind.CONTACT || kind == Kind.REPAIR || kind == Kind.SUPPLY) {
+                if (targets.stream().noneMatch(t->t.kind==kind)) continue;
+            }
+            kinds.add(kind);
+        }
         return new Options(Map.copyOf(replies), List.copyOf(kinds),
-                kinds.isEmpty() ? List.of() : List.of(Channel.values()), nextSignalTick(actor.id()));
+                kinds.isEmpty() ? List.of() : radio ? List.of(Channel.values()) : List.of(Channel.FIELD),
+                nextSignalTick(actor.id()), targets);
     }
 
     public List<View> view(Campaign campaign, String recipient) {
+        return view(campaign,recipient,false);
+    }
+
+    public List<View> view(Campaign campaign, String recipient, boolean radio) {
         int wing = campaign.operationWing(recipient);
         if (wing == 0 || campaign.finished()) return List.of();
         var result = new ArrayList<View>();
         for (Signal s : signals.values()) {
-            if (s.wing != wing || s.expires() <= campaign.ticks()) continue;
+            if (s.wing != wing || s.expires() <= campaign.ticks() || s.channel==Channel.RADIO && !radio) continue;
+            String sender = campaign.operationWing(s.sender)==wing?s.sender:"";
+            String helper = campaign.operationWing(s.helper)==wing?s.helper:"";
+            if (sender.isEmpty()) continue;
+            var status=s.open() && !campaign.signalTask(s.kind,s.targetId)?Status.CANCELLED:s.status;
             result.add(new View(s.id, s.sent, s.expires(), s.wing, s.channel, s.kind, s.targetId, s.point,
-                    s.sender, s.helper, s.status, s.helper.isEmpty() ? 0 : s.id, nextSignalTick(recipient)));
+                    sender, helper, status, helper.isEmpty() ? 0 : s.id, nextSignalTick(recipient)));
         }
         return List.copyOf(result);
     }
@@ -206,7 +268,8 @@ public final class TeamSignals {
         signals.replaceAll((sender, s) -> {
             boolean left = campaign.operationWing(sender) != s.wing
                     || !s.helper.isEmpty() && (campaign.operationWing(s.helper) != s.wing || !campaign.canAssist(s.helper));
-            return left && s.open() ? s.reply(Status.CANCELLED, s.helper) : s;
+            return s.open() && (left || !campaign.signalTask(s.kind,s.targetId))
+                    ? s.reply(Status.CANCELLED, s.helper) : s;
         });
     }
 

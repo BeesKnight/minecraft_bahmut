@@ -34,9 +34,11 @@ record HamletRoute(Campaign campaign, ToIntBiFunction<Double,Double> escorts) im
     @Override public boolean exposed(double x,double z) {
         if(campaign.preparationLeft()>0)return false;
         int force=0;
+        int feet=campaign.navigation().floor(x, campaign.navigation().map().feet((int)x,(int)z), z);
+        if (feet == 0) return false;
         for(var unit:campaign.units()) {
             if(Math.hypot(unit.x()-x,unit.z()-z)>20 || unit.health()<=0
-                    || !campaign.navigation().visible(unit.x(),unit.z(),x,z))continue;
+                    || !campaign.navigation().visible(unit.x(),unit.y()+1.5,unit.z(),x,feet+1.4,z))continue;
             force+=unit.human()?-1:1;
         }
         return force>0 && force>escorts.applyAsInt(x,z);

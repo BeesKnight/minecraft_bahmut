@@ -36,11 +36,11 @@ public final class Army {
         public double targetX, targetZ;
         public double shelterX, shelterZ;
         public long shelterUntil;
-        public transient boolean local, fallenLeader, waitingForRear;
-        // Observe actual poses, including the ones reported by projected entities.
-        // A loaded game starts a fresh observation window, just as it replans paths.
-        public transient int stationary;
-        public transient double progressX,progressZ;
+        public transient boolean local, fallenLeader;
+        public boolean waitingForRear;
+        // The last measured position and the stall window survive changes of executor and reloads.
+        public int stationary;
+        public double progressX,progressZ;
         public transient CommandPlan.Post post;
         public transient int dutyX,dutyZ,postY;
         public String duty;
@@ -63,6 +63,8 @@ public final class Army {
         public boolean gunner() { return role.equals("gunner"); }
         public boolean sapper() { return role.equals("sapper"); }
         public boolean siege() { return sapper() || role.equals("ravager"); }
+        /** Service improves coordination only. Combat power and physical pace stay role-dependent. */
+        public double cohesion() { return Math.min(1,service/30.0); }
         public double strength() {
             double weight = switch (role) {
                 case "heavy" -> 1.5;
@@ -95,6 +97,8 @@ public final class Army {
         public final List<Long> members = new ArrayList<>();
         public long leader, replaceAt, resumeAt;
         private long revision = 1;
+        private long orderRevision;
+        public long orderRevision() { return orderRevision; }
         public long revision() { return revision; }
         public void changed() { revision++; }
         public Approach approach;
@@ -139,6 +143,7 @@ public final class Army {
 
         void advance(String order,double tx,double tz,Fighter at) {
             changed();
+            orderRevision++;
             if (plan != null) plan.clearCover();
             demobilizing=false;
             approach=null;
@@ -163,6 +168,9 @@ public final class Army {
     private transient LongFunction<Rescue.Patient> medicalTargets;
     public void medicalTargets(LongFunction<Rescue.Patient> source) { medicalTargets = source; }
     public Rescue.Patient medicTarget(long id) { return medicalTargets == null ? null : medicalTargets.apply(id); }
+    private transient Set<Long> passengers;
+    public void passengerRoster(Set<Long> ids) { passengers = ids; }
+    public boolean passenger(long id) { return passengers != null && passengers.contains(id); }
     private transient Navigation.Elevation elevation;
 
     /** The leader waits for the rear rank. A medic already attending a casualty is detached temporarily. */
@@ -171,10 +179,10 @@ public final class Army {
         if (s.guard() || s.retreating() || s.pinned() || s.action.equals("follow")) return true;
         var lead = lead(s);
         // Veterans close ranks earlier, without granting additional speed or combat power.
-        double limit = 12 + s.members.size() * 1.2 - Math.min(3, lead.service / 10.0);
+        double limit = 12 + s.members.size() * 1.2 - 3 * lead.cohesion();
         for (long id : s.members) {
             var f = fighter(id);
-            if (f.distance2(lead.x, lead.z) > limit * limit && medicTarget(id) == null) return false;
+            if (f.distance2(lead.x, lead.z) > limit * limit && medicTarget(id) == null && !passenger(id)) return false;
         }
         return true;
     }
@@ -182,6 +190,15 @@ public final class Army {
     /** Called after tactical offsets, once for each fighter and before either movement executor. */
     public void adjustTarget(Squad s, Fighter f) {
         f.waitingForRear = false;
+        if (passenger(f.id)) {
+            f.targetX = f.x;
+            f.targetY = f.y;
+            f.targetZ = f.z;
+            f.local = true;
+            f.stationary = 0;
+            f.engagement.lower();
+            return;
+        }
         f.targetY = f.post != null && f.targetX == f.post.x()+.5 && f.targetZ == f.post.z()+.5 ? f.postY : 0;
         if (s.plan != null && s.action.equals("shelter")) s.plan.takeCover(f);
         var patient = medicTarget(f.id);
@@ -263,6 +280,7 @@ public final class Army {
         if (s == null || s.guard() || s.autonomous() || !s.human || !s.controller().equals(player)
                 || name == null || name.isBlank() || name.length() > 24 || emblem < 0 || emblem > 5
                 || !name.matches("[\\p{L}\\p{N} -]+")) return false;
+        if (s.name().equals(name.strip()) && s.emblem == emblem) return false;
         s.name = name.strip();
         s.emblem = emblem;
         s.changed();
@@ -431,7 +449,8 @@ public final class Army {
             if (s.id < 1 || s.id >= next || s != squads.get(s.id) || !known.add(s.id)
                     || s.members.isEmpty() || s.initial < s.members.size() || s.initial > 16
                     || s.owner.isBlank() || s.owner.length() > 128 || s.human == s.owner.equals(ENEMY)
-                    || s.revision <= 0 || s.emblem < 0 || s.emblem > 5 || s.name != null && (s.name.isBlank() || s.name.length() > 24
+                    || s.revision <= 0 || s.orderRevision < 0 || s.orderRevision >= s.revision
+                    || s.emblem < 0 || s.emblem > 5 || s.name != null && (s.name.isBlank() || s.name.length() > 24
                     || !s.name.matches("[\\p{L}\\p{N} -]+"))
                     || s.autonomous() && (s.delegate != null || s.standIn != null || s.demobilizing)
                     || s.delegate!=null && (!validDelegate(s.delegate) || s.delegate.equals(s.owner) || s.guard() || !s.human)
@@ -449,7 +468,8 @@ public final class Army {
                         || !records.containsKey(id) || f.engagement == null
                         || !(f.y >= -64 && f.y < 320 && f.targetY >= -64 && f.targetY < 320)
                         || f.human != s.human || f.squad != s.id || !ROLES.contains(f.role)
-                        || f.service<0 || f.dressings<0 || f.dressings>("medic".equals(f.duty)?3:0)
+                        || f.service<0 || f.stationary<0 || !Double.isFinite(f.progressX) || !Double.isFinite(f.progressZ)
+                        || f.dressings<0 || f.dressings>("medic".equals(f.duty)?3:0)
                         || f.duty!=null && (!s.human || s.guard() || !f.role.equals("infantry")
                         || !Set.of("engineer","medic").contains(f.duty))
                         || f.nextStrike < 0 || (f.nextStrike > 0 && !f.siege())

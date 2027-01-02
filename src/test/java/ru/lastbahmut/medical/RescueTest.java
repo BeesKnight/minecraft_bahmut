@@ -40,6 +40,63 @@ class RescueTest {
     }
     private void dispatch(long id) { rescue.request(id,time,map,open,depot,events::add); }
 
+    @Test void helpAddressIsBoundToOneLiveAvailablePatientAndItsPhysicalFloor() {
+        army.bind(new ru.lastbahmut.simulation.Navigation(map));
+        long id=casualties(1,0,240,200)[0];
+        var patient=rescue.patients().getFirst();
+        var point=rescue.helpAddress(id,0);
+        assertEquals(new BattleMap.Point((int)patient.x(),(int)patient.y(),(int)patient.z()),point);
+        assertNull(rescue.helpAddress(id,patient.deadline()));
+        assertNull(rescue.helpAddress(id+1,0));
+        assertTrue(rescue.aid(id,"medic",true,0));
+        assertNull(rescue.helpAddress(id,1));
+        assertTrue(rescue.continueAid(rescue.dressings().getFirst(),true,60));
+        assertEquals(point,rescue.helpAddress(id,60));
+        dispatch(id);
+        assertNull(rescue.helpAddress(id,61));
+    }
+
+    @Test void sanitaryCrewRetainsThreeUniqueIdentitiesUntilTheLastHandoff() {
+        rescue.bind(army);
+        long id=casualties(1,1,250,151)[0];
+        step(105);
+        dispatch(id);
+        var crew=rescue.wagons().getFirst().crew();
+        assertEquals(3,crew.stream().distinct().count());
+        assertTrue(army.staff(crew.getFirst(),"ambulance_driver"));
+        assertTrue(army.staff(crew.get(1),"stretcher"));
+        assertTrue(army.staff(crew.get(2),"stretcher"));
+        var gson=new Gson();
+        rescue=gson.fromJson(gson.toJson(rescue),Rescue.class);
+        rescue.validate(map,army,time);
+        rescue.bind(army);
+        assertEquals(crew,rescue.wagons().getFirst().crew());
+        step(2400);
+        assertEquals(0,rescue.staff());
+        assertEquals(1,rescue.saved());
+        for(long person:crew)assertEquals(ru.lastbahmut.military.ServiceRecord.State.RELEASED,
+                army.serviceRecord(person).state());
+    }
+
+    @Test void aTransportedMedicCannotAcceptAnotherPatientUntilDisembarkation() {
+        var ids=casualties(1,0,240,200);
+        var squad=army.form("officer",6,260,200,true);
+        var medic=army.fighter(squad.members.get(1));
+        medic.x=248;
+        rescue.bind(army);
+        army.passengerRoster(Set.of(medic.id));
+        step(5);
+        assertNull(rescue.medicTarget(medic.id));
+        assertEquals(0,rescue.medicForPlayer(0,248,64,200,time,time+300));
+        army.passengerRoster(Set.of());
+        step(5);
+        assertEquals(ids[0],rescue.medicTarget(medic.id).id());
+        army.passengerRoster(Set.of(medic.id));
+        step(1);
+        assertNull(rescue.medicTarget(medic.id));
+        assertEquals(3,medic.dressings);
+    }
+
     @Test void localEvacuationOfferRequiresAnOpenFundedWardAndTimeForTheRoundTrip() {
         var c=Campaign.start("long",1,3,452);
         var winter=BattleMap.load("long");
@@ -235,6 +292,9 @@ class RescueTest {
         step(1);
         assertEquals(1,rescue.careStatus(ids[0],time).queuePosition());
         assertEquals(2,rescue.careStatus(ids[1],time).queuePosition());
+        assertEquals(0,rescue.waitingBefore(false,MedicalStation.EVACUATION_TICKS-1));
+        assertEquals(2,rescue.waitingBefore(false,MedicalStation.EVACUATION_TICKS));
+        assertEquals(0,rescue.waitingBefore(true,MedicalStation.EVACUATION_TICKS));
         var gson=new Gson();
         rescue=gson.fromJson(gson.toJson(rescue),Rescue.class);
         rescue.validate(map,army,time);

@@ -75,13 +75,26 @@ public final class AssaultSupport {
         Fighter best=null;
         double score=Double.MAX_VALUE;
         for(var f:army.fighters()) {
-            if(f.human || !f.siege() || f.nextStrike>now || helpers.containsKey(f.id)
+            if(f.human || !f.siege() || f.nextStrike>now || helpers.containsKey(f.id) || army.passenger(f.id)
                     || !army.squad(f.squad).assault() || f.distance2(lead.x,lead.z)>32*32
                     || !march.visible(f.x,nav.feet(f)+1.5,f.z,lead.x,nav.feet(lead)+1.5,lead.z))continue;
             double distance=f.distance2(r.approachX,r.approachZ)+(f.sapper()?0:16);
             if(distance<score) { score=distance; best=f; }
         }
         return best;
+    }
+
+    /** Rebuild only the movement index, preserving saved deadlines and without dispatching new requests. */
+    public void restore(Army army,long now) {
+        helpers.clear();
+        for(var s:army.squads()) {
+            var r=s.obstruction;
+            if(r==null || r.helper==0 || r.until<=now || s.leader==0)continue;
+            var helper=army.fighter(r.helper);
+            if(helper==null || helper.human || !helper.siege() || !army.squad(helper.squad).assault())continue;
+            if(helpers.putIfAbsent(helper.id,s)!=null)
+                throw new IllegalArgumentException("Помощник назначен двум штурмовым группам");
+        }
     }
 
     /** Sample once per second after movement. Leaving the spot or finding a route cancels the request. */
@@ -110,7 +123,7 @@ public final class AssaultSupport {
             }
             if(r.helper!=0) {
                 var helper=army.fighter(r.helper);
-                if(helper!=null && !helper.human && helper.siege() && now<r.until
+                if(helper!=null && !helper.human && helper.siege() && now<r.until && !army.passenger(helper.id)
                         && army.squad(helper.squad).assault() && helpers.putIfAbsent(helper.id,s)==null)continue;
                 r.helper=r.until=0;
                 r.retry=now;
@@ -131,7 +144,8 @@ public final class AssaultSupport {
     void direct(Fighter f,Squad s) {
         if(!f.siege() || !s.assault())return;
         var owner=helpers.get(f.id);
-        if(owner==null || owner.obstruction==null || owner.leader==0 || owner.leader==f.id)return;
+        if(owner==null || owner.obstruction==null || owner.obstruction.helper!=f.id
+                || owner.leader==0 || owner.leader==f.id)return;
         var r=owner.obstruction;
         f.targetX=r.approachX;f.targetZ=r.approachZ;
     }

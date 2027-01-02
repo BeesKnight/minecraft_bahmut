@@ -106,15 +106,15 @@ final class Objectives {
         target=null;
     }
 
-    String waiting(long now) {
+    long waitingSeconds(long now) {
         long next=deferred.values().stream().mapToLong(Long::longValue).filter(t->t>now).min().orElse(0);
-        return next==0?"":"Задачи отложены · "+Math.ceilDiv(next-now,20)+" с";
+        return next==0?0:Math.ceilDiv(next-now,20);
     }
 
     String skip(long now) {
         if(target==null) {
-            String wait=waiting(now);
-            return wait.isEmpty()?"Ожидайте следующую задачу":wait;
+            long seconds=waitingSeconds(now);
+            return seconds==0?"Ожидайте следующую задачу":"Задачи отложены · "+seconds+" с";
         }
         defer(now);
         return "Задача отложена на две минуты.";
@@ -212,14 +212,15 @@ final class Objectives {
         return best;
     }
 
-    private transient String notice;
+    private transient Solo.Hint notice;
     private void finish(Campaign c,Consumer<String> log) {
         String label=target.task.text;
         boolean first=paid.size()<96 && paid.add(target.key());
         boolean gift=first && paid.size()<=24 && c.logistics().open(0)
                 && c.logistics().deposit(0,Map.of(Item.FOOD,4,Item.ARROWS,12));
         log.accept("Выполнено · "+label+(gift?" · в тыл доставлены 4 пайка и 12 стрел":""));
-        notice=gift?"Выполнено · +4 пайка и 12 стрел в тылу":"Задача выполнена";
+        notice=gift ? Solo.Hint.of("Выполнено · +4 пайка и 12 стрел в тылу","reward")
+                : Solo.Hint.of("Задача выполнена","complete");
         target=null;
     }
 
@@ -291,7 +292,7 @@ final class Objectives {
         }
     }
 
-    String tick(Campaign c,Army army,BattleMap map,Front front,Player p,Army.Squad team,Consumer<String> log) {
+    Solo.Hint tick(Campaign c,Army army,BattleMap map,Front front,Player p,Army.Squad team,Consumer<String> log) {
         notice=null;
         long now=c.ticks();
         if(!deferred.isEmpty())deferred.values().removeIf(until->until<=now);

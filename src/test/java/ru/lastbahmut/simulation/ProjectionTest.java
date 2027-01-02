@@ -8,6 +8,21 @@ import static org.junit.jupiter.api.Assertions.*;
 import static ru.lastbahmut.simulation.Projection.Band.*;
 
 class ProjectionTest {
+    @Test void lastSupportedPoseSurvivesAirborneMotionAndAChunkRelease() {
+        var nav=new Navigation(BattleMap.load("blitz"));
+        var projection=new Projection();
+        projection.attach(23,250.5,64,176.5);
+        assertTrue(projection.belongsTo(23));
+        assertFalse(projection.belongsTo(28));
+        var pose=projection.observe(nav,"infantry",251.5,64.0625,176.5);
+        assertEquals(new Projection.Pose(251.5,64,176.5),pose);
+        assertEquals(pose,projection.observe(nav,"infantry",252.5,64.8,176.5));
+        assertEquals(MODEL,projection.sample(0,false,1));
+        assertEquals(pose,projection.observe(nav,"infantry",252.5,70,176.5));
+        projection.attach(28,253.5,64,176.5);
+        assertFalse(projection.belongsTo(23));
+    }
+
     @Test void overlappingObserversShareOneProjectionAndOneThinkingSchedulePerUnit() {
         var units=new Projection[250];
         java.util.Arrays.setAll(units,i->new Projection());

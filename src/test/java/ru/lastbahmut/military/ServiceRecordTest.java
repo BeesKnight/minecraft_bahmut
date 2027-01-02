@@ -16,6 +16,33 @@ class ServiceRecordTest {
     private final Navigation nav = new Navigation(map);
     private Army army = new Army();
 
+    @Test void passengersKeepTheirRouteAndCannotReleaseAQueuedStageFromTheCoach() {
+        army.bind(nav);
+        var squad=army.form("chief",3,250,159,true);
+        String selection=Long.toString(squad.id);
+        CommandPlan.apply(army,"chief",selection,"gather",250,159,map,0,false,s->true,nav);
+        CommandPlan.apply(army,"chief",selection,"add_ARRIVAL_hold",250,180,map,0,false,s->true,nav);
+        squad.plan.assigned=true;
+        var lead=army.lead(squad);
+        long revision=squad.orderRevision();
+        army.passengerRoster(java.util.Set.of(lead.id));
+        army.adjustTarget(squad,lead);
+        assertTrue(lead.local);
+        assertEquals(lead.y,lead.targetY);
+        assertEquals(CommandPlan.Progress.ADVANCING,CommandPlan.status(army,squad,nav,5).progress());
+        assertFalse(CommandPlan.apply(army,"chief",selection,"patrol",250,175,map,5,false,s->true,nav)
+                .startsWith("Приказ принят"));
+        CommandPlan.update(army,5,false,400,s->true,s->{},nav);
+        assertEquals(revision,squad.orderRevision());
+        army.passengerRoster(null);
+        CommandPlan.update(army,10,false,400,s->true,s->{},nav);
+        assertEquals("hold",squad.action);
+        assertEquals(revision+1,squad.orderRevision());
+        army.kill(lead.id,11,s->{});
+        army.successors(111,s->{});
+        assertEquals(revision+1,squad.orderRevision());
+    }
+
     private void reload() {
         var gson = new Gson();
         army = gson.fromJson(gson.toJson(army), Army.class);

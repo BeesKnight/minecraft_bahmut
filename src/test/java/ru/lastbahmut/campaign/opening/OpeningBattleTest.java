@@ -9,6 +9,28 @@ import ru.lastbahmut.campaign.Profile;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OpeningBattleTest {
+    @org.junit.jupiter.api.Test
+    void theApproachCannotSpawnUnderAPresentPlayerAndRetriesAfterTheyMove() {
+        var c = Campaign.reserveWinter(91,List.of("player"),1,4107,true);
+        assertTrue(c.land(91));
+        var yard = c.openingBattle();
+        var approach = c.navigation().map().point("flag4");
+        double length = Math.hypot(approach.x()-yard.x(),approach.z()-yard.z());
+        var blocking = new Campaign.Player("player",yard.x()+(approach.x()-yard.x())*122/length,
+                yard.z()+(approach.z()-yard.z())*122/length,true);
+        for (int tick=0; tick<Profile.MINUTE; tick++) c.tick(List.of(blocking),List.of());
+        assertEquals(OpeningBattle.Phase.ORIENT,c.openingBattle().phase());
+        assertTrue(c.openingBattle().squads().isEmpty());
+        c = Campaign.load(c.save());
+        var entrance = c.navigation().map().spawn(true);
+        var returning = new Campaign.Player("player",entrance.x(),entrance.z(),true);
+        for (int tick=0; tick<Profile.SECOND; tick++) c.tick(List.of(returning),List.of());
+        assertEquals(OpeningBattle.Phase.PATROL,c.openingBattle().phase());
+        assertEquals(1,c.openingBattle().squads().size());
+        assertEquals(Profile.MINUTE+Profile.SECOND,c.openingBattle().changed());
+        assertEquals(c.openingBattle(),Campaign.load(c.save()).openingBattle());
+    }
+
     @ParameterizedTest
     @CsvSource({"0,HELD,human", "3,LOST,mob"})
     void anUnattendedYardCanBeHeldOrLostAcrossCheckpoints(int difficulty, OpeningBattle.Phase result, String owner) {

@@ -472,6 +472,25 @@ class WithdrawalTest {
         assertTrue(order.recovery().contains("Склад №0 · 1 ящ."));
     }
 
+    @Test void aSecondTripCanTakeTheRemainingCrateFromAnEvacuatedBase() {
+        assertTrue(stock.deposit(1,Map.of(Item.FOOD,60)));
+        int before = quantity(0,Item.FOOD);
+        cmd("base 1 0 90 1 bridge 1 food");
+        cmd(order.preview("commander",time).confirm());
+        run(900);
+        assertFalse(order.active());
+        assertFalse(stock.open(1));
+        assertEquals(30,quantity(1,Item.FOOD));
+        assertEquals(before+30,quantity(0,Item.FOOD));
+        assertTrue(cmd("move 1 0 90 1 bridge 1 food").contains("Вывоз"));
+        assertEquals(0,stock.available(1).getOrDefault(Item.FOOD,0));
+        restore();
+        run(900);
+        assertFalse(order.active());
+        assertEquals(0,quantity(1,Item.FOOD));
+        assertEquals(before+60,quantity(0,Item.FOOD));
+    }
+
     @Test void baseClosesAndGarrisonLeavesAfterLastCart(){
         var g=army.form(Army.GUARD,4,278,106,true);
         assertTrue(stock.deposit(1,Map.of(Item.ARROWS,300)));

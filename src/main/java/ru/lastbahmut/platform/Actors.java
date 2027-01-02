@@ -41,10 +41,10 @@ final class Actors {
     private static long bucket(int x,int z) { return ((long)x<<32) | (z&0xffff_ffffL); }
     String projectionReport() {
         int full=0,local=0;
-        var ids=new HashSet<Integer>();
+        var ids=new HashSet<Long>();
         for(var e:soldiers.entrySet()) {
             if(!e.getValue().isAlive()) continue;
-            ids.add(e.getValue().getId());
+            ids.add(e.getValue().getPersistentData().getLong("lbUnit"));
             if(bands.get(e.getKey()).band()==Projection.Band.FULL) full++;
             else local++;
         }
@@ -54,7 +54,7 @@ final class Actors {
     // Membership and orders are refreshed twice a second. Spread expensive LOS and path
     // searches over that same interval, leaving attack cooldowns on the campaign clock.
     private static final int THINK_PERIOD = 10;
-    private final List<List<Campaign.Unit>> turns = new ArrayList<>(THINK_PERIOD);
+    private final List<List<Long>> turns = new ArrayList<>(THINK_PERIOD);
 
     Actors() {
         for (int i=0;i<THINK_PERIOD;i++) turns.add(new ArrayList<>());
@@ -65,6 +65,7 @@ final class Actors {
     private final Map<String, Integer> flags = new HashMap<>();
     private final WagonModels carts = new WagonModels();
     private ServerLevel activeLevel;
+    private Campaign activeCampaign;
     private final Navigation.Probe3D survey=this::block;
 
     /** Sample only loaded cells on the next step. A missing chunk uses the deterministic map plan. */
@@ -140,6 +141,7 @@ final class Actors {
         var mob=soldiers.remove(id);
         if(mob==null)return -1;
         bands.remove(id);
+        corners.remove(id);
         fight.discard(mob);
         double health=mob.getHealth();
         mob.discard();
@@ -150,15 +152,21 @@ final class Actors {
         List<Campaign.Presence> result = new ArrayList<>();
         soldiers.entrySet().removeIf(entry->{
             Mob mob=entry.getValue();
-            if (activeLevel==null || !mob.isAlive() || !activeLevel.isPositionEntityTicking(mob.blockPosition())) {
-                if (mob.isAlive()) result.add(new Campaign.Presence(entry.getKey(), mob.getX(), mob.getY(),
-                        mob.getZ(), mob.getHealth()));
+            var band=bands.get(entry.getKey());
+            var profile=activeCampaign==null ? null : activeCampaign.serviceRecord(entry.getKey());
+            boolean current=profile!=null && band!=null && band.belongsTo(profile.squad())
+                    && profile.state()==ru.lastbahmut.military.ServiceRecord.State.SERVING;
+            if (current && mob.isAlive()) {
+                var pose=band.observe(activeCampaign.navigation(),profile.role(),mob.getX(),mob.getY(),mob.getZ());
+                result.add(new Campaign.Presence(entry.getKey(),pose.x(),pose.y(),pose.z(),mob.getHealth()));
+            }
+            if (!current || activeLevel==null || !mob.isAlive() || !activeLevel.isPositionEntityTicking(mob.blockPosition())) {
                 bands.remove(entry.getKey());
+                corners.remove(entry.getKey());
                 fight.discard(mob);
-                if (mob.isAlive()) mob.discard();
+                mob.discard();
                 return true;
             }
-            result.add(new Campaign.Presence(entry.getKey(), mob.getX(), mob.getY(), mob.getZ(), mob.getHealth()));
             return false;
         });
         return result;
@@ -166,6 +174,7 @@ final class Actors {
 
     void clear() {
         activeLevel=null;
+        activeCampaign=null;
         carts.clear();
         soldiers.values().forEach(Entity::discard);
         soldiers.clear();
@@ -200,10 +209,12 @@ final class Actors {
         int phase=(int)(now % THINK_PERIOD);
         personnel(level,m.campaign,players);
         if (phase==0) refresh(level,m,players);
-        for (var unit : turns.get(phase)) {
-            var mob=soldiers.get(unit.id());
-            if (mob!=null && mob.isAlive() && bands.get(unit.id()).think(unit.id(),now)) {
-                corners.remove(unit.id());
+        for (long id : turns.get(phase)) {
+            var mob=soldiers.get(id);
+            if (mob!=null && mob.isAlive() && bands.get(id).think(id,now)) {
+                var unit=m.campaign.unit(id);
+                if (unit==null || !bands.get(id).belongsTo(unit.squad())) continue;
+                corners.remove(id);
                 act(level,mob,unit,players,now,m.campaign);
             }
         }
@@ -222,6 +233,7 @@ final class Actors {
     private void refresh(ServerLevel level, Match m, List<ServerPlayer> players) {
         turns.forEach(List::clear);
         activeLevel=level;
+        activeCampaign=m.campaign;
         if(m.time()%100==0)fight.prune(level);
         m.campaign.navigation().probe3d(survey);
         shipments(level,m.campaign,players);
@@ -232,20 +244,27 @@ final class Actors {
             var old = soldiers.get(u.id());
             double distance=Double.POSITIVE_INFINITY;
             for(var player:players) {
-                double dx=player.getX()-u.x(),dz=player.getZ()-u.z();
-                distance=Math.min(distance,dx*dx+dz*dz);
+                distance=Math.min(distance,player.distanceToSqr(u.x(),u.y(),u.z()));
             }
             if (old==null && distance>Projection.FAR*Projection.FAR) continue;
             boolean active=loaded(level,u.x(),u.z())
                     && level.isPositionEntityTicking(BlockPos.containing(u.x(),u.y(),u.z()));
             var band=bands.computeIfAbsent(u.id(),id->new Projection());
             if (band.sample(distance,active,m.time())==Projection.Band.MODEL) continue;
+            if (old!=null && !band.belongsTo(u.squad())) {
+                fight.discard(old);
+                old.discard();
+                soldiers.remove(u.id());
+                corners.remove(u.id());
+                old=null;
+            }
             live.add(u.id());
             if (old == null || !old.isAlive()) {
                 var spawned = soldier(level,u,m.campaign.navigation());
                 if (spawned != null) {
                     if (old != null) fight.discard(old);
                     soldiers.put(u.id(),spawned);
+                    band.attach(u.squad(),u.x(),u.y(),u.z());
                     fight.bind(spawned,m.campaign.engagement(u.id()));
                 }
             }
@@ -267,7 +286,7 @@ final class Actors {
         for(var actor:soldiers.values()) nearby.computeIfAbsent(bucket(actor.getBlockX()>>5,actor.getBlockZ()>>5),
                 k->new ArrayList<>()).add(actor);
         for (Campaign.Unit unit : units) {
-            if (soldiers.containsKey(unit.id())) turns.get(Math.floorMod(unit.id(),THINK_PERIOD)).add(unit);
+            if (soldiers.containsKey(unit.id())) turns.get(Math.floorMod(unit.id(),THINK_PERIOD)).add(unit.id());
         }
         for (var obj : m.campaign.objectives()) {
             // Simulation owns distant objectives. Project their latest colour when a player
@@ -373,7 +392,12 @@ final class Actors {
         boolean post=c.holdPosition(u.id());
         boolean heavy=u.role().equals("heavy");
         double speed=c.movement(mob.getX(),mob.getZ());
-        double toPost=mob.distanceToSqr(u.targetX(),mob.getY(),u.targetZ());
+        double toPost=mob.distanceToSqr(u.targetX(),u.targetY()==0?mob.getY():u.targetY(),u.targetZ());
+        if (c.atPost(u.id()) && toPost<9 && occupied(players,u)) {
+            lower(mob,duel);
+            mob.getNavigation().stop();
+            return;
+        }
         if(c.medicTarget(u.id())!=null || shelter || c.withdrawing(u.id()) || c.preparationLeft()>0
                 || c.atPost(u.id()) && toPost>2.25) {
             lower(mob,duel);
@@ -438,7 +462,8 @@ final class Actors {
                 double offset=u.id()%3==1?1.8:-1.8;
                 double x=player.getX()+offset*Math.cos(Math.toRadians(player.getYRot()));
                 double z=player.getZ()+offset*Math.sin(Math.toRadians(player.getYRot()));
-                if(c.navigation().free(x,z) && mob.getNavigation().moveTo(x,player.getY(),z,speed))return;
+                if(c.navigation().canProject(u.role(),x,Math.rint(player.getY()),z)
+                        && mob.getNavigation().moveTo(x,player.getY(),z,speed))return;
             }
             mob.getNavigation().moveTo(target,(brace?.81:1.05)*speed);
         } else advance(mob,u,c,speed);
@@ -447,6 +472,15 @@ final class Actors {
     private static boolean outside(Campaign.Unit u,LivingEntity target,double radius) {
         double x=u.targetX()-target.getX(),z=u.targetZ()-target.getZ();
         return x*x+z*z>radius*radius;
+    }
+
+    private static boolean occupied(List<ServerPlayer> players,Campaign.Unit u) {
+        for(var player:players) {
+            if(!player.isAlive() || player.isSpectator()) continue;
+            double y=u.targetY()==0 ? u.y() : u.targetY();
+            if(player.distanceToSqr(u.targetX(),y,u.targetZ())<1.44) return true;
+        }
+        return false;
     }
 
     private static boolean visible(Campaign c,Mob mob,LivingEntity target) {
@@ -573,11 +607,6 @@ final class Actors {
                 actor.setInvulnerable(true);
                 actor.setSilent(true);
                 actor.setCustomNameVisible(true);
-                actor.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(switch (person.duty()) {
-                    case "builder" -> Items.IRON_PICKAXE;
-                    case "worker", "smith" -> Items.IRON_AXE;
-                    default -> Items.AIR;
-                }));
                 actor.moveTo(person.x(),person.y(),person.z());
                 if (!level.addFreshEntity(actor)) continue;
                 staff.put(person.id(),actor);
@@ -586,7 +615,14 @@ final class Actors {
             double dx=person.x()-worker.getX(), dz=person.z()-worker.getZ();
             if (dx!=0 || dz!=0) worker.setYRot((float)Math.toDegrees(Math.atan2(-dx,dz)));
             worker.moveTo(person.x(),person.y(),person.z());
-            if (person.activity()==ru.lastbahmut.campaign.settlement.Settlement.Activity.WORK
+            boolean unloading=person.activity()==ru.lastbahmut.campaign.settlement.Settlement.Activity.UNLOADING;
+            var tool=unloading ? Items.BARREL : switch (person.duty()) {
+                case "builder" -> Items.IRON_PICKAXE;
+                case "worker", "smith" -> Items.IRON_AXE;
+                default -> Items.AIR;
+            };
+            if (!worker.getMainHandItem().is(tool)) worker.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(tool));
+            if ((unloading || person.activity()==ru.lastbahmut.campaign.settlement.Settlement.Activity.WORK)
                     && (campaign.ticks()+person.id())%20==0) worker.swing(InteractionHand.MAIN_HAND);
             var title=Component.translatable("lastbahmut.04.settlement."+person.duty())
                     .append(" · ").append(Component.translatable("lastbahmut.04.settlement."

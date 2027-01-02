@@ -513,7 +513,11 @@ public final class Withdrawal {
             if(!approved.terms.equals(terms))
                 return "Груз, люди, путь или место приёма изменились. Запросите новый расчёт.";
         }
-        if(!booking.isEmpty() && !w.stocks.reserve(from,booking))return "Груз уже занят";
+        if(!booking.isEmpty()) {
+            boolean reserved = closed.containsKey(from) ? w.stocks.reserveEvacuation(from,booking)
+                    : w.stocks.reserve(from,booking);
+            if(!reserved)return "Груз уже занят";
+        }
         if(full && !closed.containsKey(from) && !w.stocks.close(from,to)){
             if(!booking.isEmpty())w.stocks.release(from,booking);
             return "Не удалось перенаправить рейсы";
@@ -839,9 +843,8 @@ public final class Withdrawal {
         } else if(!c.pending.isEmpty()){
             if(++c.work<CRATE)return;
             Box b=c.pending.removeFirst();
-            w.stocks.release(source,b.goods());
-            if(!w.stocks.withdraw(source,b.goods())){
-                remaining++;
+            if(!w.stocks.evacuate(source,b.goods())){
+                c.pending.addFirst(b);
                 stop(w,"Склад недоступен");
                 return;
             }

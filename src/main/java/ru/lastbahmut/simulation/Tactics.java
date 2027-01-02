@@ -19,6 +19,8 @@ public final class Tactics {
     public Task task(Squad s) { return s.approach==null?Task.MARCH:s.approach.task; }
 
     public void validate(Army army,long time) {
+        clock=time;
+        index=null;
         for(var s:army.squads()) if(s.plan!=null) s.plan.validateTime(time);
         for(var s:army.squads())if(s.approach!=null)s.approach.validate(s,map.width(),map.length(),time);
         for(var s:army.squads())if(s.obstruction!=null) {
@@ -148,7 +150,7 @@ public final class Tactics {
 
     public void burst(Army army,double x,double y,double z,double radius,long now) {
         for(Fighter f:army.fighters()) {
-            if(f.gunner() || f.siege() || f.distance2(x,z)>radius*radius)continue;
+            if(f.gunner() || f.siege() || army.passenger(f.id) || f.distance2(x,z)>radius*radius)continue;
             double height=nav.feet(f);
             if(f.distance2(x,z)+(height-y)*(height-y)>radius*radius)continue;
             var squad=army.squad(f.squad);
@@ -192,11 +194,17 @@ public final class Tactics {
     }
 
     void position(Squad s,Fighter f,double offsetX,double offsetZ) {
+        if(f.post!=null) {
+            f.targetX=f.post.x()+.5;
+            f.targetZ=f.post.z()+.5;
+            return;
+        }
+        if(s.action.equals("shelter"))return;
         if(f.shelterUntil>clock && !s.retreating()) {
             f.targetX=f.shelterX; f.targetZ=f.shelterZ;
             return;
         }
-        if(!f.local && !s.retreating() && !s.action.equals("shelter") && f.engagement.standing(clock)) {
+        if(!f.local && !s.retreating() && f.engagement.standing(clock)) {
             f.targetX=f.engagement.moveX();
             f.targetZ=f.engagement.moveZ();
             return;

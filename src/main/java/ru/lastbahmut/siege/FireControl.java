@@ -168,7 +168,8 @@ public final class FireControl {
         var latest=Comparator.comparingLong(Contact::seen).thenComparingDouble(Contact::strength);
         var strongest=Comparator.comparingDouble(Contact::strength).thenComparingLong(Contact::seen);
         return reports.stream().filter(r -> r.seen>after && r.seen>=0 && r.seen<=r.delivered
-                        && r.delivered<=now && now<r.expires && r.strength>0 && (!preparing || now-r.seen<=1200))
+                        && r.delivered<=now && now<r.expires && Double.isFinite(r.strength) && r.strength>0
+                        && (!preparing || now-r.seen<=1200))
                 .filter(r -> {
                     try { Shell.fire(gun,r.x,r.z,now); return true; }
                     catch (IllegalArgumentException outside) { return false; }
