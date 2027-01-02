@@ -27,9 +27,14 @@ final class TripBriefing {
             var r=entry.getValue();
             var names=r.seats().riders().stream().map(id->name.apply(id.toString())).toList();
             var player=names.isEmpty()?name.apply(entry.getKey()):String.join(", ",names);
+            if(r.ambulance())player=locale.text("pair",player,name.apply(r.seats().patient().toString()));
             if(r.vehicle()!=0)riders.merge(r.vehicle(),player,(a,b)->a+", "+b);
-            else lines.add(player+" → "+locale.title(r)+" · "+(r.leaving()?locale.text("brief.unloading"):
-                    r.calculating()?locale.text("calculating"):locale.text("brief.seconds",r.seconds(campaign.ticks()))));
+            else {
+                int seconds=r.seconds(campaign.ticks());
+                String state=r.leaving()?locale.text("brief.unloading"):seconds<0?
+                        locale.text(r.status(campaign.navigation().map(),campaign.bridgeOpen())):locale.text("brief.seconds",seconds);
+                lines.add(player+" → "+locale.title(r)+" · "+state);
+            }
         }
         var addresses=new HashMap<Long,String>();
         for(var t:campaign.logistics().trips())addresses.put(t.id()," → "+locale.text("brief.store",t.target()));

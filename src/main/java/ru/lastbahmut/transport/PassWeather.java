@@ -12,7 +12,10 @@ final class PassWeather {
     private PassWeather() {}
 
     static boolean slow(double z,long tick) {
-        return z>=NORTH && z<SOUTH && Winter.at(tick).now()==Winter.Weather.BLIZZARD;
+        return slow(z,tick,Winter.Mode.DYNAMIC);
+    }
+    static boolean slow(double z,long tick,Winter.Mode mode) {
+        return z>=NORTH && z<SOUTH && Winter.at(tick,mode).now()==Winter.Weather.BLIZZARD;
     }
 
     /** Intersect each leg with the pass, then advance by weather stages, never by individual ticks. */

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.IntPredicate;
 
 /** Seats remain fixed on a reconnect. Removing one rider never slides a neighbour into the gap. */
 public final class PassengerSeats {
@@ -15,6 +16,7 @@ public final class PassengerSeats {
     private final Set<UUID> leaving=new HashSet<>();
     private Owner owner;
     private UUID patient,driver;
+    private int escort;
     private long revision;
     private boolean manual;
     private int throttle,steer;
@@ -25,6 +27,14 @@ public final class PassengerSeats {
     PassengerSeats(long vehicle) {
         owner=vehicle==0?Owner.PASSENGER:vehicle<0?Owner.CONSTRUCTION:Owner.FREIGHT;
     }
+    /** Guards fill the benches from the back. A vacant position never moves an existing rider. */
+    void escort(int count) {
+        if (owner != Owner.PASSENGER || count < 0 || count > 6) throw new IllegalArgumentException("Invalid escort");
+        if (seats.keySet().stream().anyMatch(id -> slot(id) >= 7 - count))
+            throw new IllegalStateException("Occupied escort seat");
+        if (count != escort && !seats.isEmpty()) revision++;
+        escort = count;
+    }
     public Owner owner() {return owner;}
     public UUID patient() {return patient;}
     public long revision() {return revision;}
@@ -34,18 +44,31 @@ public final class PassengerSeats {
     public List<UUID> riders() {return List.copyOf(seats.keySet());}
     public int size() {return seats.size();}
     public int free() {return capacity()-size();}
-    private int capacity() {return owner==Owner.PASSENGER?4:1;}
+    private int capacity() {return owner==Owner.PASSENGER?Math.min(4,7-escort):1;}
     public boolean leaving(UUID id) {return leaving.contains(id);}
+    public boolean exitPending() {return !leaving.isEmpty();}
+    public boolean waitingForBearer() {return absentTicks>0;}
+    public boolean pair(UUID bearer,UUID casualty) {
+        return owner==Owner.MEDICAL && patient!=null && patient.equals(casualty) && seats.containsKey(bearer);
+    }
 
     public boolean reserve(UUID rider,UUID casualty,long expected) {
-        if(rider==null || expected!=revision || seats.containsKey(rider) || free()<=0)return false;
+        return reserve(rider,casualty,expected,slot->true);
+    }
+
+    /** A failed physical mount cannot consume the seat revision or invalidate a neighbour's offer. */
+    public boolean reserve(UUID rider,UUID casualty,long expected,IntPredicate mount) {
+        if(rider==null || expected!=revision || seats.containsKey(rider) || free()<=0 || exitPending())return false;
         if(casualty!=null) {
-            if(owner!=Owner.PASSENGER || !seats.isEmpty() || rider.equals(casualty))return false;
-            patient=casualty;
-            owner=Owner.MEDICAL;
+            if(owner!=Owner.PASSENGER || escort!=0 || !seats.isEmpty() || rider.equals(casualty))return false;
         } else if(owner==Owner.MEDICAL)return false;
         int index=0;
         while(occupied(index))index++;
+        if(!mount.test(index))return false;
+        if(casualty!=null) {
+            patient=casualty;
+            owner=Owner.MEDICAL;
+        }
         seats.put(rider,index);
         revision++;
         return true;
@@ -80,7 +103,7 @@ public final class PassengerSeats {
     public boolean bearerExpired(boolean present, int remaining) {
         if (owner != Owner.MEDICAL) return false;
         if (present) absentTicks = 0;
-        else absentTicks++;
+        else if(absentTicks<BEARER_TIMEOUT) absentTicks++;
         return remaining <= 0 || absentTicks >= BEARER_TIMEOUT;
     }
 
@@ -90,19 +113,33 @@ public final class PassengerSeats {
     public int turn(long tick) {return tick-lastInput>4?0:steer;}
     private void automatic() {manual=false;driver=null;steer=throttle=0;}
 
+    /** Common permission check for a server offer and its subsequent execution. */
+    public boolean allows(UUID rider,Control action,long tick,boolean stopped,boolean safe) {
+        if(owner!=Owner.PASSENGER || !seats.containsKey(rider) || leaving(rider)
+                || exitPending() && !rider.equals(driver)
+                || action==null || tick<lastInput)return false;
+        if(action==Control.TAKE)
+            return driver==null && safe && stopped && (manual || rider.equals(seats.keySet().iterator().next()));
+        if(action==Control.STOP && driver==null)
+            return !manual && safe && rider.equals(seats.keySet().iterator().next());
+        if(!rider.equals(driver))return false;
+        return switch(action) {
+            case RELEASE,AUTO -> stopped && safe && throttle(tick)==0 && turn(tick)==0;
+            default -> true;
+        };
+    }
+
     /** Match Requests handles duplicate action IDs. The seat revision also rejects delayed steering. */
     public boolean control(UUID rider,long expected,Control action,long tick,boolean stopped,boolean safe) {
-        if(expected!=revision || owner!=Owner.PASSENGER || !seats.containsKey(rider)
-                || leaving(rider) || action==null || tick<lastInput)return false;
+        if(expected!=revision || !allows(rider,action,tick,stopped,safe))return false;
+        // A direction packet after the dead-man timeout cannot restart the previous gait.
+        if(throttle(tick)==0)throttle=0;
         if(action==Control.STOP && driver==null && !manual) {
-            if(!safe || !rider.equals(seats.keySet().iterator().next()))return false;
             manual=true;
         } else if(action==Control.TAKE) {
-            if(driver!=null || !safe || !stopped)return false;
             manual=true;
             driver=rider;
         } else {
-            if(!rider.equals(driver))return false;
             switch(action) {
                 case STOP -> throttle=steer=0;
                 case WALK -> { throttle=1;steer=0; }
@@ -110,7 +147,6 @@ public final class PassengerSeats {
                 case LEFT -> steer=-1;
                 case RIGHT -> steer=1;
                 case RELEASE,AUTO -> {
-                    if(!stopped || !safe || throttle(tick) != 0 || turn(tick) != 0)return false;
                     automatic();
                     manual=action==Control.RELEASE;
                 }
@@ -126,12 +162,18 @@ public final class PassengerSeats {
         var expected=vehicle==0?(patient==null?Owner.PASSENGER:Owner.MEDICAL)
                 :vehicle<0?Owner.CONSTRUCTION:Owner.FREIGHT;
         if(owner!=expected || revision<0 || seats.containsKey(null) || seats.size()>capacity()
+                || escort<0 || escort>6 || escort!=0 && owner!=Owner.PASSENGER
                 || absentTicks<0 || absentTicks>=BEARER_TIMEOUT || absentTicks>0 && owner!=Owner.MEDICAL
                 || patient!=null && (seats.containsKey(patient) || seats.size()!=1)
                 || seats.values().stream().anyMatch(i->i==null || i<0 || i>=capacity())
                 || new HashSet<>(seats.values()).size()!=size() || !seats.keySet().containsAll(leaving)
                 || manual && owner!=Owner.PASSENGER || driver!=null && (!manual || !seats.containsKey(driver))
+                || driver==null && (throttle!=0 || steer!=0) || lastInput<0
                 || throttle<0 || throttle>2 || steer< -1 || steer>1)
             throw new IllegalStateException("Повреждён список пассажиров");
+    }
+    void validate(long vehicle,int guards) {
+        validate(vehicle);
+        if(escort!=guards)throw new IllegalStateException("Неверное число мест охранения");
     }
 }

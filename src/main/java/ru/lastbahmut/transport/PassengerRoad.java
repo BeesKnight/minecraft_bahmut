@@ -21,6 +21,12 @@ public final class PassengerRoad {
         public long revision() {return plan==null?0:plan.revision();}
         public int ticks() { return plan!=null?plan.ticks():(int)Math.ceil(metres/PassengerTrip.SPEED)+delay; }
         public int seconds() {return Math.ceilDiv(ticks(),20);}
+        /** The road graph alone does not distinguish an altered street, deck or timetable. */
+        public int fingerprint() {
+            return plan==null?path.hashCode():31*path.hashCode()+plan.legs().hashCode();
+        }
+        /** Medical care advances before the wagon. Equality means expiry before unloading. */
+        public boolean atRisk(int deadline) {return ticks()>=deadline;}
     }
 
     private final BattleMap map;
@@ -315,8 +321,13 @@ public final class PassengerRoad {
         Arrays.fill(links,-1);
         links[origin] = origin;
         network(links, goal);
-        if (pending || links[goal] < 0) return null;
-        return through(end, goal, links);
+        if (pending) return null;
+        if (links[goal] < 0) return candidate;
+        var alternate=through(end,goal,links);
+        if(pending)return null;
+        // The last platform may be well before the junction used by the search.
+        // Compare both itineraries all the way to the same actual stop.
+        return alternate==null || candidate!=null && candidate.ticks()<=alternate.ticks()?candidate:alternate;
     }
 
     private Route through(Stop end, int goal, int[] links) {

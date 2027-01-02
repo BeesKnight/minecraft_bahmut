@@ -16,6 +16,8 @@ import ru.lastbahmut.arrival.station.StationPlan;
 import ru.lastbahmut.arrival.scene.Convoy;
 import ru.lastbahmut.arrival.scene.ConvoyRoute;
 import ru.lastbahmut.core.Requests;
+import ru.lastbahmut.network.ArrivalLink;
+import ru.lastbahmut.network.Link;
 
 import java.util.*;
 
@@ -111,7 +113,8 @@ final class ArrivalCoordinator {
     boolean travelling() { return flow.left() && !flow.landed(); }
 
     boolean protectedPlayer(ServerPlayer p) {
-        if (!flow.left() || session.deployed(p.getUUID())) return false;
+        if (!flow.left() || session.deployed(p.getUUID())
+                || flow.landed() && match.s.phase == Match.Phase.FINISHED) return false;
         return flow.convoy() != null ? flow.convoy().contains(p.getUUID())
                 : flow.station().view(null).member(p.getUUID()).isPresent();
     }
@@ -133,8 +136,11 @@ final class ArrivalCoordinator {
 
     private Set<UUID> connected() {
         var ids = new HashSet<UUID>();
-        for (var member : flow.station().view(null).members())
-            if (online(member.id()) != null) ids.add(member.id());
+        for (var member : flow.station().view(null).members()) {
+            var p = online(member.id());
+            if (p != null && Participants.enrolled(p) && (flow.left()
+                    || p.serverLevel().dimension().equals(ArrivalStation.STATION))) ids.add(member.id());
+        }
         return ids;
     }
 
@@ -146,9 +152,20 @@ final class ArrivalCoordinator {
         if (!key.isEmpty()) p.displayClientMessage(Component.translatable(key), true);
     }
 
+    /** A player can have a station player.dat from before the last free place was filled.
+     * Never strand that player on a closed platform without the papers needed to leave. */
+    private void refuseStation(ServerPlayer p, String key) {
+        if (Participants.enrolled(p)) {
+            drills.cancel(p);
+            Participants.leave(p);
+            if (!Participants.enrolled(p) && !p.isFakePlayer()) ArrivalLink.close(p, match.s.campaignId);
+        }
+        notice(p, key);
+    }
+
     /** true consumes the login, including a refusal. Do not run automatic vanilla lobby cleanup afterwards. */
     boolean connect(ServerPlayer p) {
-        if (session.optedOut(p)) return false;
+        if (session.optedOut(p)) return true;
         UUID id = p.getUUID();
         if (protectedPlayer(p)) {
             Participants.preserve(p);
@@ -159,10 +176,10 @@ final class ArrivalCoordinator {
             } else port.frame(p, flow.frame(id, false, connected()));
             return true;
         }
-        if (flow.landed()) {
+        if (flow.landed() && match.active()) {
             if (match.s.team.containsKey(Match.id(p)) || match.s.departed.containsKey(Match.id(p))) {
                 if (match.s.departed.containsKey(Match.id(p)) && match.s.team.size() >= Contract.CAPACITY)
-                    notice(p, Result.FULL.key());
+                    refuseStation(p, Result.FULL.key());
                 else if (!session.restore(port.level(), p, match)) notice(p, INVALID);
                 return true;
             }
@@ -173,8 +190,9 @@ final class ArrivalCoordinator {
         int slot = view.members().size();
         if (flow.left()) {
             int occupied = flow.landed() ? match.s.team.size() : slot;
-            if (occupied >= Contract.CAPACITY) {
-                notice(p, Result.FULL.key());
+            if (occupied >= Contract.CAPACITY && match.s.phase != Match.Phase.FINISHED) {
+                session.removeLate(id);
+                refuseStation(p, Result.FULL.key());
                 return true;
             }
             var lobby = port.level().getServer().getLevel(ArrivalStation.STATION);
@@ -183,19 +201,19 @@ final class ArrivalCoordinator {
         } else {
             var result = station.join(id, name);
             if (result != Result.JOINED && result != Result.UNCHANGED) {
-                notice(p, result.key());
+                refuseStation(p, result.key());
                 return true;
             }
             slot = station.view(id).members().stream().map(Contract.Member::id).toList().indexOf(id);
         }
         if (!session.station(p, slot)) {
             unregister(id);
-            notice(p, "lastbahmut.02.departure.offline");
+            refuseStation(p, "lastbahmut.02.departure.offline");
             return true;
         }
         var member = station.view(id).member(id).orElseThrow();
         if (!member.kit().isEmpty()) ArrivalKits.fit(p, member.kit());
-        ru.lastbahmut.network.ArrivalLink.station(p,match.s.campaignId);
+        if (!p.isFakePlayer()) ArrivalLink.station(p, match.s.campaignId);
         match.setDirty();
         return true;
     }
@@ -209,10 +227,15 @@ final class ArrivalCoordinator {
 
     void disconnect(ServerPlayer p) {
         if (stopping) return;
+        var replacement = online(p.getUUID());
+        if (replacement != null && replacement != p) return;
         if (protectedPlayer(p)) {
             seating = true;
             try { if (scene != null) scene.disconnect(p); }
             finally { seating = false; }
+            // MatchServer skips field logout in transit, even if the seat was already in FRONT.
+            // Save this exact tick so a restart with an empty column cannot rewind the ride.
+            match.checkpoint();
         } else if (p.serverLevel().dimension().equals(ArrivalStation.STATION)) {
             drills.cancel(p);
             ArrivalKits.clear(p);
@@ -225,7 +248,7 @@ final class ArrivalCoordinator {
     private void home(ServerPlayer p) {
         drills.cancel(p);
         if (session.home(p)) {
-            ru.lastbahmut.network.ArrivalLink.close(p,match.s.campaignId);
+            if (!p.isFakePlayer()) ArrivalLink.close(p, match.s.campaignId);
             unregister(p.getUUID());
             if (!journalledCommand) match.checkpoint();
         } else notice(p, INVALID);
@@ -239,6 +262,10 @@ final class ArrivalCoordinator {
         if (hit.isEmpty()) return false;
         var point = hit.get();
         var id = p.getUUID();
+        if (point.kind() == StationPlan.Kind.HOME) {
+            if (Participants.enrolled(p)) home(p);
+            return true;
+        }
         var contract = register(id);
         if (contract == null) return true;
         var view = contract.view(id);
@@ -246,7 +273,6 @@ final class ArrivalCoordinator {
         if (member.isEmpty()) return true;
         switch (point.kind()) {
             case DRILL -> drills.start(p, point.id(), member.get().kit());
-            case HOME -> home(p);
             case KIT -> {
                 var request = new Request(UUID.randomUUID(), view.operation(), view.version(), Action.KIT, point.id(), null);
                 String key = apply(p, contract, request);
@@ -268,8 +294,10 @@ final class ArrivalCoordinator {
             // Include the unit the recruit is joining, without giving them a vote on the frozen roll.
             var members = new ArrayList<>(sheet.members());
             if (flow.landed()) {
-                match.s.team.forEach((uuid, soldier) -> members.add(new Contract.Member(
-                        UUID.fromString(uuid), soldier.name, soldier.role(), true)));
+                match.s.team.forEach((uuid, soldier) -> {
+                    if (!uuid.equals(id.toString()))
+                        members.add(new Contract.Member(UUID.fromString(uuid), soldier.name, soldier.role(), true));
+                });
             } else members.addAll(flow.station().view(id).members());
             sheet = new Contract.View(sheet.operation(), sheet.version(), sheet.plan(), sheet.rules(),
                     flow.station().view(id).leader(), members.subList(0, Math.min(members.size(), Contract.CAPACITY)),
@@ -297,7 +325,17 @@ final class ArrivalCoordinator {
             }
             return;
         }
-        if (protectedPlayer(p) || !p.serverLevel().dimension().equals(ArrivalStation.STATION)) return;
+        if (protectedPlayer(p)) return;
+        if (!p.serverLevel().dimension().equals(ArrivalStation.STATION)) {
+            // A successful late sign removes the register and changes dimension before its
+            // acknowledgement arrives. A retry is still answered from the original journal.
+            if (session.deployed(id) && p.serverLevel() == port.level() && lateRequests.seen(id, request.id())) {
+                var previous = lateRequests.issue(id, request.id(), request.version(), -1, request.toString(),
+                        () -> Requests.Receipt.translated(INVALID, ""));
+                notice(p, lateKey(previous));
+            }
+            return;
+        }
         var contract = register(id);
         if (contract == null) return;
         String key = apply(p, contract, request);
@@ -352,10 +390,7 @@ final class ArrivalCoordinator {
                         drills.cancel(p);
                         String refusal = session.admit(port.level(), p, match, req.kit());
                         if (refusal.isEmpty()) {
-                            port.cue(p, Cue.STAMP, view.operation(), contract.view(id).version());
                             readers.remove(id);
-                            session.removeLate(id);
-                            ru.lastbahmut.network.ArrivalLink.landed(p,match.s.campaignId);
                         } else {
                             contract.apply(id, new Request(UUID.randomUUID(), req.operation(), contract.view(id).version(),
                                     Action.REVOKE, kit, null), true);
@@ -366,10 +401,21 @@ final class ArrivalCoordinator {
             }
             return Requests.Receipt.translated(key, "");
         });
-        if (!replay && reply.status() == Requests.Status.REPLY && Result.SIGNED.key().equals(reply.key())) {
+        if (!replay && reply.status() == Requests.Status.REPLY && Result.SIGNED.key().equals(reply.key())
+                && session.deployed(id) && p.serverLevel() == port.level()) {
             match.s.revision++;
             saveAction(req.id());
+            port.cue(p, Cue.STAMP, view.operation(), contract.view(id).version());
+            if (!p.isFakePlayer()) {
+                ArrivalLink.landed(p, match.s.campaignId);
+                Link.send(p, Views.forPlayer(p, match), false);
+                if (match.campaign != null) ArrivalSession.brief(p, match.campaign);
+            }
         } else if (!replay) match.setDirty();
+        return lateKey(reply);
+    }
+
+    private static String lateKey(Requests.Receipt reply) {
         return switch (reply.status()) {
             case CHANGED -> Result.CHANGED.key();
             case STALE -> Result.STALE.key();
@@ -395,7 +441,7 @@ final class ArrivalCoordinator {
             if (atStation) home(p);
             else if (Participants.enrolled(p)) {
                 Orders.issue(port.level(), p, match, "leave");
-                if(session.home(p))ru.lastbahmut.network.ArrivalLink.close(p,match.s.campaignId);
+                if (session.home(p) && !p.isFakePlayer()) ArrivalLink.close(p, match.s.campaignId);
             }
             return true;
         }
@@ -406,8 +452,20 @@ final class ArrivalCoordinator {
             }
             return true;
         }
+        if (action.equals("replay")) {
+            // Neither the old mill reset nor Orders.start may skip a new set of contracts.
+            // The chosen variant remains editable at the next leader's desk.
+            if (flow.landed() && match.s.phase == Match.Phase.FINISHED && p.serverLevel() == port.level()
+                    && match.s.team.containsKey(Match.id(p)) && match.lead(p) && Participants.enrolled(p)
+                    && (match.campaign != null && line.equals("replay campaign")
+                    || match.mill != null && line.startsWith("replay ")
+                    && Contract.Rules.VARIANTS.contains(line.substring("replay ".length())))) {
+                match.replay(port.level());
+            } else notice(p, INVALID);
+            return true;
+        }
         if (flow.landed() && !atStation && match.s.team.containsKey(Match.id(p))
-                && !Set.of("create", "replay", "join", "leave").contains(action)) return false;
+                && !Set.of("create", "join", "leave").contains(action)) return false;
         if (!ArrivalContractCommands.handles(line)) return atStation && !Set.of("save", "status", "help").contains(action);
         var contract = register(p.getUUID());
         if (contract != null && atStation) {
@@ -470,13 +528,20 @@ final class ArrivalCoordinator {
         if (station != null && !station.players().isEmpty()) {
             ArrivalStation.tick(station, travelling() || flow.station().view(null).remaining() > 0);
             YardAudio.station(station, travelling());
-            for (var p : List.copyOf(station.players())) if (!protectedPlayer(p)) drills.tick(p);
+            for (var p : List.copyOf(station.players())) {
+                if (p.hasDisconnected() || protectedPlayer(p) || !Participants.enrolled(p)) continue;
+                drills.tick(p);
+                if (server.getTickCount() % 10 == 0) {
+                    var register = register(p.getUUID());
+                    if (register != null) ArrivalGuidance.tick(p, register.view(p.getUUID()), flow.left(), flow.landed());
+                }
+            }
             if (server.getTickCount() % 5 == 0) {
                 ArrivalStationProps.departures(station, flow.station().view(null), flow.station().locked());
                 refresh();
             }
         }
-        if (flow.landed()) return pendingLandings();
+        if (flow.landed()) return match.active() && pendingLandings();
         var party = flow.station().view(null);
         var ids = connected();
         if (!flow.left() && ids.size() < party.members().size()) {
@@ -484,6 +549,7 @@ final class ArrivalCoordinator {
             // player immediately. After a restart allow a group to reconnect before releasing slots.
             if (server.getPlayerList().getPlayers().isEmpty() || ++rejoinTicks < Contract.COUNTDOWN) return true;
             for (var member : party.members()) if (!ids.contains(member.id())) unregister(member.id());
+            match.checkpoint();
         }
         rejoinTicks = 0;
         if (ids.isEmpty()) {
@@ -537,7 +603,8 @@ final class ArrivalCoordinator {
     /** Hand this coordinator to the fresh Match.State after the previous campaign has been closed. */
     void next(long operation, Contract.Rules rules, Match fresh, Port endpoint) {
         var players = port.level().getServer().getPlayerList().getPlayers().stream()
-                .filter(p -> Participants.enrolled(p) && !session.optedOut(p)).toList();
+                .filter(p -> !p.hasDisconnected() && Participants.enrolled(p) && !session.optedOut(p))
+                .sorted(Comparator.comparing(p -> !session.deployed(p.getUUID()))).toList();
         for (var p : players) drills.cancel(p);
         flow.next(operation, rules);
         session.reset();

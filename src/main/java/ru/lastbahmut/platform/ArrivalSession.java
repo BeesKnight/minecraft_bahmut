@@ -37,13 +37,12 @@ final class ArrivalSession {
     boolean optedOut(ServerPlayer player) { return player.getPersistentData().getBoolean(OPT_OUT); }
     void resumeAuto(ServerPlayer player) { player.getPersistentData().remove(OPT_OUT); }
 
-    /** NeoForge PlayerEvent.Clone. Copy only our two independent tags, never an old loadout. */
+    /** A respawn during transit must not turn an empty wagon seat into a field checkpoint. */
     static void clonePlayer(ServerPlayer oldPlayer, ServerPlayer replacement) {
         if (!oldPlayer.getUUID().equals(replacement.getUUID())) return;
         var source = oldPlayer.getPersistentData();
         var target = replacement.getPersistentData();
-        if (Participants.enrolled(oldPlayer))
-            target.put(Participants.HOME, source.getCompound(Participants.HOME).copy());
+        Participants.copySessionTags(oldPlayer, replacement);
         if (source.getBoolean(OPT_OUT)) target.putBoolean(OPT_OUT, true);
     }
 
@@ -88,6 +87,7 @@ final class ArrivalSession {
 
     /** First deployment consumes the already reserved starter kit. It never hires another soldier. */
     boolean deploy(ServerLevel front, ServerPlayer p, Match m, ConvoyRoute.Point pos) {
+        if (!m.active() || pos == null) return false;
         var member = m.s.team.get(Match.id(p));
         if (member == null || roll.deployed(p.getUUID()) || member.needsRestore || member.pausedKit != null
                 || member.down > 0 || member.respawn > 0 || !p.isAlive() || optedOut(p)) return false;
@@ -102,6 +102,7 @@ final class ArrivalSession {
         } else {
             var anchor = BlockPos.containing(pos.x(), pos.y(), pos.z());
             var landing = footing(front, p, new Point(anchor.getX(), anchor.getY(), anchor.getZ()));
+            if (landing == null) landing = rear(front, p, m);
             if (landing == null) return false;
             p.teleportTo(front, landing.x()+.5, landing.y(), landing.z()+.5, p.getYRot(), p.getXRot());
         }
@@ -118,7 +119,8 @@ final class ArrivalSession {
     /** A restored member already owns a life, kit, wounds, orders and command rights. A voluntary
      * withdrawal uses the stashed kit. A reconnect uses the exact campaign checkpoint. */
     boolean restore(ServerLevel front, ServerPlayer p, Match m) {
-        if (!m.active() || optedOut(p) || !p.isAlive() || p.isSleeping()) return false;
+        if (!m.active() || optedOut(p) || !p.isAlive() || p.isSleeping()
+                || p.isPassenger() && !Participants.enrolled(p)) return false;
         String id = Match.id(p);
         var member = m.s.team.get(id);
         boolean returning = member == null;
@@ -136,17 +138,17 @@ final class ArrivalSession {
                 var old = BlockPos.containing(saved.x(), saved.y(), saved.z());
                 fallback = footing(front, p, new Point(old.getX(), old.getY(), old.getZ()));
             }
-            if (fallback == null) {
-                Point base = m.campaign == null ? m.map.spawn(true) : m.campaign.reinforcementPoint();
-                fallback = footing(front, p, base);
-            }
+            if (fallback == null) fallback = rear(front, p, m);
             if (fallback == null) return false;
         }
+        boolean fresh = !Participants.enrolled(p);
         Participants.preserve(p);
-        Participants.scene(p, false);
         if (returning) {
             p.teleportTo(front, fallback.x()+.5, fallback.y(), fallback.z()+.5, 0, 0);
-            if (p.serverLevel() != front) return false;
+            if (p.serverLevel() != front) {
+                if (fresh) Participants.leave(p);
+                return false;
+            }
             p.setGameMode(member.down > 0 || member.respawn > 0 ? GameType.SPECTATOR : GameType.ADVENTURE);
             Participants.unstash(p, member);
             m.s.departed.remove(id);
@@ -157,10 +159,15 @@ final class ArrivalSession {
                     saved.health(), saved.food(), fallback.x()+.5, fallback.y(), fallback.z()+.5,
                     saved.yaw(), saved.pitch());
             if (p.serverLevel() != front) p.teleportTo(front, saved.x(), saved.y(), saved.z(), saved.yaw(), saved.pitch());
+            if (p.serverLevel() != front) {
+                if (fresh) Participants.leave(p);
+                return false;
+            }
             member.field = saved;
             member.needsRestore = true;
             if (!Participants.reconcile(front, p, member)) return false;
         }
+        Participants.scene(p, false);
         if (riding && !m.s.transport.restore(front, p, m)) return false;
         TruceLine.check(front, m, p);
         if (m.s.paused) MatchServer.holdPosition(m, p);
@@ -174,6 +181,7 @@ final class ArrivalSession {
         if (m.campaign.solo() != null && (m.s.team.size() > 1 || !m.campaign.solo().owns(id)))
             m.campaign.solo(null);
         m.campaign.roster(m.s.team.keySet());
+        m.campaign.reconnected(id);
     }
 
     List<Option> options(ServerLevel front, ServerPlayer p, Match m) {
@@ -181,23 +189,38 @@ final class ArrivalSession {
     }
 
     private List<Offer> offers(ServerLevel front, ServerPlayer p, Match m) {
+        if (!m.active() || m.s.stalled || m.map == null || m.campaign == null && m.mill == null)
+            return Reinforcements.blocked("waiting");
         var id = p.getUUID();
         var contract = roll.existing(id);
         if (contract == null || m.s.team.containsKey(id.toString()) || m.s.departed.containsKey(id.toString())
                 || roll.deployed(id) || !ArrivalKits.ready(p)) return Reinforcements.blocked("invalid");
-        if (!m.active() || m.s.stalled || m.map == null || m.campaign == null && m.mill == null)
-            return Reinforcements.blocked("waiting");
         if (m.s.paused) return Reinforcements.blocked("paused");
         var view = contract.view(id);
         var self = view.member(id).orElseThrow();
+        if (self.kit().isEmpty())
+            return List.of(new Offer(new Option("", Contract.Result.NEED_KIT.key(), 0, 0, false), null));
         var c = m.campaign;
         int free = Contract.CAPACITY - m.s.team.size();
         int reserve = c == null ? free : c.reserve();
         boolean ranged = "sniper".equals(self.kit()) || "archer".equals(self.kit());
         boolean stocked = c == null || c.kits() > 0 && (!ranged || c.arrows() >= 64);
         var terms = new Terms(id, view.operation(), free, reserve, self.kit(), stocked);
-        return Reinforcements.routes(terms, m.map, c, group(front, m), m.s.transport.terrain(),
-                at -> footing(front, p, at));
+        // Request only the small destination areas. A reader left at the desk should never
+        // cause synchronous terrain generation for each refresh of the front line.
+        class Survey implements java.util.function.UnaryOperator<Point> {
+            boolean loading;
+            public Point apply(Point at) {
+                if (!ArrivalScene.ready(front, new ConvoyRoute.Point(at.x()+.5, at.y(), at.z()+.5), 4)) {
+                    loading = true;
+                    return null;
+                }
+                return ground(front, p, m, at);
+            }
+        }
+        var survey = new Survey();
+        var result = Reinforcements.routes(terms, m.map, c, group(front, m), m.s.transport.terrain(), survey);
+        return survey.loading && result.getFirst().landing() == null ? Reinforcements.blocked("calculating") : result;
     }
 
     private static Group group(ServerLevel front, Match m) {
@@ -257,12 +280,11 @@ final class ArrivalSession {
         if (m.campaign != null) Classes.reissue(p, m, member);
         Participants.capture(p, member);
         roll.complete(id);
-        if (m.campaign != null) brief(p, m.campaign);
         return "";
     }
 
     /** Read the new member's own wing only after the roster has assigned it. */
-    private static void brief(ServerPlayer player, Campaign campaign) {
+    static void brief(ServerPlayer player, Campaign campaign) {
         var brief = campaign.arrivalBrief(Match.id(player));
         if (brief == null) return;
         var target = brief.target();
@@ -302,6 +324,25 @@ final class ArrivalSession {
         if (!level.getWorldBorder().isWithinBounds(pos) || level.isOutsideBuildHeight(pos)) return false;
         var box = new AABB(x-.3, y, z-.3, x+.3, y+1.8, z+.3);
         return level.noCollision(p, box) && !level.containsAnyLiquid(box);
+    }
+
+    private static Point rear(ServerLevel front, ServerPlayer player, Match m) {
+        var base = m.campaign == null ? m.map.spawn(true) : m.campaign.reinforcementPoint();
+        var landing = ground(front, player, m, base);
+        return landing != null || base.equals(m.map.spawn(true)) ? landing :
+                ground(front, player, m, m.map.spawn(true));
+    }
+
+    /** Relay returns the sector's XZ. Its nominal height can differ from the actual street. */
+    private static Point ground(ServerLevel front, ServerPlayer player, Match m, Point at) {
+        int x = at.x(), z = at.z();
+        if (x < 0 || x >= m.map.width() || z < 0 || z >= m.map.length()) return null;
+        int y = m.map.feet(x, z);
+        if (m.campaign != null) {
+            int floor = m.campaign.navigation().floor(x+.5, y, z+.5);
+            if (floor != 0) y = floor;
+        }
+        return footing(front, player, new Point(x, y, z));
     }
 
     /** Bound the search to one landing area. Never use a heightmap that can select a rooftop. */

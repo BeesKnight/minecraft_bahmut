@@ -35,6 +35,13 @@ final class Participants {
         else player.getPersistentData().remove(SCENE);
     }
 
+    static void copySessionTags(ServerPlayer original, ServerPlayer replacement) {
+        if (!enrolled(original) || !original.getUUID().equals(replacement.getUUID())) return;
+        var source = original.getPersistentData();
+        replacement.getPersistentData().put(HOME, source.getCompound(HOME).copy());
+        scene(replacement, source.getBoolean(SCENE));
+    }
+
     /** Inventory.save omits both the mouse stack and the four personal crafting inputs.
      * Save those separately. The output slot is derived, never a fifth item. */
     private static CompoundTag inventory(ServerPlayer p) {
@@ -207,6 +214,9 @@ final class Participants {
         var home = p.getPersistentData().getCompound(HOME);
         var server = p.serverLevel().getServer();
         var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(home.getString("world"))));
+        // A cancelled transfer must leave both the home snapshot and the temporary loadout
+        // intact. Detach first so a vanilla container close cannot drop the cursor or the grid.
+        var current = inventory(p);
         clearLoadout(p);
         if (level == null) {
             level = server.overworld();
@@ -214,7 +224,11 @@ final class Participants {
             p.teleportTo(level, pos.getX()+0.5, pos.getY(), pos.getZ()+0.5, 0, 0);
         } else p.teleportTo(level, home.getDouble("x"), home.getDouble("y"), home.getDouble("z"),
                 home.getFloat("yaw"), home.getFloat("pitch"));
-        if (p.serverLevel() != level) return; // A cancelled dimension transfer must retain HOME.
+        if (p.serverLevel() != level) {
+            loadInventory(p, current);
+            p.inventoryMenu.broadcastChanges();
+            return;
+        }
         p.setGameMode(GameType.byId(home.getInt("mode")));
         p.getAbilities().loadSaveData(home);
         if (!p.isFakePlayer()) p.onUpdateAbilities();
