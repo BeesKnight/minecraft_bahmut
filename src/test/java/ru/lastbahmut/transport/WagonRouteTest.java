@@ -39,6 +39,52 @@ final class WagonRouteTest {
         return ride.advance(MAP,nav,true,null,(x,z)->clear,(x,z)->true,tick,roads);
     }
 
+    @Test void waitingForARecalculationPreservesSeatsAndPositionPastTheBlockedRoadDeadline() {
+        var trip = ride();
+        var rider = java.util.UUID.randomUUID();
+        assertTrue(trip.seats().reserve(rider, null, 0));
+        var pending = new Roads() {
+            boolean waiting = true;
+            @Override public boolean calculating() { return waiting; }
+            @Override public List<Segment> fastest(Stop from, Stop to, long tick, Profile profile) {
+                return waiting ? List.of() : super.fastest(from, to, tick, profile);
+            }
+        };
+        pending.version = 2;
+        for (int tick = 0; tick < 140; tick++) {
+            assertEquals(Result.MOVING, trip.advance(MAP,nav,true,null,(x,z)->true,(x,z)->true,tick,pending));
+            assertTrue(trip.calculating());
+            assertEquals(-1,trip.seconds(tick));
+            assertEquals(START.z(),trip.z());
+            assertEquals(0,trip.seats().slot(rider));
+        }
+        var copy = new Gson().fromJson(new Gson().toJson(trip),PassengerTrip.class);
+        pending.waiting = false;
+        assertEquals(Result.MOVING,copy.advance(MAP,nav,true,null,(x,z)->true,(x,z)->true,140,pending));
+        assertEquals(START.z()+.5,copy.z());
+        assertFalse(copy.calculating());
+        assertEquals(219,copy.remainingTicks(141));
+    }
+
+    @Test void incompletePreviewDoesNotSelectAReplacementDestination() {
+        var pending = new Roads() {
+            boolean waiting = true;
+            @Override public boolean calculating() { return waiting; }
+            @Override public List<Segment> fastest(Stop from, Stop to, long tick, Profile profile) {
+                return waiting ? List.of() : super.fastest(from,to,tick,profile);
+            }
+        };
+        var first = new PassengerRoad(MAP,500.5,100.5,true,false,k->k<3,k->k>=3,0,(a,b)->true,pending);
+        assertTrue(first.calculating());
+        assertEquals(-1,first.front(null,4));
+        assertNull(first.route(first.stop(4)));
+        pending.waiting = false;
+        var ready = new PassengerRoad(MAP,500.5,100.5,true,false,k->k<3,k->k>=3,0,(a,b)->true,pending);
+        assertEquals(4,ready.front(null,4));
+        assertFalse(ready.calculating());
+        assertNotNull(ready.route(ready.stop(4)));
+    }
+
     @Test void forecastMatchesActualTicksEvenWhenReloadingPartWay() {
         var ride=ride();
         for(int n=0;n<440;n++) {
