@@ -14,8 +14,8 @@ class PassengerTripTest {
 
     @Test void physicalObstacleAtTheFrontBenchStopsTheRideBeforeItsCentreTouchesTheWall() {
         var nav=new Navigation(MAP);
-        var trip=PassengerTrip.board(new Vehicle(19,"Обоз","",500.5,701,500,820,0,20,.6),List.of(),-54);
-        var next=new Vehicle(19,"Обоз","",500.5,701.6,500,820,0,20,.6);
+        var trip=PassengerTrip.board(new Vehicle(19,"Обоз","",500.5,64,701,500,820,0,20,.6),List.of(),-54);
+        var next=new Vehicle(19,"Обоз","",500.5,64,701.6,500,820,0,20,.6);
         assertTrue(trip.bench().z()<702.5);
         assertEquals(Result.BLOCKED,trip.advance(MAP,nav,true,next,(x,z)->z<702.5));
         assertEquals(701,trip.z());
@@ -106,12 +106,12 @@ class PassengerTripTest {
 
     @Test void liveCargoCanContinueWhenPassengerLeavesAndCannotTakeThemThroughABlock() {
         var nav=new Navigation(MAP);
-        var v=new Vehicle(234,"Обоз","",500.5,701,500,820,0,20,.3);
+        var v=new Vehicle(234,"Обоз","",500.5,64,701,500,820,0,20,.3);
         var r=PassengerTrip.board(v,List.of(1L,2L,3L),-54);
-        var next=new Vehicle(234,"Обоз","",500.5,701.3,500,820,0,20,.3);
+        var next=new Vehicle(234,"Обоз","",500.5,64,701.3,500,820,0,20,.3);
         assertEquals(Result.MOVING,r.advance(MAP,nav,true,next));
         assertEquals(701.3,r.z());
-        var blocked=new Vehicle(234,"Обоз","",500.5,701.6,500,820,0,20,.3);
+        var blocked=new Vehicle(234,"Обоз","",500.5,64,701.6,500,820,0,20,.3);
         assertEquals(Result.BLOCKED,r.advance(MAP,nav,true,blocked,(x,z)->z<701.5));
         assertEquals(701.3,r.z());
         assertTrue(r.exits(MAP,nav,(x,z)->false).isEmpty());
@@ -123,11 +123,32 @@ class PassengerTripTest {
         assertEquals(20,blocked.boxes());
     }
 
+    @Test void freightSeatKeepsTheDeckHeightAcrossReloadAndRejectsADifferentLevel() {
+        var nav = new Navigation(MAP);
+        var origin = new Vehicle(234,"Обоз","",500.5,65,701,500,820,0,20,.3);
+        var ride = PassengerTrip.board(origin,List.of(),-54);
+        var rider = java.util.UUID.randomUUID();
+        assertTrue(ride.seats().reserve(rider,null,0));
+        var gson = new com.google.gson.Gson();
+        var copy = gson.fromJson(gson.toJson(ride),PassengerTrip.class);
+        copy.validate(MAP);
+        assertEquals(65,copy.y());
+        assertEquals(65,copy.safeY());
+        var next = new Vehicle(234,"Обоз","",500.5,64,701.3,500,820,0,20,.3);
+        assertEquals(Result.MOVING,copy.advance(MAP,nav,true,next));
+        assertEquals(64,copy.y());
+        assertEquals(64,copy.safeY());
+        var otherDeck = new Vehicle(234,"Обоз","",500.5,70,701.6,500,820,0,20,.3);
+        assertEquals(Result.MISSING,copy.advance(MAP,nav,true,otherDeck));
+        assertEquals(701.3,copy.z());
+        assertEquals(64,copy.y());
+    }
+
     @Test void noUnauthorisedJumpToANewWagon() {
         var nav=new Navigation(MAP);
-        var v=new Vehicle(-8,"Строители","",500.5,701,500,820,0,12,.49);
+        var v=new Vehicle(-8,"Строители","",500.5,64,701,500,820,0,12,.49);
         var r=PassengerTrip.board(v,List.of(),-54);
-        var next=new Vehicle(-9,"Строители","",500.5,701,500,820,0,12,.49);
+        var next=new Vehicle(-9,"Строители","",500.5,64,701,500,820,0,12,.49);
         assertEquals(Result.MISSING,r.advance(MAP,nav,true,next));
         r.leave();
         assertEquals(Result.EXIT,r.advance(MAP,nav,true,v));

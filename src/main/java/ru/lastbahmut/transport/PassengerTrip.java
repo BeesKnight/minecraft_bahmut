@@ -11,7 +11,7 @@ import ru.lastbahmut.simulation.Navigation;
 /** A passenger has a seat, never ownership of the vehicle or its manifest.
  * Positive ids belong to Convoys, negative ids to construction departures, zero to a personal ride. */
 public final class PassengerTrip {
-    public record Vehicle(long id,String title,String status,double x,double z,double endX,double endZ,
+    public record Vehicle(long id,String title,String status,double x,double y,double z,double endX,double endZ,
                           float yaw,int boxes,double speed) {}
     public record Stop(double x,double z) {}
     public enum Result { MOVING, ARRIVED, MISSING, BLOCKED, BRIDGE, EXIT, THREAT }
@@ -28,7 +28,7 @@ public final class PassengerTrip {
     private long vehicle,pathId;
     private String title;
     private String service = "";
-    private double x,z,safeX,safeZ,speed;
+    private double x,y,z,safeX,safeY,safeZ,speed;
     private float yaw;
     private List<Stop> path;
     private int leg,stalled;
@@ -43,6 +43,7 @@ public final class PassengerTrip {
         r.pathId=pathId;
         r.title=v.title;
         r.safeX=r.x=v.x;
+        r.safeY=r.y=v.y;
         r.safeZ=r.z=v.z;
         r.yaw=v.yaw;
         r.speed=v.speed;
@@ -70,7 +71,7 @@ public final class PassengerTrip {
         if(start==null || end==null || Math.hypot(start.x()-x,start.z()-z)>5
                 || !nav.clear(x,z,start.x(),start.z()) || crossing(map,start.x(),start.z())
                 || crossing(map,end.x(),end.z()))return null;
-        var r=board(new Vehicle(0,title,"",start.x(),start.z(),end.x(),end.z(),0,0,SPEED),guards,pathId);
+        var r=board(new Vehicle(0,title,"",start.x(),start.y(),start.z(),end.x(),end.z(),0,0,SPEED),guards,pathId);
         r.path=new ArrayList<>();
         int depth=Grid.depth(map.length());
         double road=map.point("bridge").x()+.5;
@@ -188,8 +189,10 @@ public final class PassengerTrip {
         service=action;
     }
     public double x(){return x;}
+    public double y(){return y;}
     public double z(){return z;}
     public double safeX(){return safeX;}
+    public double safeY(){return safeY;}
     public double safeZ(){return safeZ;}
     public float yaw(){return yaw;}
     private static float heading(double x, double z, double nextX, double nextZ) {
@@ -264,7 +267,8 @@ public final class PassengerTrip {
         }
         Stop nextDestination = null;
         if(vehicle!=0) {
-            if(live==null || live.id!=vehicle || Math.hypot(live.x-x,live.z-z)>3)return Result.MISSING;
+            if(live==null || live.id!=vehicle || Math.hypot(live.x-x,live.z-z)>3
+                    || !Double.isFinite(live.y) || Math.abs(live.y-y)>1)return Result.MISSING;
             nx=live.x;nz=live.z;
             // Do not be taken on a return leg when the driver unloads and turns around.
             if(Math.hypot(x-destination().x,z-destination().z)<5 &&
@@ -299,6 +303,8 @@ public final class PassengerTrip {
             var step=nav.cartStep(pathId,x,z,goal.x,goal.z,slowed(tick)?SPEED*.5:SPEED);
             nx=step.x();nz=step.z();
         }
+        double ny = vehicle==0 ? nav.floor(nx,y,nz) : live.y;
+        if (ny<=0 || Math.abs(ny-y)>1) return Result.BLOCKED;
         // The front bench reaches the boundary before the wagon centre.
         boolean moved=Math.hypot(nx-x,nz-z)>.0001;
         float heading=moved?heading(x,z,nx,nz):yaw;
@@ -332,8 +338,10 @@ public final class PassengerTrip {
             yaw=heading;
             stalled=0;
         } else stalled++;
-        x=nx;z=nz;
-        if(!crossing(map,x,z) && nav.free(x,z) && safeRoad.test(x,z)) {safeX=x;safeZ=z;}
+        x=nx;y=ny;z=nz;
+        if(!crossing(map,x,z) && nav.fits(x,y,z,.3,2) && safeRoad.test(x,z)) {
+            safeX=x;safeY=y;safeZ=z;
+        }
         if(seats.manual()) {
             if(plan!=null || path.size()>1)invalidateRoute();
             return Math.hypot(x-destination().x,z-destination().z)<.95?Result.ARRIVED:Result.MOVING;
@@ -369,8 +377,8 @@ public final class PassengerTrip {
 
     public List<Stop> exits(BattleMap map,Navigation nav,BiPredicate<Double,Double> clear,
                             BiPredicate<Double,Double> safeRoad) {
-        boolean back=crossing(map,x,z) || !nav.free(x,z);
-        double u=back?safeX:x,v=back?safeZ:z;
+        boolean back=crossing(map,x,z) || !nav.fits(x,y,z,.3,2);
+        double u=back?safeX:x,v=back?safeZ:z,deck=back?safeY:y;
         double angle=Math.toRadians(yaw),dx=Math.cos(angle),dz=Math.sin(angle);
         List<Stop> stops=new ArrayList<>();
         for(int radius:new int[]{4,3,5,2,6,1,0})for(int along:new int[]{0,1,-1,2,-2,3,-3})
@@ -378,7 +386,7 @@ public final class PassengerTrip {
                 double a=Math.floor(u+dx*radius*sign-dz*along)+.5;
                 double b=Math.floor(v+dz*radius*sign+dx*along)+.5;
                 if(crossing(map,a,b) || a<2 || a>map.width()-2 || b<2 || b>map.length()-2
-                        || !nav.free(a,b) || Math.abs(nav.floor(a,b)-nav.floor(u,v))>1 || !nav.clear(u,v,a,b)
+                        || Math.abs(nav.floor(a,deck,b)-deck)>1 || !nav.clear(u,deck,v,a,nav.floor(a,deck,b),b,.3,2)
                         || !clear.test(a,b) || !safeRoad.test(a,b)
                         || !safeSegment(u,v,a,b,safeRoad))continue;
                 var point=new Stop(a,b);
@@ -400,9 +408,9 @@ public final class PassengerTrip {
             for(int dz2=-radius;dz2<=radius;dz2++) {
                 if(Math.max(Math.abs(dx2),Math.abs(dz2))!=radius)continue;
                 double a=Math.floor(safeX)+dx2+.5,b=Math.floor(safeZ)+dz2+.5;
-                if(!inside(map,a,b) || crossing(map,a,b) || !nav.free(a,b) || Math.abs(nav.floor(a,b)-nav.floor(u,v))>1
+                if(!inside(map,a,b) || crossing(map,a,b) || Math.abs(nav.floor(a,safeY,b)-safeY)>1
                         || !clear.test(a,b) || !safeRoad.test(a,b))continue;
-                if(!nav.clear(safeX,safeZ,a,b) || !safeSegment(safeX,safeZ,a,b,safeRoad))continue;
+                if(!nav.clear(safeX,safeY,safeZ,a,nav.floor(a,safeY,b),b,.3,2) || !safeSegment(safeX,safeZ,a,b,safeRoad))continue;
                 stops.add(new Stop(a,b));
                 if(stops.size()>=guards.size()+1)return stops;
             }
@@ -421,7 +429,8 @@ public final class PassengerTrip {
                 || plan!=null && (vehicle!=0 || !path.equals(plan.path()) || progress<0
                     || progress>=plan.legs().get(leg).ticks() || elapsed!=progress+
                     plan.legs().subList(0,leg).stream().mapToInt(WagonRoute.Segment::ticks).sum())
-                || !inside(map,x,z) || !inside(map,safeX,safeZ) || title==null || !Float.isFinite(yaw)
+                || !inside(map,x,z) || !inside(map,safeX,safeZ) || !(y>0 && y<320 && safeY>0 && safeY<320)
+                || title==null || !Float.isFinite(yaw)
                 || !(speed>0 && speed<=1) || guards==null || guards.size()>16
                 || new HashSet<>(guards).size()!=guards.size() || guards.stream().anyMatch(id->id==null || id<=0)
                 || path.stream().anyMatch(p->p==null || !inside(map,p.x,p.z)))

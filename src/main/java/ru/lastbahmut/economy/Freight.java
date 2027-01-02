@@ -199,7 +199,7 @@ public final class Freight {
             float yaw=(float)Math.toDegrees(Math.atan2(t.x-next.x,next.z-t.z));
             if(t.haul.y()!=0)yaw=t.haul.yaw();
             into.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,Logistics.vehicle(t.type)+" №"+t.id,
-                    t.label(),t.x,t.z,end.x,end.z,yaw,t.boxes(),20.0/t.type.ticksFor(20,Surface.DIRT,t.boxes())));
+                    t.label(),t.x,t.height(nav),t.z,end.x,end.z,yaw,t.boxes(),20.0/t.type.ticksFor(20,Surface.DIRT,t.boxes())));
         }
     }
     void views(List<Convoys.View> into,Navigation nav) {
