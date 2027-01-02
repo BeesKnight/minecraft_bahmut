@@ -1226,7 +1226,7 @@ public final class WorldTests {
         test.assertTrue(ready.guns().getFirst().staffed() && ru.lastbahmut.siege.FireSafety.near(ready.allies(),x,z,2),
                 "Missing crew or friendly fire warning");
         // A 6.2-block coach needs a full bay beside the gun. Six blocks is still in crew range.
-        rider.setPos(x+6.5,64,z+.5);
+        rider.setPos(x+3.5,64,z-5.5);
         readyRide(m,rider,"ride squad "+squad+" -1");
         var seats=Orders.execute(world,rider,m,"ride squad "+squad+" -1");
         test.assertTrue(TransportService.mounted(rider) && guards.stream().allMatch(m.s.transport::embarked)
@@ -1234,7 +1234,7 @@ public final class WorldTests {
                 "Embarked crew counted at the cannon: "+seats+" "+rider.position());
         m.s.transport.disconnect(world,rider,m);
         for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
-        rider.setPos(x+6.5,64,z+.5);
+        rider.setPos(x+3.5,64,z-5.5);
         m.campaign.skipPreparation();
         m.campaign.tick(here,java.util.List.of());
         m.s.intel.record(id,"observed","Дозор",406,332,m.time());
