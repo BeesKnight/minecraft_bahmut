@@ -2009,7 +2009,7 @@ public final class Campaign {
             return;
         }
         if (time == battleAt && opening == null) message("Наступление началось");
-        if (time % 10 == 0) RemoteCombat.exchange(army,time,rations()==0,this::message,march,passengers);
+        RemoteCombat.tick(army,time,rations()==0,this::message,march,passengers,friendlyFire,this::pursuit,this::anchored);
         if (time % SECOND == 0) {
             march.support.update(army,time,this::message);
             specialists();

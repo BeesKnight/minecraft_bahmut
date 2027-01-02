@@ -12,6 +12,7 @@ public final class Tactics {
     private final BattleMap map;
     private final Navigation nav;
     private long clock;
+    RemoteCombat.Index index;
 
     Tactics(BattleMap map,Navigation nav) { this.map=map; this.nav=nav; }
 
@@ -173,19 +174,21 @@ public final class Tactics {
     void withdraw(Fighter f,double dx,double dz,long now) {
         double distance=Math.hypot(dx,dz);
         if(distance<=1 || distance>=7)return;
-        stepBack(f,dx,dz,4/distance,now);
+        stepBack(f,dx,dz,4/distance,now,false);
     }
 
     /** A wound displaces the defender for the following movement pulse, even at a held post. */
     void recoil(Fighter f,double dx,double dz,long now) {
         double distance=Math.hypot(dx,dz);
-        if(distance>0)stepBack(f,dx,dz,1.2/distance,now);
+        if(distance>0)stepBack(f,dx,dz,1.2/distance,now,true);
     }
 
-    private void stepBack(Fighter f,double dx,double dz,double scale,long now) {
+    private void stepBack(Fighter f,double dx,double dz,double scale,long now,boolean recoil) {
         double x=f.x-dx*scale,z=f.z-dz*scale;
         double y=Math.rint(nav.feet(f));
-        if(nav.clear(f.x,y,f.z,x,nav.floor(x,y,z),z,.3,2))f.engagement.stand(now,x,z);
+        if(!nav.clear(f.x,y,f.z,x,nav.floor(x,y,z),z,.3,2))return;
+        if(recoil)f.engagement.recoil(now,x,z);
+        else f.engagement.stand(now,x,z);
     }
 
     void position(Squad s,Fighter f,double offsetX,double offsetZ) {

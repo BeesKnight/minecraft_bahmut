@@ -10,6 +10,11 @@ public final class Engagement {
     private long aim=-1,previous=-1;
     private long release,ready,openUntil,hitAt,lastStrike=-20;
     private long standUntil;
+    private long recoilUntil;
+    private long hurtAt;
+    private float damageTaken;
+    private long guardUntil;
+    private double guardX,guardZ;
     private double moveX,moveZ;
     private double aimX,aimZ,fromX,fromZ;
 
@@ -60,15 +65,46 @@ public final class Engagement {
         return lastStrike!=tick && canBlock(tick) && (tick/10+id)%3!=0;
     }
 
+    void face(long tick,double dx,double dz) {
+        guardUntil=tick+10;
+        guardX=dx;
+        guardZ=dz;
+    }
+
+    boolean blocks(long tick,double dx,double dz) {
+        return guardUntil>tick && canBlock(tick) && guardX*dx+guardZ*dz>0;
+    }
+
     void stand(long tick,double x,double z) {
+        if(tick<recoilUntil)return;
         standUntil=tick+10;
         moveX=x;
         moveZ=z;
     }
 
+    void recoil(long tick,double x,double z) {
+        stand(tick,x,z);
+        recoilUntil=tick+10;
+    }
+
+    /** The initial 0.4 block impulse decays in air and on contact with the ground. */
+    public double recoilSpeed(long tick) {
+        int elapsed=(int)(tick-(recoilUntil-10));
+        if(recoilUntil==0 || elapsed<1 || elapsed>10)return 0;
+        if(elapsed<=3)return .4*Math.pow(.91,elapsed-1);
+        return .4*.91*.91*Math.pow(.546,elapsed-3);
+    }
+
     double moveX() { return moveX; }
     double moveZ() { return moveZ; }
     public boolean standing(long tick) { return standUntil>0 && standUntil>=tick; }
+
+    /** Minecraft's hurt window accepts only excess damage from a stronger follow-up. */
+    float recentDamage(long tick) { return tick-hurtAt<10?damageTaken:0; }
+    public void recordDamage(long tick,float damage) {
+        if(recentDamage(tick)==0)hurtAt=tick;
+        damageTaken=damage;
+    }
 
     /** Predict a fraction of the last half-second of motion. A sharp turn still dodges the shot. */
     public double leadX(double x,double distance) { return predict(x-aimX,distance); }
@@ -98,7 +134,10 @@ public final class Engagement {
     void validate(long tick) {
         if(aim==0 || previous==0 || release<0 || release>tick+DRAW || ready<0 || ready>tick+RELOAD
                 || openUntil<0 || openUntil>tick+OPENING || hitAt<0 || hitAt>tick
-                || standUntil<0 || standUntil>tick+10 || lastStrike < -20 || lastStrike>tick
+                || hurtAt<0 || hurtAt>tick || !(damageTaken>=0 && damageTaken<=1000)
+                || guardUntil<0 || guardUntil>tick+10 || !Double.isFinite(guardX) || !Double.isFinite(guardZ)
+                || recoilUntil<0 || recoilUntil>standUntil || standUntil<0 || standUntil>tick+10
+                || lastStrike < -20 || lastStrike>tick
                 || !Double.isFinite(aimX) || !Double.isFinite(aimZ)
                 || !Double.isFinite(moveX) || !Double.isFinite(moveZ)
                 || !Double.isFinite(fromX) || !Double.isFinite(fromZ))
