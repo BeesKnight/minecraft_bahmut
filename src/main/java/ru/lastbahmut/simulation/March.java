@@ -15,12 +15,14 @@ public final class March {
     private final int width, length;
     private final boolean winter;
     private Winter.Forecast sky;
+    private long tick;
 
     public void weather(long ticks) {
         weather(ticks,Winter.Mode.DYNAMIC);
     }
 
     public void weather(long ticks,Winter.Mode mode) {
+        tick=ticks;
         if(!winter)return;
         navigation.weather(mode);
         sky=Winter.at(ticks,mode);
@@ -144,6 +146,8 @@ public final class March {
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;
                 if(solo!=null && s.action.equals("follow"))pace*=solo.pace(s.id,f.x,f.z);
                 double speed = pace * (f.human && hungry ? .7 : 1) * movement(f.x,f.z);
+                if(f.targetX==f.engagement.moveX() && f.targetZ==f.engagement.moveZ())
+                    speed=Math.max(speed,f.engagement.recoilSpeed(tick));
                 var next=navigation.step(f.id,f.x,navigation.feet(f),f.z,f.targetX,ty,f.targetZ,speed,f.role);
                 f.x=next.x();
                 f.z=next.z();
