@@ -86,6 +86,8 @@
   "lastbahmut.06.lobby.pause_denied": "Only the host can pause or resume the match.",
   "lastbahmut.06.arrival.bridge": "The bridge is open",
   "lastbahmut.06.arrival.ford": "The bridge is down · use the ford",
+  "lastbahmut.06.signal.sent": "Sent · %s",
+  "lastbahmut.06.signal.refused": "Signal unavailable.",
   "lastbahmut.06.lobby.saved": "Checkpoint saved.",
   "lastbahmut.06.lobby.host_only": "Only the host can end the campaign.",
   "lastbahmut.06.lobby.closed": "The campaign ended without a result.",

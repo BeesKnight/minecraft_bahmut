@@ -1,6 +1,7 @@
 package ru.lastbahmut.api;
 
 import java.util.List;
+import ru.lastbahmut.campaign.TeamSignals;
 
 /** Only facts the recipient can see. No positions from the hostile roster. */
 public record Board(String phase, String profile, String variant, int difficulty, long revision,
@@ -12,7 +13,11 @@ public record Board(String phase, String profile, String variant, int difficulty
                     List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers,
                     java.util.Map<Long,SquadOrder> squadOrders,
                     ru.lastbahmut.campaign.Campaign.Outcome outcome,
-                    WorkOffer workOffer,List<WorkOffer.Kind> workKinds,Rear rear) {
+                    WorkOffer workOffer,List<WorkOffer.Kind> workKinds,Rear rear,
+                    List<TeamSignals.View> signals, TeamSignals.Options signalOptions) {
+    public Board {
+        signals = signals == null ? List.of() : List.copyOf(signals);
+    }
     public record Rear(ru.lastbahmut.economy.RearPlanner.Mode mode,
                        List<ru.lastbahmut.economy.RearPlanner.Quote> quotes,boolean canManage,
                        List<ru.lastbahmut.economy.RearPlanner.Battery> batteries,List<Long> archers) {
