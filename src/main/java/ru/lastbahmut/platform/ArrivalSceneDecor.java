@@ -90,7 +90,7 @@ final class ArrivalSceneDecor {
         }
         // Sentries turn towards the incoming team, then look back down the road.
         if (t >= 910) {
-            double gate = road.lead(1250, count);
+            double gate = road.gateDistance(count);
             var post = road.pose(gate);
             float glance = (float)Math.clamp((lead-gate)*6, -80, 80);
             for (int i = 3; i < 5; i++) {

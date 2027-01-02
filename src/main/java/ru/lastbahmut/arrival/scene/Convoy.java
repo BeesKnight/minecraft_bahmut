@@ -66,6 +66,7 @@ public final class Convoy {
 
     /** A failed frame must be safe to repeat. accept is idempotent by departure ID. */
     public interface World {
+        default boolean gateDue(int tick, int wagons) { return tick >= GATE; }
         boolean openGate(long departure);
         boolean move(int tick);
         List<Point> yard();
@@ -145,10 +146,10 @@ public final class Convoy {
         var c = start(save.departure, save.passengers, save.full, save.manifest);
         // The gate can already have opened while the next frame is still waiting for its chunks.
         boolean expectedGate = save.full && save.tick >= GATE;
-        boolean openedWhileWaiting = save.full && save.tick == GATE-1 && save.gateOpen;
+        boolean openedOnApproach = save.full && save.tick >= ORDER && save.tick < GATE && save.gateOpen;
         if (save.tick < 0 || save.tick > c.duration() || save.waitTicks < 0 || save.waitTicks > TIMEOUT ||
                 save.tick == c.duration() && (save.pending == null || save.waitTicks != 0) ||
-                save.gateOpen != expectedGate && !openedWhileWaiting ||
+                save.gateOpen != expectedGate && !openedOnApproach ||
                 !save.passengers.containsAll(save.viewed) || !save.viewed.isEmpty() && (!save.full || save.tick != LENGTH))
             throw new IllegalArgumentException("Invalid convoy clock");
         if (save.pending != null) {
@@ -185,7 +186,7 @@ public final class Convoy {
         if (!full || tick < 200) return Stage.BOARDING;
         if (tick < 600) return Stage.FOREST;
         if (tick < ORDER) return Stage.APPROACH;
-        if (tick < GATE) return Stage.RADIO;
+        if (tick < GATE && !gateOpen) return Stage.RADIO;
         return tick < STOP ? Stage.GATES : Stage.YARD;
     }
 
@@ -201,7 +202,7 @@ public final class Convoy {
         present.retainAll(online);
         if (present.isEmpty()) return;
         int next = tick + 1;
-        if (full && next == GATE && !gateOpen) {
+        if (full && !gateOpen && next > ORDER && (next == GATE || world.gateDue(next, wagons.size()))) {
             gateOpen = world.openGate(departure);
             if (!gateOpen) { hold(world, present); return; }
         }
