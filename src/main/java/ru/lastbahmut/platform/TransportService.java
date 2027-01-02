@@ -54,7 +54,8 @@ final class TransportService {
         for(var r:rides.values())if(r.seats().slot(player)>=0)return r;
         return null;
     }
-    private boolean reserved(UUID id) {
+    /** A reserved seat can outlive its projection and a pending route has no ETA. */
+    boolean reserved(UUID id) {
         return rides.values().stream().anyMatch(r->r.seats().contains(id));
     }
     private final CityCourtyard.Gate cityGate=new CityCourtyard.Gate();
