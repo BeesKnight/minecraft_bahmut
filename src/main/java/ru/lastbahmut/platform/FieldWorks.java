@@ -59,6 +59,7 @@ final class FieldWorks {
 
 
     final TerrainWorks terrain=new TerrainWorks();
+    private final transient TerrainSupply supply=new TerrainSupply();
     // Road sections share builders and wagon space with fortifications. RoadNetwork owns
     // geometry and transitions. Each remaining section has exactly one delivery reservation.
     private final List<WorkOrder> sections=new ArrayList<>();
@@ -1042,6 +1043,7 @@ final class FieldWorks {
             m.s.revision++;
         }
         while(pending<tasks.size())runTerrain(level,m,tasks.get(pending++));
+        if(supply.tick(m.campaign))m.s.revision++;
         crew.project(level,m);
     }
 
