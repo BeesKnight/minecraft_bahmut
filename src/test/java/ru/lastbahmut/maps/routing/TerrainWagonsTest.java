@@ -2,6 +2,7 @@ package ru.lastbahmut.maps.routing;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.simulation.Navigation;
@@ -15,6 +16,28 @@ class TerrainWagonsTest {
     private final BattleMap map = BattleMap.load("long");
     private final Navigation nav = new Navigation(map);
     private final TerrainWagons roads = TerrainWagons.provider(nav);
+
+    @Test void batteryDepartureRequiresRoomForTheRearOfTheCoach() {
+        var gun = new Blueprint(Blueprint.Kind.GUN,406,282,0,1).at(map);
+        nav.works(List.of(gun));
+        var blocked = new Stop(410.5,282.5);
+        var start = new Stop(412.5,282.5);
+        var road = new Stop(500.5,start.z());
+        var profile = WagonRoute.COACH;
+        assertEquals(0,roads.speed(blocked,-90,0,profile));
+        assertTrue(roads.fastest(blocked,road,0,profile).isEmpty());
+        assertEquals(Routing.Status.NO_PATH,roads.status());
+        assertTrue(roads.speed(start,-90,0,profile)>0);
+        for (var end : List.of(new Stop(500.5,410.5),new Stop(500.5,109.5))) {
+            WagonRoute.Plan plan = null;
+            for (int i=0;i<64 && plan==null;i++) {
+                nav.advance();
+                plan = roads.plan(start,List.of(road,end),0,(a,b)->true);
+            }
+            assertNotNull(plan, "Departure to "+end+" failed with "+roads.status());
+            assertEquals(end,plan.path().getLast());
+        }
+    }
 
     @Test void firstPollOfALongRouteWaitsUntilSearchFinishes() {
         var start = new Stop(500.5,100.5);
