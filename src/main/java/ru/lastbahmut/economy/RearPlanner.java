@@ -33,6 +33,10 @@ public final class RearPlanner {
     private final Map<Goal,Request> requests=new EnumMap<>(Goal.class);
 
     public Mode mode() { return mode; }
+    boolean supplyArrows(long squad) {
+        var request=requests.get(Goal.ARROWS);
+        return request!=null && request.squad==squad && mode!=Mode.MANUAL;
+    }
     public void mode(Mode value) {
         if(mode!=value) {
             mode=java.util.Objects.requireNonNull(value);
@@ -111,7 +115,12 @@ public final class RearPlanner {
         int available=l.depot().get(product);
         int reserved=l.store(0).goods().getOrDefault(product,0)-l.amount(0,product);
         int incoming=incoming(l,goal.recipe);
-        int need=Math.max(0,goal.target-available-incoming);
+        int target=goal.target;
+        if(goal==Goal.ARROWS) {
+            target=l.depot().arrowNeed(request.squad);
+            incoming+=l.traffic().arrowCargo(request.squad);
+        }
+        int need=Math.max(0,target-available-incoming);
         int batches=Math.ceilDiv(need,goal.recipe.quantity);
         int output=batches*goal.recipe.quantity;
         var recipe=need==0?goal.recipe:next(l,goal.recipe);
@@ -123,7 +132,7 @@ public final class RearPlanner {
         String reason="";
         if(c.paused() || c.finished())status=Status.PAUSED;
         else if(!squadPresent(c,request))status=Status.STALE;
-        else if(need==0)status=available>=goal.target?Status.SATISFIED:Status.WAITING;
+        else if(need==0)status=goal==Goal.ARROWS && target>0 || available<target?Status.WAITING:Status.SATISFIED;
         else if(!l.open(0))status=Status.CLOSED;
         else if(!(reason=ProductionPlan.access(c,site)).isEmpty())status=Status.SUPPLY;
         else if(progress.workers()>0 || progress.waiting()>0 || progress.reserved() || progress.trip()>0
@@ -135,9 +144,10 @@ public final class RearPlanner {
         else if(!site.equals("workshop") && l.depot().readyDrivers()==0)status=Status.DRIVER;
         int seconds=progress.workers()>0?progress.left():progress.seconds();
         int eta=progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
-        long version=31*revision+java.util.Objects.hash(request,available,reserved,incoming,recipe,
-                progress.made(),site,status,l.depot().hireable(),l.depot().storekeepers(),l.depot().readyDrivers(),
-                l.space(0,recipe.product),recipe.inputs().keySet().stream().map(l.depot()::get).toList());
+        long version=31*revision+Integer.toUnsignedLong(java.util.Objects.hash(goal.name(),request.squad,
+                request.priority,request.maxWorkers,available,reserved,incoming,target,recipe.name(),
+                progress.made(),site,status.name(),l.depot().hireable(),l.depot().storekeepers(),l.depot().readyDrivers(),
+                l.space(0,recipe.product),recipe.inputs().keySet().stream().sorted().map(l.depot()::get).toList()));
         return new Quote(request,version,available,reserved,incoming,need,batches,output,output-need,
                 recipe,progress.made(),recipe.inputs(),recipe.team,site,point.x(),point.z(),flag.x,flag.z,
                 seconds,eta,status,reason);

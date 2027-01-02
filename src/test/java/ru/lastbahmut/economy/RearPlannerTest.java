@@ -46,4 +46,28 @@ class RearPlannerTest {
         assertFalse(p.approve(c,MATERIALS,quote.revision(),quote.made()));
         assertFalse(p.request(c,new RearPlanner.Request(ARROWS,9876,1,4)));
     }
+
+    @Test void approvalIsInvalidatedByAChangedBillAndModeSwitchPreservesPaidBatch() {
+        var c=Campaign.start("long",1,3,4110);
+        var l=c.logistics();
+        var p=l.planner();
+        assertTrue(c.spendMaterial(c.materials()-10));
+        assertTrue(p.request(c,new RearPlanner.Request(MATERIALS,0,1,4)));
+        var quote=p.quotes(c).getFirst();
+        assertEquals(3,quote.batches());
+        assertEquals(30,quote.surplus());
+        assertTrue(c.spendMaterial(5));
+        assertFalse(p.approve(c,MATERIALS,quote.revision(),quote.made()));
+        p.mode(RearPlanner.Mode.AUTO);
+        p.tick(c);
+        int timber=l.depot().get(TIMBER);
+        p.tick(c);
+        assertEquals(timber,l.depot().get(TIMBER));
+        assertEquals(40,p.quotes(c).getFirst().incoming());
+        p.mode(RearPlanner.Mode.MANUAL);
+        var saved=Campaign.load(c.save()).logistics();
+        assertEquals(RearPlanner.Mode.MANUAL,saved.planner().mode());
+        assertEquals(timber,saved.depot().get(TIMBER));
+        assertTrue(saved.progress(Depot.Recipe.WORKSHOP).reserved());
+    }
 }

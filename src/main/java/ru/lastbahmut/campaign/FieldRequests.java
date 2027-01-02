@@ -13,11 +13,22 @@ import static ru.lastbahmut.campaign.FieldRequests.Kind.*;
 public final class FieldRequests {
     public enum Kind { SERGEANT, CART, BREACH, LOFT, ARROWS, CONVOY, PATROL,
         MISSING, ISOLATED, BANDAGES, CARGO, WORKSHOP, BLIZZARD, REST }
-    public record View(long id,Kind kind,long source,int x,int z,String title,String action,String ignored) {}
+    public record Text(String title, String action, String ignored, List<String> arguments) {
+        public Text { arguments = List.copyOf(arguments); }
+    }
+    public record View(long id,Kind kind,long source,int x,int z,String title,String action,String ignored,
+                       Text text) {
+        public View(long id,Kind kind,long source,int x,int z,String title,String action,String ignored) {
+            this(id,kind,source,x,z,title,action,ignored,null);
+        }
+    }
     record Origin(Kind kind,long source) {}
-    record Need(Kind kind,long source,int x,int z,String title,String action,String ignored) {
+    record Need(Kind kind,long source,int x,int z,String title,String action,String ignored,Text text) {
+        Need(Kind kind,long source,int x,int z,String title,String action,String ignored) {
+            this(kind,source,x,z,title,action,ignored,null);
+        }
         Origin origin(){return new Origin(kind,source);}
-        View show(long id){return new View(id,kind,source,x,z,title,action,ignored);}
+        View show(long id){return new View(id,kind,source,x,z,title,action,ignored,text);}
     }
     private static final long SHOW=90L*Profile.SECOND;
     private record Handoff(Origin origin,long id,long until) {}
@@ -77,7 +88,7 @@ public final class FieldRequests {
             boolean command = online.stream().anyMatch(p -> p.active() && plan.member(p.id())
                     && campaign.headquarters(p.id()));
             Need choice = switch (cause.kind()) {
-                case PATROL -> prompt(event, MISSING, "Дозор не вернулся",
+                case PATROL -> prompt(event, MISSING, "Дозор №" + cause.source() + " не вернулся",
                         "Проверьте последнее место дозора или отправьте туда другой отряд.",
                         "Через 90 с поиск по старому донесению прекратится.");
                 case ISOLATED -> command ? prompt(event, ISOLATED, "Отрезан отряд №" + cause.source(),
@@ -86,7 +97,8 @@ public final class FieldRequests {
                 case BANDAGES -> prompt(event, BANDAGES, "Госпиталь ждёт перевязочные материалы",
                         "Подвезите бинты к госпиталю или пополните запас стройматериалов в крепости.",
                         "Новые пациенты ждут свободного комплекта.");
-                case CARGO -> campaign.friendlyAt(cause.x(),cause.z()) ? prompt(event, CARGO, "Разбит обоз",
+                case CARGO -> campaign.friendlyAt(cause.x(),cause.z()) ? prompt(event, CARGO,
+                        "Разбит обоз №" + cause.source(),
                         "Отправьте возницу за грузом или прикройте место до прибытия помощи.",
                         "Пока груз у дороги, склад его не получит.") : null;
                 case WORKSHOP -> command ? prompt(event, WORKSHOP, "Цех остановлен при отходе",
@@ -103,7 +115,29 @@ public final class FieldRequests {
     }
 
     private static Need prompt(Incidents.Event e, Kind kind, String title, String action, String ignored) {
-        return new Need(kind, e.id(), e.cause().x(), e.cause().z(), title, action, ignored);
+        var text = text(kind, e.cause().source(), e.cause().x(), e.cause().z());
+        return new Need(kind, e.id(), e.cause().x(), e.cause().z(), title, action, ignored, text);
+    }
+
+    private static Text text(Kind kind, long source, int x, int z) {
+        String key = "lastbahmut.04.request." + kind.name().toLowerCase(java.util.Locale.ROOT);
+        return new Text(key + ".title", key + ".action", key + ".ignored",
+                List.of(Long.toString(source), Integer.toString(x), Integer.toString(z)));
+    }
+
+    private static boolean validText(View view) {
+        boolean incident = switch (view.kind()) {
+            case MISSING, ISOLATED, BANDAGES, CARGO, WORKSHOP, BLIZZARD -> true;
+            default -> false;
+        };
+        if (!incident) return view.text() == null;
+        if (view.text() == null || view.text().arguments().size() != 3) return false;
+        try {
+            long source = Long.parseLong(view.text().arguments().getFirst());
+            return source > 0 && text(view.kind(), source, view.x(), view.z()).equals(view.text());
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
     void update(long now,List<Need> a,List<Need> b) {
         // Do not constantly reissue a persistent problem just because another one interrupted it.
@@ -159,7 +193,7 @@ public final class FieldRequests {
             if(v==null || v.kind()==null || v.kind()!=slot.last || v.id()<1 || v.id()>sequence || !ids.add(v.id())
                     || !used.contains(new Origin(v.kind(),v.source())) || !objects.add(new Origin(v.kind(),v.source()))
                     || v.x()<0 || v.z()<0 || v.x()>=map.width() || v.z()>=map.length()
-                    || slot.until<now || slot.until>now+SHOW
+                    || slot.until<now || slot.until>now+SHOW || !validText(v)
                     || List.of(v.title(),v.action(),v.ignored()).stream().anyMatch(s->s.isBlank() || s.length()>160))
                 throw new IllegalArgumentException("Неверная местная просьба");
         }

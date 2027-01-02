@@ -65,8 +65,10 @@ public final class FireSafety {
             if(dx*dx+dz*dz+dy*dy<=margin*margin)return false;
         }
         for(var cart:convoys) {
-            if(cart.human()==order.human() && Math.hypot(cart.x()-order.x()-.5,cart.z()-order.z()-.5)<=margin)
-                return false;
+            if(cart.human()!=order.human())continue;
+            double dy=cart.y()==0?0:cart.y()-order.targetY();
+            double dx=cart.x()-order.x()-.5,dz=cart.z()-order.z()-.5;
+            if(dx*dx+dz*dz+dy*dy<=margin*margin)return false;
         }
         return true;
     }

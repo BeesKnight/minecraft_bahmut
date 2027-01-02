@@ -137,6 +137,29 @@ class SettlementTest {
         assertEquals(roster, saved.settlement().staff());
     }
 
+    @Test void eachWarehouseCrewHandlesOnlyOneLoadAndCancellationReleasesItsWorker() {
+        var scene = new Scene();
+        for (long trip = 1; trip <= 5; trip++) assertFalse(scene.town.unload(trip, 0, 3));
+        while (scene.tick < 1200 && scene.town.unloading().getFirst().work() < 30)
+            scene.advance(1, true);
+        assertEquals(30, scene.town.unloading().getFirst().work());
+        assertEquals(0, scene.town.unloading().getLast().work());
+        assertEquals(4, scene.town.unloading().stream().mapToLong(Settlement.Unloading::worker)
+                .filter(id -> id > 0).distinct().count());
+        var stored = JSON.fromJson(JSON.toJson(scene.town), Settlement.class);
+        stored.validate(scene.tick, MAP, scene.army);
+        assertEquals(scene.town.unloading(), stored.unloading());
+        scene.town = stored;
+        scene.town.cancelUnloading(2);
+        assertFalse(scene.town.unload(5, 0, 3));
+        scene.advance(60, true);
+        assertTrue(scene.town.unload(1, 0, 3));
+        assertTrue(scene.town.unload(5, 0, 3));
+        assertTrue(scene.town.unload(3, 0, 3));
+        assertTrue(scene.town.unload(4, 0, 3));
+        assertTrue(scene.town.unloading().isEmpty());
+    }
+
     @Test void aWoundedSmithIsTreatedDuringAlarmAndWalksToTheWorkshopOnlyAfterDischarge() {
         var scene = new Scene();
         var ward = MAP.point("hospital");

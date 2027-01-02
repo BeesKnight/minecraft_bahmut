@@ -32,6 +32,18 @@ class RefitTest {
         return l.order(Logistics.Mode.ONCE,0,1,Item.ARROWS,128,128,1,Transport.WAGON,0,
                 Logistics.Path.AUTO,null,60,"");
     }
+
+    /** A booked wagon still has no payload. Intercept only after the actual route moves it out of the bay. */
+    static long loadedWagon(Campaign c) {
+        var l=c.logistics();
+        var source=l.store(0);
+        for(int tick=0;tick<800;tick++) {
+            run(c,1);
+            for(var trip:l.trips())if(trip.source()==0 && trip.target()==1 && trip.boxes()==1
+                    && Math.hypot(trip.x()-source.x(),trip.z()-source.z())>=3)return trip.id();
+        }
+        throw new AssertionError("Гружёная повозка не выехала со склада: "+l.orders()+" "+l.trips());
+    }
     private Convoys.View ambush() {
         traffic.support(map,6,1,"foundry"::equals);
         var t=traffic.view().getFirst();
@@ -150,9 +162,8 @@ class RefitTest {
         var c=Campaign.start("blitz",1,6,12);
         int stock=c.arrows(),staff=c.reserve();
         int job=send(c.logistics());
-        run(c,130);
+        long hull=loadedWagon(c);
         c.logistics().manage(job,"cancel");
-        long hull=c.convoys().getFirst().id();
         c.destroyConvoy(hull);
         var wreck=c.wrecks().getFirst();
         assertTrue(c.logistics().refit(0,wreck.x(),wreck.z()).contains("выехал"));
@@ -169,7 +180,7 @@ class RefitTest {
         assertEquals(1,c.logistics().wagons(0));
         c=Campaign.load(c.save());
         send(c.logistics());
-        run(c,30);
+        loadedWagon(c);
         assertEquals(0,c.logistics().wagons(0));
         c=Campaign.load(c.save());
         var invalid=JsonParser.parseString(c.save()).getAsJsonObject();

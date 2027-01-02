@@ -89,6 +89,8 @@ public final class Withdrawal {
     private String outcome="";
     private transient long checkedAt;
     private transient ru.lastbahmut.campaign.Chronicle chronicle;
+    private long departure;
+    private String dispatcher = "";
 
     public void chronicle(ru.lastbahmut.campaign.Chronicle value) {
         chronicle = value;
@@ -488,6 +490,8 @@ public final class Withdrawal {
         if(full)closed.put(from,new Site(src.x(),src.z()));
         approvals.clear();
         revision++;
+        departure = revision;
+        dispatcher = owner;
         carts.clear(); carts.addAll(plan);
         unloaded.clear();
         deadline=w.now+seconds*20L;
@@ -769,7 +773,7 @@ public final class Withdrawal {
         c.delivered++;
         unloaded.merge(target,1,Integer::sum);
         c.onboard.removeFirst();
-        if (chronicle != null) chronicle.evacuation(w.now, c.id, 1);
+        if (chronicle != null) chronicle.evacuation(w.now, departure, c.id, dispatcher, 1);
         c.stage=Stage.UNLOAD;
         if(c.onboard.isEmpty())finish(c,w);
     }
@@ -828,6 +832,7 @@ public final class Withdrawal {
                     var seat=c.riders.removeFirst();
                     w.rescue.disembark(seat.id,c.medical(),true,c.toField);
                     c.evacuated++;
+                    if (chronicle != null) chronicle.evacuation(w.now, departure, c.id, dispatcher, 0);
                     if(c.toField)c.fieldAdmissions++;
                     if(c.riders.isEmpty()){
                         c.stage=Stage.RETURN;
@@ -1008,6 +1013,8 @@ public final class Withdrawal {
         require(carts.size()<=3 && started>=0 && started<=now && deadline>=started && deadline<=started+36000
                 && outcome!=null && outcome.length()<=256);
         require(revision>=0 && revision<Long.MAX_VALUE && (pickup==null || deadline>0));
+        require(departure>=0 && departure<=revision && dispatcher!=null && dispatcher.length()<=128
+                && (deadline==0 ? departure==0 && dispatcher.isEmpty() : departure>0 && !dispatcher.isBlank()));
         int delivered=0;
         for(var e:unloaded.entrySet()) {
             require(stocks.store(e.getKey())!=null && e.getValue()>0 && e.getValue()<=120);

@@ -96,12 +96,21 @@ class ArmyArrivalTest {
         assertEquals(Muster.State.LANDED, yard.campaign.muster().state());
         var locations = positions(delivery);
         var units = yard.campaign.units();
+        var staff = yard.campaign.settlement().staff();
+        assertEquals(bill.builders() + bill.workers() + bill.drivers(), staff.size());
+        var allIds = new java.util.HashSet<Long>();
+        for (var unit : units) assertTrue(allIds.add(unit.id()));
+        for (var worker : staff) assertTrue(allIds.add(worker.id()));
         for (var crew : bill.crew()) {
-            if (crew.role() != Muster.Role.SOLDIER && crew.role() != Muster.Role.MEDIC) continue;
-            var unit = units.stream().filter(u -> u.id() == crew.id()).findFirst().orElseThrow();
             var position = locations.get(crew.id());
-            assertEquals(position.x(), unit.x());
-            assertEquals(position.z(), unit.z());
+            if (crew.role() == Muster.Role.SOLDIER || crew.role() == Muster.Role.MEDIC) {
+                var unit = units.stream().filter(u -> u.id() == crew.id()).findFirst().orElseThrow();
+                assertEquals(position, new Muster.Position(unit.x(), unit.y(), unit.z()));
+            } else {
+                var worker = staff.stream().filter(s -> s.id() == crew.id()).findFirst().orElseThrow();
+                assertEquals(position, new Muster.Position(worker.x(), worker.y(), worker.z()));
+                if (crew.role() == Muster.Role.DRIVER) assertEquals(0L, yard.campaign.driverTrips().get(crew.id()));
+            }
         }
 
         var restored = Campaign.load(yard.campaign.save());
@@ -112,6 +121,15 @@ class ArmyArrivalTest {
         var changed = new HashMap<>(locations);
         changed.remove(bill.crew().getFirst().id());
         assertFalse(restored.land(DEPARTURE, changed));
+        var first = bill.crew().getFirst().id();
+        var p = locations.get(first);
+        changed.put(first, new Muster.Position(p.x(), p.y() + 1, p.z()));
+        assertFalse(restored.land(DEPARTURE, changed));
+        var unpaid = Campaign.load(reserved);
+        assertFalse(unpaid.land(DEPARTURE, changed));
+        changed.put(first, locations.get(bill.crew().get(1).id()));
+        assertFalse(unpaid.land(DEPARTURE, changed));
+        assertEquals(reserved, unpaid.save());
         assertEquals(before, restored.save());
         restored.tick(players, List.of());
         assertEquals(1, restored.ticks());

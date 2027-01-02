@@ -199,7 +199,10 @@ final class Siege {
     private boolean confirmed(ServerLevel level,ServerPlayer p,String owner,Match m,int x,int z) {
         long now=m.time();
         if(FireSafety.reported(m.s.intel.visible(owner,now),m.campaign.reports(),now,x,z))return true;
-        if(p==null || p.serverLevel()!=level || !p.isAlive() || p.isSpectator() || m.s.transport.aboard(p))return false;
+        var member=m.s.team.get(owner);
+        if(p==null || member==null || member.down>0 || member.respawn>0 || member.needsRestore
+                || p.serverLevel()!=level || !p.isAlive() || p.isSpectator() || p.isPassenger()
+                || m.s.transport.aboard(p))return false;
         Vec3 eye=p.getEyePosition(),target=new Vec3(x+.5,m.map.feet(x,z)+1.5,z+.5);
         int sightRange=m.campaign.sightRange(96);
         if (eye.distanceToSqr(target)>sightRange*sightRange || !m.campaign.visible(eye.x,eye.y,eye.z,target.x,target.y,target.z)
@@ -387,7 +390,7 @@ final class Siege {
                 boolean ready=mount.crew() && mount.intact() && mount.ammunition()>0
                         && now>=order.due() && now>=mount.reload();
                 boolean fresh=!ready || confirmed(level,m,order);
-                boolean clear=!ready || !fresh || order.human() && c.friendlyFire() || clear(level,m,order,units);
+                boolean clear=!ready || !fresh || (order.human() && c.friendlyFire()) || clear(level,m,order,units);
                 var shot=control.step(order.id(),mount,now,fresh,clear);
                 if(!fresh && !order.human())control.retire(order.gun());
                 if (shot==null) continue;

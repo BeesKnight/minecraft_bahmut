@@ -17,18 +17,17 @@ class SmithRefitTest {
 
     private static Campaign wreck(int patient,int wait) {
         var c=Campaign.start("long",1,6,12);
-        assertTrue(c.hamletPatient(patient));
-        assertFalse(c.hamletPatient(patient));
-        run(c,wait);
         var l=c.logistics();
         int job=l.order(Logistics.Mode.ONCE,0,1,Item.ARROWS,128,128,1,Transport.WAGON,0,
                 Logistics.Path.AUTO,null,60,"");
         assertTrue(job>0);
-        run(c,130);
-        long hull=l.trips().stream().filter(t->t.source()==0 && t.target()==1).findFirst().orElseThrow().id();
+        long hull=RefitTest.loadedWagon(c);
         l.manage(job,"cancel");
         c.destroyConvoy(hull);
         assertEquals(1,c.wrecks().size());
+        assertTrue(c.hamletPatient(patient));
+        assertFalse(c.hamletPatient(patient));
+        run(c,wait);
         return Campaign.load(c.save());
     }
 

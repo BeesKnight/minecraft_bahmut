@@ -8,6 +8,7 @@ import ru.lastbahmut.military.CommandPlan.Formation;
 
 /** One reusable movement calculator per battlefield. Positive depth extends back from the sergeant. */
 final class Drill {
+    private final Navigation navigation;
     private final WalkGrid grid;
     private double dx,dz;
     private int shields,shield,infantry,archer,medical;
@@ -16,7 +17,10 @@ final class Drill {
     private Formation shape;
     double x,z;
 
-    Drill(Navigation nav) { grid=nav.terrain(); }
+    Drill(Navigation nav) {
+        navigation=nav;
+        grid=nav.terrain();
+    }
 
     void begin(Army army,Squad s,double tx,double tz) {
         leader=army.lead(s);
@@ -47,18 +51,21 @@ final class Drill {
     private boolean passage(Fighter leader,double tx,double tz) {
         if(leader.distance2(tx,tz)<4) return false;
         int x=(int)leader.x,z=(int)leader.z;
+        double height=navigation.feet(leader);
         int vx=Math.abs(tx-leader.x)>Math.abs(tz-leader.z)?Double.compare(tx,leader.x):0;
         int vz=vx==0?Double.compare(tz,leader.z):0;
         for(int i=0;i<5;i++) {
             int u=x+vx*i,v=z+vz*i;
-            if(grid.floor(u,v)==0) break;
+            int floor=navigation.floor(u,height,v);
+            if(floor==0) break;
+            height=floor;
             // Width one to three, clear cells on both sides of the threshold along the axis of travel.
             int width=1;
             for(int sign=-1;sign<=1;sign+=2)for(int j=1;j<=3;j++) {
-                if(grid.floor(u+sign*j*vz,v-sign*j*vx)==0)break;
+                if(navigation.floor(u+sign*j*vz,height,v-sign*j*vx)==0)break;
                 width++;
             }
-            if(width<=3 && grid.floor(u+vx,v+vz)>0 && grid.floor(u-vx,v-vz)>0)return true;
+            if(width<=3 && navigation.floor(u+vx,height,v+vz)>0 && navigation.floor(u-vx,height,v-vz)>0)return true;
         }
         return false;
     }

@@ -117,7 +117,7 @@ final class Quartermaster {
                 return "Интендант · "+officer(m);
             }
             if (a[0].equals("store") && a.length>=2) {
-                if (a[1].equals("issue") && a.length==4) return issue(p,member,l,num(a[2]),item(a[3]));
+                if (a[1].equals("issue") && a.length==4) return issue(p,member,m,num(a[2]),item(a[3]));
                 if (a[1].equals("list")) return l.stores().stream().limit(12)
                         .map(s->"№"+s.id()+" · "+s.x()+"/"+s.z()+" · "+Logistics.slots(s.goods())+"/"+s.slots())
                         .collect(java.util.stream.Collectors.joining("\n"));
@@ -126,7 +126,8 @@ final class Quartermaster {
             }
             if (!canManage(m,p)) return "Нужны полномочия интенданта, заместителя или командующего.";
             if (a[0].equals("route") && a.length==3 && a[1].equals("refit")) {
-                if (Math.abs(p.getY()-64)>5) return "Подойдите к повозке на земле.";
+                double feet=m.campaign.navigation().floor(p.getX(),p.getZ());
+                if (feet<=0 || Math.abs(p.getY()-feet)>3) return "Подойдите к повозке на земле.";
                 return l.refit(num(a[2]),p.getX(),p.getZ());
             }
             if(a[0].equals("store") && a.length==4 && a[1].equals("batch"))
@@ -190,7 +191,7 @@ final class Quartermaster {
                 int source=a[2].equals("auto")?-1:num(a[2]),target=num(a[3]);
                 if (lead) {
                     var s=l.store(source);
-                    if (s==null || p.distanceToSqr(s.x()+.5,64,s.z()+.5)>64)
+                    if (!nearStore(p,m,s))
                         return "Для ручного рейса встаньте у склада отправления.";
                 }
                 var type=a[8].equals("auto")?null:Transport.valueOf(upper(a[8]));
@@ -212,9 +213,17 @@ final class Quartermaster {
     private static String upper(String text) { return text.toUpperCase(Locale.ROOT); }
     private static Item item(String text) { return Item.valueOf(upper(text)); }
 
-    private static String issue(ServerPlayer p,Match.Member member,Logistics l,int id,Item item) {
+    private static boolean nearStore(ServerPlayer p,Match m,Logistics.Store store) {
+        if(store==null || !store.open())return false;
+        double x=store.x()+.5,z=store.z()+.5;
+        double feet=m.campaign.navigation().floor(x,z);
+        return feet>0 && Math.abs(p.getY()-feet)<=2 && p.distanceToSqr(x,feet,z)<=64;
+    }
+
+    private static String issue(ServerPlayer p,Match.Member member,Match m,int id,Item item) {
+        var l=m.campaign.logistics();
         var s=l.store(id);
-        if (s==null || !s.open() || p.distanceToSqr(s.x()+.5,64,s.z()+.5)>64) return "Подойдите к открытому складу.";
+        if (!nearStore(p,m,s)) return "Подойдите к открытому складу.";
         if (p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty()) return "Закройте инвентарь.";
         var inv=p.getInventory();
         if (item==Item.REPAIR || item==Item.ARMOUR) {
@@ -254,13 +263,14 @@ final class Quartermaster {
         int cost=switch(capacity) { case 2->2; case 8->6; case 30->20; case 100->40; case 300->80; default->-1; };
         if (cost<0) return "Вместимость · 2, 8, 30, 100 или 300 мест.";
         int x=p.getBlockX()+3*p.getDirection().getStepX(),z=p.getBlockZ()+3*p.getDirection().getStepZ();
-        var site=new Blueprint(Blueprint.Kind.GUN,x,z,0,1);
+        var site=new Blueprint(Blueprint.Kind.GUN,x,z,0,1).at(m.map);
         var c=m.campaign;
-        if (!p.onGround() || p.getBlockY()!=64 || site.protects(m.map) || m.s.works.occupied(site)
+        int feet=c.navigation().floor(x+.5,p.getY(),z+.5);
+        if (!p.onGround() || feet<=0 || Math.abs(p.getBlockY()-feet)>1 || site.protects(m.map) || m.s.works.occupied(site)
                 || Recon.intersects(m,site) || c.occupied(site) || !c.friendlyAt(x,z)
                 || c.withdrawal().closed(x,z) || c.preparationLeft()>0 && z>=Grid.depth(m.map.length()))
             return "Нужна свободная площадка в снабжаемом тылу, вне дороги и целей.";
-        var at=new BlockPos(x,64,z);
+        var at=new BlockPos(x,feet,z);
         var chunk=level.getChunkSource().getChunkNow(x>>4,z>>4);
         if (chunk==null || !chunk.getBlockState(at.below()).isCollisionShapeFullBlock(level,at.below())
                 || !chunk.getBlockState(at).isAir() || !chunk.getBlockState(at.above()).isAir()

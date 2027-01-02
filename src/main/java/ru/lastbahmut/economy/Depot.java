@@ -162,7 +162,7 @@ public final class Depot {
     void winterStart() {
         if(winterStarted)return;
         winterStarted=winterActive=true;
-        items.merge(Item.STONE,Recipe.WORKSHOP.inputs.get(Item.STONE),Math::max);
+        if(!openingPaid)items.merge(Item.STONE,Recipe.WORKSHOP.inputs.get(Item.STONE),Math::max);
     }
     void winterEnd() { winterActive=false; }
     private int rate(Recipe type,Job job) {
@@ -221,6 +221,16 @@ public final class Depot {
     public int drivers() { return drivers; }
     public int lostDrivers() { return lostDrivers; }
     public void staff(Army staff) { this.staff=java.util.Objects.requireNonNull(staff); }
+    int arrowNeed(long squad) {
+        var unit=staff.squad(squad);
+        if(unit==null || !unit.human)return 0;
+        int missing=0;
+        for(long id:unit.members) {
+            var fighter=staff.fighter(id);
+            if(fighter.archer())missing+=24-fighter.arrows;
+        }
+        return missing;
+    }
     public Map<Long,Long> driverTrips() { return Map.copyOf(driverTrips); }
     public long driverId(long trip) {
         if(trip<=0)return 0;
@@ -260,7 +270,10 @@ public final class Depot {
             }
             permanentDrivers.remove(person);
             driverTrips.remove(person);
-            if(staff!=null)staff.releaseStaff(person);
+            if(staff!=null) {
+                if(alive)staff.releaseStaff(person);
+                else staff.staffLost(person);
+            }
         } else if(staff!=null)throw new IllegalStateException("Нет возницы на рейсе "+trip);
         drivers--;
         if (alive) reserve++; else lostDrivers++;

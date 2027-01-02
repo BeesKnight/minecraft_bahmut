@@ -62,6 +62,42 @@ class LogisticsTest {
         assertEquals(Freight.Policy.WITHDRAW,Campaign.load(c.save()).logistics().policy());
     }
 
+    @Test void unloadingWaitsForWorkAndLossCancelsTheSamePhysicalDelivery() {
+        var requests=new ArrayList<Long>();
+        var cancelled=new ArrayList<Long>();
+        network.unloading((trip,store,boxes)->{
+            assertEquals(1,store);
+            assertEquals(1,boxes);
+            requests.add(trip);
+            return false;
+        },cancelled::add);
+        assertTrue(order(Mode.ONCE,0,1,128,Transport.WAGON)>0);
+        run(900);
+        long trip=network.trips().getFirst().id();
+        assertTrue(requests.size()>1);
+        assertTrue(requests.stream().allMatch(id->id==trip));
+        assertEquals(0,stock(1,Item.ARROWS));
+        assertNull(network.lastReceipt());
+        assertEquals(128,network.incoming(1,Item.ARROWS));
+        traffic.destroy(trip,depot,events::add);
+        traffic.destroy(trip,depot,events::add);
+        assertEquals(List.of(trip),cancelled);
+        assertEquals(0,network.incoming(1,Item.ARROWS));
+        network.unloading((id,store,boxes)->true,cancelled::add);
+        run(1500);
+        assertEquals(128,stock(1,Item.ARROWS));
+        assertEquals(0,network.incoming(1,Item.ARROWS));
+        assertEquals(1,traffic.arrivals());
+        var receipt=network.lastReceipt();
+        assertEquals(1,receipt.id());
+        assertNotEquals(trip,receipt.trip());
+        assertEquals(1,receipt.destination());
+        assertEquals(1,receipt.boxes());
+        assertEquals(List.of(receipt),network.receiptsAfter(0));
+        assertTrue(network.receiptsAfter(receipt.id()).isEmpty());
+        traffic.validate(map,depot,true);
+    }
+
     @Test void lastShipmentFollowsExplicitUrgencyAndIdentifiesTheDelayedRequest() {
         network.policy(Freight.Policy.ASSAULT);
         assertTrue(network.deposit(2,Map.of(Item.SHELLS,6)));

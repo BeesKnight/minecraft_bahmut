@@ -48,12 +48,18 @@ public final class RemoteCombat {
                 state.lower();
                 continue;
             }
-            field.tactics.contact(squad,now);
-            state.stand(now);
             double dx=target.x-f.x,dz=target.z-f.z;
+            if(!shoot && f.role.equals("heavy") && !inReach(f,target,field)) {
+                if(state.brace(now,f.id))shields.put(f.id,new Guard(dx,dz));
+                continue;
+            }
+            field.tactics.contact(squad,now);
+            state.stand(now,f.x,f.z);
             float damage;
             boolean axe=false;
             if(shoot) {
+                if(!squad.pinned() && squad.leader!=0 && f.post==null)
+                    field.tactics.withdraw(f,dx,dz,now);
                 if(state.draw(now,target.id,target.x,target.z)!=Engagement.Draw.FIRE)continue;
                 f.arrows--;
                 damage=4;
@@ -89,9 +95,15 @@ public final class RemoteCombat {
         for(var group:sectors.values())for(var f:group)if(f.health<=0)army.kill(f.id,now,message);
     }
 
+    private static boolean inReach(Fighter fighter,Fighter target,March field) {
+        double dy=field.navigation().feet(fighter)-field.navigation().feet(target);
+        return fighter.distance2(target.x,target.z)+dy*dy<Engagement.reachSquared(fighter.role);
+    }
+
     private static Fighter target(Fighter f,boolean shoot,March field,Map<Long,List<Fighter>> sectors) {
         int cx=(int)f.x/RANGE,cz=(int)f.z/RANGE;
-        double limit=shoot?Math.pow(field.sight(RANGE),2):Engagement.reachSquared(f.role);
+        int sight=field.sight(shoot?RANGE:18);
+        double limit=shoot || f.role.equals("heavy")?sight*sight:Engagement.reachSquared(f.role);
         double best=limit;
         double y=field.navigation().feet(f);
         Fighter result=null;
@@ -106,7 +118,7 @@ public final class RemoteCombat {
                 double ty=field.navigation().feet(other);
                 d+=(ty-y)*(ty-y);
                 double score=f.engagement.aimingAt(other.id)?d*.24:d;
-                if(ty<=0 || d>=limit || score>=best ||
+                if(ty<=0 || d>=limit || score>best || (score==best && result!=null && result.id<other.id) ||
                         !field.visible(f.x,y+1.5,f.z,other.x,ty+1.5,other.z))continue;
                 best=score;
                 result=other;

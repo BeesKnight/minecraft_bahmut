@@ -113,8 +113,10 @@ public final class Convoys {
                 if(leg==path.size())return true;
                 var target=path.getLast();
                 var kind=boxes()>20?ru.lastbahmut.logistics.Transport.HEAVY_WAGON:ru.lastbahmut.logistics.Transport.WAGON;
-                double radius=route==Route.RECOVERY && !returning?1:route==Route.COLLECTION?10:4;
-                var next=haul.advance(nav,id,x,z,target.x+.5,target.z+.5,Haul.profile(kind,boxes()),radius);
+                boolean gunBay=gun && !returning;
+                double radius=gunBay?0:route==Route.RECOVERY && !returning?1:route==Route.COLLECTION?10:4;
+                double offset=gunBay?0:.5;
+                var next=haul.advance(nav,id,x,z,target.x+offset,target.z+offset,Haul.profile(kind,boxes()),radius);
                 x=next.x();
                 z=next.z();
                 if(haul.status()!=Routing.Status.ARRIVED)return false;
@@ -224,7 +226,7 @@ public final class Convoys {
     boolean smithBusy(long id) {
         return trips.values().stream().anyMatch(t->t.smith==id && t.smithWork>0);
     }
-    record Collection(long id,boolean loaded,int destination,int x,int z,int eta) {}
+    record Collection(long id,boolean loaded,int destination,int x,int z,int eta,FirstDelivery.Motion motion) {}
     boolean collecting(Recipe type) {
         for(var t:trips.values())if(t.type==type && !t.returning)return true;
         return false;
@@ -238,16 +240,18 @@ public final class Convoys {
             if (t.timber!=null) {
                 var view=t.timber.view(t.x,t.z);
                 return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,
-                        view.remainingTicks()<0 ? -1 : (int)Math.ceil(view.remainingTicks()/Profile.SECOND));
+                        view.remainingTicks()<0 ? -1 : (int)Math.ceil(view.remainingTicks()/Profile.SECOND),
+                        FirstDelivery.Motion.valueOf(view.status().name()));
             }
-            if(navigation!=null)return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,t.haul.eta());
+            if(navigation!=null || t.haul.y()!=0)return new Collection(t.id,t.loaded,t.destination,
+                    (int)t.x,(int)t.z,t.haul.eta(),FirstDelivery.Motion.valueOf(t.haul.status().name()));
             double left=0,x=t.x,z=t.z;
             for(int i=t.leg;i<t.path.size();i++) {
                 var p=t.path.get(i);
                 left+=Math.hypot(p.x-x,p.z-z);
                 x=p.x;z=p.z;
             }
-            return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,(int)Math.ceil(left/6));
+            return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,(int)Math.ceil(left/6),FirstDelivery.Motion.NONE);
         }
         return null;
     }
@@ -268,6 +272,7 @@ public final class Convoys {
     }
     void redirect(int from,int to) {
         for (var t:trips.values()) if (t.human && t.destination==from) {
+            network.cancelUnloading(t.id);
             t.destination=to;
             if (t.returning || t.route==Route.REINFORCEMENTS)
                 t.travel(network.map(),network.point(to),open);
@@ -280,7 +285,7 @@ public final class Convoys {
     }
     private boolean credit(Trip t,Map<Item,Integer> goods,Predicate<String> available) {
         if (t.destination==0 && !available.test("store")) return false;
-        if (network!=null) return network.deliver(t.destination,goods);
+        if (network!=null) return network.deliver(t.id,t.destination,goods,t.x,t.height(navigation),t.z);
         throw new IllegalStateException("Не подключён реестр складов");
     }
     /** A rear convoy needs no driver. Its recruits arrive only with the complete cargo. */
@@ -628,6 +633,10 @@ public final class Convoys {
         return trips.values().stream().anyMatch(t->t.route==Route.SUPPLY && t.human && !t.returning
                 && t.squad==squad && t.quantity>0);
     }
+    int arrowCargo(long squad) {
+        return trips.values().stream().filter(t->t.route==Route.SUPPLY && t.human && !t.returning
+                && t.squad==squad).mapToInt(t->t.quantity).sum();
+    }
 
     String millOrder(int made,int destination) { return "millcart_"+made+"_"+destination+"_"+lastMillCart; }
 
@@ -667,9 +676,10 @@ public final class Convoys {
 
         for (var s : army.squads()) {
             int need = 0;
+            boolean priority=s.human && network!=null && network.planner().supplyArrows(s.id);
             for (long id : s.members) {
                 var f = army.fighter(id);
-                if (f.archer() && f.arrows < 6) need += 24-f.arrows;
+                if (f.archer() && (priority || f.arrows < 6)) need += 24-f.arrows;
             }
             if (need == 0 || trips.values().stream().anyMatch(t -> t.squad == s.id)) continue;
             Fighter lead = army.lead(s);
@@ -717,6 +727,7 @@ public final class Convoys {
         if (network!=null && network.freight().destroy(id,network,message)) return;
         Trip t = trips.remove(id);
         if (t == null) return;
+        if(network!=null)network.cancelUnloading(t.id);
         if (t.timber!=null && navigation!=null) t.timber.forget(navigation.routing(),id);
         if(navigation!=null)navigation.routing().forget(Haul.key(id));
         if(t.route==Route.COLLECTION && t.loaded) {
@@ -740,7 +751,10 @@ public final class Convoys {
             depot.intercepted(Recipe.MILL);
             message.accept("Мельница потеряна · враг забрал "+Recipe.MILL.quantity+" ед. муки до погрузки");
         }
-        if (network!=null) network.freight().tick(time,network,army,online==null?List.of():online,navigation,message);
+        if (network!=null) {
+            network.clock(time);
+            network.freight().tick(time,network,army,online==null?List.of():online,navigation,message);
+        }
         if (trips.isEmpty()) return;
         if (network==null) logistics(map,depot);
         for (Trip t : List.copyOf(trips.values())) {
@@ -1010,5 +1024,13 @@ public final class Convoys {
         });
         for(var type:Recipe.values())depot.verifyLoads(type,loads.getOrDefault(type,0));
         if (count + depot.availableDrivers() != depot.drivers()) throw new IllegalArgumentException("Не сходится число возниц");
+        var crews=new java.util.HashMap<Long,Integer>();
+        depot.driverTrips().values().forEach(id->{if(id>0)crews.merge(id,1,Integer::sum);});
+        for(var entry:crews.entrySet()) {
+            long id=entry.getKey();
+            var trip=trips.get(id);
+            int expected=trip!=null && trip.hasDriver()?1:network==null?0:network.freight().crew(id);
+            if(entry.getValue()!=expected)throw new IllegalArgumentException("Экипаж не соответствует рейсу "+id);
+        }
     }
 }

@@ -292,7 +292,7 @@ final class Actors {
             var profile=campaign.serviceRecord(u.id());
             String marker="lb.uniform.guard:"+u.id()+(profile.sergeant()?":sergeant":":regular");
             String name=campaign.squadName(u.squad());
-            String emblem="◆●▲■✦✚".substring(campaign.squadEmblem(u.squad()),campaign.squadEmblem(u.squad())+1);
+            char emblem="◆●▲■✦✚".charAt(campaign.squadEmblem(u.squad()));
             var label=Component.literal("§b"+emblem+" "+profile.name()+" · "+(name.isEmpty()?u.squad():name))
                     .withStyle(s->s.withInsertion(marker));
             if (!label.equals(mob.getCustomName())) mob.setCustomName(label);
@@ -303,13 +303,13 @@ final class Actors {
             mob.addTag(GENERAL);
             mob.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.GOLDEN_HELMET));
             mob.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.GOLDEN_CHESTPLATE));
-            mob.setCustomName(Component.literal("§6★ Генерал • " + u.squad())
-                    .withStyle(s->s.withInsertion("lb.uniform.general:"+u.id()+":sergeant")));
+            mob.setCustomName(Component.translatable("lastbahmut.04.actors.general",u.squad())
+                    .withStyle(s->s.withColor(0xFFAA00).withInsertion("lb.uniform.general:"+u.id()+":sergeant")));
         } else if (campaign.isOfficer(u.id()) && !mob.getTags().contains(OFFICER)) {
             mob.addTag(OFFICER);
             mob.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.IRON_HELMET));
-            mob.setCustomName(Component.literal("§c✦ Офицер • " + u.squad())
-                    .withStyle(s->s.withInsertion("lb.uniform.officer:"+u.id()+":sergeant")));
+            mob.setCustomName(Component.translatable("lastbahmut.04.actors.officer",u.squad())
+                    .withStyle(s->s.withColor(0xFF5555).withInsertion("lb.uniform.officer:"+u.id()+":sergeant")));
         }
     }
 
@@ -540,7 +540,8 @@ final class Actors {
             display.setInvulnerable(true);
             display.moveTo(w.x(),y,w.z());
             if (part==0) {
-                display.setCustomName(Component.literal("§6Обломки №"+w.id()+" • /lb salvage"));
+                display.setCustomName(Component.translatable("lastbahmut.04.actors.wreck",w.id())
+                        .withStyle(s->s.withColor(0xFFAA00)));
                 display.setCustomNameVisible(true);
             }
             if (!level.addFreshEntity(display)) return;
@@ -553,10 +554,12 @@ final class Actors {
         var trips=campaign.driverTrips();
         for (var person : campaign.settlement().staff()) {
             if (!person.active() || person.duty().equals("driver") && trips.getOrDefault(person.id(),-1L)!=0
-                    || person.duty().equals("smith") && campaign.serviceRecord(person.id()).state()
-                    != ru.lastbahmut.military.ServiceRecord.State.RESERVE
                     || !near(players,person.x(),person.z(),64) || !loaded(level,person.x(),person.z())
                     || !campaign.navigation().canProject("worker",person.x(),person.y(),person.z())) continue;
+            if (person.duty().equals("smith")) {
+                var record=campaign.serviceRecord(person.id());
+                if (record==null || record.state()!=ru.lastbahmut.military.ServiceRecord.State.RESERVE) continue;
+            }
             seen.add(person.id());
             Mob worker=staff.get(person.id());
             if (worker == null || !worker.isAlive()) {
@@ -627,13 +630,15 @@ final class Actors {
                 mule.setPersistenceRequired();
                 mule.setChest(true);
                 mule.setCustomNameVisible(true);
-                mule.setCustomName(Component.literal((convoy.human()?"§b":"§c")+"Обоз · "+convoy.boxes()+" ящ."));
                 mule.moveTo(x,y,z);
                 if (!level.addFreshEntity(mule)) continue;
                 pack=mule;
                 props.put(key,pack);
             }
             pack.moveTo(x,y,z);
+            var title=Component.translatable("lastbahmut.04.actors.cargo",convoy.boxes())
+                    .withStyle(s->s.withColor(convoy.human()?0x55FFFF:0xFF5555));
+            if (!title.equals(pack.getCustomName())) pack.setCustomName(title);
             if(route!=null) {
                 pack.setYRot(route.yaw());
                 pack.setYHeadRot(route.yaw());

@@ -10,6 +10,7 @@ public final class Engagement {
     private long aim=-1,previous=-1;
     private long release,ready,openUntil,hitAt,lastStrike=-20;
     private long standUntil;
+    private double moveX,moveZ;
     private double aimX,aimZ,fromX,fromZ;
 
     public boolean aiming() { return aim!=-1; }
@@ -59,7 +60,14 @@ public final class Engagement {
         return lastStrike!=tick && canBlock(tick) && (tick/10+id)%3!=0;
     }
 
-    void stand(long tick) { standUntil=tick+10; }
+    void stand(long tick,double x,double z) {
+        standUntil=tick+10;
+        moveX=x;
+        moveZ=z;
+    }
+
+    double moveX() { return moveX; }
+    double moveZ() { return moveZ; }
     public boolean standing(long tick) { return standUntil>0 && standUntil>=tick; }
 
     /** Predict a fraction of the last half-second of motion. A sharp turn still dodges the shot. */
@@ -92,6 +100,7 @@ public final class Engagement {
                 || openUntil<0 || openUntil>tick+OPENING || hitAt<0 || hitAt>tick
                 || standUntil<0 || standUntil>tick+10 || lastStrike < -20 || lastStrike>tick
                 || !Double.isFinite(aimX) || !Double.isFinite(aimZ)
+                || !Double.isFinite(moveX) || !Double.isFinite(moveZ)
                 || !Double.isFinite(fromX) || !Double.isFinite(fromZ))
             throw new IllegalArgumentException("Повреждено состояние боя");
     }

@@ -22,6 +22,7 @@ public final class OpeningBattle {
         public boolean active() { return phase != Phase.HELD && phase != Phase.LOST; }
     }
     private final int flag, x, z;
+    private final int approachX, approachZ;
     private final General.Character character;
     private final List<Long> squads = new ArrayList<>();
     private Phase phase = Phase.ORIENT;
@@ -40,11 +41,18 @@ public final class OpeningBattle {
         flag = front.flags().indexOf(yard);
         x = yard.x;
         z = yard.z;
+        var approach = front.flags().stream().filter(p -> p.owner() == Front.NEUTRAL)
+                .min(Comparator.comparingDouble(p -> Math.hypot(p.x-x,p.z-z))).orElseThrow();
+        approachX = approach.x;
+        approachZ = approach.z;
     }
 
+    public int flag() { return flag; }
     public View view() { return new View(phase,x,z,changed,List.copyOf(squads)); }
     public boolean active() { return phase != Phase.HELD && phase != Phase.LOST; }
-    public boolean threat() { return phase == Phase.PATROL || phase == Phase.ASSAULT; }
+    public boolean threat(Army army) {
+        return active() && squads.stream().map(army::squad).anyMatch(s -> s != null && !s.retreating());
+    }
 
     public void tick(long time, BattleMap map, Front front, Army army, Convoys traffic, Mobilization strength,
                      Navigation nav, int difficulty, int players, boolean command, boolean supplied,
@@ -79,10 +87,8 @@ public final class OpeningBattle {
                 .noneMatch(s -> s != null && !s.retreating()))) {
             for (long id : squads) {
                 var s = army.squad(id);
-                if (s != null && !s.retreating()) {
-                    var rear = front.flag(flag+3);
-                    s.issue("retreat",rear.x,rear.z,army.lead(s));
-                }
+                if (s != null && !s.retreating())
+                    s.issue("retreat",approachX,approachZ,army.lead(s));
             }
             finish(time,false,general,message);
         }
@@ -101,13 +107,10 @@ public final class OpeningBattle {
                          Navigation nav, int wanted, boolean scout) {
         int count = Math.min(wanted,traffic.available(strength.available()));
         if (count < 2) return false;
-        var rear = front.flags().stream().filter(p -> p.owner() == Front.NEUTRAL)
-                .min(Comparator.comparingDouble(p -> Math.hypot(p.x-x,p.z-z))).orElse(null);
-        if (rear == null) return false;
-        double distance = Math.hypot(rear.x-x,rear.z-z);
+        double distance = Math.hypot(approachX-x,approachZ-z);
         for (int step = 100; step <= 144 && step < distance; step += 4) {
-            int px = (int)Math.round(x+(rear.x-x)*step/distance);
-            int pz = (int)Math.round(z+(rear.z-z)*step/distance);
+            int px = (int)Math.round(x+(approachX-x)*step/distance);
+            int pz = (int)Math.round(z+(approachZ-z)*step/distance);
             if (army.fighters().stream().anyMatch(f -> f.human && f.distance2(px,pz)<48*48)) continue;
             if (!nav.canProject("infantry",px,pz)) continue;
             var squad = traffic.muster(army,count,px,pz,scout,false);
@@ -128,7 +131,12 @@ public final class OpeningBattle {
 
     public void validate(long time, BattleMap map, Front front, Army army) {
         if (flag < 0 || flag >= front.flags().size() || front.flag(flag).x != x || front.flag(flag).z != z
+                || map.flags().stream().noneMatch(p -> p.x()==approachX && p.z()==approachZ)
                 || phase == null || character == null || changed < 0 || changed > time || squads.size() > 2
+                || phase == Phase.ORIENT && (changed != 0 || !squads.isEmpty() || time >= MINUTE)
+                || phase == Phase.PATROL && (changed != MINUTE || squads.size() != 1 || time >= assaultAt())
+                || phase == Phase.ASSAULT && (changed != assaultAt() || squads.isEmpty() || time >= 8 * MINUTE)
+                || !active() && changed < MINUTE
                 || squads.stream().distinct().count() != squads.size()
                 || squads.stream().anyMatch(id -> army.squad(id) == null ? !army.wasIssued(id) : army.squad(id).human))
             throw new IllegalArgumentException("Invalid opening battle");
