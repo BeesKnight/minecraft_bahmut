@@ -7,8 +7,19 @@ import java.util.List;
 public final class Triage {
     private Triage() {}
     public record Prompt(String aidCommand, String aidHint, String carryCommand, String carryHint,
-                         String giveUpCommand,String giveUpCost,Refusal refusal,int downTicks,int respawnTicks) {
+                         String giveUpCommand,String giveUpCost,Refusal refusal,int downTicks,int respawnTicks,
+                         String headlineKey,List<String> headlineArgs,boolean reserveEmpty) {
         public static final Prompt NONE = new Prompt("", "", "", "", "", "");
+
+        public Prompt {
+            headlineArgs=List.copyOf(headlineArgs);
+        }
+
+        public Prompt(String aidCommand,String aidHint,String carryCommand,String carryHint,
+                      String giveUpCommand,String giveUpCost,Refusal refusal,int downTicks,int respawnTicks) {
+            this(aidCommand,aidHint,carryCommand,carryHint,giveUpCommand,giveUpCost,refusal,downTicks,respawnTicks,
+                    "",List.of(),false);
+        }
 
         public Prompt(String aidCommand,String aidHint,String carryCommand,String carryHint,
                       String giveUpCommand,String giveUpCost) {
