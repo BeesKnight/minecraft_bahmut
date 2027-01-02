@@ -1188,7 +1188,9 @@ public final class SmokeClient {
             }
             case 114 -> {
                 if(!(mc.screen instanceof OperationsScreen s) || s.tab!=4)
-                    throw new IllegalStateException("B did not open the medical tab");
+                    throw new IllegalStateException("B did not open the medical tab: screen="+mc.screen+
+                            ", tab="+(mc.screen instanceof OperationsScreen desk?desk.tab:-1)+
+                            ", active="+mc.isWindowActive()+", overlay="+mc.getOverlay());
                 shot(mc,"casualty");
                 if(!board.field().care().carryCommand().equals("carry home"))
                     throw new IllegalStateException("Missing action to return at the fortress");
