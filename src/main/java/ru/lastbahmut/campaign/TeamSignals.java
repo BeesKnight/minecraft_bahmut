@@ -31,8 +31,40 @@ public final class TeamSignals {
                        Kind kind, long targetId, BattleMap.Point point, String sender, String helper,
                        Status status, long replyTo, long nextSignalTick) {}
 
+    /** A server-resolved address. Identities are scoped to a kind and a source registry. */
+    public record Target(Kind kind, long id, BattleMap.Point point) {
+        public Target {
+            if (kind == null || point == null || id <= 0 ||
+                    !List.of(Kind.REPAIR, Kind.SUPPLY, Kind.CONTACT, Kind.HELP).contains(kind))
+                throw new IllegalArgumentException("Invalid signal target");
+        }
+    }
+
+    public static long repairSite(long id) { return address(id, 2, -1); }
+    public static long repairDamage(long id) { return address(id, 2, 0); }
+    public static long supplyStore(int id) { return address(id, 3, 1); }
+    public static long supplyTrip(long id) { return address(id, 3, 2); }
+    public static long supplyGun(long id) { return address(id, 3, 3); }
+
+    private static long address(long id, int scale, int offset) {
+        if (id < 0 || id == 0 && offset != 1) throw new IllegalArgumentException("Invalid source ID");
+        return Math.addExact(Math.multiplyExact(id, scale), offset);
+    }
+
     public record Options(Map<Long,List<Status>> replies, List<Kind> kinds,
-                          List<Channel> channels, long nextSignalTick) {}
+                          List<Channel> channels, long nextSignalTick, List<Target> targets) {
+        public Options(Map<Long,List<Status>> replies, List<Kind> kinds,
+                       List<Channel> channels, long nextSignalTick) {
+            this(replies, kinds, channels, nextSignalTick, List.of());
+        }
+
+        public Options {
+            replies = Map.copyOf(replies);
+            kinds = List.copyOf(kinds);
+            channels = List.copyOf(channels);
+            targets = List.copyOf(targets);
+        }
+    }
 
     private static final int COOLDOWN = 3 * Profile.SECOND;
     private static final int DURATION = 20 * Profile.SECOND;
