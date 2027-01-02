@@ -138,7 +138,8 @@ public final class ConvoyRoute {
         return start + (length()-start) * progress(tick) / progress(Convoy.STOP);
     }
 
-    private static double progress(int tick) {
+    /** Integrated pace in equivalent cruise ticks. Used by the client for camera interpolation. */
+    public static double progress(double tick) {
         double t = Math.clamp(tick, Convoy.BOARD, Convoy.STOP) - Convoy.BOARD;
         double brake = Math.max(0, t - (Convoy.STOP - Convoy.BOARD - 120));
         double check = Math.clamp((tick - Convoy.BLAST) / 42., 0, 1);

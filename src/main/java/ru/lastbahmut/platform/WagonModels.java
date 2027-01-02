@@ -12,7 +12,6 @@ import java.util.Set;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Rotations;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.ListTag;
@@ -23,14 +22,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.animal.horse.Horse;
 import net.minecraft.world.entity.animal.horse.Variant;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -57,6 +54,7 @@ final class WagonModels {
     private static final double LENGTH = SOUTH+TURN;
     private static final double AXLE_Y = CarriageFrame.RADIUS;
     private static final double AXLE_Z = CarriageFrame.AXLE;
+    private static final int REIN=3;
     private final Map<String,Cart> carts=new HashMap<>();
 
     void clear() {
@@ -92,7 +90,7 @@ final class WagonModels {
     void hamlet(ServerLevel level,ru.lastbahmut.evacuation.Hamlet event,double nearest) {
         var cart=carts.computeIfAbsent("hamlet",key->new Cart(true));
         cart.update(level,CarriageScene.frame(level,event.x(),event.y(),event.z(),event.yaw()),nearest,Kind.FREIGHT,
-                event.passengers(),event.boxes(),0,label("hamlet",event.boxes(),event.passengers()),false);
+                event.passengers(),event.boxes(),0,label("hamlet",event.boxes(),event.passengers()),-1);
         if(cart.horse!=null)cart.horse.addTag("lb.hamlet");
     }
 
@@ -105,7 +103,7 @@ final class WagonModels {
         var cart=carts.computeIfAbsent("works",k->new Cart(false));
         int boxes=Math.ceilDiv(wagon.load(),4);
         cart.update(level,CarriageScene.frame(level,wagon.x(),wagon.y(),wagon.z(),wagon.yaw()),nearest,Kind.FREIGHT,
-                0,boxes,0,label("construction",wagon.passengers(),boxes),false);
+                0,boxes,0,label("construction",wagon.passengers(),boxes),-1);
         cart.boarding(level,"lbRide",wagon.passengerVehicle().id());
     }
 
@@ -131,7 +129,7 @@ final class WagonModels {
             var cart=carts.computeIfAbsent(key,k->new Cart(false));
             cart.mule=pack;
             Kind kind=freight.get(v.id())==Transport.SLED?Kind.SLED:Kind.FREIGHT;
-            cart.update(level,CarriageScene.frame(level,v.x(),v.y(),v.z(),v.yaw()),nearest,kind,0,v.boxes(),0,null,false);
+            cart.update(level,CarriageScene.frame(level,v.x(),v.y(),v.z(),v.yaw()),nearest,kind,0,v.boxes(),0,null,-1);
             var driver=drivers.get(v.id());
             if(driver!=null)cart.identify(-1,new Convoy.Crew(driver,Convoy.Role.DRIVER));
             if(!pack.getTags().contains(Actors.ENEMY))cart.boarding(level,"lbRide",v.id());
@@ -150,7 +148,7 @@ final class WagonModels {
             cart.humanDriver=r.seats().driver()!=null;
             cart.update(level,CarriageScene.frame(level,r.x(),r.y(),r.z(),r.yaw()),nearest,
                     r.ambulance()?Kind.MEDICAL:Kind.PASSENGER,r.ambulance()?1:0,0,guards,
-                    guards==0?null:label("passenger",r.guards().size()),false);
+                    guards==0?null:label("passenger",r.guards().size()),-1);
             if(!r.ambulance())cart.boarding(level,"lbPassenger",r.id());
             for(int i=0;i<guards;i++)cart.identify(LAST_SEAT-i,new Convoy.Crew(r.guards().get(i),Convoy.Role.SOLDIER));
         }
@@ -169,7 +167,7 @@ final class WagonModels {
             var frame=CarriageScene.frame(level,p.x,y,p.z,p.yaw);
             cart.update(level,frame,nearest,wagon.gun()?Kind.HEAVY:Kind.MEDICAL,
                     wagon.patients(),wagon.boxes(),0,label("mill",wagon.id(),wagon.patients(),
-                    wagon.boxes(),wagon.gun()?"⚒":""),false);
+                    wagon.boxes(),wagon.gun()?"⚒":""),-1);
         }
         retain(seen);
     }
@@ -186,7 +184,7 @@ final class WagonModels {
             // Rescue supplies the axle position on the selected deck in world coordinates.
             var frame=CarriageScene.frame(level,x,wagon.y(),z,wagon.yaw());
             cart.update(level,frame,nearest,Kind.MEDICAL,
-                    passengers,0,0,label("medical",wagon.id(),passengers),false);
+                    passengers,0,0,label("medical",wagon.id(),passengers),-1);
         }
         retain(seen);
     }
@@ -204,7 +202,7 @@ final class WagonModels {
             var state=Component.translatable(w.labelKey(),w.labelArgs().toArray());
             var caption=w.relief()?state:label("withdrawal",state,w.boxes(),w.passengers());
             cart.update(level,CarriageScene.frame(level,x,w.y(),z,w.yaw()),nearest,kind,Math.min(3,w.passengers()),
-                    w.boxes(),0,caption,false);
+                    w.boxes(),0,caption,-1);
             if(!w.broken())cart.identify(-1,new Convoy.Crew(w.driverId(),Convoy.Role.DRIVER));
         }
         retain(seen);
@@ -273,7 +271,7 @@ final class WagonModels {
         return new Pose(spot.x,spot.z,angle);
     }
 
-    private record Load(Kind kind,int patients,int boxes,boolean close,int guards,boolean humanDriver) {}
+    private record Load(Kind kind,int patients,int boxes,boolean close,int crewSeats,boolean humanDriver) {}
     static final class Cart {
         private final boolean first;
         private final Map<Part,Display.BlockDisplay> parts=new LinkedHashMap<>();
@@ -283,7 +281,10 @@ final class WagonModels {
         private boolean humanDriver;
         private Interaction boarding;
         CarriageFrame previous;
+        int crewSeats;
+        private int aboard;
         private Load load;
+        private CarriageMotion motion=CarriageMotion.STILL;
         private double left,right;
 
         Cart(boolean first) { this.first=first; }
@@ -298,10 +299,11 @@ final class WagonModels {
             parts.clear();
             load=null;
             previous=null;
+            motion=CarriageMotion.STILL;
         }
 
         boolean free(int slot) {
-            return horse!=null && horse.isAlive() && load!=null && slot>=0 && slot<=LAST_SEAT-load.guards
+            return horse!=null && horse.isAlive() && load!=null && slot>=0 && slot<=LAST_SEAT-aboard
                     && (load.kind==Kind.PASSENGER || load.kind==Kind.SLED);
         }
 
@@ -346,8 +348,13 @@ final class WagonModels {
                 }
                 if((block==Blocks.BARREL || block==Blocks.STRIPPED_SPRUCE_LOG) && cargo<wagon.cargo().size()) {
                     int end=Math.min(cargo+2,wagon.cargo().size());
-                    if(display!=null && !display.getPersistentData().contains("lbArrivalCargo"))
-                        display.getPersistentData().putLongArray("lbArrivalCargo",wagon.cargo().subList(cargo,end));
+                    if(display!=null) {
+                        var data=display.getPersistentData();
+                        var ids=data.getLongArray("lbArrivalCargo");
+                        if(ids.length!=end-cargo || ids[0]!=wagon.cargo().get(cargo)
+                                || ids[ids.length-1]!=wagon.cargo().get(end-1))
+                            data.putLongArray("lbArrivalCargo",wagon.cargo().subList(cargo,end));
+                    }
                     cargo=end;
                 }
             }
@@ -355,41 +362,33 @@ final class WagonModels {
 
         private void identify(int slot,Convoy.Crew member) {
             var actor=people.get(slot);
-            if(actor==null)return;
-            var data=actor.getPersistentData();
-            if(data.contains("lbArrivalCrew") && data.getLong("lbArrivalCrew")==member.id())return;
-            data.putLong("lbArrivalCrew",member.id());
-            data.putString("lbArrivalRole",member.role().name());
-            var coat=new ItemStack(Items.LEATHER_CHESTPLATE);
-            coat.set(DataComponents.DYED_COLOR,new DyedItemColor(switch(member.role()) {
-                case BUILDER -> 0x72604A;
-                case SOLDIER -> 0x24456A;
-                case MEDIC -> 0xD5D1B9;
-                default -> 0x59442D;
-            },false));
-            actor.setItemSlot(EquipmentSlot.CHEST,coat);
-            actor.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(switch(member.role()) {
-                case BUILDER -> Items.IRON_SHOVEL;
-                case SOLDIER -> Items.CROSSBOW;
-                case MEDIC -> Items.PAPER;
-                default -> Items.AIR;
-            }));
+            if(actor!=null)CarriageCrew.identify(actor,member);
+        }
+
+        ArmorStand detach(int slot) {
+            var actor=people.remove(slot);
+            if(actor==null || actor.isRemoved())return null;
+            CarriageCrew.stand(actor);
+            return actor;
         }
 
         void update(ServerLevel level,CarriageFrame at,double nearest,Kind kind,int patients,int boxes,
-                    int guards,Component label,boolean startled) {
+                    int guards,Component label,int reactionTick) {
             if(at==null) {
                 clear();
                 return;
             }
-            if(previous!=null && !previous.equals(at)) {
+            boolean moved=!at.equals(previous);
+            float turn=0;
+            if(previous!=null && moved) {
                 left=(left+at.spin(previous,1))%360;
                 right=(right+at.spin(previous,-1))%360;
+                turn=(float)Math.IEEEremainder(at.yaw()-previous.yaw(),360);
             }
-            boolean moved=!at.equals(previous);
             int detailDistance=load!=null && load.close?38:32;
+            aboard=Math.clamp(guards,0,LAST_SEAT);
             var current=new Load(kind,Math.clamp(patients,0,3),Math.clamp(boxes,0,14),
-                    nearest<=detailDistance*detailDistance,Math.clamp(guards,0,6),humanDriver);
+                    nearest<=detailDistance*detailDistance,Math.max(crewSeats,aboard),humanDriver);
             if(!current.equals(load)) {
                 var wanted=geometry(first,current);
                 var keys=new HashSet<>(wanted);
@@ -403,6 +402,9 @@ final class WagonModels {
             }
             var body=at.local(0,0,0);
             var hitch=at.hitch();
+            var prior=motion;
+            motion=load.close?CarriageMotion.sample(left,turn,reactionTick,moved && previous!=null)
+                    :CarriageMotion.STILL;
             for(var entry:parts.entrySet()) {
                 Part part=entry.getKey();
                 Display.BlockDisplay display=entry.getValue();
@@ -411,7 +413,13 @@ final class WagonModels {
                     display=part.spawn(level,2);
                     if(display==null)continue;
                 }
-                if(moved || create) {
+                if(Math.abs(part.axle)==REIN) {
+                    if(moved || create || !motion.equals(prior)) {
+                        var rein=motion.rein(at,part.axle>0?1:-1);
+                        var tip=rein.bit();
+                        display.moveTo(tip.x(),tip.y(),tip.z(),rein.yaw(),rein.pitch());
+                    }
+                } else if(moved || create) {
                     var origin=body;
                     float pitch=at.pitch();
                     if(part.axle==2) {
@@ -431,59 +439,51 @@ final class WagonModels {
                 people.values().forEach(Entity::discard);
                 people.clear();
             } else {
-                updateHorse(level,at,label,startled);
+                updateHorse(level,at,label,reactionTick);
                 people.entrySet().removeIf(e->{
-                    if(e.getKey()<0 ? !humanDriver : e.getKey()>LAST_SEAT-load.guards)return false;
+                    if(e.getKey()<0 ? !humanDriver : e.getKey()>LAST_SEAT-aboard)return false;
                     e.getValue().discard();
                     return true;
                 });
-                if(!humanDriver)crew(level,at,-1,startled);
-                for(int n=0;n<load.guards;n++)crew(level,at,LAST_SEAT-n,startled);
+                boolean react=load.close && reactionTick>=0 && reactionTick<=CarriageMotion.SETTLED
+                        || prior.pull()!=0 || prior.flinch()!=0;
+                if(!humanDriver)crew(level,at,-1,react);
+                for(int n=0;n<aboard;n++)crew(level,at,LAST_SEAT-n,react);
             }
             previous=at;
         }
 
         /** Marker, locked equipment and no AI: a seated projection cannot fight, die or be looted. */
-        private void crew(ServerLevel level,CarriageFrame frame,int slot,boolean startled) {
+        private void crew(ServerLevel level,CarriageFrame frame,int slot,boolean react) {
             boolean driver=slot<0;
             var actor=people.get(slot);
             boolean create=actor==null || actor.isRemoved();
             if(create) {
                 actor=CarriageScene.marker(level);
                 if(actor==null)return;
-                actor.setShowArms(true);
-                actor.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.PLAYER_HEAD));
-                var coat=new ItemStack(Items.LEATHER_CHESTPLATE);
-                coat.set(DataComponents.DYED_COLOR,new DyedItemColor(driver?0x59442D:first?0x344961:0x506048,false));
-                actor.setItemSlot(EquipmentSlot.CHEST,coat);
-                actor.setItemSlot(EquipmentSlot.LEGS,new ItemStack(Items.LEATHER_LEGGINGS));
-                actor.setItemSlot(EquipmentSlot.FEET,new ItemStack(Items.LEATHER_BOOTS));
+                CarriageCrew.dress(actor,driver?Convoy.Role.DRIVER:Convoy.Role.SOLDIER,slot);
                 actor.setLeftLegPose(new Rotations(-63,8,2));
                 actor.setRightLegPose(new Rotations(-63,-8,-2));
-                actor.setRightArmPose(new Rotations(driver?-72:-39,-17,0));
-                actor.setLeftArmPose(new Rotations(driver?-73:-37,17,0));
             }
             var at=frame.crew(slot);
             float angle=frame.yaw()+(driver?0:slot%2==0?90:-90);
             actor.moveTo(at.x(),at.y(),at.z(),angle,0);
             actor.setYBodyRot(angle);
             actor.setYHeadRot(angle);
-            if(create || startled || level.getGameTime()%8==0) {
-                double scan=(level.getGameTime()+slot*19)*.035;
-                actor.setHeadPose(new Rotations(startled?24:driver?2:6,(float)Math.sin(scan)*(driver?7:22),0));
-                actor.setBodyPose(new Rotations(startled?16:driver?6:1,0,0));
-            }
+            long tick=level.getGameTime();
+            if(create || react || (load.close && (driver || (tick+2L*slot)%8<2)))
+                CarriageCrew.sit(actor,slot,tick,motion);
             if(create && level.addFreshEntity(actor))people.put(slot,actor);
         }
 
-        private void updateHorse(ServerLevel level,CarriageFrame frame,Component label,boolean startled) {
+        private void updateHorse(ServerLevel level,CarriageFrame frame,Component label,int reactionTick) {
             var at=frame.horse();
             if(!loaded(level,at.x(),at.z()))return;
             if(mule!=null) {
                 // Keep the original damageable draft animal as the only target of the convoy.
-                mule.moveTo(at.x(),at.y(),at.z(),frame.yaw(),0);
+                mule.moveTo(at.x(),at.y(),at.z(),frame.yaw(),motion.horsePitch());
                 mule.setYBodyRot(frame.yaw());
-                mule.setYHeadRot(frame.yaw());
+                mule.setYHeadRot(frame.yaw()+motion.horseLook());
                 return;
             }
             boolean spawn=horse==null || !horse.isAlive();
@@ -504,10 +504,11 @@ final class WagonModels {
             }
             if(spawn || horse.distanceToSqr(at.x(),at.y(),at.z())>.0001 || horse.getYRot()!=frame.yaw())
                 horse.moveTo(at.x(),at.y(),at.z(),frame.yaw(),0);
-            horse.setStanding(startled);
+            horse.setStanding(CarriageMotion.rearing(reactionTick));
+            horse.setXRot(motion.horsePitch());
             horse.setDeltaMovement(Vec3.ZERO);
             horse.setYBodyRot(frame.yaw());
-            horse.setYHeadRot(frame.yaw());
+            horse.setYHeadRot(frame.yaw()+motion.horseLook());
             if(spawn && !level.addFreshEntity(horse))horse=null;
         }
     }
@@ -613,8 +614,10 @@ final class WagonModels {
             // All traces share the pivot of the two rigid shafts.
             model.add(new Part(Blocks.STRIPPED_SPRUCE_WOOD,.64*side,0,1.17,.10,.12,2.36,0,2,false));
             model.add(new Part(Blocks.DARK_OAK_PLANKS,.64*side,.25,2.26,.10,.56,.11,0,2,false));
-            if(load.close)
-                model.add(new Part(Blocks.BROWN_TERRACOTTA,.56*side,.77,1.25,.046,.05,2.27,.13,2,false));
+            if(load.close) {
+                double length=CarriageMotion.Rein.LENGTH;
+                model.add(new Part(Blocks.BROWN_TERRACOTTA,0,0,-length*.5,.046,.05,length,0,side*REIN,false));
+            }
 
             if(load.kind==Kind.FREIGHT) {
                 box(model,Blocks.STRIPPED_SPRUCE_WOOD,.86*side,1.59,-.34,.12,.24,2.70);
@@ -624,7 +627,7 @@ final class WagonModels {
         model.add(new Part(Blocks.DARK_OAK_PLANKS,0,.46,2.32,1.34,.13,.10,0,2,false));
         boolean benches=load.kind==Kind.PASSENGER || (load.kind==Kind.SLED && load.boxes==0);
         for(int slot=-1;slot<=(benches?LAST_SEAT:0);slot++) {
-            boolean crew=slot<0 ? !load.humanDriver : slot>LAST_SEAT-load.guards;
+            boolean crew=slot<0 ? !load.humanDriver : slot>LAST_SEAT-load.crewSeats;
             double top=CarriageFrame.cushion(slot,crew);
             double x=(slot%2==0?1:-1)*.595,z=CarriageFrame.row(slot);
             double cushionDepth=slot<=0?.52:.76;
