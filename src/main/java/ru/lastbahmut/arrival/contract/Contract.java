@@ -69,12 +69,14 @@ public final class Contract {
     public record Request(UUID id, long operation, long version, Action action, String kit, Rules rules) {
         // Keep only small, unambiguous tuples in the replay journal, even on malformed traffic.
         private boolean valid() {
-            if (id == null || action == null || (kit != null && !kit.isEmpty() && !Board.KITS.contains(kit)))
+            if (id == null || id.equals(new UUID(0, 0)) || operation <= 0 || version < 0 || action == null
+                    || (kit != null && !kit.isEmpty() && !Board.KITS.contains(kit)))
                 return false;
             return switch (action) {
                 case CONFIGURE -> (kit == null || kit.isEmpty()) && rules != null && rules.valid();
                 case CANCEL, RECOVER -> (kit == null || kit.isEmpty()) && rules == null;
-                case KIT, SIGN, REVOKE -> rules == null;
+                case KIT -> rules == null && kit != null && !kit.isEmpty();
+                case SIGN, REVOKE -> rules == null;
             };
         }
     }
@@ -101,12 +103,16 @@ public final class Contract {
         public Departure { members = List.copyOf(members); }
     }
 
-    private record Entry(String name, String kit, long version, long signedPlan) {}
+    private record Entry(String name, String kit, long version, long signedPlan) {
+        boolean signed(long plan) { return signedPlan == plan && kit != null && Board.KITS.contains(kit); }
+    }
 
     private final long operation;
     private final Map<UUID, Entry> roster = new LinkedHashMap<>();
     private final Set<UUID> viewed = new HashSet<>();
-    private final Requests requests = new Requests();
+    // Bound the journal to the current enlistment. One player's retries cannot evict a
+    // neighbour's receipt. Leaving and coming back invalidates even the old acknowledgement.
+    private final Map<UUID, Requests> journals = new HashMap<>();
     private UUID leader;
     private Rules rules;
     private String fixedProfile;
@@ -115,6 +121,7 @@ public final class Contract {
     private Ready ready = Ready.NONE;
     private int remaining;
     private Departure departure;
+    private transient boolean checkedDeparture;
     private boolean reinforcement;
     private boolean confirmed;
 
@@ -137,7 +144,7 @@ public final class Contract {
 
     /** One additional enlistment. No right to change the operation or start another convoy. */
     public Contract reinforcement(long operation) {
-        if (operation == this.operation || departure == null) throw new IllegalStateException("departure");
+        if (operation == this.operation || departure().isEmpty()) throw new IllegalStateException("departure");
         Contract extra = new Contract(operation, rules);
         extra.reinforcement = true;
         extra.fixedProfile = rules.profile;
@@ -150,16 +157,21 @@ public final class Contract {
 
     /** Call only with those present at the confirmed handover of this departure. */
     public boolean markSeen(UUID actor) {
-        return departure != null && departure.fullIntro && roster.containsKey(actor) && viewed.add(actor);
+        return departure().isPresent() && departure.fullIntro && roster.containsKey(actor) && viewed.add(actor);
     }
 
     public Result join(UUID actor, String name) {
         if (actor == null || name == null || name.isBlank() || name.length() > 16) return Result.INVALID;
         if (departure != null) return Result.DEPARTED;
-        if (roster.containsKey(actor)) return Result.UNCHANGED;
+        Entry returning = roster.get(actor);
+        if (returning != null) {
+            if (!returning.name.equals(name))
+                roster.put(actor, new Entry(name, returning.kit, ++revision, returning.signedPlan));
+            return Result.UNCHANGED;
+        }
         if (roster.size() >= (reinforcement ? 1 : CAPACITY)) return Result.FULL;
         if (leader == null && !reinforcement) leader = actor;
-        stop();
+        recheckSeats();
         roster.put(actor, new Entry(name, "", ++revision, 0));
         if (!reinforcement && rules.fast && !seen(actor)) {
             changeTerms(new Rules(rules.profile, rules.variant, rules.difficulty, rules.preparation,
@@ -171,19 +183,23 @@ public final class Contract {
     /** Departure freezes the roster, including the seats of disconnected passengers. */
     public boolean leave(UUID actor) {
         if (departure != null || roster.remove(actor) == null) return false;
-        stop();
+        journals.remove(actor);
+        recheckSeats();
         if (reinforcement) return true;
         boolean replacingHost = actor.equals(leader);
-        if (replacingHost) {
+        if (replacingHost)
             leader = roster.containsKey(rules.deputy) ? rules.deputy : roster.keySet().stream().findFirst().orElse(null);
-            if (leader != null) touch(leader);
-        }
         UUID commander = actor.equals(rules.commander) ? null : rules.commander;
         UUID deputy = actor.equals(rules.deputy) || Objects.equals(rules.deputy, commander == null ? leader : commander)
                 ? null : rules.deputy;
         Rules revised = rules.command(commander, deputy);
         if (!revised.equals(rules)) changeTerms(revised);
-        else if (replacingHost && leader != null && roster.get(leader).signedPlan == plan) lockProfile(plan);
+        else if (replacingHost && leader != null) {
+            // An automatic succession preserves signed terms, but a copy still showing the
+            // former leader must be reviewed before signing or exercising the new authority.
+            roster.replaceAll((id, entry) -> new Entry(entry.name, entry.kit, ++revision, entry.signedPlan));
+            if (roster.get(leader).signed(plan)) lockProfile(plan);
+        }
         return true;
     }
 
@@ -196,7 +212,7 @@ public final class Contract {
     private List<Member> members() {
         return roster.entrySet().stream().map(row -> {
             Entry entry = row.getValue();
-            return new Member(row.getKey(), entry.name, entry.kit, entry.signedPlan == plan);
+            return new Member(row.getKey(), entry.name, entry.kit, entry.signed(plan));
         }).toList();
     }
 
@@ -207,12 +223,14 @@ public final class Contract {
     /** The actor is always obtained from the connection, never supplied by the request. */
     public Receipt apply(UUID actor, Request request, boolean reachable) {
         if (actor == null || request == null || !request.valid()) return new Receipt(Result.INVALID, false);
-        boolean replay = requests.seen(actor, request.id);
         Entry entry = roster.get(actor);
-        long version = entry == null ? 0 : entry.version;
-        var receipt = requests.issue(actor, request.id, request.version, version,
+        if (entry == null)
+            return new Receipt(request.operation == operation && request.version == 0 ? Result.NOT_MEMBER : Result.STALE, false);
+        Requests requests = journals.computeIfAbsent(actor, ignored -> new Requests());
+        boolean replay = requests.seen(actor, request.id);
+        var receipt = requests.issue(actor, request.id, request.version, entry.version,
                 request.toString(), () -> new Requests.Receipt(Requests.Status.REPLY,
-                        dispatch(actor, request, reachable).name()));
+                        dispatch(actor, entry, request, reachable).name()));
         return new Receipt(switch (receipt.status()) {
             case REPLY -> Result.valueOf(receipt.reply());
             case CHANGED -> Result.CHANGED;
@@ -220,17 +238,14 @@ public final class Contract {
         }, replay);
     }
 
-    private Result dispatch(UUID actor, Request request, boolean reachable) {
+    private Result dispatch(UUID actor, Entry self, Request request, boolean reachable) {
         if (operation != request.operation) return Result.STALE;
         if (departure != null) return Result.DEPARTED;
-        Entry self = roster.get(actor);
-        if (self == null) return Result.NOT_MEMBER;
         if (!reachable) return Result.TOO_FAR;
         return switch (request.action) {
             case KIT -> {
-                if (request.kit == null || request.kit.isEmpty()) yield Result.INVALID;
                 if (self.kit.equals(request.kit)) yield Result.UNCHANGED;
-                stop();
+                recheckSeats();
                 roster.put(actor, new Entry(self.name, request.kit, ++revision, 0));
                 yield Result.KIT_SELECTED;
             }
@@ -238,7 +253,7 @@ public final class Contract {
                 if (self.kit.isEmpty()) yield Result.NEED_KIT;
                 if (!self.kit.equals(request.kit)) yield Result.STALE;
                 boolean sign = request.action == Action.SIGN;
-                if (sign == (self.signedPlan == plan)) yield Result.UNCHANGED;
+                if (sign == self.signed(plan)) yield Result.UNCHANGED;
                 stop();
                 roster.put(actor, new Entry(self.name, self.kit, ++revision, sign ? plan : 0));
                 yield sign ? Result.SIGNED : Result.REVOKED;
@@ -313,17 +328,36 @@ public final class Contract {
         }
     }
 
+    private void recheckSeats() {
+        if (reinforcement) return;
+        stop();
+        ready = new Ready(ready.map, ready.yard, ready.route, false);
+    }
+
+    private boolean unanimous() {
+        if (operation <= 0 || plan <= 0 || !rules.valid() || rules.fast && !canSkip()
+                || roster.isEmpty() || roster.size() > CAPACITY || !roster.containsKey(leader)
+                || !staffed(rules)) return false;
+        for (Entry entry : roster.values()) if (!entry.signed(plan)) return false;
+        return true;
+    }
+
     /** Tick only on a running, occupied server. Ring once on the transition from zero to COUNTDOWN. */
     public Optional<Departure> tick() {
-        if (reinforcement || departure != null || roster.isEmpty() || !ready.all()) return Optional.empty();
+        if (reinforcement || departure != null) return Optional.empty();
+        // In particular, never turn a saved last tick into a departure on the strength
+        // of a counter alone. Check the same agreement as at the bell.
+        if (!ready.all() || !unanimous() || remaining < 0 || remaining > COUNTDOWN) {
+            stop();
+            return Optional.empty();
+        }
         if (remaining == 0) {
-            if (!staffed(rules)) return Optional.empty();
-            for (Entry entry : roster.values()) if (entry.signedPlan != plan) return Optional.empty();
             remaining = COUNTDOWN;
             touch(leader);
         } else if (--remaining == 0) {
             boolean full = rules.profile.equals("long") && !(rules.fast && canSkip());
             departure = new Departure(operation, plan, leader, rules, members(), full);
+            checkedDeparture = true;
             fixedProfile = rules.profile;
             return Optional.of(departure);
         }
@@ -331,5 +365,17 @@ public final class Contract {
     }
 
     /** Reconcile a committed reservation after restart without running the departure event twice. */
-    public Optional<Departure> departure() { return Optional.ofNullable(departure); }
+    public Optional<Departure> departure() {
+        if (departure != null && !checkedDeparture) {
+            // Gson restores the immutable handover and the signed ledger independently.
+            // Do not reserve or issue anything if the two disagree.
+            if (reinforcement || remaining != 0 || !unanimous() || !rules.profile.equals(fixedProfile)
+                    || departure.id != operation || departure.plan != plan || !leader.equals(departure.leader)
+                    || !rules.equals(departure.rules) || !members().equals(departure.members)
+                    || departure.fullIntro != (rules.profile.equals("long") && !rules.fast))
+                throw new IllegalStateException("Departure does not match the signed station register");
+            checkedDeparture = true;
+        }
+        return Optional.ofNullable(departure);
+    }
 }

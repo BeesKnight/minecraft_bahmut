@@ -57,12 +57,19 @@ public final class DepartureFlow {
 
     public Event tick(Front front) {
         if (progress != null || reservationFailed) return Event.NONE;
-        if (!left()) {
-            var view = station.view(null);
-            if (!station.locked() || view.members().isEmpty()) return Event.NONE;
-            var result = front.prepare(view);
-            boolean valid = result.operation == view.operation() && result.plan == view.plan();
-            station.ready(view.plan(), valid ? result.ready : Contract.Ready.NONE);
+        var view = station.view(null);
+        if (!left() && (!station.locked() || view.members().isEmpty())) return Event.NONE;
+        // A retry can follow a restart. The signed roster survives, the port's quote does not.
+        var result = front.prepare(view);
+        boolean valid = result.operation == view.operation() && result.plan == view.plan();
+        var readiness = valid ? result.ready : Contract.Ready.NONE;
+        if (left()) {
+            if (!readiness.all()) {
+                reservationFailed = true;
+                return Event.BLOCKED;
+            }
+        } else {
+            station.ready(view.plan(), readiness);
             if (station.tick().isEmpty()) {
                 return view.remaining() == 0 && station.view(null).remaining() == Contract.COUNTDOWN
                         ? Event.BELL : Event.NONE;

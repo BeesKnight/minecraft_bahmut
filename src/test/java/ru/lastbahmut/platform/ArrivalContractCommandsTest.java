@@ -68,4 +68,33 @@ class ArrivalContractCommandsTest {
         register.join(UUID.randomUUID(), "second");
         assertTrue(parse("lead SECOND", host).isEmpty());
     }
+
+    @Test void confirmingTheSameCommanderDoesNotRevokeThePartyOrRestartTheBell() {
+        register.join(host, "Chief");
+        command("kit medic", host);
+        command("ready yes", host);
+        assertTrue(register.lockProfile(1));
+        register.ready(1, new Contract.Ready(true, true, true, true));
+        register.tick();
+        register.tick();
+        var before = register.view(host);
+        assertEquals(Result.UNCHANGED, command("lead Chief", host));
+        assertEquals(before, register.view(host));
+        assertTrue(ArrivalContractCommands.parse("cancel", new UUID(0, 0), before, host).isEmpty());
+    }
+
+    @Test void aLateRecruitNeedsAnActualDestinationBeforeSigning() {
+        register.join(host, "Chief");
+        command("kit medic", host);
+        command("ready yes", host);
+        register.ready(1, new Contract.Ready(true, true, true, true));
+        for (int i = 0; i <= Contract.COUNTDOWN; i++) register.tick();
+        var paper = register.reinforcement(42);
+        paper.join(guest, "Second");
+        var kit = ArrivalContractCommands.parse("kit scout", UUID.randomUUID(), paper.view(guest), guest);
+        assertEquals(Result.KIT_SELECTED, paper.apply(guest, kit.orElseThrow(), true).result());
+        for (String line : List.of("ready", "ready yes", "ready no"))
+            assertTrue(ArrivalContractCommands.parse(line, UUID.randomUUID(), paper.view(guest), guest).isEmpty());
+        assertFalse(paper.view(guest).member(guest).orElseThrow().signed());
+    }
 }
