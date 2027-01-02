@@ -146,6 +146,73 @@ class LogisticsTest {
         traffic.validate(map,depot,true);
     }
 
+    @Test void engineeringPickupCannotSpendAClosedOrPartiallyReservedBill() {
+        var bill=Map.of(Item.MATERIAL,12,Item.REINFORCED,3);
+        assertTrue(network.reserve(0,bill));
+        var stock=network.store(0).goods();
+        var available=network.available(0);
+        assertFalse(network.issue(0,Map.of(Item.MATERIAL,12,Item.REINFORCED,4)));
+        assertEquals(stock,network.store(0).goods());
+        assertEquals(available,network.available(0));
+        assertTrue(network.close(0,1));
+        assertFalse(network.issue(0,bill));
+        assertFalse(network.withdraw(0,bill));
+        assertFalse(network.reserve(0,bill));
+        assertTrue(network.evacuate(0,bill));
+        assertFalse(network.evacuate(0,bill));
+        assertTrue(network.reserveEvacuation(0,bill));
+        network.release(0,bill);
+        assertTrue(network.reopen(0));
+        assertFalse(network.reserveEvacuation(0,bill));
+        assertEquals(available,network.available(0));
+        assertEquals(stock.get(Item.MATERIAL)-12,depot.get(Item.MATERIAL));
+        assertEquals(stock.get(Item.REINFORCED)-3,depot.get(Item.REINFORCED));
+        traffic.validate(map,depot,true);
+    }
+
+    @Test void reattachingTheSameFieldStoreCannotCreditItsBuildingStockAgain() {
+        int id=network.field(7,163,120,30,true,8,2,158,120);
+        assertTrue(network.withdraw(id,Map.of(Item.MATERIAL,3)));
+        assertEquals(id,network.field(7,163,120,30,false,8,2,158,120));
+        assertFalse(network.open(id));
+        assertEquals(id,network.field(7,163,120,30,true,8,2,158,120));
+        assertEquals(5,stock(id,Item.MATERIAL));
+        assertEquals(2,stock(id,Item.REINFORCED));
+        assertThrows(IllegalStateException.class,()->network.field(7,163,120,30,true,0,0,159,120));
+    }
+
+    @Test void disruptedPickupRetainsItsCargoAndCrewUntilTheFlagIsSafe() {
+        var front=new ru.lastbahmut.front.Front(true,map);
+        for(var flag:map.flags())front.addFlag(flag.x(),flag.z(),1);
+        front.supply();
+        traffic.attach(front,true);
+        traffic.logistics(map,depot);
+        int stock=depot.get(Item.ARROWS);
+        assertTrue(order(Mode.ONCE,0,1,128,Transport.WAGON)>0);
+        run(20);
+        long trip=network.trips().getFirst().id();
+        var source=network.store(0);
+        var flag=front.flag(front.slot(source.x(),source.z()));
+        front.present(flag.x,flag.z,true,true);
+        front.present(flag.x,flag.z,false,true);
+        front.advance(21,events::add);
+        assertTrue(flag.disputed());
+        assertFalse(network.supplied(0));
+        run(100);
+        assertEquals(trip,network.trips().getFirst().id());
+        assertEquals(1,depot.drivers());
+        assertEquals(stock,stock(0,Item.ARROWS));
+        assertEquals(128,network.incoming(1,Item.ARROWS));
+        front.advance(121,events::add);
+        assertTrue(network.supplied(0));
+        run(1200);
+        assertEquals(stock-128,stock(0,Item.ARROWS));
+        assertEquals(128,stock(1,Item.ARROWS));
+        assertEquals(0,depot.drivers());
+        assertEquals(1,network.receiptsAfter(0).size());
+        traffic.validate(map,depot,true);
+    }
+
     @Test void confirmedStockMeans644ArrowsInSixBoxesAndNeverDoubleShipment() {
         assertTrue(network.deposit(1,Map.of(Item.ARROWS,124)));
         assertTrue(order(Mode.ONCE,0,1,256,Transport.PORTER)>0);
