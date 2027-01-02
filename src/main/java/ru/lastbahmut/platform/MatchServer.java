@@ -409,6 +409,7 @@ public final class MatchServer {
         if (now % 5 == 0) for (var p : server.getPlayerList().getPlayers()) {
             boolean desk=CommandDesk.near(p,m);
             if(now%10!=0 && !desk)continue;
+            if(now%20==0)SurveyFeed.update(m,p);
             if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p)) {
                 Link.send(p,Views.forPlayer(p,m),false);
                 Facilities.refresh(p,m);
