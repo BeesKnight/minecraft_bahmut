@@ -268,14 +268,15 @@ public final class ArrivalScene implements Convoy.World {
     }
 
     @Override public void cue(Convoy.Cue cue, Set<UUID> recipients) {
+        var listeners = recipients.stream().map(present::get).filter(java.util.Objects::nonNull).toList();
         switch (cue) {
             case WAIT, BLOCKED -> {
                 var hint = Component.translatable(cue == Convoy.Cue.WAIT
                         ? "lastbahmut.02.scene.wait" : "lastbahmut.02.scene.blocked");
-                recipients.forEach(id -> present.get(id).displayClientMessage(hint, true));
+                listeners.forEach(player -> player.displayClientMessage(hint, true));
                 if (cue == Convoy.Cue.BLOCKED) front.stalled(convoy.departure());
             }
-            case RADIO -> recipients.forEach(id -> FrontAudio.intro(present.get(id)));
+            case RADIO -> listeners.forEach(FrontAudio::intro);
             case CANNON, BURST, THUNDER -> {
                 var route = front.route();
                 int n = convoy.wagons().size();
@@ -287,8 +288,8 @@ public final class ArrivalScene implements Convoy.World {
                 var level = front.level();
                 double y = at.y() + (burst ? .4 : 7);
                 // Distant gun flashes lie outside the default 32-block particle range.
-                if (cue != Convoy.Cue.THUNDER) recipients.forEach(id -> level.sendParticles(
-                        present.get(id), ParticleTypes.FLASH, true, at.x(), y, at.z(), 1, 0, 0, 0, 0));
+                if (cue != Convoy.Cue.THUNDER) listeners.forEach(player -> level.sendParticles(
+                        player, ParticleTypes.FLASH, true, at.x(), y, at.z(), 1, 0, 0, 0, 0));
                 if (cue == Convoy.Cue.BURST) {
                     level.sendParticles(ParticleTypes.EXPLOSION, at.x(), y, at.z(), 4, .45, .35, .45, .04);
                     level.sendParticles(ParticleTypes.SNOWFLAKE, at.x(), y+1, at.z(), 145, .8, 1, .8, .26);
