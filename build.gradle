@@ -162,6 +162,7 @@ neoForge {
             gameDirectory = file(testId == null ? 'run/gametest' : "run/gametest-${testId}")
         }
         configureEach {
+            if (project.hasProperty('lbStation')) systemProperty 'lastbahmut.station', 'true'
             if (qaMetrics && (qa != null || smokeProfile != null)) systemProperty 'lastbahmut.acceptance.metrics', 'true'
             if (qa != null || smokeProfile != null || project.hasProperty("lbPlaytest")) systemProperty "lastbahmut.playtest","true"
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
