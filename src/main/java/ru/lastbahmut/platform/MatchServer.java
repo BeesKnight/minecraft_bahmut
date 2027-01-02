@@ -55,6 +55,10 @@ public final class MatchServer {
     }
 
     public static void register(IEventBus bus) {
+        ArrivalGuard.register(bus, server -> {
+            var level=server.getLevel(FRONT);
+            return level==null ? null : Match.of(level).s.arrival;
+        });
         bus.addListener(MatchServer::commands);
         bus.addListener((ServerTickEvent.Pre e) -> metrics.begin());
         bus.addListener((ServerTickEvent.Post e) -> {
@@ -110,7 +114,7 @@ public final class MatchServer {
                 run(ctx.getSource().getPlayerOrException(),"menu",null))
                 .then(Commands.argument("приказ", StringArgumentType.greedyString())
                         .suggests((ctx,b) -> {
-                            for (String word : List.of("create mill","create mill close-entry","create mill break-bridge",
+                            for (String word : List.of("create station","create mill","create mill close-entry","create mill break-bridge",
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
                                     "wing 1","wing 2","wingpriority 1","wingpriority 2","report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
@@ -125,6 +129,15 @@ public final class MatchServer {
         if(action==null)return null;
         return new Reply(UUID.fromString(action.id()),m.s.campaignId,m.s.revision,outcome,
                 key.isEmpty()?"":"lastbahmut.06."+key,arg.isEmpty()?List.of():List.of("lastbahmut.06."+arg));
+    }
+
+    public static void arrivalInput(ServerPlayer player,String campaignId,
+            ru.lastbahmut.arrival.contract.Contract.Request request) {
+        var level=player.serverLevel().getServer().getLevel(FRONT);
+        if(level==null || player.hasDisconnected())return;
+        var match=Match.of(level);
+        if(match.s.arrival!=null && match.s.campaignId.equals(campaignId))
+            match.s.arrival.input(player,request);
     }
 
     public static void input(ServerPlayer p, Link.Action action) {
@@ -177,6 +190,15 @@ public final class MatchServer {
             TruceLine.check(level,m,p);
             if(m.s.paused)holdPosition(m,p);
         }
+        if(line.equals("create station") && action==null && m.lead(p) && m.enableArrival()) {
+            for(var player:List.copyOf(level.getServer().getPlayerList().getPlayers()))
+                m.s.arrival.connect(player);
+            m.checkpoint();
+            return 1;
+        }
+        if(m.s.arrival!=null && (m.s.arrival.protectedPlayer(p)
+                || p.serverLevel().dimension().equals(ArrivalStation.STATION))
+                && (line.equals("menu") || line.equals("view")))return 0;
         if (line.equals("menu") || line.equals("view")) {
             Link.send(p,Views.forPlayer(p,m),line.equals("menu"));
             return 1;
@@ -223,7 +245,8 @@ public final class MatchServer {
             long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
             var receipt = m.s.requests.issue(p.getUUID(),id,rev,before,line,()->{
-                var result = Orders.issue(level,p,m,line);
+                var result = m.s.arrival!=null && m.s.arrival.command(p,line,id)
+                        ? new Requests.Receipt(Requests.Status.REPLY,"") : Orders.issue(level,p,m,line);
                 String outcome = result.reply();
                 var who=m.s.team.get(Match.id(p));
                 if(who!=null && (outcome.startsWith("Приказ получен") || outcome.startsWith("Приказ принят")
@@ -235,7 +258,7 @@ public final class MatchServer {
                 m.s.revision++;
                 return result;
             });
-            if (m.s.phase != Match.Phase.EMPTY && m.s.revision != before) {
+            if ((m.s.phase != Match.Phase.EMPTY || m.s.arrival!=null) && m.s.revision != before) {
                 updateChannels(level,m);
                 if(line.equals("save") || line.equals("join") || line.equals("pause") || line.startsWith("pause ") || line.startsWith("create ") || line.equals("start")
                         || line.startsWith("replay "))m.checkpoint();
@@ -319,6 +342,15 @@ public final class MatchServer {
         var level = p.serverLevel().getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
+        if(m.s.arrival!=null && m.s.arrival.connect(p)) {
+            if(m.active() && m.s.team.containsKey(Match.id(p)) && !m.s.arrival.protectedPlayer(p)
+                    && p.serverLevel()==level) {
+                if(m.campaign!=null && m.campaign.reconnected(Match.id(p)))m.s.revision++;
+                m.checkpoint();
+                Link.send(p,Views.forPlayer(p,m),false);
+            }
+            return;
+        }
         var member=returnOrResume(level,m,p);
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,message("arrival.restore"));
@@ -349,6 +381,11 @@ public final class MatchServer {
         var level=p.serverLevel().getServer().getLevel(FRONT);
         if(level==null)return;
         var m=Match.of(level);
+        if(m.s.arrival!=null) {
+            boolean inTransit=m.s.arrival.protectedPlayer(p);
+            m.s.arrival.disconnect(p);
+            if(inTransit || p.serverLevel().dimension().equals(ArrivalStation.STATION))return;
+        }
         if(logoutLobby(m,p) || p.serverLevel()!=level)return;
         m.s.works.labor(p,m,false);
         if(m.s.paused)m.s.transport.suspend(p);
@@ -379,6 +416,10 @@ public final class MatchServer {
         var level = event.getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
+        if(m.s.arrival!=null) {
+            m.s.arrival.stop();
+            if(m.s.phase==Match.Phase.EMPTY)m.checkpoint();
+        }
         ru.lastbahmut.platform.map.CampaignChunks.detach(level);
         if (m.s.phase != Match.Phase.EMPTY) {
             Battlefield.detach(level);
@@ -399,10 +440,13 @@ public final class MatchServer {
         var level = server.getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
-        if (m.s.phase == Match.Phase.EMPTY) return;
+        if(m.s.phase==Match.Phase.EMPTY && m.s.arrival==null)return;
         int now = server.getTickCount();
-        m.s.terrain.bind(level);
-        boolean restored=m.s.terrain.reconcile(level);
+        boolean restored=true;
+        if(m.s.phase!=Match.Phase.EMPTY || m.s.resetting) {
+            m.s.terrain.bind(level);
+            restored=m.s.terrain.reconcile(level);
+        }
         if(m.s.resetting) {
             if(!restored)return;
             m.s.resetting=false;
@@ -410,6 +454,8 @@ public final class MatchServer {
             m.s.terrain.bind(level);
             m.checkpoint();
         }
+        boolean held=m.s.arrival!=null && m.s.arrival.tick();
+        if(m.s.phase==Match.Phase.EMPTY || held && m.builder==null)return;
         // Check before medics copy a carrier's coordinates and before the last preparation tick.
         if(TruceLine.closed(m)) for(var p:level.players()) TruceLine.check(level,m,p);
         if (now % 5 == 0) updateChannels(level,m);
@@ -419,7 +465,8 @@ public final class MatchServer {
                 m.s.phase = Match.Phase.LOBBY;
                 m.s.revision++;
                 m.checkpoint();
-                for (var p : server.getPlayerList().getPlayers()) tell(p,message("arrival.ready",Component.keybind("key.lastbahmut.hq")));
+                if(m.s.arrival==null)for (var p : server.getPlayerList().getPlayers())
+                    tell(p,message("arrival.ready",Component.keybind("key.lastbahmut.hq")));
             } else if (now % 100 == 0) m.setDirty();
         } else if (m.active()) {
             List<ServerPlayer> players = level.players().stream().filter(p -> m.s.team.containsKey(Match.id(p))).toList();
@@ -442,7 +489,9 @@ public final class MatchServer {
                 m.checkpoint();
             }
         }
+        if(held)return;
         if (now % 5 == 0) for (var p : server.getPlayerList().getPlayers()) {
+            if(m.s.arrival!=null && p.serverLevel().dimension().equals(ArrivalStation.STATION))continue;
             boolean desk=CommandDesk.near(p,m);
             if(now%10!=0 && !desk)continue;
             if (m.builder!=null || m.s.phase==Match.Phase.LOBBY || m.s.team.containsKey(Match.id(p)) || m.lead(p)) {

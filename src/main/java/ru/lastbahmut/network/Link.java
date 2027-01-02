@@ -37,10 +37,11 @@ public final class Link {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         ru.lastbahmut.voice.RadioSwitch.register(event);
-        var channel = event.registrar("11-"+ru.lastbahmut.core.BuildIdentity.ID);
+        var channel = event.registrar("12-"+ru.lastbahmut.core.BuildIdentity.ID);
         FacilityLink.register(channel);
         AudioLink.register(channel);
         SurveyLink.register(channel);
+        ArrivalLink.register(channel);
         channel.playToServer(Action.TYPE, StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(36), Action::campaignId,
                 ByteBufCodecs.stringUtf8(36), Action::id, ByteBufCodecs.VAR_LONG, Action::revision,

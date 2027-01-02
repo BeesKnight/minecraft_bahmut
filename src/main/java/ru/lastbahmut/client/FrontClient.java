@@ -19,6 +19,8 @@ import ru.lastbahmut.platform.FieldBlocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import ru.lastbahmut.network.Link;
+import ru.lastbahmut.network.ArrivalLink;
+import ru.lastbahmut.client.arrival.ArrivalClient;
 import ru.lastbahmut.network.SurveyLink;
 import ru.lastbahmut.client.cartography.MapSurvey;
 import ru.lastbahmut.client.desk.FrontHistory;
@@ -57,6 +59,8 @@ public final class FrontClient {
     private static final FieldInput input=new FieldInput();
     private static final FieldEvents events=new FieldEvents();
     private static final ArrivalGate station=new ArrivalGate();
+    private static String arrivalCampaign;
+    private static String landingCampaign;
     private static net.minecraft.client.multiplayer.ClientLevel world;
     private static boolean focused;
     private static boolean detailsHeld;
@@ -74,10 +78,50 @@ public final class FrontClient {
         var mc=Minecraft.getInstance();
         measurement.close(net.minecraft.Util.getMillis());
         clearSession(mc);
-        if(mc.screen instanceof OperationsScreen)mc.setScreen(null);
+        if(fieldScreen(mc.screen))mc.setScreen(null);
     }
 
     public static boolean arriving(){return station.ownsInput();}
+
+    private static void arrivalTransition(String campaign, ArrivalLink.Transition state) {
+        if(state==ArrivalLink.Transition.STATION) {
+            ArrivalClient.reset();
+            arrivalCampaign=campaign;
+            landingCampaign=null;
+            board=null;
+            arrival(true);
+            return;
+        }
+        if(!campaign.equals(arrivalCampaign))return;
+        arrivalCampaign=null;
+        ArrivalClient.reset();
+        if(state==ArrivalLink.Transition.CLOSE) {
+            station.reset();
+            clearSession(Minecraft.getInstance());
+        } else {
+            // The first active board from this campaign must follow the actual handover.
+            landingCampaign=campaign;
+            board=null;
+            arrival(false);
+        }
+    }
+
+    private static void registerArrival() {
+        ArrivalLink.transitions=FrontClient::arrivalTransition;
+        ArrivalLink.documents=(campaign,view,open)->{
+            if(!campaign.equals(arrivalCampaign) || ArrivalClient.inScene())return;
+            if(open)ArrivalClient.open(view,request->ArrivalLink.request(campaign,request));
+            else ArrivalClient.update(view);
+        };
+        ArrivalLink.frames=(campaign,frame)->{
+            // A reconnect in transit can start with the first frame instead of a station visit.
+            if(arrivalCampaign==null && frame.active())arrivalTransition(campaign,ArrivalLink.Transition.STATION);
+            if(!campaign.equals(arrivalCampaign))return;
+            ArrivalClient.scene(frame,request->ArrivalLink.request(campaign,request));
+            if(!ArrivalClient.inScene() && !frame.active())arrivalTransition(campaign,ArrivalLink.Transition.LANDED);
+        };
+        NeoForge.EVENT_BUS.addListener(ArrivalClient::camera);
+    }
 
     static boolean fieldScreen(net.minecraft.client.gui.screens.Screen screen) {
         return screen instanceof OperationsScreen || screen instanceof LogisticsScreen
@@ -147,10 +191,11 @@ public final class FrontClient {
     }
 
     public FrontClient(IEventBus modBus) {
+        registerArrival();
         RadioKey.register(modBus);
         modBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.AddLayers event) ->
                 UniformLayers.dressPlayers(event));
-        ru.lastbahmut.client.audio.FrontSoundPlayer.register(() -> board != null && board.member()
+        ru.lastbahmut.client.audio.FrontSoundPlayer.register(() -> ArrivalClient.aboard() || !arriving() && board != null && board.member()
                 && !board.paused() && board.field() != null && board.field().transport().aboard());
         modBus.addListener((RegisterKeyMappingsEvent event) -> {
             event.register(OPEN);
@@ -188,6 +233,11 @@ public final class FrontClient {
                 event.setCanRender(net.neoforged.neoforge.common.util.TriState.FALSE);
         });
         Link.receive = (update, open) -> {
+            if(landingCampaign!=null) {
+                if(!landingCampaign.equals(update.campaignId()) || !update.member()
+                        || !update.phase().equals("ACTIVE")) return;
+                landingCampaign=null;
+            }
             boolean landing=arriving();
             if(!station.accept(update.campaignId(),update.phase(),update.member()))return;
             if(landing)open=false;
@@ -210,10 +260,7 @@ public final class FrontClient {
                     || !old.kit().equals(update.kit()) || old.leader()!=update.leader())) {
                 cancelInput(mc,true);
             }
-            if(arriving()) {
-                board=update;
-                return;
-            }
+            if(arriving())return;
             TacticalMap.observe(update);
             SoloHud.update(old,update);
             if(old!=null && old.member() && update.member() && old.campaignId().equals(update.campaignId())
@@ -265,6 +312,9 @@ public final class FrontClient {
             trenchHints.clear();
             world=null;
             station.reset();
+            arrivalCampaign=null;
+            landingCampaign=null;
+            ArrivalClient.reset();
             events.reset();
             focused=false;
             alerts.clear();
@@ -279,15 +329,15 @@ public final class FrontClient {
         NeoForge.EVENT_BUS.addListener(RadioKey::screen);
         NeoForge.EVENT_BUS.addListener(FrontClient::overlay);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.MovementInputUpdateEvent event)->{
-            if(arriving() || board==null || !board.member() || !board.paused()
-                    || !event.getEntity().level().dimension().equals(ru.lastbahmut.platform.MatchServer.FRONT))return;
+            if(!ArrivalClient.inScene() && (arriving() || board==null || !board.member() || !board.paused()
+                    || !event.getEntity().level().dimension().equals(ru.lastbahmut.platform.MatchServer.FRONT)))return;
             var input=event.getInput();
             input.forwardImpulse=input.leftImpulse=0;
             input.up=input.down=input.left=input.right=input.jumping=input.shiftKeyDown=false;
         });
         NeoForge.EVENT_BUS.addListener((InputEvent.InteractionKeyMappingTriggered event)->{
-            if(arriving())return;
-            if(OrderWheel.showing() || board!=null && board.member() && board.paused()) {
+            if(arriving() && !ArrivalClient.inScene())return;
+            if(ArrivalClient.inScene() || OrderWheel.showing() || board!=null && board.member() && board.paused()) {
                 event.setSwingHand(false);
                 event.setCanceled(true);
                 return;
@@ -566,6 +616,10 @@ public final class FrontClient {
         alerts.display(null);
         var mc=Minecraft.getInstance();
         Board frame=board;
+        if(ArrivalClient.inScene()) {
+            ArrivalClient.render(event.getGuiGraphics(),event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            return;
+        }
         if(arriving() || mc.screen!=null || mc.getOverlay()!=null || mc.player==null || mc.options.hideGui
                 || frame==null || !frame.member())return;
         var g=event.getGuiGraphics();

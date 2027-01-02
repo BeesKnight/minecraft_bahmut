@@ -73,6 +73,10 @@ final class Match extends SavedData {
         int schema = 2, mapVersion, buildVersion, cursor, difficulty = 1;
         String profile = "", variant = "normal", leader = "", founder="", deputy="";
         Phase phase = Phase.EMPTY;
+        ArrivalCoordinator arrival;
+        ru.lastbahmut.arrival.contract.Contract.Departure departure;
+        ru.lastbahmut.arrival.scene.Convoy.Delivery landing;
+        long openedGate;
         boolean checkAttendance;
         boolean paused, mobs, broken, combat, backupClerk;
         MillScene.State scene = new MillScene.State();
@@ -137,6 +141,21 @@ final class Match extends SavedData {
             disk=storage;
             fallback=new Checkpoint(directory.resolve("rally"));
         } catch(IOException ex) { throw new UncheckedIOException(ex); }
+        if(s.arrival!=null)bindArrival();
+        else if(s.phase==Phase.EMPTY && Boolean.getBoolean("lastbahmut.station"))enableArrival();
+    }
+
+    boolean enableArrival() {
+        if(s.phase!=Phase.EMPTY || s.arrival!=null || world==null)return false;
+        s.arrival=new ArrivalCoordinator(1L,ru.lastbahmut.arrival.contract.Contract.Rules.defaults());
+        bindArrival();
+        s.revision++;
+        checkpoint();
+        return true;
+    }
+
+    private void bindArrival() {
+        s.arrival.bind(this,new ArrivalPort(this,world));
     }
     static String id(ServerPlayer player) { return player.getUUID().toString(); }
     boolean lead(ServerPlayer player) {
@@ -180,7 +199,7 @@ final class Match extends SavedData {
         s.founder = s.leader = id(leader);
         s.phase = Phase.BUILDING;
     }
-    private void connectChronicle() {
+    void connectChronicle() {
         s.chronicle.validate(campaign.ticks());
         s.team.values().forEach(member->member.service.validate());
         s.departed.values().forEach(member->member.service.validate());
@@ -190,7 +209,7 @@ final class Match extends SavedData {
         });
         campaign.chronicle(s.chronicle);
     }
-    private void connectRoutes() {
+    void connectRoutes() {
         if(campaign!=null)campaign.fieldDamage(s.works.siege.damageLedger());
         s.transport.terrain(campaign!=null && "long".equals(s.profile)
                 ? ru.lastbahmut.maps.routing.TerrainWagons.provider(campaign.navigation()) : null);
@@ -236,6 +255,16 @@ final class Match extends SavedData {
         fresh.resetting=true;
         fresh.terrain=old.terrain;
         fresh.terrain.prepare(map.width(),map.length(),true);
+        if(old.arrival!=null) {
+            fresh.arrival=old.arrival;
+            s=fresh;
+            scene=new MillScene(s.scene);
+            builder=new MapBuilder(map,0);
+            campaign=null;
+            mill=null;
+            fresh.arrival.restart(this,new ArrivalPort(this,level));
+            return;
+        }
         for(var player:List.copyOf(level.players())) {
             String id=id(player);
             var prior=old.team.get(id);
@@ -343,7 +372,10 @@ final class Match extends SavedData {
         if(s.founder.isEmpty())s.founder=s.leader;
         scene = new MillScene(s.scene);
         UUID.fromString(s.campaignId);
-        if (s.phase == Phase.EMPTY) return;
+        if (s.phase == Phase.EMPTY) {
+            if(world!=null && s.arrival!=null)bindArrival();
+            return;
+        }
         map = BattleMap.load(s.profile);
         if (s.mapVersion != map.version()) throw new IllegalStateException("Другая редакция карты " + s.profile + ". Для нового поля создайте отдельный мир. Старый мир открывайте с прежним модом.");
         if (s.phase == Phase.BUILDING && s.buildVersion != MapBuilder.version(map)) {
@@ -355,15 +387,18 @@ final class Match extends SavedData {
         campaign = s.campaignData == null ? null : Campaign.load(s.campaignData);
         if(campaign!=null) {
             connectChronicle();
-            campaign.roster(s.team.keySet());
-            campaign.commanders(s.leader,s.deputy);
+            if(s.arrival==null || s.phase!=Phase.LOBBY) {
+                campaign.roster(s.team.keySet());
+                campaign.commanders(s.leader,s.deputy);
+            }
         }
         s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
         connectRoutes();
         s.transport.validate(this);
+        if(world!=null && s.arrival!=null)bindArrival();
         s.hamlet.validate();
-        if(campaign!=null && s.works.builders()!=campaign.workersHired())
+        if(campaign!=null && s.works.builders()!=campaign.constructionWorkers())
             throw new IllegalStateException("Construction crew does not match the reserve");
         if ((active() || s.phase == Phase.FINISHED) && (mill == null) == (campaign == null))
             throw new IllegalStateException("Missing or duplicate simulation");

@@ -103,6 +103,11 @@ final class ArrivalCoordinator {
     }
 
     ArrivalDrills drills() { return drills; }
+    void restart(Match fresh, Port endpoint) {
+        var party=flow.station().view(null);
+        next(Math.incrementExact(party.operation()),party.rules(),fresh,endpoint);
+    }
+
     boolean travelling() { return flow.left() && !flow.landed(); }
 
     boolean protectedPlayer(ServerPlayer p) {
@@ -190,6 +195,7 @@ final class ArrivalCoordinator {
         }
         var member = station.view(id).member(id).orElseThrow();
         if (!member.kit().isEmpty()) ArrivalKits.fit(p, member.kit());
+        ru.lastbahmut.network.ArrivalLink.station(p,match.s.campaignId);
         match.setDirty();
         return true;
     }
@@ -219,6 +225,7 @@ final class ArrivalCoordinator {
     private void home(ServerPlayer p) {
         drills.cancel(p);
         if (session.home(p)) {
+            ru.lastbahmut.network.ArrivalLink.close(p,match.s.campaignId);
             unregister(p.getUUID());
             if (!journalledCommand) match.checkpoint();
         } else notice(p, INVALID);
@@ -348,6 +355,7 @@ final class ArrivalCoordinator {
                             port.cue(p, Cue.STAMP, view.operation(), contract.view(id).version());
                             readers.remove(id);
                             session.removeLate(id);
+                            ru.lastbahmut.network.ArrivalLink.landed(p,match.s.campaignId);
                         } else {
                             contract.apply(id, new Request(UUID.randomUUID(), req.operation(), contract.view(id).version(),
                                     Action.REVOKE, kit, null), true);
@@ -387,7 +395,7 @@ final class ArrivalCoordinator {
             if (atStation) home(p);
             else if (Participants.enrolled(p)) {
                 Orders.issue(port.level(), p, match, "leave");
-                session.home(p);
+                if(session.home(p))ru.lastbahmut.network.ArrivalLink.close(p,match.s.campaignId);
             }
             return true;
         }

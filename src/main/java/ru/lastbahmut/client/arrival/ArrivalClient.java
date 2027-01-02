@@ -8,6 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import ru.lastbahmut.arrival.ArrivalFrame;
+import ru.lastbahmut.client.FrontClient;
 import ru.lastbahmut.arrival.ArrivalView;
 import ru.lastbahmut.arrival.contract.Contract;
 
@@ -69,7 +70,7 @@ public final class ArrivalClient {
     public static void camera(ViewportEvent.ComputeCameraAngles event) {
         var mc = Minecraft.getInstance();
         if (inScene() && mc.options.getCameraType().isFirstPerson() && mc.options.bobView().get())
-            event.setRoll(event.getRoll() + motion.roll(Util.getMillis(), steady));
+            event.setRoll(event.getRoll() + motion.roll(Util.getMillis(), steady) * FrontClient.cameraMotion());
     }
 
     /** The radio caption occupies its own row in FrontSoundPlayer. Never replay it here. */
