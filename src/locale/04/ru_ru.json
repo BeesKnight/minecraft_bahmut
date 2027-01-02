@@ -73,6 +73,7 @@
   "lastbahmut.04.rear.capacity": "Нет места",
   "lastbahmut.04.rear.closed": "Склад закрыт",
   "lastbahmut.04.rear.driver": "Нужен возница",
+  "lastbahmut.04.rear.no_path": "Нет проходимого маршрута",
   "lastbahmut.04.rear.no_store": "Нужен склад в пределах 24 блоков",
   "lastbahmut.04.rear.paused": "Приостановлено",
   "lastbahmut.04.rear.ready": "Готово",
