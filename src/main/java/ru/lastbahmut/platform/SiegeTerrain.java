@@ -173,10 +173,13 @@ final class SiegeTerrain {
         var hole=impacts.holes().stream().filter(h->nearby(p,m,h.x(),h.z()))
                 .min(Comparator.comparingDouble(h->h.distance2(p.getX(),p.getZ()))).orElse(null);
         if (nearest==null && hole==null) return reply(p,"lastbahmut.01.siege.near");
-        if (m.campaign.materials()<1) return reply(p,"lastbahmut.01.siege.material");
+        boolean digging=hole!=null && (nearest==null
+                || hole.distance2(p.getX(),p.getZ())<nearest.distance2(p.getX(),p.getZ()));
+        if (m.campaign.materials()<1 && (digging || !prepaidGate(m,nearest)))
+            return reply(p,"lastbahmut.01.siege.material");
         if (impacts.busy(id) || damage.repairs().stream().anyMatch(r->r.worker().equals(id)))
             return reply(p,"lastbahmut.01.siege.busy");
-        if (hole!=null && (nearest==null || hole.distance2(p.getX(),p.getZ())<nearest.distance2(p.getX(),p.getZ()))) {
+        if (digging) {
             if(duty)return reply(p,"lastbahmut.01.siege.engineer");
             if(!impacts.assign(hole,id,m.time()))return reply(p,"lastbahmut.01.siege.assigned");
             return reply(p,"lastbahmut.01.siege.restore");
@@ -190,6 +193,14 @@ final class SiegeTerrain {
             return reply(p,"lastbahmut.01.siege.duty");
         }
         return reply(p,"lastbahmut.01.siege.restore");
+    }
+
+    private static boolean humanGate(Match m,Damage d) {
+        return d.gate() && Math.abs(d.z()-m.map.spawn(true).z())<=38;
+    }
+
+    private static boolean prepaidGate(Match m,Damage d) {
+        return humanGate(m,d) && m.campaign.settlement().prepaidGate(d.id());
     }
 
     private static boolean nearby(ServerPlayer p,Match m,int x,int z) {
@@ -260,31 +271,43 @@ final class SiegeTerrain {
                 if (m.time()%20==0) worker.displayClientMessage(Component.translatable("lastbahmut.01.siege.occupied"),true);
                 continue;
             }
-            if (!m.campaign.spendMaterial(1)) {
+            if (!finishManual(level,m,damage,task)) {
                 damage.interrupt(task);
                 if(task.duty())m.campaign.releaseWorkers(1);
                 worker.displayClientMessage(Component.translatable("lastbahmut.01.siege.material"),true);
                 continue;
             }
-            if (!damage.finish(task,m.time())) throw new IllegalStateException("Двойное завершение расчистки.");
-            if(task.duty())m.campaign.releaseWorkers(1);
-            restore(level,d);
-            update(m,damage);
-            m.note(ru(d.gate()?"lastbahmut.01.siege.gate_fixed":"lastbahmut.01.siege.road_fixed",d.x(),d.z()));
-            m.s.revision++;
         }
         if(m.time()%20!=0 || !m.s.profile.equals("long") || m.campaign.paused())return;
         for(var d:damage.damage()) {
-            if(!d.gate() || Math.abs(d.z()-m.map.spawn(false).z())>38)continue;
-            boolean clear=level.players().stream().noneMatch(p->p.isAlive() && !p.isSpectator()
-                    && p.distanceToSqr(d.x()+.5,m.map.feet(d.x(),d.z()),d.z()+.5)<=144)
-                    && ready(level,d.x(),d.z(),8) && !occupied(level,m,d);
-            if(m.campaign.mendGate(damage,d.id(),clear)) {
+            if(!d.gate())continue;
+            boolean human=humanGate(m,d);
+            if(!human && Math.abs(d.z()-m.map.spawn(false).z())>38)continue;
+            boolean clear=ready(level,d.x(),d.z(),8) && !occupied(level,m,d);
+            if(!human && clear)clear=level.players().stream().noneMatch(p->p.isAlive() && !p.isSpectator()
+                    && p.distanceToSqr(d.x()+.5,m.map.feet(d.x(),d.z()),d.z()+.5)<=144);
+            boolean repaired=human ? m.campaign.settlement().restoreGate(damage,d.id(),clear)
+                    : m.campaign.mendGate(damage,d.id(),clear);
+            if(repaired) {
                 restore(level,d);
                 update(m,damage);
                 m.s.revision++;
             }
         }
+    }
+
+    /** The caller has checked the worker, the deadline and the physical clearance. */
+    static boolean finishManual(ServerLevel level,Match m,BattleDamage damage,BattleDamage.Repair task) {
+        var d=damage.damage(task.damage());
+        if(d==null || !damage.repairs().contains(task) || m.time()<task.due())return false;
+        if(!prepaidGate(m,d) && !m.campaign.spendMaterial(1))return false;
+        if(!damage.finish(task,m.time()))throw new IllegalStateException("Двойное завершение расчистки.");
+        if(task.duty())m.campaign.releaseWorkers(1);
+        restore(level,d);
+        update(m,damage);
+        m.note(ru(d.gate()?"lastbahmut.01.siege.gate_fixed":"lastbahmut.01.siege.road_fixed",d.x(),d.z()));
+        m.s.revision++;
+        return true;
     }
 
     private static void restore(ServerLevel level,Damage d) {
