@@ -4,6 +4,9 @@ import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.toasts.RecipeToast;
+import net.minecraft.client.gui.components.toasts.Toast;
+import net.minecraft.client.gui.components.toasts.TutorialToast;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -29,7 +32,7 @@ final class StationScreen extends Screen {
     private final Consumer<Request> sender;
     private final boolean board;
     private ClientLevel station;
-    private int x, y;
+    private int x, y, reserved;
     private float scale;
 
     StationScreen(ArrivalView initial, Consumer<Request> sender) {
@@ -66,11 +69,26 @@ final class StationScreen extends Screen {
         if (minecraft.level != station || minecraft.player == null || !minecraft.player.isAlive()) onClose();
     }
 
+    private int notifications() {
+        var toasts = minecraft.getToasts();
+        var tutorial = toasts.getToast(TutorialToast.class, Toast.NO_TOKEN);
+        var recipe = toasts.getToast(RecipeToast.class, Toast.NO_TOKEN);
+        return (tutorial == null ? 0 : tutorial.height()) + (recipe == null ? 0 : recipe.height());
+    }
+
+    private void arrange() {
+        // A disappearing toast must not shift a signature button under the pointer.
+        reserved = Math.max(reserved, notifications());
+        var layout = layout(width, height, reserved);
+        scale = layout.scale();
+        x = layout.x();
+        y = layout.y();
+        for (var child : children()) if (child instanceof Entry entry) entry.place();
+    }
+
     @Override protected void init() {
         station = minecraft.level;
-        scale = (float)Math.min(1.45, Math.min(width / (W + 12.), height / (H + 14.)));
-        x = Math.round((width - scale * W) / 2);
-        y = Math.round((height - scale * H) / 2);
+        arrange();
         switch (book.sheet.page()) {
             case CONTRACT -> {
                 button(193, 201, 158, 21, () -> label(book.self().signed() ? "revoke" : "sign"),
@@ -114,16 +132,28 @@ final class StationScreen extends Screen {
         final BooleanSupplier enabled;
         final Runnable press;
         final Field field;
+        final int left, top, w, h;
 
         Entry(int left, int top, int w, int h, Supplier<Component> text, BooleanSupplier enabled,
               Runnable press, Field field) {
-            super(StationScreen.this.x + Math.round(left * scale), StationScreen.this.y + Math.round(top * scale),
-                    Math.round(w * scale), Math.round(h * scale), text.get());
+            super(0, 0, 0, 0, text.get());
+            this.left = left;
+            this.top = top;
+            this.w = w;
+            this.h = h;
+            place();
             this.text = text;
             this.enabled = enabled;
             this.press = press;
             this.field = field;
             active = enabled.getAsBoolean();
+        }
+
+        void place() {
+            setX(StationScreen.this.x + Math.round(left * scale));
+            setY(StationScreen.this.y + Math.round(top * scale));
+            setWidth(Math.round(w * scale));
+            setHeight(Math.round(h * scale));
         }
 
         @Override public void onPress() { if (enabled.getAsBoolean()) press.run(); }
@@ -138,7 +168,6 @@ final class StationScreen extends Screen {
             Component message = text.get();
             Component heading = field == null ? Component.empty() : p(field.name().toLowerCase(Locale.ROOT));
             setMessage(field == null ? message : heading.copy().append(" · ").append(message));
-            int w = Math.round(getWidth() / scale), h = Math.round(getHeight() / scale);
             var poses = g.pose();
             poses.pushPose();
             poses.translate(getX(), getY(), 0);
@@ -198,6 +227,8 @@ final class StationScreen extends Screen {
 
     @Override public void render(GuiGraphics g, int mx, int my, float partial) {
         if (book.view().member(book.sheet.self()).isEmpty()) { onClose(); return; }
+        // A new toast can arrive while a reader is already at the desk.
+        if (notifications() > reserved) arrange();
         g.fill(0, 0, width, height, 0x50090703);
         g.pose().pushPose();
         g.pose().translate(x, y, 0);

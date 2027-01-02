@@ -639,7 +639,7 @@ final class TransportService {
     }
 
     void project(ServerLevel level,Match m,List<ServerPlayer> players) {
-        if(m.map.id().equals("long") && m.time()%2==0)models.passengers(level,m,players,vehicles(m),rides);
+        if(m.map.id().equals("long"))models.passengers(level,m,players,vehicles(m),rides);
     }
     void clear() {
         seats.values().forEach(Entity::discard);
