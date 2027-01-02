@@ -50,9 +50,11 @@ final class CampaignRescue {
                     (open?" · свободно "+campaign.rescue().freeFieldBeds(campaign.ticks())+"/2":" · закрыт"),
                     open?0xff81edd5:0xff908b7f,"care"));
         }
-        for(var w:campaign.withdrawal().wagons())
+        for(var w:campaign.withdrawal().wagons()) {
+            if(w.staging())continue;
             marks.add(new Board.Mark((int)w.x(),(int)w.z(),(w.relief()?"Помощь":"Отход")+" №"+w.id()%100+
-                    " • "+w.phase(),w.broken()?0xffff776e:0xffffc66a,"wagon"));
+                    " • "+w.phase(),w.broken()?0xffff776e:0xffffc66a,"wagon",false,false,w.labelKey(),w.labelArgs()));
+        }
         for (var t : campaign.rescue().wagons())
             marks.add(new Board.Mark((int)t.x(),(int)t.z(),"✚ " + t.id() + " • " + stage(t),0xff66e5af,"wagon"));
         for (var p : campaign.rescue().patients()) {
