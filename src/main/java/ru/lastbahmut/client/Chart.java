@@ -9,6 +9,7 @@ import ru.lastbahmut.api.Board.Mark;
 import ru.lastbahmut.maps.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import ru.lastbahmut.client.ui.Texts;
 import static ru.lastbahmut.client.Ink.*;
 
 /** Only static cartography is cached. Never cache another player's intelligence or world state here. */
@@ -29,37 +30,67 @@ final class Chart {
         CACHE.clear();
     }
     final BattleMap map;
-    final List<Mark> sites=new ArrayList<>();
-    private record Sheet(NativeImage image,Atlas.Ground mask) {}
+    private final List<Mark> sites=new ArrayList<>();
+    private net.minecraft.locale.Language language;
+    List<Mark> sites() {
+        var current=net.minecraft.locale.Language.getInstance();
+        if(current!=language) {
+            sites.clear();
+            loadSites(map.id());
+            language=current;
+        }
+        return sites;
+    }
+    private void loadSites(String profile) {
+        add("bridge","bridge"); add("hospital","hospital");
+        add("mill","mill"); add("fort","base"); add("citadel","base");
+        if(profile.equals("mill")){
+            add("yard","crate");add("ward","crate");
+            add("westA","point");add("westB","point");
+            add("waypost","base");add("outpost","base");
+            add("guard","base");add("ferry","point");
+            add("battery","work");
+        }
+        add("farm","point"); add("store","crate"); add("barracks","base");
+        add("bunker","base"); add("workshop","work");
+        add("farmEast","point"); add("sawmill","work");
+        add("village","point"); add("ruin","point");
+        add("bakery","point"); add("quarry","work"); add("coal","work");
+        add("mine","work"); add("arsenal","crate");
+        add("ironworks","work"); add("stronghold","base");
+        add("fieldHospital","hospital"); add("cityHospital","hospital");
+        add("cityStore","crate"); add("passMine","work");
+        if(profile.equals("long")) {
+            for(String id:List.of("cityForge","largeSawmill","foundry","lineWest","lineEast","gunWest",
+                    "gunEast","outworks","enemyBunker","enemyBarracks","enemyStore","necropolis"))
+                add(id,"work");
+        }
+        add("passWest","point"); add("siege","work");
+    }
+    record Ladder(int x,int z,int low,int high) {}
+    List<Ladder> ladders=List.of();
+    private record Sheet(NativeImage image,Atlas.Ground mask,List<Ladder> ladders) {}
+
+    /** Printed access symbols, never a promise that an entrance is still passable. */
+    private static List<Ladder> access(MapPlan plan) {
+        var result=new LinkedHashMap<Long,Ladder>();
+        for(var f:plan.fills())switch(f.tile()) {
+            case LADDER_NORTH,LADDER_EAST,LADDER_SOUTH,LADDER_WEST -> {
+                for(int x=f.x();x<f.x()+f.dx();x++)for(int z=f.z();z<f.z()+f.dz();z++) {
+                    var ladder=new Ladder(x,z,f.y(),f.y()+f.dy()-1);
+                    result.merge(((long)x<<32)|(z&0xffffffffL),ladder,
+                            (a,b)->new Ladder(a.x,a.z,Math.min(a.low,b.low),Math.max(a.high,b.high)));
+                }
+            }
+            default -> {}
+        }
+        return List.copyOf(result.values());
+    }
     private volatile boolean disposed;
     private ResourceLocation texture;
     Atlas.Ground atlas=Atlas.Ground.EMPTY;
     private Chart(String profile) {
         map=BattleMap.load(profile);
-        add("bridge","Мост","bridge"); add("hospital","Госпиталь","hospital");
-        add("mill","Мельница","mill"); add("fort","Крепость","base"); add("citadel","Цитадель","base");
-        if(profile.equals("mill")){
-            add("yard","Погрузка","crate");add("ward","Приёмка","crate");
-            add("westA","Объезд","point");add("westB","Развилка","point");
-            add("waypost","Застава","base");add("outpost","Редут","base");
-            add("guard","Дозор","base");add("ferry","Переправа","point");
-            add("battery","Батарея","work");
-        }
-        add("farm","Ферма","point"); add("store","Склад","crate"); add("barracks","Казарма","base");
-        add("bunker","Бункер","base"); add("workshop","Полковая кузница","work");
-        add("farmEast","Восточная ферма","point"); add("sawmill","Лесопилка","work");
-        add("village","Деревня","point"); add("ruin","Развалины","point");
-        add("bakery","Пекарня","point"); add("quarry","Карьер","work"); add("coal","Уголь","work");
-        add("mine","Рудник","work"); add("arsenal","Арсенал","crate");
-        add("ironworks","Железоделательный завод","work"); add("stronghold","Форт","base");
-        add("fieldHospital","Лазарет","hospital"); add("cityHospital","Госпиталь","hospital");
-        add("cityStore","Городской склад","crate"); add("passMine","Шахта","work");
-        if(profile.equals("long")) {
-            for(String id:List.of("cityForge","largeSawmill","foundry","lineWest","lineEast","gunWest",
-                    "gunEast","outworks","enemyBunker","enemyBarracks","enemyStore","necropolis"))
-                add(id,ru.lastbahmut.maps.Workstations.title(id),"work");
-        }
-        add("passWest","Перевал","point"); add("siege","Осадный цех","work");
         var client=Minecraft.getInstance();
         CompletableFuture.supplyAsync(this::prepare)
                 .thenAcceptAsync(this::upload,client)
@@ -68,13 +99,14 @@ final class Chart {
                     return null;
                 });
     }
-    private void add(String key,String label,String kind) {
+    private void add(String key,String kind) {
         var p=map.points().get(key);
-        if(p!=null) sites.add(new Mark(p.x(),p.z(),label,kind.equals("hospital")?SEA:PAPER,kind));
+        if(p!=null) sites.add(new Mark(p.x(),p.z(),Texts.get("map.site."+key.toLowerCase(Locale.ROOT)),kind.equals("hospital")?SEA:PAPER,kind));
     }
     /** The worker owns both buffers until it hands the native pixels to the client thread. */
     private Sheet prepare() {
         if(disposed) return null;
+        var plan=MapPlan.forMap(map);
         Atlas data=Atlas.render(map);
         if(disposed) return null;
         NativeImage pixels=new NativeImage(data.width(),data.height(),false);
@@ -85,7 +117,7 @@ final class Chart {
                 int c=rgb[i++];
                 pixels.setPixelRGBA(x,z,(c&0xff00ff00)|((c&255)<<16)|((c>>>16)&255));
             }
-            return new Sheet(pixels,data.ground());
+            return new Sheet(pixels,data.ground(),access(plan));
         } catch(Throwable error) {
             pixels.close();
             throw error;
@@ -104,6 +136,7 @@ final class Chart {
             surface=new DynamicTexture(sheet.image);
             Minecraft.getInstance().getTextureManager().register(location,surface);
             atlas=sheet.mask;
+            ladders=sheet.ladders;
             texture=location;
         } catch(Throwable error) {
             if(surface==null) sheet.image.close();

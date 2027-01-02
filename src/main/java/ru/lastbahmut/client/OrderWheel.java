@@ -5,89 +5,139 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.lwjgl.glfw.GLFW;
-import ru.lastbahmut.network.Link;
+import ru.lastbahmut.client.orders.FormationSketch;
+import ru.lastbahmut.client.orders.WheelLayout;
+import ru.lastbahmut.client.uniform.FieldIcon;
 import ru.lastbahmut.core.Playtest;
+import ru.lastbahmut.military.CommandPlan;
+import ru.lastbahmut.network.Link;
+import ru.lastbahmut.platform.MatchServer;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import static ru.lastbahmut.client.FrontClient.board;
 import static ru.lastbahmut.client.Ink.*;
+import static ru.lastbahmut.client.orders.WheelLayout.*;
+import static ru.lastbahmut.client.ui.Texts.get;
 
 /** Only releases the pointer. No Screen, pause or release of the player's movement keys. */
 final class OrderWheel {
-    record Order(String name, String label, String icon) {}
-    static final List<Order> ORDERS=List.of(
-            new Order("follow","За мной","friend"), new Order("hold","Держать","base"),
-            new Order("assault","Штурм","squad"), new Order("retreat","Отойти","pin"),
-            new Order("cover","Прикрытие","flag"), new Order("patrol","Патруль","intel"));
-    private static final int SECTORS=4;
-    private static final double STEP=2*Math.PI/SECTORS;
-    static String label(String action) {
-        for(var order:ORDERS) if(order.name.equals(action)) return order.label;
-        return action;
+    record Order(String name,String icon) {
+        String label() {return get("orders."+name);}
+        String shortLabel() {
+            return switch(name) {
+                case "hold","retreat" -> get("orders.short."+name);
+                default -> label();
+            };
+        }
     }
-    private static final int R=108, HUB=42;
-    private static final int CENTER=-1, GAP=-2, RIM=-3, OUT=-4;
-    private record Run(int x, int y, int width, int part) {}
-    private static final List<Run> SHAPE=shape();
+    // Preserve the headquarters list order and the field shortcuts at twelve and six o'clock.
+    static final List<Order> ORDERS=List.of(
+            new Order("follow","friend"),new Order("hold","base"),new Order("assault","squad"),
+            new Order("retreat","pin"),new Order("cover","flag"),new Order("patrol","intel"));
+    private static final List<Order> RING=List.of(ORDERS.get(0),ORDERS.get(1),ORDERS.get(4),
+            ORDERS.get(2),ORDERS.get(3),ORDERS.get(5));
+    static String label(String action) {
+        for(var order:ORDERS)if(order.name.equals(action))return order.label();
+        return get("orders.unknown");
+    }
     private static final QuickOrders.Memory memory=new QuickOrders.Memory();
     static boolean toggleOnly;
     private static boolean resumePointer;
     private static OrderWheel active;
     private final ClientLevel level;
     private final boolean leader;
+    private final String kit;
     private final QuickOrders input;
+    private final BlockPos block;
+    private final BlockState support;
+    private final String cover;
     private final Playtest.Participant participant;
     private final long opened;
+    private int keyboard=-1;
+    private Pointer lastMouse;
+    private boolean confirmVisible;
 
     private static void close(boolean submitted) {
         if(active==null)return;
+        FrontClient.discardActions();
         if(active.participant!=null)Playtest.log(Playtest.wheel(active.participant,active.opened,
                 active.input.chosen(),submitted,Util.getMillis()-active.input.pressed));
         active.input.cancel();
         active=null;
     }
 
-    private OrderWheel(Minecraft mc,QuickOrders.Target target) {
+    private OrderWheel(Minecraft mc,BlockHitResult hit) {
         level=mc.level;
         participant=Playtest.ENABLED?new Playtest.Participant(board.field().number(),board.kit(),board.profile()):null;
         opened=board.ticks();
         leader=board.leader();
+        kit=board.kit();
+        block=hit==null?null:hit.getBlockPos().immutable();
+        support=block==null?null:level.getBlockState(block);
+        var target=block==null?null:new QuickOrders.Target(block.getX(),
+                (int)Math.floor(hit.getLocation().y),block.getZ());
+        cover=coverAt(target);
         input=new QuickOrders(memory,board.campaignId(),board.revision(),board.squads(),
                 board.field().commands(),target,Util.getMillis());
         if(toggleOnly)input.lock();
     }
+
+    private static String coverAt(QuickOrders.Target target) {
+        if(target!=null)for(var plot:board.field().workshop().plots()) {
+            if(!plot.ready() || plot.health()<=0 || !plot.plan().covers(target.x(),target.z()))continue;
+            switch(plot.plan().kind()) {
+                case FORT,BUNKER -> {return "orders.fort";}
+                case DITCH,TRENCH -> {return "orders.trench";}
+                case WALL -> {return "orders.wall";}
+            }
+        }
+        return "";
+    }
+
     private static boolean available(Minecraft mc) {
         return mc.screen==null && mc.getOverlay()==null && mc.isWindowActive() && !mc.options.hideGui
+                && mc.level!=null && mc.level.dimension().equals(MatchServer.FRONT)
                 && mc.player!=null && mc.player.isAlive() && !mc.player.isSpectator() && !mc.player.isUsingItem()
                 && board!=null && board.member() && !board.paused() && board.phase().equals("ACTIVE")
-                && !board.squads().isEmpty();
+                && !board.field().casualty() && !board.field().stalled()
+                && !FrontClient.arriving() && !board.squads().isEmpty();
     }
     static void open(Minecraft mc) {
         if(active!=null) {cancel(mc);return;}
         if(mc.screen!=null || mc.player==null || board==null || !board.member()
-                || FieldBindings.blocked(FrontClient.WHEEL))return;
+                || FrontClient.arriving() || FieldBindings.blocked(FrontClient.WHEEL))return;
         if(!available(mc)) {
-            if(board.squads().isEmpty())mc.player.displayClientMessage(
-                    Component.literal("Для быстрых приказов нужен свой отряд в кампании"), true);
+            if(board.squads().isEmpty() && mc.isWindowActive() && !mc.options.hideGui)
+                mc.player.displayClientMessage(Component.literal(get("orders.empty")),true);
             return;
         }
-        QuickOrders.Target target=null;
+        BlockHitResult target=null;
         if(mc.player.pick(96,1,false) instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
             var p=hit.getBlockPos();
-            if(p.getX()>=0 && p.getX()<board.width() && p.getZ()>=0 && p.getZ()<board.length())
-                target=new QuickOrders.Target(p.getX(),p.getZ());
+            if(p.getX()>=0 && p.getX()<board.width() && p.getZ()>=0 && p.getZ()<board.length()
+                    && mc.level.hasChunkAt(p))target=hit;
         }
+        FrontClient.discardActions();
         active=new OrderWheel(mc,target);
         resumePointer=false;
         mc.mouseHandler.releaseMouse();
+        var window=mc.getWindow();
+        var layout=WheelLayout.fit(window.getGuiScaledWidth(),window.getGuiScaledHeight(),FrontClient.textScale);
+        if(layout.y()<window.getGuiScaledHeight()*.5f) {
+            // On short screens the hub sits just above the crosshair. Give each direction equal travel.
+            GLFW.glfwSetCursorPos(window.getWindow(),window.getScreenWidth()*.5,
+                    layout.y()*window.getScreenHeight()/window.getGuiScaledHeight());
+        }
     }
     static boolean showing() { return active!=null; }
     static void remember(long id) {
@@ -101,10 +151,12 @@ final class OrderWheel {
         if(board!=null)selected();
         if(active==null)return;
         if(!available(mc) || mc.level!=active.level)cancel(mc);
-        else if(board.leader()!=active.leader ||
-                !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands())) {
+        else if(board.leader()!=active.leader || !board.kit().equals(active.kit)
+                || active.block!=null && (!mc.level.hasChunkAt(active.block)
+                || mc.level.getBlockState(active.block)!=active.support)
+                || !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands())) {
             cancel(mc);
-            Link.notice.accept("Приказ отменён · обстановка изменилась. Выберите отряд ещё раз.");
+            Link.notice.accept(get("orders.changed"));
         }
     }
 
@@ -115,6 +167,10 @@ final class OrderWheel {
     }
 
     static void screen(ScreenEvent.Opening event) {
+        if(FrontClient.arriving() && FrontClient.fieldScreen(event.getNewScreen())) {
+            event.setCanceled(true);
+            return;
+        }
         resumePointer=false;
         if(active==null)return;
         var mc=Minecraft.getInstance();
@@ -130,13 +186,11 @@ final class OrderWheel {
         if(mc.screen!=null || mc.player==null || !mc.player.isAlive() || mc.level==null
                 || mc.mouseHandler.isMouseGrabbed() || active!=null)return;
         if(!mc.isWindowActive() || mc.getOverlay()!=null) {resumePointer=true;return;}
-        // Flush the pointer's last movement while ungrabbed so it cannot turn the camera.
         mc.mouseHandler.handleAccumulatedMovement();
         mc.mouseHandler.grabMouse();
     }
     static void cancel(Minecraft mc) {
         if(active==null)return;
-        FrontClient.discardActions();
         close(false);
         grab(mc);
     }
@@ -144,20 +198,53 @@ final class OrderWheel {
     static void key(InputEvent.Key event) {
         var mc=Minecraft.getInstance();
         int key=event.getKey(),scan=event.getScanCode(),action=event.getAction();
+        if(FrontClient.arriving()) {
+            if(FrontClient.WHEEL.matches(key,scan))FrontClient.WHEEL.consumeClick();
+            cancel(mc);
+            return;
+        }
         if(FrontClient.WHEEL.matches(key,scan)) {
             boolean pressed=FrontClient.WHEEL.consumeClick();
             if(action==GLFW.GLFW_PRESS && pressed)open(mc);
             if(action==GLFW.GLFW_RELEASE)release(mc);
             return;
         }
-        if(active==null || action==GLFW.GLFW_RELEASE || key<'0' || key>'5')return;
-        for(var slot:mc.options.keyHotbarSlots)if(slot.matches(key,scan))slot.consumeClick();
-        if(action==GLFW.GLFW_PRESS)active.input.choose(key-'0');
+        if(active==null || action==GLFW.GLFW_RELEASE)return;
+        check(mc);
+        if(active==null)return;
+        if(key>='0' && key<='5') {
+            for(var slot:mc.options.keyHotbarSlots)if(slot.matches(key,scan))slot.consumeClick();
+            if(action==GLFW.GLFW_PRESS) {
+                active.input.lock();
+                active.input.choose(key-'0');
+            }
+            return;
+        }
+        if(action!=GLFW.GLFW_PRESS)return;
+        var wheel=active;
+        switch(key) {
+            case GLFW.GLFW_KEY_LEFT,GLFW.GLFW_KEY_RIGHT -> {
+                wheel.input.browse();
+                wheel.lastMouse=pointer(mc);
+                int start=wheel.keyboard>=0?wheel.keyboard:part(wheel.lastMouse.x,wheel.lastMouse.y);
+                wheel.keyboard=WheelLayout.next(start,key==GLFW.GLFW_KEY_LEFT);
+            }
+            case GLFW.GLFW_KEY_ENTER,GLFW.GLFW_KEY_KP_ENTER -> {
+                if(wheel.keyboard<0 || !pointer(mc).equals(wheel.lastMouse))return;
+                if(wheel.confirmVisible && !wheel.input.pending().isEmpty())wheel.finish(mc,wheel.input.confirm());
+                else wheel.pick(mc,wheel.keyboard);
+            }
+        }
     }
     static void button(InputEvent.MouseButton.Pre event) {
         var mc=Minecraft.getInstance();
         int button=event.getButton();
+        if(FrontClient.arriving()) {
+            cancel(mc);
+            return;
+        }
         if(FrontClient.WHEEL.matchesMouse(button) && mc.screen==null && board!=null && board.member()) {
+            if(FieldBindings.blocked(FrontClient.WHEEL))return;
             event.setCanceled(true);
             if(event.getAction()==GLFW.GLFW_PRESS)open(mc);
             else release(mc);
@@ -171,29 +258,28 @@ final class OrderWheel {
     }
     static void scroll(InputEvent.MouseScrollingEvent event) {
         if(active==null)return;
+        check(Minecraft.getInstance());
+        if(active==null)return;
         event.setCanceled(true);
+        active.input.lock();
         active.input.cycle(-(int)Math.signum(event.getScrollDeltaY()));
     }
 
     private record Pointer(double x,double y) {}
-    private static float scale(int width,int height) {
-        return Math.min(1.2f*FrontClient.textScale/100,Math.min(width/310f,height/300f));
-    }
     private static Pointer pointer(Minecraft mc) {
         var w=mc.getWindow();
         int width=w.getGuiScaledWidth(),height=w.getGuiScaledHeight();
-        float s=scale(width,height);
-        return new Pointer((mc.mouseHandler.xpos()/w.getScreenWidth()-.5)*width/s,
-                (mc.mouseHandler.ypos()/w.getScreenHeight()-.5)*height/s);
+        var layout=WheelLayout.fit(width,height,FrontClient.textScale);
+        return new Pointer(layout.localX(mc.mouseHandler.xpos()/w.getScreenWidth()*width),
+                layout.localY(mc.mouseHandler.ypos()/w.getScreenHeight()*height));
     }
-    private static String action(int part) {return part>=0?ORDERS.get(part).name:"";}
+    private static String action(int part) {return part>=0?RING.get(part).name:"";}
     private static void release(Minecraft mc) {
         check(mc);
         if(active==null || active.input.fixed())return;
         var p=pointer(mc);
         var wheel=active;
-        String action=action(wheel.hover(p));
-        wheel.finish(mc,wheel.input.release(Util.getMillis(),action));
+        wheel.finish(mc,wheel.input.release(Util.getMillis(),action(part(p.x,p.y))));
     }
     static void click(Minecraft mc,int button,double x,double y) {
         check(mc);
@@ -201,8 +287,14 @@ final class OrderWheel {
         if(button==GLFW.GLFW_MOUSE_BUTTON_RIGHT) {cancel(mc);return;}
         if(button!=GLFW.GLFW_MOUSE_BUTTON_LEFT)return;
         var wheel=active;
-        boolean confirm=!wheel.input.pending().isEmpty() && hit(x,y,-144,114,288,23);
-        wheel.finish(mc,confirm?wheel.input.confirm():wheel.input.click(action(part(x,y))));
+        wheel.keyboard=-1;
+        if(wheel.confirmVisible && !wheel.input.pending().isEmpty() && WheelLayout.button(x,y,CONFIRM_Y))
+            wheel.finish(mc,wheel.input.confirm());
+        else wheel.pick(mc,part(x,y));
+    }
+    private void pick(Minecraft mc,int sector) {
+        confirmVisible=false;
+        finish(mc,input.click(action(sector)));
     }
     private void finish(Minecraft mc,String command) {
         if(!input.closed())return;
@@ -210,116 +302,137 @@ final class OrderWheel {
             cancel(mc);
             return;
         }
-        FrontClient.discardActions();
+        long revision=input.revision;
         close(true);
         grab(mc);
-        Link.command(input.revision,command);
-    }
-    private int hover(Pointer pointer) {
-        double x=pointer.x,y=pointer.y;
-        // For a held gesture, moving past the ring still points in the chosen direction.
-        double r=Math.hypot(x,y);
-        if(!input.fixed() && r>R-2)return part(x*80/r,y*80/r);
-        return part(x,y);
+        Link.command(revision,command);
     }
 
-    // Paint and hit testing use the same polar coordinates, including the gaps.
-    private static int part(double x,double y) {
-        double r=Math.hypot(x,y);
-        if(r>R)return OUT;
-        if(r>R-2 || Math.abs(r-HUB)<1)return RIM;
-        if(r<HUB)return CENTER;
-        double a=Math.atan2(x,-y)/STEP;
-        int n=(int)Math.round(a);
-        if((.5-Math.abs(a-n))*STEP*r<1.6)return GAP;
-        return Math.floorMod(n,SECTORS);
-    }
-    private static List<Run> shape() {
-        var runs=new ArrayList<Run>();
-        for(int y=-R;y<=R;y++) {
-            int from=-R,prev=OUT;
-            for(int x=-R;x<=R+1;x++){
-                int next=part(x,y);
-                if(next==prev)continue;
-                if(prev!=OUT)runs.add(new Run(from,y,x-from,prev));
-                prev=next;
-                from=x;
-            }
-        }
-        return List.copyOf(runs);
-    }
     static void render(GuiGraphics g) {
         var mc=Minecraft.getInstance();
         check(mc);
         if(active!=null)active.paint(g,pointer(mc));
     }
     private void paint(GuiGraphics g,Pointer pointer) {
-        int hover=hover(pointer);
-        float s=scale(g.guiWidth(),g.guiHeight());
+        if(!pointer.equals(lastMouse))keyboard=-1;
+        int hover=keyboard>=0?keyboard:part(pointer.x,pointer.y);
+        var layout=WheelLayout.fit(g.guiWidth(),g.guiHeight(),FrontClient.textScale);
         g.drawManaged(()->{
             g.pose().pushPose();
-            g.pose().translate(g.guiWidth()*.5f,g.guiHeight()*.5f,0);
-            g.pose().scale(s,s,1);
+            g.pose().translate(layout.x(),layout.y(),0);
+            g.pose().scale(layout.scale(),layout.scale(),1);
             for(var run:SHAPE) {
-                int ink=switch(run.part) {
-                    case CENTER -> hover==CENTER?HOVER:DEEP;
-                    case RIM -> EDGE;
+                int ink=switch(run.part()) {
+                    case RIM -> BRASS;
                     case GAP -> DEEP;
-                    default -> run.part==hover?GOLD:run.part%2==0?0xea202c25:0xea303e34;
+                    default -> run.part()==hover?GOLD:run.part()%2==0?0xee202c25:0xee303e34;
                 };
-                box(g,run.x,run.y,run.width,1,ink);
+                box(g,run.x(),run.y(),run.width(),1,ink);
             }
             for(int i=0;i<SECTORS;i++) {
-                int x=(int)Math.round(Math.sin(i*STEP)*74), y=-(int)Math.round(Math.cos(i*STEP)*75);
-                Order order=ORDERS.get(i);
-                boolean blocked=!input.blocked(order.name).isEmpty();
-                icon(g,order.icon,x,y-7,i==hover?DEEP:blocked?EDGE:GOLD);
-                mid(g,order.label,x,y+3,i==hover?DEEP:blocked?SOFT:PAPER);
+                int x=labelX(i),y=labelY(i);
+                Order order=RING.get(i);
+                boolean blocked=input.blocked(order.name)!=QuickOrders.Denial.NONE;
+                icon(g,blocked?"close":order.icon,x,y-7,i==hover?DEEP:blocked?SOFT:GOLD);
+                mid(g,order.shortLabel(),x,y+3,i==hover?DEEP:blocked?SOFT:PAPER);
             }
-            String name=input.chosen()==QuickOrders.NONE?"Выбор 1–5":
-                    input.chosen()==QuickOrders.MOBILE?"Мобильные "+input.size():"Отряд №"+input.chosen();
-            icon(g,"squad",0,-14,SEA);
-            mid(g,fit(name,74),0,-1,PAPER);
-            mid(g,"Отмена",0,12,SEA);
-            String location=input.target==null?"Укажите землю":"Прицел   "+input.target.x()+" / "+input.target.z();
-            String warning=input.blocked(action(hover));
-            String hint=!warning.isEmpty()?warning:hover==0?"Следовать за вами":location;
-            panel(g,-111,-135,222,21,DEEP,EDGE);
-            mid(g,hint,0,-128,warning.isEmpty()?GOLD:RED);
-            int queued=input.queued();
-            if(!input.pending().isEmpty()) {
-                boolean over=hit(pointer.x,pointer.y,-144,114,288,23);
-                panel(g,-144,114,288,23,over?GOLD:DEEP,GOLD);
-                mid(g,"ЛКМ  ·  "+label(input.pending())+"  ·  Снять этапов "+queued,0,121,over?DEEP:GOLD);
-            } else {
-                panel(g,-144,112,288,31,DEEP,LINE);
-                mid(g,"Колесо или 1–5  отряд    0  мобильные",0,117,SEA);
-                String confirm=input.fixed()?"ЛКМ":"Отпустите "+FrontClient.WHEEL.getTranslatedKeyMessage().getString();
-                mid(g,fit(queued>0?"Снимет этапов "+queued+"  ·  потребуется ЛКМ":confirm+"  ·  ПКМ или Esc  отмена",278),
-                        0,130,queued>0?GOLD:PAPER);
-            }
+            recipient(g);
+            intent(g,pointer,hover);
             g.pose().popPose();
         });
     }
 
+    private void recipient(GuiGraphics g) {
+        int x=-SIDE-CARD/2;
+        String name=input.chosen()==QuickOrders.NONE?get("orders.choose"):
+                input.chosen()==QuickOrders.MOBILE?get("orders.mobile",input.size()):get("orders.squad",input.chosen());
+        var plan=input.plan();
+        boolean group=input.chosen()==QuickOrders.MOBILE && input.size()>0;
+        int top=group?-31-12*input.size():plan==null?-31:-57;
+        boolean switching=input.count()>1 || input.chosen()<=0;
+        box(g,-SIDE-CARD,top,CARD,(switching?55:24)-top,0xef15221d);
+        mid(g,fit(name,CARD-8),x,top+6,GOLD);
+        if(input.size()>0)mid(g,get("orders.people",input.present(),input.initial()),x,top+19,PAPER);
+        if(group) {
+            int row=top+35;
+            for(var id:input.selected()) {
+                mid(g,get("orders.squad",id),x,row,SEA);
+                row+=12;
+            }
+        } else if(plan!=null) {
+            var formation=plan.narrow()?CommandPlan.Formation.COLUMN:plan.formation();
+            int n=Math.min(16,plan.present());
+            for(int i=0;i<n;i++) {
+                var dot=FormationSketch.dot(formation,i,n);
+                box(g,x+dot.x()-1,dot.y()-12,3,formation==CommandPlan.Formation.COLUMN?1:3,i==0?GOLD:SEA);
+            }
+            String label=get("orders."+formation.name().toLowerCase(Locale.ROOT));
+            mid(g,fit(get("orders.preview",label),CARD-8),x,8,SEA);
+        }
+        if(!switching)return;
+        box(g,x-56,22,112,1,LINE);
+        mid(g,input.count()==1?get("orders.single"):get("orders.change",input.count()),x,28,PAPER);
+        mid(g,get("orders.group"),x,41,PAPER);
+    }
+
+    private void intent(GuiGraphics g,Pointer p,int hover) {
+        int x=SIDE+CARD/2;
+        boolean pending=!input.pending().isEmpty();
+        String selected=pending?input.pending():action(hover);
+        var denial=input.blocked(selected.isEmpty()?"follow":selected);
+        String title=denial!=QuickOrders.Denial.NONE?get("orders."+denial.name().toLowerCase(Locale.ROOT)):
+                selected.equals("follow")?get("orders.player"):input.target==null?get("orders.ground"):
+                get("orders.target",input.target.x(),input.target.z());
+        box(g,SIDE,-57,CARD,85,0xef15221d);
+        mid(g,fit(title,CARD-8),x,-51,denial==QuickOrders.Denial.NONE?SEA:RED);
+        if(input.target!=null && !selected.equals("follow")) {
+            String height=get("orders.height",input.target.y());
+            mid(g,fit(cover.isEmpty()?height:height+" · "+get(cover),CARD-8),x,-38,PAPER);
+        }
+        if(input.queued()>0)mid(g,get("orders.queue",input.queued()),x,-18,GOLD);
+        else if(input.disbanding())mid(g,get("orders.return"),x,-18,GOLD);
+        else if(!pending)mid(g,get("orders.keyboard"),x,-18,SOFT);
+        if(pending) {
+            boolean over=WheelLayout.button(p.x,p.y,CONFIRM_Y);
+            panel(g,SIDE,CONFIRM_Y,CARD,BUTTON,over?GOLD:DEEP,GOLD);
+            String replace=keyboard<0?get("orders.replace",label(selected)):get("orders.enter",label(selected));
+            mid(g,replace,x,CONFIRM_Y+7,over?DEEP:GOLD);
+        } else {
+            String key=FieldBindings.keyName(FrontClient.WHEEL);
+            String hint=input.fixed()?get("orders.click"):get("orders.release",key);
+            mid(g,fit(hint,CARD-8),x,9,GOLD);
+        }
+        confirmVisible=pending;
+        boolean cancel=WheelLayout.button(p.x,p.y,CANCEL_Y) || hover==CENTER;
+        box(g,SIDE,CANCEL_Y,CARD,BUTTON,cancel?HOVER:DEEP);
+        mid(g,get("orders.cancel"),x,CANCEL_Y+7,PAPER);
+    }
+
+    static void status(GuiGraphics g) {status(g,g.guiHeight()-72,Math.min(208,g.guiWidth()/2-14),false);}
+
     /** One field status for the selected squad. Keep it clear of the hotbar and objective. */
-    static void status(GuiGraphics g) {
-        if(!board.phase().equals("ACTIVE") || board.squads().isEmpty())return;
+    static void status(GuiGraphics g,int y,int width,boolean detailed) {
+        if(!board.phase().equals("ACTIVE") || board.squads().isEmpty() || width<70 || y<0)return;
         long id=selected();
         var v=board.field().commands().get(id);
         if(v==null)return;
-        String line="№"+id+"  "+v.present()+"/"+v.initial()+"  ·  "+(v.demobilizing()?"Роспуск":label(v.action()));
-        String reason=v.waiting().equals("В пути к текущей цели")?"":v.waiting();
-        String kind="straggler/"+id;
-        for(var mark:board.marks())if(mark.kind().equals(kind)) {
-            reason=mark.label();
-            break;
+        String line="№"+id+"  "+v.present()+"/"+v.initial()+"  ·  "+(v.demobilizing()?get("orders.back"):label(v.action()));
+        String detail="";
+        if(detailed) {
+            if(!v.queue().isEmpty()) {
+                var gate=v.queue().getFirst().gate();
+                String key=gate==CommandPlan.Gate.SIGNAL && v.released()?"received":gate.name().toLowerCase(Locale.ROOT);
+                detail=get("orders.waiting",v.queue().size(),get("orders.next."+key));
+            }
+            String kind="straggler/"+id;
+            for(var mark:board.marks())if(mark.kind().equals(kind)) {
+                detail=get("orders.straggler",mark.x(),mark.z());
+                break;
+            }
         }
-        int width=Math.min(208,g.guiWidth()/2-14),x=7,y=g.guiHeight()-72;
-        if(width<70 || y<98)return;
-        String title=fit(line,width-12),detail=fit(reason,width-12);
-        box(g,x,y,Math.max(len(title),len(detail))+12,detail.isEmpty()?17:30,0xe0122024);
-        text(g,title,x+6,y+5,SEA);
-        if(!detail.isEmpty())text(g,detail,x+6,y+18,GOLD);
+        box(g,7,y,Math.min(width,Math.max(len(line),len(detail))+26),detail.isEmpty()?17:30,0xdc15221d);
+        FieldIcon.SQUAD.draw(g,11,y+2);
+        text(g,fit(line,width-26),27,y+4,SEA);
+        if(!detail.isEmpty())text(g,fit(detail,width-26),27,y+17,GOLD);
     }
 }

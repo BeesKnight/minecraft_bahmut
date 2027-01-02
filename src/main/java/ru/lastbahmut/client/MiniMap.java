@@ -13,6 +13,8 @@ final class MiniMap {
     // Highest priority first. Each row is seven pixels, with a one-pixel dark outline added at draw time.
     enum Sign {
         GOAL   (0xffffd15e, 124,126,124,126,64,64,64),
+        DANGER (0xffff8158, 8,28,54,54,62,119,127),
+        OPEN   (0xffa5ddba, 0,1,3,70,108,56,16),
         MEDIC  (0xff48fdab, 28,28,127,127,127,28,28),
         CARE   (0xffff98bc, 0,8,8,62,8,8,0),
         FRESH  (0xffff775d, 8,28,62,127,62,28,8),

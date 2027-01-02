@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import ru.lastbahmut.military.CommandPlan;
+import ru.lastbahmut.military.Army;
 
 /** One wheel gesture. Only the remembered single squad outlives this input. */
 final class QuickOrders {
@@ -36,7 +37,9 @@ final class QuickOrders {
         }
     }
 
-    record Target(int x,int z) {}
+    /** Height is the block face selected by the player. Protocol 9 still addresses a column by X/Z. */
+    record Target(int x,int y,int z) {}
+    enum Denial { NONE, CHOOSE, NO_MOBILE, GROUND, CHANGED }
     private final Memory memory;
     private final List<Long> ids;
     private final List<Long> mobile;
@@ -75,15 +78,18 @@ final class QuickOrders {
             var after=views.get(id);
             if(before==null || after==null || !before.controller().equals(after.controller())
                     || before.temporary()!=after.temporary() || before.delegated()!=after.delegated()
-                    || before.demobilizing()!=after.demobilizing()
+                    || before.demobilizing()!=after.demobilizing() || before.mobile()!=after.mobile()
+                    || before.present()!=after.present() || before.initial()!=after.initial()
+                    || before.formation()!=after.formation() || !before.action().equals(after.action())
+                    || !before.owner().equals(after.owner()) || before.released()!=after.released()
                     || !before.queue().equals(after.queue()))return false;
         }
         return true;
     }
 
     void choose(int index) {
-        if(closed || index<0 || index>ids.size())return;
-        chosen=index==0?MOBILE:ids.get(index-1);
+        if(closed)return;
+        chosen=index<0 || index>ids.size()?NONE:index==0?MOBILE:ids.get(index-1);
         memory.choose(chosen);
         pending="";
     }
@@ -94,15 +100,29 @@ final class QuickOrders {
         choose(1+(i<0?(step>0?0:ids.size()-1):Math.floorMod(i+step,ids.size())));
     }
 
-    private List<Long> selected() {
+    List<Long> selected() {
         return chosen==NONE?List.of():chosen==MOBILE?mobile:List.of(chosen);
     }
 
+    int count() {return ids.size();}
+    int present() {
+        int n=0;
+        for(var id:selected())if(plans.containsKey(id))n+=plans.get(id).present();
+        return n;
+    }
+    int initial() {
+        int n=0;
+        for(var id:selected())if(plans.containsKey(id))n+=plans.get(id).initial();
+        return n;
+    }
+    CommandPlan.View plan() {return chosen>0?plans.get(chosen):null;}
+    boolean disbanding() {return plan()!=null && plan().demobilizing();}
     long chosen() { return chosen; }
     int size() { return selected().size(); }
     boolean closed() { return closed; }
     boolean fixed() { return fixed; }
     void lock() {fixed=true;}
+    void browse() {fixed=true;pending="";}
     String pending() { return pending; }
     int queued() {
         int n=0;
@@ -110,11 +130,17 @@ final class QuickOrders {
         return n;
     }
 
-    String blocked(String action) {
-        if(chosen==NONE)return "Выберите отряд";
-        if(chosen==MOBILE && mobile.isEmpty())return "Нет мобильных отрядов";
-        if(!"follow".equals(action) && target==null)return "Укажите землю";
-        return "";
+    Denial blocked(String action) {
+        if(closed || action==null || !Army.ORDERS.contains(action))return Denial.CHANGED;
+        if(chosen==NONE)return Denial.CHOOSE;
+        if(chosen==MOBILE && mobile.isEmpty())return Denial.NO_MOBILE;
+        if(selected().size()>5)return Denial.CHANGED;
+        for(var id:selected()) {
+            var view=plans.get(id);
+            if(id<=0 || view==null || view.present()<=0 || view.action().isEmpty())return Denial.CHANGED;
+        }
+        if(!"follow".equals(action) && target==null)return Denial.GROUND;
+        return Denial.NONE;
     }
 
     void cancel() {
@@ -135,9 +161,9 @@ final class QuickOrders {
             cancel();
             return "";
         }
-        fixed=true;
-        if(!blocked(action).isEmpty())return "";
-        if(queued()>0) {
+        browse();
+        if(blocked(action)!=Denial.NONE)return "";
+        if(queued()>0 || disbanding()) {
             pending=action;
             return "";
         }

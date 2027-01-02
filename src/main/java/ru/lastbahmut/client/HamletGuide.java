@@ -1,5 +1,6 @@
 package ru.lastbahmut.client;
 
+import static ru.lastbahmut.client.ui.Texts.get;
 import java.util.ArrayList;
 import java.util.List;
 import ru.lastbahmut.api.TransportView;
@@ -42,7 +43,10 @@ final class HamletGuide {
         ROUTE=List.copyOf(path);
     }
 
-    record Guide(Choice choice,String title,String action,Point next,List<Point> path) {}
+    record Guide(Choice choice,String titleKey,String actionKey,Point next,List<Point> path) {
+        String title() { return get(titleKey); }
+        String action() { return get(actionKey); }
+    }
     private String match="";
     private Choice choice=Choice.AUTO;
 
@@ -65,9 +69,9 @@ final class HamletGuide {
                 choice=Choice.OFF;
                 return null;
             }
-            String action=preparing?(arrived?"Ждите сигнала у границы":"К границе · до сигнала стойте на своей стороне")
-                    :"По синим столбам к воротам фермы";
-            return new Guide(Choice.TRAIL,FarmTrail.NAME,action,next(path,x,z),path);
+            String action=preparing?(arrived?"hud.trail.wait":"hud.trail.border")
+                    :"hud.trail.gate";
+            return new Guide(Choice.TRAIL,"hud.trail.title",action,next(path,x,z),path);
         }
         if(cart.near() || cart.phase()!=Hamlet.Phase.FARM) {
             choice=Choice.OFF;
@@ -87,8 +91,8 @@ final class HamletGuide {
         var path=ROUTE.subList(0,3);
         var next=next(path,x,z);
         boolean turned=next.equals(path.getLast());
-        String action=turned?"Вывезите два груза или раненых":"За воротами прямо · у Z 419 на запад";
-        return new Guide(Choice.CART,turned?"Хутор · Последний обоз":"Поворот к хутору",action,next,path);
+        String action=turned?"hud.trail.rescue":"hud.trail.turn";
+        return new Guide(Choice.CART,turned?"hud.trail.cart":"hud.trail.bend",action,next,path);
     }
 
     /** Follow the nearest leg to its next bend, skipping a bend already underfoot. */

@@ -5,7 +5,7 @@ import java.util.Deque;
 import java.util.List;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.economy.FirstDelivery;
-import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.client.ui.Texts;
 import ru.lastbahmut.medical.Triage;
 
 /** Brief local receipts. A danger or a nearby casualty always takes the only hint slot. */
@@ -27,13 +27,33 @@ final class FieldAlerts {
         }
     }
 
-    private record Alert(Priority priority,String text,long first,long last,int count) {}
+    @FunctionalInterface interface Translation { String get(String key, Object... args); }
+    private final Translation language;
+    FieldAlerts() { this(Texts::get); }
+    FieldAlerts(Translation language) { this.language=language; }
+
+    /** Keep receipt identity independent of language and never infer delivery from an ETA. */
+    private record Receipt(long trip,String product,int quantity,int destination,boolean lost) {
+        String render(Translation language) {
+            String name=language.get(product);
+            return lost ? language.get("hud.delivery.lost",trip,name)
+                    : language.get("hud.delivery.arrived",trip,name,quantity,destination);
+        }
+    }
+    private record Alert(Priority priority,String text,Receipt receipt,long first,long last,int count) {}
     private final Deque<Alert> recent=new ArrayDeque<>();
     private Offer shown;
     private Key requested;
-    private long until,reportDelay;
+    private final long[] blockedUntil=new long[Key.values().length];
+    private long until;
+    private long submitted=-1;
 
-    void clear() {recent.clear();cancel();reportDelay=0;}
+    void clear() {
+        recent.clear();
+        cancel();
+        submitted=-1;
+        java.util.Arrays.fill(blockedUntil,0);
+    }
 
     void cancel() {shown=null;requested=null;}
 
@@ -58,14 +78,17 @@ final class FieldAlerts {
 
     /** Check both ends of a tap. A hidden or changed offer needs a fresh frame, then a new press. */
     boolean take(Offer current,Offer onPress,long now) {
+        // Every accepted request advances the server revision. A second tap must neither
+        // consume the next pigeon nor immediately undo picking up a stretcher.
+        if(current.revision()<=submitted || now<blockedUntil[current.key().ordinal()])return false;
         if(current.hint().isEmpty() || current.command().isEmpty() || !current.equals(onPress)
-                || !current.equals(shown) || current.key()==Key.REPORT && now<reportDelay) {
+                || !current.equals(shown)) {
             request(current.key(),now);
             return false;
         }
         cancel();
-        // A second click must not send the next pigeon even after an immediate receipt.
-        if(current.key()==Key.REPORT)reportDelay=now+500;
+        submitted=current.revision();
+        blockedUntil[current.key().ordinal()]=now+500;
         return true;
     }
 
@@ -75,19 +98,29 @@ final class FieldAlerts {
             if(!lost && batch.phase()!=FirstDelivery.Phase.RECEIVED)continue;
             if(previous.stream().noneMatch(p->p.type()==batch.type() && p.trip()==batch.trip()
                     && (p.phase()==FirstDelivery.Phase.HAUL || p.phase()==FirstDelivery.Phase.PICKUP)))continue;
-            String name=Logistics.name(batch.type().product);
-            String result=lost?"потерян · "+name:name+" +"+batch.type().quantity+" → склад №"+batch.destination();
-            post(Priority.DELIVERY,"Обоз №"+batch.trip()+" · "+result,now);
+            String product=switch(batch.type().product) {
+                case GRAIN -> "hud.delivery.grain";
+                case TIMBER -> "hud.delivery.timber";
+                default -> "hud.delivery.goods";
+            };
+            var receipt=new Receipt(batch.trip(),product,batch.type().quantity,batch.destination(),lost);
+            post(Priority.DELIVERY,"",receipt,now);
         }
     }
 
     void post(Priority priority,String text,long now) {
         if(text==null || text.isBlank())return;
-        var old=recent.stream().filter(a->a.priority==priority && a.text.equals(text) && now-a.first<10000)
-                .findFirst().orElse(null);
+        post(priority,text,null,now);
+    }
+
+    private void post(Priority priority,String text,Receipt receipt,long now) {
+        recent.removeIf(a->now-a.first>=10000);
+        var old=recent.stream().filter(a->a.priority==priority && a.text.equals(text)
+                && java.util.Objects.equals(a.receipt,receipt)).findFirst().orElse(null);
+        if(old!=null && receipt!=null)return;
         if(old!=null)recent.remove(old);
         if(recent.size()>=24)recent.removeLast();
-        recent.addFirst(new Alert(priority,text,old==null?now:old.first,now,old==null?1:old.count+1));
+        recent.addFirst(new Alert(priority,text,receipt,old==null?now:old.first,now,old==null?1:old.count+1));
     }
 
     String hint(String danger,String care,String obstacle,long now) {
@@ -99,6 +132,7 @@ final class FieldAlerts {
             if(now-a.last>=2000)break;
             if(best==null || a.priority.compareTo(best.priority)<0)best=a;
         }
-        return best==null?null:best.text+(best.count>1?" ×"+best.count:"");
+        if(best==null)return null;
+        return best.receipt==null ? best.text+(best.count>1?" ×"+best.count:"") : best.receipt.render(language);
     }
 }

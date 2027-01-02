@@ -7,7 +7,7 @@ import org.joml.Vector3f;
 /** Feet at the origin, down along +Y and forward along -Z. One unit is one sixteenth of a block. */
 final class BuilderRig {
     private static final String PREFIX = "lastbahmut:builder:";
-    enum Phase { idle, walk, dig, build, run, fetch, carry, hold }
+    enum Phase { idle, walk, dig, build, run, fetch, carry, hold, wait, shelter, ride }
     record Assignment(int number,Phase phase,long started) {}
     record Limb(Matrix4f upper,Matrix4f lower,Matrix4f end) {}
     record Frame(Matrix4f belt,Matrix4f jacket,Matrix4f head,Limb rightLeg,Limb leftLeg,
@@ -69,6 +69,29 @@ final class BuilderRig {
         return hand;
     }
 
+    // Foot anchor is supplied by ConstructionCrew. A pair of seats is .88 blocks apart,
+    // with .82 blocks between rows. Knees turn forward and hands rest on the thighs.
+    private static Frame seated(float breath) {
+        var belt=new Matrix4f().translation(0,-7.24f,0);
+        var coat=new Matrix4f(belt).rotateX(.072f+.011f*breath);
+        var head=new Matrix4f(coat).translate(0,-11.52f,0).rotateX(-.06f).rotateY(.12f*breath);
+        return new Frame(belt,coat,head,seatedLeg(-1),seatedLeg(1),
+                seatedArm(-1,coat),seatedArm(1,coat),new Matrix4f());
+    }
+
+    private static Limb seatedLeg(int side) {
+        float x=2.06f*side;
+        var ankle=v(x,-2.25f,-4.08f);
+        return limb(v(x,-7.24f,0),ankle,v(0,0,-1),5.08f,new Matrix4f().translation(ankle));
+    }
+
+    private static Limb seatedArm(int side,Matrix4f coat) {
+        var shoulder=coat.transformPosition(v(side*4.98f,-9.6f,-1.37f));
+        var hand=v(side*2.88f,-10.65f,-5.24f);
+        var end=new Matrix4f().translation(hand).rotateX(-1.36f);
+        return limb(shoulder,hand,v(0,.8f,.85f),5.38f,end);
+    }
+
     static Frame sample(Assignment a,long clock,float partial,boolean shovel) {
         long ticks=clock-a.started;
         float blend=smooth((ticks+partial)/3f);
@@ -84,6 +107,7 @@ final class BuilderRig {
         float wave=sin((turn-.25)*Math.PI*2)*moving;
         float bounce=Math.abs(wave);
         float breath=sin((Math.floorMod(clock,90)+partial)*Math.PI/45+a.number*1.72);
+        if (a.phase==Phase.ride) return seated(breath);
         float cycle=Math.floorMod(ticks,20)+partial;
         // Slow wind-up, accelerating swing, contact on tick 12, then a short recovery.
         float lift=work*smooth((cycle-1)/6)*(1-smooth((cycle-7)/5));
@@ -97,6 +121,10 @@ final class BuilderRig {
         if(cargo) {
             pitch+=.065f;
             twist*=.35f;
+        }
+        if (a.phase==Phase.shelter) {
+            height-=2.2f*blend;
+            pitch+=.29f*blend;
         }
         var center=v(.20f*wave,-height,.60f*impact);
         var belt=new Matrix4f().translation(center).rotateY(twist*.38f);

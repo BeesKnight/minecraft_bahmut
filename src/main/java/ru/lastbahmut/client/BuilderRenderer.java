@@ -32,7 +32,13 @@ import ru.lastbahmut.client.BuilderModel.Box;
 public final class BuilderRenderer {
     static final ResourceLocation ATLAS=ResourceLocation.fromNamespaceAndPath(LastBahmut.ID,
             "textures/entity/builders.png");
-    private static final BuilderModel[] MODELS=new BuilderModel[6];
+    private static final BuilderModel[] NEAR=new BuilderModel[6], FAR=new BuilderModel[6];
+    static {
+        for (int i=0;i<NEAR.length;i++) {
+            NEAR[i]=new BuilderModel(i);
+            FAR[i]=new BuilderModel(i,true);
+        }
+    }
     // This stack is only a client render input. The server never equips, drops or gives a cargo item.
     private static final ItemStack BUNDLE=new ItemStack(Items.BARREL);
     private BuilderRenderer() {}
@@ -46,7 +52,8 @@ public final class BuilderRenderer {
         if (assignment==null) return;
         event.setCanceled(true);
         int index=assignment.number();
-        if (MODELS[index]==null) MODELS[index]=new BuilderModel(index);
+        var client=Minecraft.getInstance();
+        boolean near=client.getEntityRenderDispatcher().distanceToSqr(villager)<32*32;
         var tool=switch(assignment.phase()) {
             case carry,hold -> BUNDLE;
             default -> villager.getMainHandItem();
@@ -57,7 +64,6 @@ public final class BuilderRenderer {
         var stack=event.getPoseStack();
         var buffers=event.getMultiBufferSource();
         int light=event.getPackedLight();
-        var client=Minecraft.getInstance();
         stack.pushPose();
         try {
             float yaw=Mth.rotLerp(partial,villager.yRotO,villager.getYRot());
@@ -65,20 +71,16 @@ public final class BuilderRenderer {
             stack.scale(-.0625f,-.0625f,.0625f);
             var vertices=buffers.getBuffer(RenderType.entityCutout(ATLAS));
             int overlay=LivingEntityRenderer.getOverlayCoords(villager,0);
-            MODELS[index].draw(rig,new Surfaces(stack.last(),vertices,light,overlay));
+            (near?NEAR:FAR)[index].draw(rig,new Surfaces(stack.last(),vertices,light,overlay));
             if (!tool.isEmpty()) {
                 stack.mulPose(rig.tool());
                 client.getItemRenderer().renderStatic(villager,tool,ItemDisplayContext.NONE,false,
                         stack,buffers,villager.level(),light,OverlayTexture.NO_OVERLAY,villager.getId());
             }
         } finally { stack.popPose(); }
-        if (villager.isCustomNameVisible() && !client.options.hideGui
-                && client.getEntityRenderDispatcher().distanceToSqr(villager)<32*32) {
-            String text=label.getString();
-            int order=text.lastIndexOf('№');
-            if (client.crosshairPickEntity==villager) name(client,label,stack,buffers,light);
-            else if (order>=0) name(client,Component.literal(text.substring(order)),stack,buffers,light);
-        }
+        if (near && villager.isCustomNameVisible() && !client.options.hideGui
+                && (client.crosshairPickEntity==villager || FrontClient.detailed()))
+            name(client,label,stack,buffers,light);
     }
 
     private static void name(Minecraft mc,Component text,PoseStack pose,MultiBufferSource buffers,int light) {

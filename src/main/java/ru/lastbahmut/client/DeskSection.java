@@ -2,17 +2,18 @@ package ru.lastbahmut.client;
 
 import java.util.List;
 
-/** Navigation over the existing command pages, including direct links from the battlefield. */
+/** Stable page numbers are also used by the radio, field reports and test clients. */
 enum DeskSection {
-    MAP("Карта","layers",List.of(7,0,3,1),List.of(0,3,1)),
-    SQUAD("Отряд","squad",List.of(9,4,5),List.of(9,4,5)),
-    REAR("Тыл","crate",List.of(2,8),List.of(2));
+    MAP("map","layers",List.of(7,3,1),List.of(3,1)),
+    ARMY("army","squad",List.of(0,9,4),List.of(0,9,4)),
+    SUPPLY("supply","crate",List.of(2,8),List.of(2)),
+    SUMMARY("summary","paper",List.of(6,5),List.of(6,5));
 
     static final int ROSTER=9, JOURNAL=6;
-    final String name,icon;
+    final String key,icon;
     private final List<Integer> winter,standard;
-    DeskSection(String name,String icon,List<Integer> winter,List<Integer> standard) {
-        this.name=name;
+    DeskSection(String key,String icon,List<Integer> winter,List<Integer> standard) {
+        this.key="desk.section."+key;
         this.icon=icon;
         this.winter=winter;
         this.standard=standard;

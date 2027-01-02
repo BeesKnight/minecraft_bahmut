@@ -1,6 +1,20 @@
 package ru.lastbahmut.client;
 
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Items;
+import ru.lastbahmut.campaign.Winter;
+import ru.lastbahmut.client.hud.FieldGoal;
+import ru.lastbahmut.client.hud.HudLayout;
+import ru.lastbahmut.client.interactions.CartOffer;
+import ru.lastbahmut.client.uniform.FieldIcon;
+import ru.lastbahmut.evacuation.MillSession;
+import ru.lastbahmut.platform.MatchServer;
+import static ru.lastbahmut.client.ui.Texts.get;
+import static ru.lastbahmut.client.FrontClient.alerts;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -13,7 +27,54 @@ final class SoloHud {
     private static String friend="",match="";
     private static final HamletGuide guide=new HamletGuide();
 
+    private static long regroupUntil;
+    private static int targetX=-1,targetZ;
+
+    static void clear() {
+        friend=match="";
+        clearPoint();
+        guide.choose("",HamletGuide.Choice.AUTO);
+        regroupUntil=0;
+    }
+
+    static void update(Board previous,Board next) {
+        if(previous==null || !next.member() || !previous.member() || !next.phase().equals("ACTIVE")
+                || !previous.phase().equals(next.phase()) || !previous.campaignId().equals(next.campaignId())
+                || next.ticks()<previous.ticks()) {
+            clear();
+            return;
+        }
+        if(previous.field().casualty() && !next.field().casualty())regroupUntil=next.ticks()+300;
+        if(!friend.isEmpty() && next.marks().stream().noneMatch(m->m.kind().equals("friend") && m.label().equals(friend))) {
+            friend="";
+            alerts.post(FieldAlerts.Priority.NEWS,get("hud.friend.left"),Util.getMillis());
+        }
+    }
+
+    static void trackPoint(int x,int z) {
+        var board=FrontClient.board;
+        if(board==null || x<0 || z<0 || x>=board.width() || z>=board.length())return;
+        route(HamletGuide.Choice.OFF);
+        match=board.campaignId();
+        targetX=x;
+        targetZ=z;
+    }
+    static void clearPoint() { targetX=-1; }
+    static Board.Mark waypoint() {
+        return targetX<0 || FrontClient.board==null || !match.equals(FrontClient.board.campaignId()) ? null :
+                new Board.Mark(targetX,targetZ,get("hud.pin"),GOLD,"personal");
+    }
+    static Board.Mark goal(Board b) {
+        boolean regroup=b.ticks()<regroupUntil && !b.squads().isEmpty();
+        var op=b.field().operation();
+        boolean assigned=b.field().solo() || op!=null && op.duty()>0;
+        return FieldGoal.choose(b.marks(),b.field().casualty(),waypoint(),friend,assigned,regroup,b.field().arrows(),
+                regroup ? OrderWheel.selected() : -1);
+    }
+
     static void route(HamletGuide.Choice choice) {
+        clearPoint();
+        regroupUntil=0;
         friend="";
         guide.choose(FrontClient.board.campaignId(),choice);
     }
@@ -38,10 +99,12 @@ final class SoloHud {
     }
     /** A thin dashed band on the ground, independent of the client's particle density. */
     static void boundary(RenderLevelStageEvent event) {
-        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES)return;
+        if(FrontClient.arriving() || event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES)return;
         var board=FrontClient.board;
         var mc=Minecraft.getInstance();
-        if(board==null || !board.member() || mc.level==null || mc.player==null || mc.options.hideGui)return;
+        if(board==null || !board.member() || mc.level==null || mc.player==null || mc.options.hideGui
+                || board.paused() || !board.phase().equals("ACTIVE") || board.field().casualty()
+                || !mc.level.dimension().equals(MatchServer.FRONT))return;
         var c=board.field().capture();
         if(c==null || c.magnet() || board.field().transport().aboard())return;
         var cam=event.getCamera().getPosition();
@@ -54,10 +117,14 @@ final class SoloHud {
             double a=2*Math.PI*i/48;
             double u=Math.sin(a),v=Math.cos(a);
             double x=c.x()+u*c.radius(),z=c.z()+v*c.radius();
-            if(!mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(x,64,z)))continue;
-            // Only the client-synchronised heightmaps contain the freshly streamed winter terrain.
-            int h=mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING,(int)Math.floor(x),(int)Math.floor(z));
-            if(h<61 || h>65)continue;
+            var at=BlockPos.containing(x,mc.player.getY(),z);
+            if(!mc.level.hasChunkAt(at))continue;
+            var floor=mc.level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING,at).below();
+            var state=mc.level.getBlockState(floor);
+            if(!state.getFluidState().isEmpty())continue;
+            var shape=state.getShape(mc.level,floor);
+            if(shape.isEmpty())continue;
+            double h=floor.getY()+shape.max(Direction.Axis.Y);
             x-=cam.x;z-=cam.z;
             float y=(float)(h+.035-cam.y);
             double r=i%4==0?.28:.17;
@@ -84,114 +151,355 @@ final class SoloHud {
         }
     }
 
-    static void draw(GuiGraphics g,Board board) {
-        var player=Minecraft.getInstance().player;
-        if(player==null || !board.phase().equals("ACTIVE"))return;
-        Board.Mark mission=null;
-        String note="";
-        for(var mark:board.marks()) {
-            if(mark.kind().equals("mission"))mission=mark;
-            if(mark.kind().equals("soloStatus"))note=FrontClient.assigned(mark.label());
+    private static final int PAPER_BACK=0xdc15221d;
+    private static final int LEFT=HudLayout.LEFT;
+    private record Hint(String text,FieldIcon icon,FieldAlerts.Offer offer,boolean urgent) {}
+
+    private static String danger(Minecraft mc) {
+        if(mc.player==null)return null;
+        if(mc.player.isOnFire() && !mc.player.fireImmune())return get("hud.fire");
+        return mc.player.hurtTime>0 && mc.player.getHealth()<6 ? get("hud.wounded") : null;
+    }
+
+    /** The wheel owns the center. Only a life-threatening event can interrupt it. */
+    static void danger(GuiGraphics g) {
+        String danger=danger(Minecraft.getInstance());
+        if(danger!=null)line(g,4,155,FieldIcon.DANGER,danger,RED);
+    }
+
+    private static Hint prompt(Minecraft mc,Board board) {
+        var field=board.field();
+        String danger=danger(mc);
+        long now=Util.getMillis();
+        var offer=alerts.prompt(field.care(),field.mail(),board.revision(),danger!=null,now);
+        if(danger!=null)return new Hint(danger+(offer==null?"":" · "+FrontClient.label(offer)),FieldIcon.DANGER,offer,true);
+        if(offer!=null) {
+            if(offer.key()==FieldAlerts.Key.CARRY && field.transport().options().stream()
+                    .anyMatch(o->o.enabled() && o.action().startsWith("ride aid ")))
+                return new Hint(get("hud.ambulance",FieldBindings.keyName(FrontClient.ROAD))+" · "+FrontClient.label(offer),
+                        FieldIcon.AMBULANCE,offer,false);
+            return offer(offer);
         }
-        int y=board.station().contains("В ЭФИРЕ")?58:41;
-        int max=g.guiWidth()-Math.clamp(g.guiWidth()/6,82,132)-25;
-        if(board.field().casualty()) {
-            String aid=FrontClient.OPEN.getTranslatedKeyMessage().getString()+" · Медицина";
-            if(!note.isEmpty() && !note.equals(board.headline()))aid+="   "+note;
-            int w=Math.min(max,len(aid)+18);
-            box(g,7,y,w,17,0xe012201a);
-            text(g,fit(aid,w-14),15,y+4,SEA);
-            return;
-        }
-        var ride=board.field().transport();
-        String key=FrontClient.ROAD.getTranslatedKeyMessage().getString();
-        if(ride.aboard()) {
-            String range=ride.remaining()+" м"+(ride.seconds()>0?" · ≈ "+Board.time(ride.seconds()*20L):"");
-            boolean exiting=ride.options().stream().noneMatch(o->o.enabled());
-            String seats=exiting?ride.status():"Охрана "+ride.guards()+"  ·  "+key+"  Сойти";
-            int w=Math.min(max,Math.max(len(ride.title())+len(range)+34,len(seats)+20));
-            box(g,7,y,w,31,0xec17251d);
-            icon(g,"wagon",19,y+9,GOLD);
-            text(g,fit(ride.title(),w-len(range)-32),30,y+5,PAPER);
-            end(g,range,w,y+5,GOLD);
-            text(g,fit(seats,w-14),15,y+18,SEA);
-            return;
-        }
-        var c=board.field().capture();
-        if(c!=null) {
-            int distance=(int)Math.ceil(Math.hypot(player.getX()-c.x(),player.getZ()-c.z()));
-            String range=c.magnet()?distance+" м":distance+" / "+c.radius()+" м";
-            int color=c.blocked()?RED:GOLD;
-            boolean progress=c.total()>0;
-            String time=progress?"  "+c.progress()/20+"/"+c.total()/20+" с":"";
-            String action=FrontClient.assigned(c.action())+time;
-            int w=Math.min(max,Math.max(len(c.title())+len(range)+34,len(action)+20));
-            box(g,7,y,w,progress?35:31,0xec17251d);
-            icon(g,c.magnet()?"magnet":"flag",19,y+9,color);
-            text(g,fit(c.title(),w-len(range)-32),30,y+5,PAPER);
-            end(g,range,w,y+5,!c.magnet() && distance<=c.radius()?SEA:SOFT);
-            text(g,fit(action,w-14),15,y+18,color);
-            if(progress) {
-                box(g,14,y+30,w-14,2,LINE);
-                box(g,14,y+30,(w-14)*c.progress()/c.total(),2,color);
-            }
-            return;
-        }
-        if(!friend.isEmpty()) {
-            var ally=board.marks().stream().filter(m->m.kind().equals("friend") && tracking(m.label())).findFirst();
-            if(ally.isEmpty())friend="";
-            else {
-                mission=ally.get();
-                note="К товарищу · "+FrontClient.OPEN.getTranslatedKeyMessage().getString()+" · снять маршрут";
+        var capture=field.capture();
+        if(capture!=null && capture.blocked())return new Hint(capture.action(),FieldIcon.BLOCKED,null,true);
+        boolean fieldHints=FrontClient.showHints && !field.casualty() && !field.transport().aboard();
+        boolean handsFree=!mc.player.isUsingItem();
+        if(fieldHints && handsFree) {
+            var tip=FrontClient.tip(mc);
+            if(tip!=null)return new Hint(tip,FieldIcon.TARGET,null,false);
+            var cart=FieldTarget.cartHint();
+            if(cart!=null)return new Hint(cart,FieldIcon.WAGON,null,false);
+            if(!FrontClient.minimal() && CartOffer.nearby(field.hamlet())) {
+                // A server-side proximity report is not permission to load through a wall.
+                var load=new CartOffer(board.revision(),field.hamlet());
+                return new Hint(get("hud.cart.approach",load.free()),FieldIcon.WAGON,null,false);
             }
         }
+        if(fieldHints && !field.mail().hint().isEmpty()
+                && (handsFree || mc.player.getUseItem().is(Items.SPYGLASS)))
+            return offer(FieldAlerts.Offer.report(field.mail(),board.revision()));
+        String receipt=alerts.hint(null,null,null,now);
+        if(receipt!=null)return new Hint(receipt,FieldIcon.ORDER,null,false);
+        if(!fieldHints || FrontClient.minimal())return null;
+        if(capture!=null && !capture.action().isEmpty()) {
+            String action=field.workshop().preparation() && field.solo() && board.profile().equals("long")
+                    ?get("hud.start",FieldBindings.keyName(FrontClient.OPEN)):capture.action();
+            String progress=capture.total()>0?" · "+get("hud.sec",Math.ceilDiv(capture.total()-capture.progress(),20)):"";
+            return new Hint(action+progress,FieldIcon.FLAG,null,false);
+        }
+        var item=mc.player.getUseItem();
+        if(item.is(Items.BOW) || item.is(Items.CROSSBOW))
+            return new Hint(get("hud.arrows",mc.player.getInventory().countItem(Items.ARROW)),FieldIcon.AMMO,null,false);
+        if(mc.player.getMainHandItem().is(Items.PAPER))
+            return new Hint(get("hud.bandages",mc.player.getInventory().countItem(Items.PAPER)),FieldIcon.BANDAGE,null,false);
         var path=route(board);
         if(path!=null) {
-            mission=new Board.Mark(path.next().x(),path.next().z(),path.title(),GOLD,"mission");
-            note=path.action();
-            if(path.choice()==HamletGuide.Choice.CART && !FrontClient.ROAD.isUnbound()) {
-                var cab=HamletGuide.carriage(ride);
-                if(cab!=null && cab.enabled())note=key+" · Повозка   "+note;
+            var cab=HamletGuide.carriage(field.transport());
+            if(path.choice()==HamletGuide.Choice.CART && cab!=null && cab.enabled() && !FrontClient.ROAD.isUnbound())
+                return new Hint(get("hud.ride",FieldBindings.keyName(FrontClient.ROAD))+" · "+path.action(),FieldIcon.CART,null,false);
+            return new Hint(path.action(),FieldIcon.ROAD,null,false);
+        }
+        if(field.solo() && friend.isEmpty() && waypoint()==null) {
+            var shift=field.firstShift();
+            if(shift!=null && shift.waitSeconds()==0 && board.ticks()-shift.captured()<1200
+                    && Math.hypot(mc.player.getX()-shift.x(),mc.player.getZ()-shift.z())<=20)
+                return new Hint(get("hud.shift",FieldBindings.keyName(FrontClient.OPEN)),FieldIcon.BUILD,null,false);
+            // With a live solo order the server status normally repeats the escort summary.
+            // Keep it in details, leaving the action slot free until a local offer appears.
+            if(!board.squads().isEmpty() && board.marks().stream().anyMatch(m->m.kind().equals("mission")))return null;
+            if(field.workshop().preparation() && board.profile().equals("long")) {
+                if(goal(board)!=null || !field.canOpenFront() || field.hamlet()!=null && field.hamlet().near())return null;
+                return new Hint(get("hud.start",FieldBindings.keyName(FrontClient.OPEN)),FieldIcon.ORDER,null,false);
             }
+            String note=status(board);
+            if(!note.isBlank())return new Hint(note,FieldIcon.ORDER,null,false);
         }
-        if(path==null && friend.isEmpty() && !board.field().casualty() && board.desk().until()>board.ticks()) {
-            var desk=board.desk();
-            var route=board.field().directions().stream()
-                    .filter(r->Math.hypot(r.x()-desk.x(),r.z()-desk.z())<=12).findFirst().orElse(null);
-            boolean same=mission!=null && Math.hypot(mission.x()-desk.x(),mission.z()-desk.z())<=12;
-            String title="Цель штаба · "+desk.x()+" / "+desk.z();
-            if(route!=null)title="Штаб · "+route.title()+" · "+route.benefit();
-            else if(same)title="Штаб · "+mission.label();
-            if(!same)note="Общий ориентир ещё "+Board.time(desk.until()-board.ticks());
-            mission=new Board.Mark(desk.x(),desk.z(),title,GOLD,"priority");
+        return null;
+    }
+
+    private static Hint offer(FieldAlerts.Offer offer) {
+        var icon=switch(offer.key()) {
+            case AID -> FieldIcon.MEDIC;
+            case CARRY -> FieldIcon.STRETCHER;
+            case REPORT -> FieldIcon.RADIO;
+        };
+        return new Hint(FrontClient.label(offer),icon,offer,false);
+    }
+
+    /** A clipped or hidden price must never become the armed action. */
+    private static int hint(GuiGraphics g,HudLayout layout,int y,Hint hint) {
+        if(hint==null)return y;
+        float scale=FrontClient.textScale/100f;
+        int available=Math.min(layout.width()-24,480);
+        var lines=FONT.split(Component.literal(hint.text),(int)(available/scale)-28);
+        int height=(int)Math.ceil((6+11*lines.size())*scale);
+        int top=layout.promptTop(height,y);
+        boolean left=top==y;
+        if(left || top<0) {
+            available=layout.leftWidth();
+            lines=FONT.split(Component.literal(hint.text),(int)(available/scale)-28);
+            height=(int)Math.ceil((6+11*lines.size())*scale);
+            if(y+height>layout.topLimit()) {
+                scale=1;
+                lines=FONT.split(Component.literal(hint.text),available-28);
+                height=6+11*lines.size();
+            }
+            top=y;
+            left=true;
         }
-        if(mission!=null)FieldBearing.draw(g,mission);
-        if(mission==null && note.isEmpty())return;
-        if(mission==null) {
-            int w=Math.min(max,len(note)+18);
-            box(g,7,y,w,17,0xe012201a);
-            text(g,fit(note,w-14),15,y+4,SEA);
+        if(lines.isEmpty() || left && top+height>layout.topLimit()) {
+            FieldTarget.hide();
+            String text=hint.urgent?hint.text:get("hud.detail",FieldBindings.keyName(FrontClient.OPEN));
+            return line(g,y,available,hint.icon,text,hint.urgent?RED:GOLD);
+        }
+        if(lines.size()>1 && FONT.width(lines.getLast())<FONT.width(lines.getFirst())/2) {
+            int balanced=Math.min((int)(available/scale)-28,Math.ceilDiv(len(hint.text),lines.size())+20);
+            var candidate=FONT.split(Component.literal(hint.text),balanced);
+            if(candidate.size()==lines.size())lines=candidate;
+        }
+        int width=lines.stream().mapToInt(line->FONT.width(line)).max().orElse(0)+26;
+        g.pose().pushPose();
+        g.pose().translate(left?LEFT:(layout.width()-width*scale)/2f,top,0);
+        g.pose().scale(scale,scale,1);
+        box(g,0,0,width,6+11*lines.size(),0xf012201d);
+        hint.icon.draw(g,4,2);
+        int row=4;
+        for(var line:lines) {
+            g.drawString(FONT,line,20,row,hint.urgent?RED:GOLD,false);
+            row+=11;
+        }
+        g.pose().popPose();
+        alerts.display(hint.offer);
+        return left?top+height+2:y;
+    }
+
+    static void draw(GuiGraphics g,Board board,TacticalMap radar,boolean visible,boolean detailed) {
+        var mc=Minecraft.getInstance();
+        if(mc.level==null || mc.player==null || mc.options.hideGui || mc.getOverlay()!=null)return;
+        if(!board.phase().equals("ACTIVE")) {
+            if(board.phase().equals("BUILDING") || board.phase().equals("FINISHED"))
+                line(g,LEFT,g.guiWidth()-14,FieldIcon.FLAG,board.headline(),GOLD);
             return;
         }
-        double dx=mission.x()+.5-player.getX(),dz=mission.z()+.5-player.getZ();
-        String range=Math.round(Math.hypot(dx,dz))+" м";
-        if(path==null && ride.available() && dx*dx+dz*dz>140*140 && !note.startsWith("Выполнено") && !note.startsWith("В тылу"))
-            note=key+" · Повозки     "+note;
-        int w=Math.min(max,Math.max(len(mission.label())+len(range)+50,len(note)+28));
-        box(g,7,y,w,31,0xec17251d);
-        box(g,7,y,2,31,GOLD);
-        int u=20,v=y+9;
-        if(dx*dx+dz*dz<64)badge(g,u,v,3,SEA,INK);
-        else {
-            // Bearing relative to the camera. The arrow points up when moving toward the objective.
-            double angle=Math.atan2(-dx,dz)-Math.toRadians(player.getYRot());
-            double sn=Math.sin(angle),cs=Math.cos(angle);
-            for(int i=-4;i<=5;i++)box(g,u+(int)Math.round(i*sn),v-(int)Math.round(i*cs),2,2,GOLD);
-            for(int j:new int[]{-1,1})for(int i=1;i<=3;i++)
-                box(g,u+(int)Math.round((5-i)*sn+j*i*cs),v-(int)Math.round((5-i)*cs-j*i*sn),2,2,GOLD);
+        if(!mc.level.dimension().equals(MatchServer.FRONT))return;
+        boolean minimal=FrontClient.minimal();
+        boolean hasMap=visible && board.width()>0 && !minimal;
+        var layout=HudLayout.fit(g.guiWidth(),g.guiHeight(),hasMap,!mc.player.getActiveEffects().isEmpty());
+        int max=layout.leftWidth();
+        int y=LEFT;
+        if(board.paused()) {
+            line(g,y,max,FieldIcon.CLOCK,get("hud.paused"),GOLD);
+            return;
         }
-        text(g,fit(FrontClient.assigned(mission.label()),w-len(range)-36),31,y+5,GOLD);
-        end(g,range,w,y+5,PAPER);
-        text(g,fit(note,w-14),15,y+18,SOFT);
+        String radio=RadioKey.status();
+        if(radio!=null)y=line(g,y,max,FieldIcon.RADIO,radio,RadioKey.ready()?SEA:GOLD);
+        y=FieldSubtitles.draw(g,y,max);
+        y=hint(g,layout,y,prompt(mc,board));
+        if(board.field().casualty()) {
+            y=wound(g,board,y,max,layout.topLimit());
+        } else if(board.field().transport().aboard()) {
+            y=ride(g,board,y,max,layout.topLimit());
+        } else if(board.profile().equals("mill")) {
+            long left=MillSession.PATIENT_DEADLINE-board.ticks();
+            if(y+17<=layout.topLimit())y=line(g,y,max,FieldIcon.CLOCK,get("hud.time",Board.time(left+19)),left<600?RED:GOLD);
+            if(!minimal && y+17<=layout.topLimit())y=line(g,y,max,FieldIcon.WAGON,board.headline(),PAPER);
+        } else if(!minimal) {
+            y=objective(g,board,y,max,layout.topLimit(),detailed);
+            if(y+17<=layout.topLimit() && !board.squads().isEmpty()) {
+                boolean full=detailed && y+30<=layout.topLimit();
+                OrderWheel.status(g,y,max,full);
+                y+=full?32:19;
+            }
+        }
+        if(detailed && !minimal)details(g,board,y,max,layout.topLimit());
+        if(layout.mapSize()>0) {
+            int u=layout.mapLeft(),v=layout.mapTop(),size=layout.mapSize();
+            panel(g,u-2,v-2,size+4,size+4,DEEP,LINE);
+            radar.bounds(board.profile(),u,v,size,size);
+            radar.paint(g,board,-1,-1,1);
+            String north=get("hud.north");
+            box(g,u+size-len(north)-6,v,len(north)+6,12,PAPER_BACK);
+            end(g,north,u+size-3,v+2,GOLD);
+        }
+    }
+
+    private static int line(GuiGraphics g,int y,int max,FieldIcon icon,String label,int color) {
+        box(g,LEFT,y,Math.min(max,len(label)+26),17,PAPER_BACK);
+        icon.draw(g,LEFT+4,y+2);
+        text(g,fit(label,max-26),LEFT+20,y+4,color);
+        return y+19;
+    }
+
+    private static int wound(GuiGraphics g,Board board,int y,int max,int limit) {
+        if(y+17>limit)return y;
+        var lines=FONT.split(Component.literal(board.headline()),max-26);
+        int room=(limit-y-6)/11;
+        int headline=Math.min(room,lines.size());
+        String note=status(board);
+        if(note.equals(board.headline()))note="";
+        String menu=get("hud.aid",FieldBindings.keyName(FrontClient.OPEN));
+        String support=note.isBlank()?menu:note+"  ·  "+menu;
+        String place=board.returnPoint()==null?"":board.detail();
+        int n=Math.min(room,headline+1+(place.isBlank()?0:1));
+        int w=Math.min(max,26+Math.max(len(board.headline()),Math.max(len(support),len(place))));
+        box(g,LEFT,y,w,6+11*n,PAPER_BACK);
+        FieldIcon.WOUNDED.draw(g,LEFT+4,y+2);
+        for(int i=0;i<headline;i++)g.drawString(FONT,lines.get(i),LEFT+20,y+4+11*i,PAPER,false);
+        if(headline<n)text(g,fit(support,w-26),LEFT+20,y+4+11*headline,SEA);
+        if(headline+1<n)text(g,fit(place,w-26),LEFT+20,y+15+11*headline,SOFT);
+        return y+8+11*n;
+    }
+
+    private static int ride(GuiGraphics g,Board board,int y,int max,int limit) {
+        if(y+18>limit)return y;
+        var ride=board.field().transport();
+        String range=get("hud.distance",ride.remaining())+(ride.seconds()>0?" · ≈ "+Board.time(ride.seconds()*20L):"");
+        boolean leaving=ride.options().stream().noneMatch(o->o.enabled() && o.action().equals("ride leave"));
+        y=strip(g,y,max,FieldIcon.WAGON,ride.title(),range,null,GOLD);
+        if(y+17<=limit)y=line(g,y,max,FieldIcon.ROAD,ride.status(),PAPER);
+        if(!leaving && y+17<=limit)y=line(g,y,max,FieldIcon.SOLDIER,
+                get("hud.dismount",FieldBindings.keyName(FrontClient.ROAD))+" · "+get("hud.guards",ride.guards()),SEA);
+        return y;
+    }
+
+    private static String status(Board board) {
+        for(var mark:board.marks())if(mark.kind().equals("soloStatus"))return mark.label();
+        return "";
+    }
+
+    /** Compass and range share a single row. A bearing is not a traversable route. */
+    private static int strip(GuiGraphics g,int y,int max,FieldIcon icon,String title,String range,
+                             Board.Mark mark,int color) {
+        int width=Math.min(max,len(title)+len(range)+37);
+        box(g,LEFT,y,width,18,PAPER_BACK);
+        if(mark!=null) {
+            var player=Minecraft.getInstance().player;
+            double dx=mark.x()+.5-player.getX(),dz=mark.z()+.5-player.getZ();
+            if(dx*dx+dz*dz<9)badge(g,LEFT+10,y+9,3,SEA,INK);
+            else {
+                double angle=Math.atan2(-dx,dz)-Math.toRadians(player.getYRot());
+                double sn=Math.sin(angle),cs=Math.cos(angle);
+                for(int i=-4;i<=5;i++)
+                    box(g,LEFT+10+(int)Math.round(i*sn),y+9-(int)Math.round(i*cs),2,2,color);
+                for(int j=-1;j<=1;j+=2)for(int i=1;i<=3;i++)
+                    box(g,LEFT+10+(int)Math.round((5-i)*sn+j*i*cs),y+9-(int)Math.round((5-i)*cs-j*i*sn),2,2,color);
+            }
+        } else icon.draw(g,LEFT+4,y+3);
+        text(g,fit(title,width-len(range)-34),LEFT+20,y+5,color);
+        end(g,range,LEFT+width-6,y+5,PAPER);
+        return y+20;
+    }
+
+    private static int objective(GuiGraphics g,Board board,int y,int max,int limit,boolean detailed) {
+        if(y+18>limit)return y;
+        var player=Minecraft.getInstance().player;
+        var capture=board.field().capture();
+        if(capture!=null) {
+            int distance=(int)Math.ceil(Math.hypot(player.getX()-capture.x(),player.getZ()-capture.z()));
+            String range=get("hud.distance",capture.magnet()?""+distance:distance+" / "+capture.radius());
+            var target=new Board.Mark(capture.x(),capture.z(),capture.title(),GOLD,"capture");
+            if(capture.magnet())range=FieldBearing.floor(target)+range;
+            int color=capture.blocked()?RED:GOLD;
+            y=strip(g,y,max,FieldIcon.FLAG,capture.title(),range,target,color);
+            if(capture.total()>0) {
+                int w=Math.min(max,len(capture.title())+len(range)+37);
+                box(g,LEFT,y-4,w,2,LINE);
+                box(g,LEFT,y-4,w*Math.clamp(capture.progress(),0,capture.total())/capture.total(),2,color);
+            }
+            return y;
+        }
+        var path=route(board);
+        var aim=path==null ? goal(board) :
+                new Board.Mark(path.next().x(),path.next().z(),path.title(),GOLD,"trail");
+        if(aim==null)return y;
+        var op=board.field().operation();
+        String title=switch(aim.kind()) {
+            case "friend" -> get("hud.friend",aim.label());
+            case "regroup" -> get("hud.rejoin",aim.label());
+            case "priority" -> board.field().directions().stream()
+                    .filter(r->Math.hypot(r.x()-aim.x(),r.z()-aim.z())<=12)
+                    .map(r->get("hud.order",r.title())).findFirst().orElseGet(()->get("hud.shared"));
+            case "mission" -> op!=null && !board.field().solo()
+                    ?get("hud.objective",op.target().title()):aim.label();
+            default -> aim.label();
+        };
+        double distance=Math.hypot(aim.x()+.5-player.getX(),aim.z()+.5-player.getZ());
+        int color=switch(aim.kind()) {
+            case "friend","personal","trail" -> SEA;
+            case "regroup" -> BLUE;
+            default -> GOLD;
+        };
+        String range=get("hud.distance",Math.round(distance));
+        if(!detailed)FieldBearing.draw(g,aim);
+        y=strip(g,y,max,FieldIcon.FLAG,title,range,aim,color);
+        if(op!=null && op.duty()>0 && op.duty()<=op.duties().size() && y+17<=limit)
+            y=line(g,y,max,FieldIcon.ORDER,get("hud.duty",op.duties().get(op.duty()-1)),BLUE);
+        if(detailed && distance>140 && board.field().transport().available() && y+17<=limit)
+            y=line(g,y,max,FieldIcon.WAGON,get("hud.ride",FieldBindings.keyName(FrontClient.ROAD)),SEA);
+        return y;
+    }
+
+    private static void details(GuiGraphics g,Board b,int y,int max,int limit) {
+        if(y+18>limit)return;
+        var f=b.field();
+        String weather="";
+        if(b.profile().equals("long")) {
+            var sky=Winter.at(b.ticks());
+            weather=" · "+get("hud.weather."+sky.now().name().toLowerCase(java.util.Locale.ROOT));
+        }
+        String time=b.profile().equals("mill")?"":Board.time(b.ticks())+weather+" · ";
+        var rows=new java.util.ArrayList<String>();
+        rows.add(time+get(f.broken()?"hud.bridge.broken":f.closed()?"hud.bridge.closed":"hud.bridge.open"));
+        if(!f.casualty() && !b.profile().equals("mill")) {
+            var d=b.desk();
+            rows.add(d.here()?get("hud.reserve",d.reserve(),d.food(),d.material()):b.detail());
+        }
+        var op=f.operation();
+        if(op!=null) {
+            if(op.request()!=null)rows.add(op.request().title());
+            for(int i=0;i<Math.min(op.duties().size(),op.owners().size());i++) {
+                String owner=op.owners().get(i);
+                if(!owner.isEmpty())rows.add(owner+" · "+op.duties().get(i));
+            }
+        }
+        if(!f.mail().entries().isEmpty())rows.add(get("hud.reports",f.mail().entries().size()));
+        if(b.players()>1) {
+            var teammates=new java.util.ArrayList<String>();
+            for(String name:f.roster()) {
+                boolean medic=b.marks().stream().anyMatch(m->m.medic() && m.kind().equals("friend") && m.label().equals(name));
+                String role=name.equals(f.leader())?"★ ":name.equals(f.deputy())?"☆ ":"";
+                teammates.add(role+(medic?"✚ ":"")+name);
+            }
+            rows.add(get("hud.team",b.players(),12)+" · "+String.join(", ",teammates));
+        }
+        if(f.solo() && !f.casualty() && !status(b).isBlank())rows.add(status(b));
+        if(!b.journal().isEmpty())rows.add(b.journal().getFirst());
+        if(!b.station().isBlank())rows.add(b.station());
+        int n=Math.min((limit-y-6)/12,rows.size());
+        if(n<1)return;
+        int w=0;
+        for(int i=0;i<n;i++)w=Math.max(w,Math.min(max,len(rows.get(i))+14));
+        box(g,LEFT,y,w,6+12*n,PAPER_BACK);
+        for(int i=0;i<n;i++)text(g,fit(rows.get(i),w-14),LEFT+7,y+5+i*12,i==0?GOLD:PAPER);
     }
 }

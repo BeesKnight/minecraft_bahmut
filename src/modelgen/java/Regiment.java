@@ -11,6 +11,7 @@ final class Regiment {
     private final BufferedImage sheet=new BufferedImage(256,128,BufferedImage.TYPE_INT_RGB);
 
     static void bake(Path assets) throws IOException {
+        signs(assets);
         var atlas=new Regiment();
         atlas.paint(0,0,256,128,0xffffff);
         atlas.side(0,0x563b38,0x35262b,0x783c36,0xa83232);
@@ -102,5 +103,90 @@ final class Regiment {
         paint(x,y+17,length,1,GOLD);
         paint(x,y+18,length,2,stripe);
         for(int u=0;u<length;u+=depth)paint(x+u,y+4,1,13,shadow);
+    }
+
+    // Own pixel stencils, in FieldIcon order. Ten square cells with a one-pixel ink keyline.
+    private static void signs(Path assets) throws IOException {
+        var image=new BufferedImage(96,48,BufferedImage.TYPE_INT_ARGB);
+        // Soldier, section, sergeant, casualty, medic, stretcher, engineer, commander
+        row(image,0,"""
+                ...####... ....##.... ....++.... ....++.... ....##.... .......... ...ooo.... ....++....
+                ..######.. ...####... ...++++... ....++.... ....##.... .......... ..o.+.oo.. ..++++++..
+                .ooo++ooo. .oo.##.oo. ..++..++.. .......... ....##.... .##....... .oo.+.ooo. .ooo++ooo.
+                ...####... ooo....ooo .++....++. ...####... ...####... .##.ooooo. .oo.+.ooo. ...####...
+                ...####... .oo.##.oo. ++..##..++ ..#oooo#.. ########## ....#####. oooooooooo ...####...
+                ....##.... ...####... ...####... ...####... ########## ########## ...####... ....##....
+                ..oo..oo.. oo.####.oo ..##..##.. ....##.... ...####... oo......oo ...####... ..oo..oo..
+                .ooo++ooo. oo.####.oo .##....##. .ooo##ooo. ....##.... .+......+. ....##.... +.oo++oo.+
+                oooo++oooo oo.####.oo ##......## oooo..oooo ....##.... .+......+. ..oo..oo.. ++.o++o.++
+                oooooooooo ...####... .......... oo.++++.oo ....##.... .......... .oooooooo. ++oo++oo++
+                """);
+        // Covered wagon, ambulance, cart, horse, crate, road, bridge, closure
+        row(image,1,"""
+                ..#####... ..#####... .......... ..o..o.... .......... ....##.... .......... .++....++.
+                .#######.. .###.###.. .......... ..ooooo... ++++++++++ ...#..#... .o......o. ++++..++++
+                ##oo#oo##. ####.####. .......... .o.oooo... +#......#+ ...#..#... .o......o. .++++.+++.
+                ##..#..##. ##.....##. +++++++... .oooo.oo.. +.#....#.+ ..#....#.. .o..++..o. ..++++++..
+                ##..#..##. ####.####. .++++++... oooo..ooo. +..#..#..+ ..#.++.#.. .o++..++o. ...++++...
+                +++++++++. ++++.++++. .oooooo+++ oo....ooo. +...##...+ .#..++..#. ++++++++++ ...++++...
+                ++++++++++ ++++++++++ .+++++++.. ......ooo. +..#..#..+ .#......#. ########## ..++++++..
+                .##...##.. .##...##.. ..###..... .....oooo. +.#....#.+ #...++...# .o......o. .+++.++++.
+                #..#.#..#. #..#.#..#. ..#+#..... ....ooooo. +#......#+ #...++...# .o......o. ++++..++++
+                .##...##.. .##...##.. ..###..... ...oooooo. ++++++++++ #...++...# oo......oo .++....++.
+                """);
+        // Immediate danger, aim, flag, radio, order, up, down, time
+        row(image,2,"""
+                ....++.... ....##.... .+........ ....##.... ...++++... ....##.... ....oo.... ...####...
+                ....++.... ..oo##oo.. .+#####... ..o....o.. .++++++++. ...####... ....oo.... .##....##.
+                ...++++... .o......o. .+######## .o..oo..o. .##....##. ..######.. ....oo.... .#..+...#.
+                ...+..+... .o......o. .+#######. o..o..o..o .##....##. .###..###. ....oo.... #...+....#
+                ..++..++.. ##..++..## .+######## o.o.++.o.o .##.oo.##. ###....### ##..oo..## #...+....#
+                ..++..++.. ##..++..## .+...##### o.o.++.o.o .##....##. ##..oo..## ###....### #....++..#
+                .++++++++. .o......o. .+........ .o..++..o. .##.oo.##. ....oo.... .###..###. #........#
+                .+++..+++. .o......o. .+........ ..o.++.o.. .##....##. ....oo.... ..######.. .#......#.
+                ++++++++++ ..oo##oo.. .+........ ....++.... .########. ....oo.... ...####... .##....##.
+                ++++++++++ ....##.... .+........ ...++++... ..######.. ....oo.... ....##.... ...####...
+                """);
+        // Timber, rubble, ingot, bread, ammunition, dressing, hammer, spade
+        row(image,3,"""
+                ......++.. .......... .......... ....###... ....+..... .##....... ..oooo.... ....+++...
+                .....++++. ...oooo... .......... ..##.###.. .+..+..+.. ##+#...... .oooooo... ....+.+...
+                ....++++++ ..oooooo.. ...######. .###..###. .+..#..+.. #+++#..... .ooooooo.. ....+++...
+                ...+++..++ .ooo.oooo. ..######o. .####.###. .#.###.#.. .#+###.... ooo..oooo. .....+....
+                ..+++..++o .oo...ooo. .######oo. ###.###### ###ooo###. ..##+##... oo.++.ooo. .....+....
+                .+++..++o. ooo..oo.oo oooooo.oo. ###..##### ###ooo###. ...##+##.. ..++...oo. ...ooooo..
+                .##..++o.. oo..ooo.oo oooooo.oo. ####.##### ooooooooo. ....###+#. .++.....o. ...ooooo..
+                #++#++o... o.oooo...o oooooo.o.. .####.###. ooooooooo. .....#+++# ++........ ...ooooo..
+                #++#+o.... .oooo.ooo. oooooo.... ..###.##.. ooooooooo. ......#+## ++........ ....ooo...
+                .##....... ..oooooo.. .......... ...####... +++.++.++. .......##. .......... .....o....
+                """);
+        var dir=Files.createDirectories(assets.resolve("textures/gui/field"));
+        ImageIO.write(image,"png",dir.resolve("signs.png").toFile());
+    }
+
+    private static void row(BufferedImage image,int row,String stencil) {
+        String[] lines=stencil.lines().toArray(String[]::new);
+        if (lines.length!=10) throw new IllegalArgumentException("Expected 10 rows of pixels");
+        for (int y=0;y<10;y++) {
+            String[] tiles=lines[y].split(" ");
+            if (tiles.length!=8) throw new IllegalArgumentException(lines[y]);
+            for (int i=0;i<8;i++) {
+                if (tiles[i].length()!=10) throw new IllegalArgumentException(tiles[i]);
+                for (int x=0;x<10;x++) {
+                    int color=switch(tiles[i].charAt(x)) {
+                        case '#' -> 0xfffff0c1; // paper
+                        case '+' -> 0xffe4ad55; // brass
+                        case 'o' -> 0xffa3c6cd; // steel
+                        case '.' -> 0;
+                        default -> throw new IllegalArgumentException(tiles[i]);
+                    };
+                    if (color==0) continue;
+                    int u=i*12+x+1, v=row*12+y+1;
+                    for (int a=u-1;a<=u+1;a++) for (int b=v-1;b<=v+1;b++)
+                        if (image.getRGB(a,b)==0) image.setRGB(a,b,0xff211d22);
+                    image.setRGB(u,v,color);
+                }
+            }
+        }
     }
 }
