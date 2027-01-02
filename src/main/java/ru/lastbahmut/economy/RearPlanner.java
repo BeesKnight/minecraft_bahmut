@@ -33,7 +33,7 @@ public final class RearPlanner {
                         int batches,int output,int surplus,Recipe next,int made,Map<Item,Integer> cost,
                         int workers,String site,int x,int z,int flagX,int flagZ,int seconds,int eta,
                         Status status,String reason,int destination,int targetX,int targetZ,
-                        int shipment,int expected) {}
+                        int shipment,int expected,String reasonKey,List<String> reasonArgs) {}
     private record Destination(int id,int x,int z,int target) {}
     private record Preview(int store,int amount,long revision,int seconds) {}
     private transient Map<Goal,Preview> previews;
@@ -187,7 +187,7 @@ public final class RearPlanner {
         var point=l.map().point(site);
         var flag=l.sector(site);
         Status status=Status.READY;
-        String reason="";
+        var reason=ProductionPlan.Restriction.OPEN;
         if(c.paused() || c.finished())status=Status.PAUSED;
         else if(!targetPresent(c,request))status=Status.STALE;
         else if(need==0)status=goal==Goal.ARROWS && target>0 || available<target?Status.WAITING:Status.SATISFIED;
@@ -196,7 +196,7 @@ public final class RearPlanner {
         else if(store>0 && l.space(store,product)<need)status=Status.CAPACITY;
         else if(shipment>0)status=l.depot().readyDrivers()==0?Status.DRIVER:Status.READY;
         else if(toProduce==0)status=Status.WAITING;
-        else if(!(reason=ProductionPlan.access(c,site)).isEmpty())status=Status.SUPPLY;
+        else if(!(reason=ProductionPlan.restriction(c,site)).text().isEmpty())status=Status.SUPPLY;
         else if(progress.workers()>0 || progress.waiting()>0 || progress.reserved() || progress.trip()>0
                 || recipe!=goal.recipe && incoming(l,recipe)>0)status=Status.WAITING;
         else if(!l.depot().canProduce(recipe))status=Status.SUPPLY;
@@ -219,7 +219,8 @@ public final class RearPlanner {
         return new Quote(request,version,available,reserved,incoming,need,batches,output,output-toProduce,
                 recipe,progress.made(),shipment>0?Map.of(product,shipment):recipe.inputs(),
                 shipment>0?1:recipe.team,site,point.x(),point.z(),flag.x,flag.z,
-                seconds,eta,status,reason,store,destination.x,destination.z,shipment,expected);
+                seconds,eta,status,reason.text(),store,destination.x,destination.z,shipment,expected,
+                reason.key(),reason.args());
     }
 
     private boolean start(Campaign c,Quote quote) {
