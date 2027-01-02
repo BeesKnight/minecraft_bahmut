@@ -22,6 +22,7 @@ public final class TerrainWagons implements WagonRoute {
 
     /** The caller can distinguish a pending preview from a physical refusal. */
     public Routing.Status status() { return status; }
+    public boolean calculating() { return status()==Routing.Status.CALCULATING; }
 
     private record Query(Routing.Position start, Routing.Position target, Routing.Profile profile,
                          boolean storm) {}
