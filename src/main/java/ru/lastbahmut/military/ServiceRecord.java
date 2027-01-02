@@ -20,6 +20,7 @@ public final class ServiceRecord {
     private long squad, service;
     private boolean sergeant;
     private int wounds, tours;
+    boolean hasServed() { return tours > 0; }
 
     ServiceRecord(long id, boolean human, String role, String duty) {
         this.id = id;
@@ -57,7 +58,7 @@ public final class ServiceRecord {
     void validate(Army.Fighter fighter, long next) {
         if (state == null || role == null || role.isBlank() || service < 0 || tours < 0 || wounds < 0
                 || (state == State.SERVING) != (fighter != null)
-                || (tours == 0) != (state == State.STAFF || state == State.RELEASED)
+                || state != State.DEAD && (tours == 0) != (state == State.STAFF || state == State.RELEASED)
                 || (tours > 0 && (squad < 1 || squad >= next))
                 || (fighter != null && (fighter.squad != squad || fighter.human != human
                     || !role.equals(fighter.role) || !java.util.Objects.equals(fighter.duty, duty))))

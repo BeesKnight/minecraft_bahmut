@@ -42,6 +42,14 @@ public record Muster(long departure, State state, List<String> roster, boolean d
     public int arrows() { return groups * (size / 4) * 24; }
     public List<Long> crates() { return lots.stream().map(Lot::id).toList(); }
 
+    public boolean canPay(Depot depot, long nextId) {
+        if (state != State.RESERVED || depot.reserve() < protectedPeople + kits() + workers + builders + drivers
+                || depot.get(Item.KIT) < kits() || depot.get(Item.ARROWS) < arrows()
+                || !depot.canOpen(builders, drivers, workers, protectedPeople + kits(), protectedBandages, protectedMaterials))
+            return false;
+        return equals(quote(departure,roster,dynamic,depot,nextId));
+    }
+
     public Muster completed(State result) {
         if (state != State.RESERVED || result == State.RESERVED)
             throw new IllegalStateException("Departure already closed");

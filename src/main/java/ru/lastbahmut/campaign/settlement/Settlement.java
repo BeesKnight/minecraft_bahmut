@@ -33,6 +33,7 @@ public final class Settlement {
     public record Signal(long id, long tick, boolean alarm, int x, int y, int z) {}
     public record Repair(long damage, int done, int total, int material, int timber, boolean blocked) {}
     public record Hospital(int queued, int occupied, boolean shortage) {}
+    public record Unloading(long trip, int boxes, int work, long worker) {}
     private static final int SECOND = Profile.SECOND;
     private static final int FRAME = 15 * SECOND;
     private static final int TOTAL = 45 * SECOND;
@@ -43,7 +44,7 @@ public final class Settlement {
     private static final class Staff {
         final long id;
         final String duty;
-        String site;
+        final String site;
         double x, y, z;
         Activity activity = Activity.IDLE;
         int worked;
@@ -70,6 +71,7 @@ public final class Settlement {
 
     private final Map<Long,Staff> people = new LinkedHashMap<>();
     private final Map<Long,Job> repairs = new LinkedHashMap<>();
+    private final Map<Long,Unloading> unloading = new LinkedHashMap<>();
     private boolean opened, alarm;
     private long lastTick, lastThreat, signals;
     private Signal lastSignal;
@@ -89,11 +91,74 @@ public final class Settlement {
     }
     public List<Repair> repairs() { return repairs.values().stream().map(Job::view).toList(); }
     public Hospital hospital() { return hospital; }
+    public List<Unloading> unloading() { return List.copyOf(unloading.values()); }
+
+    /** A delivery remains on the cart while the warehouse crew works. */
+    public boolean unload(long trip, int destination, int boxes) {
+        if (!opened || destination != 0 || boxes <= 0) return true;
+        if (trip <= 0) throw new IllegalArgumentException("Invalid trip");
+        if (people.values().stream().noneMatch(Settlement::storekeeper)) {
+            unloading.remove(trip);
+            return true;
+        }
+        var current = unloading.computeIfAbsent(trip, key -> new Unloading(key, boxes, 0, 0));
+        if (current.boxes() != boxes) throw new IllegalStateException("Cargo changed during unloading");
+        if (current.work() < boxes * SECOND) return false;
+        unloading.remove(trip);
+        return true;
+    }
+
+    public void cancelUnloading(long trip) { unloading.remove(trip); }
+
+    private static boolean storekeeper(Staff p) {
+        return p.duty.equals("worker") && p.site.equals("store");
+    }
+
+    private void unloadCrates() {
+        if (unloading.isEmpty()) return;
+        var available = new ArrayList<Long>();
+        for (var p : people.values())
+            if (storekeeper(p) && p.activity == Activity.WORK) available.add(p.id);
+        for (var entry : unloading.entrySet()) {
+            var task = entry.getValue();
+            if (task.work() >= task.boxes() * SECOND) {
+                entry.setValue(new Unloading(task.trip(), task.boxes(), task.work(), 0));
+                continue;
+            }
+            long worker = 0;
+            if (available.remove(task.worker())) worker = task.worker();
+            else if (!available.isEmpty()) worker = available.removeFirst();
+            int done = task.work() + (worker == 0 ? 0 : 1);
+            entry.setValue(new Unloading(task.trip(), task.boxes(), done, done == task.boxes() * SECOND ? 0 : worker));
+        }
+    }
     public Signal lastSignal() { return lastSignal; }
     public boolean alarm() { return alarm; }
     public Incidents incidents() { return incidents; }
     public boolean smithAvailable(long id) {
         return !opened || smith != null && smith.id == id && smith.activity == Activity.WORK;
+    }
+
+    public void validate(long time, BattleMap map, Army army) {
+        validate(time);
+        for (var person : people.values()) {
+            if (person.x >= map.width() || person.z >= map.length()
+                    || !validAssignment(map, new Assignment(person.id, person.duty, person.site))
+                    || !person.duty.equals("driver") && !army.staff(person.id, person.duty))
+                throw new IllegalArgumentException("Invalid settlement assignment");
+        }
+        if (smith != null && (smith.x < 0 || smith.x >= map.width() || smith.z < 0 || smith.z >= map.length()
+                || smith.y <= 0 || smith.y > 320)) throw new IllegalArgumentException("Invalid smith position");
+        for (var item : patrols.entrySet()) {
+            var cause = item.getValue();
+            if (cause == null || cause.kind() != Incidents.Kind.PATROL || item.getKey() != cause.source()
+                    || cause.x() < 0 || cause.x() >= map.width() || cause.z() < 0 || cause.z() >= map.length())
+                throw new IllegalArgumentException("Invalid patrol report");
+        }
+        for (var entry : missing.entrySet()) {
+            if (!patrols.containsKey(entry.getKey()) || entry.getValue() < 0 || entry.getValue() > time + 90L * SECOND)
+                throw new IllegalArgumentException("Invalid patrol deadline");
+        }
     }
 
     public void observe(long time, BattleMap map, Army army, Front front, Depot depot, Rescue rescue,
@@ -257,6 +322,7 @@ public final class Settlement {
         }
         if (!alarm && damage != null && !repairs.isEmpty())
             repair(depot, damage, smith != null && smith.activity == Activity.WORK && !stores.smithBusy(smithId));
+        unloadCrates();
     }
 
     private static Point gate(BattleMap map) {
@@ -331,6 +397,7 @@ public final class Settlement {
 
     private Point target(BattleMap map, Staff person, BattleDamage damage) {
         if (!person.duty.equals("builder")) {
+            if (storekeeper(person) && !unloading.isEmpty()) return map.spawn(true).offset(0, 0, 4);
             var site = map.point(person.site);
             return site.offset(0, 0, 8);
         }
@@ -478,6 +545,15 @@ public final class Settlement {
                     || job.done < 0 || job.done > TOTAL || job.material != (job.done == 0 ? 0 : 2)
                     || job.timber != (job.done <= FRAME ? 0 : 4))
                 throw new IllegalArgumentException("Invalid settlement repair");
+        }
+        var workers = new HashSet<Long>();
+        for (var entry : unloading.entrySet()) {
+            var task = entry.getValue();
+            if (task == null || entry.getKey() != task.trip() || task.trip() <= 0 || task.boxes() <= 0
+                    || task.boxes() > 1000 || task.work() < 0 || task.work() > task.boxes() * SECOND
+                    || task.worker() != 0 && (!workers.add(task.worker()) || !people.containsKey(task.worker())
+                    || !storekeeper(people.get(task.worker()))))
+                throw new IllegalArgumentException("Invalid unloading queue");
         }
         if (smith != null && (smith.id <= 0 || !ids.add(smith.id) || !("smith".equals(smith.duty))
                 || !("workshop".equals(smith.site)) || !Double.isFinite(smith.x)

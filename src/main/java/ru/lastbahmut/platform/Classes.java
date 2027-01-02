@@ -36,9 +36,9 @@ final class Classes {
     static String exchange(ServerPlayer p,Match m,Match.Member me,String kit) {
         if(!Board.KITS.contains(kit))return "Неизвестный класс.";
         if(kit.equals(me.kit) && !me.basicKit)return "Этот набор уже выдан.";
-        if(p.isSpectator() || !p.isAlive() || p.containerMenu!=p.inventoryMenu
+        if(me.down>0 || me.respawn>0 || me.needsRestore || p.isSpectator() || !p.isAlive() || p.containerMenu!=p.inventoryMenu
                 || !p.inventoryMenu.getCarried().isEmpty())return "Закройте инвентарь.";
-        if(Medics.busy(m,Match.id(p)) || m.s.transport.aboard(p))return "Сначала завершите помощь или поездку.";
+        if(Medics.busy(m,Match.id(p)) || p.isPassenger() || m.s.transport.aboard(p))return "Сначала завершите помощь или поездку.";
         var at=m.map.point("barracks");
         var c=m.campaign;
         if(!near(p,m))
@@ -106,7 +106,8 @@ final class Classes {
 
     static Match.Member active(ServerPlayer p, Match m, String kit) {
         Match.Member me=m.s.team.get(Match.id(p));
-        return me!=null && me.kit.equals(kit) && !me.basicKit && !p.isSpectator() && m.campaign!=null
+        return me!=null && me.kit.equals(kit) && !me.basicKit && !p.isSpectator() && p.isAlive()
+            && me.down==0 && me.respawn==0 && !me.needsRestore && !p.isPassenger() && m.campaign!=null
             && m.active() && !m.s.paused && !m.s.transport.aboard(p)
             && m.campaign.preparationLeft()==0 ? me : null;
     }
@@ -138,8 +139,10 @@ final class Classes {
         var level=p.serverLevel();
         var m=Match.of(level);
         var at=e.getPos();
-        if(m.campaign!=null && ru.lastbahmut.maps.Workstations.at(m.map,at.getX(),at.getY(),at.getZ())!=null)return;
-        if(active(p,m,"sapper")==null || !p.canInteractWithBlock(at,1) || Math.abs(at.getY()-65)>5)return;
+        if(active(p,m,"sapper")==null || !p.canInteractWithBlock(at,1)
+                || at.getX()<0 || at.getX()>=m.map.width() || at.getZ()<0 || at.getZ()>=m.map.length()
+                || Math.abs(at.getY()-m.map.feet(at.getX(),at.getZ())-1)>5)return;
+        if(ru.lastbahmut.maps.Workstations.at(m.map,at.getX(),at.getY(),at.getZ())!=null)return;
         if(m.s.works.siege.breach(level,m,at.getX(),at.getZ(),true)) {
             e.getItemStack().shrink(1);
             level.playSound(null,at,SoundEvents.GENERIC_EXPLODE.value(),SoundSource.BLOCKS,1,.9f);

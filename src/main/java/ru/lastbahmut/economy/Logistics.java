@@ -39,6 +39,24 @@ public final class Logistics {
     private final Freight freight=new Freight();
     private final RearPlanner planner=new RearPlanner();
     public RearPlanner planner() { return planner; }
+    public record Receipt(long id,long trip,int destination,int x,int y,int z,int boxes,long tick) {}
+    private final List<Receipt> receipts=new java.util.ArrayList<>();
+    private transient long tick;
+    void clock(long now) { tick=now; }
+    public Receipt lastReceipt() { return receipts.isEmpty()?null:receipts.getLast(); }
+    public List<Receipt> receiptsAfter(long id) { return receipts.stream().filter(r->r.id()>id).toList(); }
+    @FunctionalInterface
+    public interface Unloading { boolean ready(long trip,int destination,int boxes); }
+    private transient Unloading unloading;
+    private transient java.util.function.LongConsumer cancelUnloading;
+    public Logistics unloading(Unloading ready,java.util.function.LongConsumer cancel) {
+        unloading=java.util.Objects.requireNonNull(ready);
+        cancelUnloading=java.util.Objects.requireNonNull(cancel);
+        return this;
+    }
+    void cancelUnloading(long trip) {
+        if(cancelUnloading!=null)cancelUnloading.accept(trip);
+    }
     private transient ru.lastbahmut.campaign.Chronicle chronicle;
     public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     ru.lastbahmut.campaign.Chronicle chronicle(){return chronicle;}
@@ -247,7 +265,7 @@ public final class Logistics {
     }
     BattleMap.Point point(int id) {
         var s=sites.get(id);
-        return new BattleMap.Point(s.x,64,s.z);
+        return new BattleMap.Point(s.x,map.feet(s.x,s.z),s.z);
     }
     public List<Store> stores() { return sites.keySet().stream().map(this::store).toList(); }
     public Map<Item,Integer> available(int id) {
@@ -333,6 +351,17 @@ public final class Logistics {
         return true;
     }
     boolean deliver(int id,Map<Item,Integer> goods) { return open(id) && deposit(id,goods); }
+    boolean deliver(long trip,int id,Map<Item,Integer> goods,double x,double y,double z) {
+        if(!open(id) || !valid(goods) || !fits(sites.get(id),goods,false))return false;
+        int boxes=slots(goods);
+        if(unloading!=null && !unloading.ready(trip,id,boxes))return false;
+        if(!deposit(id,goods))return false;
+        long sequence=receipts.isEmpty()?1:receipts.getLast().id()+1;
+        if(receipts.size()==64)receipts.removeFirst();
+        receipts.add(new Receipt(sequence,trip,id,(int)x,(int)Math.round(y),(int)z,boxes,tick));
+        if(chronicle!=null)chronicle.receipt(tick,trip,id,boxes);
+        return true;
+    }
     boolean canReceiveRecruits(int id,Map<Item,Integer> goods,boolean guards) {
         return open(id) && fits(sites.get(id),goods,id==0 && guards);
     }
@@ -350,7 +379,7 @@ public final class Logistics {
     public boolean close(int source,int redirect) {
         if (source==redirect || !open(source) || !open(redirect)) return false;
         sites.get(source).redirect=redirect;
-        freight.redirect(source,redirect);
+        freight.redirect(this,source,redirect);
         traffic.redirect(source,redirect);
         return true;
     }
@@ -434,7 +463,9 @@ public final class Logistics {
     public List<Freight.OrderView> orders() { return freight.orders(this); }
     public List<Freight.TripView> trips() { return freight.trips(); }
     public boolean control(long id,String action,int target) {
-        return (target<0 || open(target)) && freight.control(id,action,target);
+        if(!(target<0 || open(target)) || !freight.control(id,action,target))return false;
+        if(action.equals("redirect") || action.equals("recall"))cancelUnloading(id);
+        return true;
     }
     public int players() { return traffic.players(); }
     Freight freight() { return freight; }
@@ -445,6 +476,16 @@ public final class Logistics {
 
     void validate() {
         planner.validate();
+        if(receipts.size()>64)throw new IllegalArgumentException("Чрезмерный журнал поставок");
+        long sequence=0,previousTick=0;
+        for(var receipt:receipts) {
+            if(receipt.id()<=0 || sequence!=0 && receipt.id()!=sequence+1 || receipt.trip()<=0
+                    || !sites.containsKey(receipt.destination()) || !inside(receipt.x(),receipt.z())
+                    || receipt.y()<=0 || receipt.y()>320 || receipt.tick()<previousTick || receipt.boxes()<1)
+                throw new IllegalArgumentException("Повреждена квитанция поставки");
+            sequence=receipt.id();
+            previousTick=receipt.tick();
+        }
         if (sites.size()>576 || nextStore<3 || nextStore>64 || !sites.containsKey(0)
                 || officer==null || officer.length()>64 || shipment==null)
             throw new IllegalArgumentException("Повреждён реестр складов");

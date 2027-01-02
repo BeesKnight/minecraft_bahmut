@@ -163,8 +163,8 @@ public final class Freight {
         }
         return true;
     }
-    void redirect(int source,int target) {
-        for (var v:vehicles.values()) if (v.target==source) control(v.id,"redirect",target);
+    void redirect(Logistics l,int source,int target) {
+        for (var v:vehicles.values()) if (v.target==source) l.control(v.id,"redirect",target);
     }
     int incoming(int target,Item item) {
         int n=0;
@@ -328,9 +328,15 @@ public final class Freight {
             var type=o.type!=null?o.type:auto(Math.ceilDiv(requested,units),Math.hypot(p.x()-end.x(),p.z()-end.z()));
             if (o.type==null && requested<=20*units && parked(id)>0) type=Transport.WAGON;
             int payload=Math.min(requested,units*type.slots());
-            var candidate=nav!=null && o.path==Path.AUTO
-                    ?route(nav,l,id,o.target,type,Math.ceilDiv(payload,units))
-                    :plan(l,p.x()+.5,p.z()+.5,o.target,o.path,type);
+            Plan candidate;
+            if(nav!=null && o.path==Path.AUTO && o.source>=0) {
+                // A fixed origin can book immediately. The route cursor still verifies clearance before moving.
+                candidate=new Plan(List.of(new Way(end.x()+.5,end.z()+.5)),0,false);
+            } else if(nav!=null && o.path==Path.AUTO) {
+                candidate=route(nav,l,id,o.target,type,Math.ceilDiv(payload,units));
+            } else {
+                candidate=plan(l,p.x()+.5,p.z()+.5,o.target,o.path,type);
+            }
             if(candidate!=null && candidate.way.isEmpty()) {
                 o.planning=true;
                 o.next=now+20;
@@ -379,6 +385,7 @@ public final class Freight {
     boolean destroy(long id,Logistics l,Consumer<String> message) {
         var t=vehicles.remove(id);
         if (t==null) return false;
+        l.cancelUnloading(id);
         reopen(t);
         for (int i=0;i<t.crew;i++) l.depot().releaseDriver(t.id,false);
         if (t.booked) l.release(t.source,Map.of(t.item,t.count));
@@ -450,8 +457,8 @@ public final class Freight {
         return true;
     }
 
-    private void arrive(Trip t,Logistics l,long now,Consumer<String> message) {
-        if (t.count>0 && !l.deliver(t.target,Map.of(t.item,t.count))) {
+    private void arrive(Trip t,Logistics l,long now,Navigation nav,Consumer<String> message) {
+        if (t.count>0 && !l.deliver(t.id,t.target,Map.of(t.item,t.count),t.x,t.height(nav),t.z)) {
             t.stuck=60;
             var o=orders.get(t.order);
             if (o!=null) o.status="Выгрузка невозможна";
@@ -506,7 +513,7 @@ public final class Freight {
                     continue;
                 }
             }
-            if (move(t,l,online,nav)) arrive(t,l,now,message);
+            if (move(t,l,online,nav)) arrive(t,l,now,nav,message);
         }
         if (now%300==0) threats.removeIf(p->now-p.seen>1200);
         if (orders.isEmpty() || now%20!=0) return;
@@ -522,6 +529,7 @@ public final class Freight {
         }
     }
     int crew() { int count=0; for (var v:vehicles.values()) count+=v.crew; return count; }
+    int crew(long id) { var trip=vehicles.get(id); return trip==null?0:trip.crew; }
     int size() { return vehicles.size(); }
     void validate(Logistics l) {
         if (policy==null || sequence<0 || orders.size()>64 || vehicles.size()>32 || threats.size()>48)

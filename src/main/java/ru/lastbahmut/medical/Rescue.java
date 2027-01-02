@@ -109,8 +109,12 @@ public final class Rescue {
         double x,y,z;
         Phase phase = Phase.BLEEDING;
         String player,dressedBy;
+        transient Preview preview;
         boolean available() { return cart == 0 && (phase == Phase.BLEEDING || phase == Phase.STABLE); }
     }
+
+    private record Preview(Routing.Position start,Routing.Position patient,Routing.Position ward,long revision,
+                           Routing.Search outbound,Routing.Search inbound) {}
 
     private static final class Trip {
         int id, work;
@@ -402,8 +406,39 @@ public final class Rescue {
         if(first==null || !first.available() || first.phase!=Phase.STABLE || trips.size()>=FLEET)return false;
         boolean local=useField(hospital,stores,map,now);
         if(!local && (!hospital || !stocked(map.point("hospital"),stores)))return false;
+        if(!local && (occupied(now)&63)==63)return false;
         var trip=outbound(first,map);
+        if(navigation!=null) {
+            navigation.bridge(bridge);
+            return canReach(first,trip,now,map,local);
+        }
         return now+20L*firstTripSeconds(trip,first,map,bridge,local?field:null)<first.deadline;
+    }
+
+    private boolean canReach(Wound wound,Trip trip,long now,BattleMap map,boolean local) {
+        var start=new Routing.Position(trip.x,trip.y,trip.z);
+        var patient=new Routing.Position(wound.x,wound.y,wound.z);
+        var ward=destination(map,local);
+        long revision=navigation.routing().revision();
+        var preview=wound.preview;
+        if(preview==null || preview.revision!=revision || !preview.start.equals(start)
+                || !preview.patient.equals(patient) || !preview.ward.equals(ward)) {
+            var search=navigation.routing().search(start,patient,5,AMBULANCE,Routing.Conditions.OPEN);
+            preview=wound.preview=new Preview(start,patient,ward,revision,search,null);
+        }
+        var out=preview.outbound.advance(1024,1_000_000L);
+        if(out.status()!=Routing.Status.READY && out.status()!=Routing.Status.ARRIVED)return false;
+        var pickup=out.at(out.ticks());
+        if(preview.inbound==null) {
+            var search=navigation.routing().search(pickup,ward,local?3:0,AMBULANCE,Routing.Conditions.OPEN);
+            preview=wound.preview=new Preview(start,patient,ward,revision,preview.outbound,search);
+        }
+        var back=preview.inbound.advance(1024,1_000_000L);
+        if(back.status()!=Routing.Status.READY && back.status()!=Routing.Status.ARRIVED)return false;
+        double distance=Math.hypot(pickup.x()-patient.x(),pickup.z()-patient.z());
+        long ticks=(long)Math.ceil(out.ticks())+(long)Math.ceil(back.ticks())
+                +(long)Math.ceil(distance/.2)+(long)Math.ceil(distance/.125)+240;
+        return now+ticks<wound.deadline;
     }
 
     public String request(long id, long now, BattleMap map, boolean bridge, Depot depot, Consumer<String> message) {
@@ -418,12 +453,14 @@ public final class Rescue {
         trips.add(trip);
         trip.pickups.add(first.id);
         first.cart = trip.id;
+        first.preview=null;
         for (var w : candidates) {
             if (trip.pickups.size() >= CAPACITY) break;
             if (w != first && Math.hypot(w.x-first.x,w.z-first.z) <= 12
                     && (first.z - river)*(w.z - river) >= 0) {
                 trip.pickups.add(w.id);
                 w.cart = trip.id;
+                w.preview=null;
             }
         }
         String order="Санитарная повозка "+trip.id+" выехала за "+trip.pickups;
@@ -609,6 +646,11 @@ public final class Rescue {
     private static long routeId(Trip trip) { return Long.MIN_VALUE/4 + trip.id; }
     private static final Routing.Profile AMBULANCE=Routing.Profile.wagon(.3,.15);
 
+    private Routing.Position destination(BattleMap map,boolean local) {
+        var ward=local?field.site():map.point("hospital");
+        return new Routing.Position(ward.x()+.5,ward.y(),ward.z()-(local?4.5:13.5));
+    }
+
     private boolean travel(Trip trip,BattleMap map,boolean bridge,boolean home,Consumer<String> message) {
         navigation.bridge(bridge);
         var routes=navigation.routing();
@@ -616,8 +658,7 @@ public final class Rescue {
         Routing.Position destination;
         double radius;
         if(home) {
-            var ward=trip.toField?field.site():map.point("hospital");
-            destination=new Routing.Position(ward.x()+.5,ward.y(),ward.z()-(trip.toField?4.5:13.5));
+            destination=destination(map,trip.toField);
             radius=trip.toField?3:0;
         } else {
             var first=roster.get(trip.pickups.getFirst());

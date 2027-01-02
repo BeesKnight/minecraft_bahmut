@@ -29,6 +29,9 @@ public final class Tactics {
                     || !(f.shelterX>=0 && f.shelterX<map.width() && f.shelterZ>=0 && f.shelterZ<map.length()))
                 throw new IllegalArgumentException("Повреждено укрытие бойца");
             f.engagement.validate(time);
+            if(f.engagement.standing(time) && !(f.engagement.moveX()>=0 && f.engagement.moveX()<map.width()
+                    && f.engagement.moveZ()>=0 && f.engagement.moveZ()<map.length()))
+                throw new IllegalArgumentException("Повреждена позиция боя");
         }
     }
 
@@ -44,18 +47,18 @@ public final class Tactics {
 
     private Approach prepare(Army army,Squad s,Fighter lead,long now) {
         Approach p=new Approach(s,lead,now);
-        int rank=0,nearby=0;
+        int rank=0;
         var allies=new java.util.ArrayList<Fighter>();
         double centerX=lead.x,centerZ=lead.z;
         for(var other:army.squads()) if(together(s,other)) {
             var ally=army.lead(other);
             if(ally.distance2(p.x,p.z)>52*52)continue;
             allies.add(ally);
-            nearby++;
             if(other.id<s.id)rank++;
             centerX+=ally.x;
             centerZ+=ally.z;
         }
+        int nearby=allies.size();
         // Keep separate positions inside a standard's twelve-block circle. Never spread out at a magnet.
         for(var flag:map.flags()) if(Math.hypot(s.x-flag.x(),s.z-flag.z())<=8) {
             double angle=rank*2.39996323;
@@ -139,8 +142,14 @@ public final class Tactics {
 
     /** A burst interrupts a push. Prefer nearby cover on the walk grid, never teleport to it. */
     public void burst(Army army,double x,double z,double radius,long now) {
+        burst(army,x,map.feet((int)x,(int)z),z,radius,now);
+    }
+
+    public void burst(Army army,double x,double y,double z,double radius,long now) {
         for(Fighter f:army.fighters()) {
             if(f.gunner() || f.siege() || f.distance2(x,z)>radius*radius)continue;
+            double height=nav.feet(f);
+            if(f.distance2(x,z)+(height-y)*(height-y)>radius*radius)continue;
             var squad=army.squad(f.squad);
             if(squad.retreating())continue;
             f.engagement.lower();
@@ -151,12 +160,22 @@ public final class Tactics {
                 double angle=(k+f.id%8)*Math.PI/4;
                 double r=squad.pinned()?2:4;
                 double px=f.x+r*Math.cos(angle),pz=f.z+r*Math.sin(angle);
-                if(!nav.free(px,pz) || !nav.clear(f.x,f.z,px,pz))continue;
-                double score=Math.hypot(px-x,pz-z)+(nav.floor(px,pz)<nav.feet(f)?6:0)
-                        +(nav.visible(px,pz,x,z)?0:8);
+                int floor=nav.floor(px,height,pz);
+                if(floor==0 || !nav.clear(f.x,Math.rint(height),f.z,px,floor,pz,.3,2))continue;
+                double score=Math.hypot(px-x,pz-z)+(floor<height?6:0)
+                        +(nav.visible(px,floor+1.5,pz,x,y+1,z)?0:8);
                 if(score>best) { best=score;f.shelterX=px;f.shelterZ=pz; }
             }
         }
+    }
+
+    /** A mobile bowman can open distance while drawing, if the ground behind him is clear. */
+    void withdraw(Fighter f,double dx,double dz,long now) {
+        double distance=Math.hypot(dx,dz);
+        if(distance<=1 || distance>=7)return;
+        double x=f.x-4*dx/distance,z=f.z-4*dz/distance;
+        double y=Math.rint(nav.feet(f));
+        if(nav.clear(f.x,y,f.z,x,nav.floor(x,y,z),z,.3,2))f.engagement.stand(now,x,z);
     }
 
     void position(Squad s,Fighter f,double offsetX,double offsetZ) {
@@ -165,8 +184,8 @@ public final class Tactics {
             return;
         }
         if(!f.local && !s.retreating() && !s.action.equals("shelter") && f.engagement.standing(clock)) {
-            f.targetX=f.x;
-            f.targetZ=f.z;
+            f.targetX=f.engagement.moveX();
+            f.targetZ=f.engagement.moveZ();
             return;
         }
         var p=s.approach;

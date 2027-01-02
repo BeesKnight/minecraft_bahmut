@@ -367,12 +367,18 @@ class FieldRequestsTest {
         var c=winter();
         var archer=c.units().stream().filter(u->u.human() && u.role().equals("archer")).findFirst().orElseThrow();
         for(int i=0;i<19;i++)assertTrue(c.shoot(archer.id()));
-        second(c,800,400);
+        var distant=List.of(new Campaign.Player("a",800,400,true));
+        for(int i=0;i<19;i++)c.tick(distant,List.of());
         assertNull(c.request("a"));
         second(c,500,100);
         var v=c.request("a");
+        assertNotNull(v);
         assertEquals(ARROWS,v.kind());
         assertEquals(archer.squad(),v.source());
+        assertTrue(c.arrowDelivery(archer.squad()));
+        for(int i=0;i<10 && c.arrowDelivery(archer.squad());i++)second(c,500,100);
+        assertFalse(c.arrowDelivery(archer.squad()));
+        assertNull(c.request("a"));
     }
     @Test void aDryStoreWithNoReliefCannotOfferAnImaginaryArrowConvoy() {
         var c=winter();

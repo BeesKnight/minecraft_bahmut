@@ -202,6 +202,32 @@ class RescueTest {
         assertEquals(0,rescue.staff());
     }
 
+    @Test void theOfferRechecksTheHospitalApronAndNeverReservesStaff() {
+        var winter=BattleMap.load("long",4107);
+        var campaign=Campaign.start("long",1,3,4107);
+        var nav=new ru.lastbahmut.simulation.Navigation(winter);
+        rescue.navigation(nav);
+        army.bind(nav);
+        long id=casualties(1,0,502,175)[0];
+        assertTrue(rescue.aid(id,"doctor",true,0));
+        assertTrue(rescue.continueAid(rescue.dressings().getFirst(),true,60));
+        var ward=winter.point("hospital");
+        var obstacle=new ru.lastbahmut.maps.MapPlan.Change(ward.x(),ward.y(),ward.z()-14,
+                ru.lastbahmut.maps.MapPlan.Tile.STONE_BRICKS);
+        var stores=campaign.logistics();
+        nav.changes("blockedWard",List.of(obstacle));
+        assertFalse(rescue.canEvacuate(id,60,winter,true,true,stores));
+        nav.changes("blockedWard",List.of());
+        boolean available=false;
+        for(int tick=61;tick<261 && !available;tick++)
+            available=rescue.canEvacuate(id,tick,winter,true,true,stores);
+        assertTrue(available);
+        assertEquals(0,rescue.staff());
+        assertEquals(0,rescue.patients().getFirst().cart());
+        nav.changes("blockedWard",List.of(obstacle));
+        assertFalse(rescue.canEvacuate(id,262,winter,true,true,stores));
+    }
+
     @Test void hospitalQueueKeepsUrgencyAndDeductsOnlyOneBedAfterReload() {
         var ids=casualties(2,0,228,114);
         for(var id:ids)rescue.queueHamlet(id,time,false);

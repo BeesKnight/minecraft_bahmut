@@ -80,6 +80,18 @@ class ServiceRecordTest {
         assertEquals(ServiceRecord.State.DEAD,army.serviceRecord(leader.id).state());
     }
 
+    @Test void aLostDriverCannotBeRehiredAsAVeteranOrCountedAsACombatCasualty() {
+        long id = army.issueStaff("driver");
+        assertTrue(army.staffLost(id));
+        assertFalse(army.releaseStaff(id));
+        assertFalse(army.staffLost(id));
+        reload();
+        assertEquals(ServiceRecord.State.DEAD,army.serviceRecord(id).state());
+        assertFalse(army.wasIssued(id));
+        assertFalse(army.staff(id,"driver"));
+        assertEquals(0,army.losses(true));
+    }
+
     @Test void groupOrderRejectsAnUnavailableShelterWithoutReplacingEitherRoute() {
         army.bind(nav);
         var a = army.form("chief",3,250,159,true);
@@ -103,5 +115,36 @@ class ServiceRecordTest {
         assertEquals("shelter",army.squad(a.id).action);
         assertEquals("shelter",army.squad(b.id).action);
         assertEquals(targets,army.fighters().stream().map(f->List.of(f.targetX,f.targetY,f.targetZ)).toList());
+    }
+
+    @Test void aDelayedRearRankDoesNotConfirmArrivalOrReleaseTheNextStage() {
+        army.bind(nav);
+        var squad = army.form("chief",3,250,159,true);
+        String selection = Long.toString(squad.id);
+        CommandPlan.apply(army,"chief",selection,"gather",250,159,map,0,false,s->true,nav);
+        CommandPlan.apply(army,"chief",selection,"add_ARRIVAL_hold",250,180,map,0,false,s->true,nav);
+        var lead = army.lead(squad);
+        var rear = army.fighter(squad.members.getLast());
+        rear.z += 38;
+        army.adjustTarget(squad,lead);
+        assertTrue(lead.waitingForRear);
+        squad.plan.assigned = true;
+        var before = CommandPlan.status(army,squad,nav,5);
+        assertEquals(CommandPlan.Progress.ADVANCING,before.progress());
+        CommandPlan.update(army,5,false,400,s->true,s->{},nav);
+        assertEquals("gather",squad.action);
+        rear.z = 159;
+        army.adjustTarget(squad,lead);
+        assertFalse(lead.waitingForRear);
+        assertEquals(CommandPlan.Progress.COMPLETE,CommandPlan.status(army,squad,nav,10).progress());
+        CommandPlan.update(army,10,false,400,s->true,s->{},nav);
+        assertEquals("hold",squad.action);
+        assertTrue(squad.revision()>before.revision());
+        assertEquals(CommandPlan.Progress.ACCEPTED,CommandPlan.status(army,squad,nav,10).progress());
+        army.kill(lead.id,11,s->{});
+        assertEquals("lastbahmut.04.order.leader",CommandPlan.status(army,squad,nav,12).reasonKey());
+        army.closeOrders();
+        reload();
+        assertTrue(CommandPlan.views(army,"chief",12).get(squad.id).queue().isEmpty());
     }
 }

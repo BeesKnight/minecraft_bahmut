@@ -78,4 +78,17 @@ class TacticsTest {
         march.tactics.update(army,161);
         assertEquals(Task.PUSH,march.tactics.task(r));
     }
+
+    @Test void theSameManeuverStartsWithOrWithoutAProjectionAndHighBurstsDoNotScatterTheGroundFloor() {
+        var lead=army.lead(add(63,455));
+        var ally=army.lead(add(91,455));
+        lead.local=false;
+        ally.local=false;
+        march.tactics.update(army,1);
+        assertEquals(Task.RIGHT,march.tactics.task(army.squad(lead.squad)));
+        march.tactics.burst(army,lead.x,90,lead.z,6,1);
+        assertEquals(0,lead.shelterUntil);
+        march.tactics.burst(army,lead.x,64,lead.z,6,2);
+        assertTrue(lead.shelterUntil>2);
+    }
 }

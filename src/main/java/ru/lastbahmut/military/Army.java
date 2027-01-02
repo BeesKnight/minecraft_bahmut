@@ -36,7 +36,7 @@ public final class Army {
         public double targetX, targetZ;
         public double shelterX, shelterZ;
         public long shelterUntil;
-        public transient boolean local, fallenLeader;
+        public transient boolean local, fallenLeader, waitingForRear;
         // Observe actual poses, including the ones reported by projected entities.
         // A loaded game starts a fresh observation window, just as it replans paths.
         public transient int stationary;
@@ -181,7 +181,8 @@ public final class Army {
 
     /** Called after tactical offsets, once for each fighter and before either movement executor. */
     public void adjustTarget(Squad s, Fighter f) {
-        f.targetY = f.post == null ? 0 : f.postY;
+        f.waitingForRear = false;
+        f.targetY = f.post != null && f.targetX == f.post.x()+.5 && f.targetZ == f.post.z()+.5 ? f.postY : 0;
         if (s.plan != null && s.action.equals("shelter")) s.plan.takeCover(f);
         var patient = medicTarget(f.id);
         if (patient != null) {
@@ -191,6 +192,8 @@ public final class Army {
             if (f.distance2(patient.x(), patient.z()) > 16 || Math.abs(f.y - patient.y()) > 1) return;
         } else if (f.id != s.leader || formationReady(s)) {
             return;
+        } else {
+            f.waitingForRear = true;
         }
         f.targetX = f.x;
         f.targetY = f.y;
@@ -233,9 +236,17 @@ public final class Army {
     }
 
     public boolean releaseStaff(long id) {
+        return finishStaff(id, ServiceRecord.State.RELEASED);
+    }
+
+    public boolean staffLost(long id) {
+        return finishStaff(id, ServiceRecord.State.DEAD);
+    }
+
+    private boolean finishStaff(long id, ServiceRecord.State result) {
         var record = records.get(id);
         if (record == null || record.state != ServiceRecord.State.STAFF) return false;
-        record.state = ServiceRecord.State.RELEASED;
+        record.state = result;
         return true;
     }
 
@@ -270,7 +281,7 @@ public final class Army {
     public boolean wasIssued(long id) {
         var record = records.get(id);
         return id > 0 && id < next && fighter(id) == null && squad(id) == null
-                && (record == null || record.state != ServiceRecord.State.STAFF && record.state != ServiceRecord.State.RELEASED);
+                && (record == null || record.hasServed());
     }
     public void patientLost(long id) {
         var record = records.get(id);
@@ -297,6 +308,13 @@ public final class Army {
     public Fighter fighter(long id) { return fighters.get(id); }
     public int count(boolean human) { return human ? humans : fighters.size()-humans; }
     public int losses(boolean human) { return human ? humanLosses : enemyLosses; }
+
+    public void closeOrders() {
+        for (var squad : squads.values()) {
+            if (squad.plan != null) squad.plan.replace();
+            squad.changed();
+        }
+    }
 
     public Squad form(String owner, int count, double x, double z, boolean equipped) {
         return form(owner,formation(count,equipped),x,z);
@@ -362,6 +380,7 @@ public final class Army {
         s.changed();
         f.fallenLeader=s.leader==id;
         records.get(id).leave(f, f.fallenLeader, true);
+        if (s.plan != null) s.plan.releaseCover(id);
         s.members.remove(id);
         if (s.members.isEmpty()) {
             squads.remove(s.id);

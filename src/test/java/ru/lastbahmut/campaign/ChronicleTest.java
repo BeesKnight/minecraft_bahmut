@@ -29,6 +29,21 @@ class ChronicleTest {
         assertTrue(copy.replay().initial().people().isEmpty());
     }
 
+    @Test void theClosingFrameIsImmutableAndCannotBeReplayedTwice() {
+        var log = new Chronicle();
+        log.snapshot(0, List.of(), List.of());
+        var result = new Campaign.Outcome(50, "human", 3, 0, 2, 4, 7, 0, 12, 1, 2, 0,
+                List.of(), List.of(), java.util.Map.of());
+        log.finish(result);
+        log.finish(result);
+        log.loss(51, 10, 4, true);
+        assertEquals(1, log.replay().changes().size());
+        assertEquals(Chronicle.Change.FINISH, log.replay().changes().getFirst().kind());
+        var copy = new Gson().fromJson(new Gson().toJson(log), Chronicle.class);
+        copy.validate(50);
+        assertEquals(result, copy.replay().outcome());
+    }
+
     @Test void firstFlagHasRealCaptureTickAndSurvivesAChangeOfHands() {
         var battle=Campaign.start("long",1,1,7);
         var log=new Chronicle();

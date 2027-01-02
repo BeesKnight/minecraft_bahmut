@@ -17,18 +17,21 @@ public final class Chronicle {
     private final EnumMap<Kind,Moment> first=new EnumMap<>(Kind.class);
     private final Set<Long> depleted=new HashSet<>();
 
-    public enum Change { FRONT, LOSS, RETURN, CARE, DELIVERY, CONSTRUCTION, EVACUATION, INCIDENT }
+    public enum Change { FRONT, LOSS, RETURN, CARE, DELIVERY, CONSTRUCTION, EVACUATION, INCIDENT, FINISH }
     public record FrontState(String id, String owner, int x, int z, boolean supplied, boolean disabled) {}
     public record Member(long id, long squad, boolean human, String role, int x, int z) {}
     public record Initial(long tick, List<FrontState> front, List<Member> people) {}
-    public record Delta(long sequence, long tick, Change kind, long source, String actor,
+    public record Delta(long sequence, long tick, Change kind, long source, long squad, String actor,
                         int quantity, FrontState front) {}
-    public record Replay(Initial initial, long firstSequence, List<Delta> changes) {}
+    public record Replay(Initial initial, long firstSequence, List<Delta> changes, Campaign.Outcome outcome) {}
+    public record Personal(int bandages, int revivals, int admissions, int discharges,
+                           int loads, int boxes, int returned, int marks) {}
     private static final int CAPACITY = 2048;
     private Initial initial;
     private final Map<String,FrontState> latest = new LinkedHashMap<>();
     private final List<Delta> changes = new ArrayList<>();
     private long sequence;
+    private Campaign.Outcome outcome;
 
     private static FrontState state(Campaign.Objective p) {
         return new FrontState(p.id(), p.owner(), p.x(), p.z(), p.supplied(), p.disabled());
@@ -54,7 +57,11 @@ public final class Chronicle {
     }
 
     private void append(long tick, Change kind, long source, String actor, int quantity, FrontState front) {
-        if (initial == null) return;
+        append(tick, kind, source, 0, actor, quantity, front);
+    }
+
+    private void append(long tick, Change kind, long source, long squad, String actor, int quantity, FrontState front) {
+        if (initial == null || outcome != null) return;
         if (changes.size() == CAPACITY) {
             // Fold evicted ownership changes into the replay's base so its first frame remains valid.
             var old = changes.removeFirst();
@@ -66,11 +73,11 @@ public final class Chronicle {
                     .filter(p -> p.id() != old.source()).toList();
             initial = new Initial(old.tick(), points, members);
         }
-        changes.add(new Delta(++sequence, tick, kind, source, actor, quantity, front));
+        changes.add(new Delta(++sequence, tick, kind, source, squad, actor, quantity, front));
     }
 
     public void loss(long tick, long id, long squad, boolean human) {
-        append(tick, Change.LOSS, id, null, human ? 1 : -1, null);
+        append(tick, Change.LOSS, id, squad, null, human ? 1 : -1, null);
     }
 
     public void construction(long tick, long site) {
@@ -81,7 +88,23 @@ public final class Chronicle {
         append(tick, Change.EVACUATION, source, null, quantity, null);
     }
 
-    public Replay replay() { return new Replay(initial, sequence - changes.size() + 1, List.copyOf(changes)); }
+    public void evacuation(long tick, long departure, int cart, String actor, int boxes) {
+        append(tick, Change.EVACUATION, departure, cart, actor, boxes, null);
+    }
+
+    public void receipt(long tick, long trip, int destination, int boxes) {
+        if (trip > 0 && boxes > 0) append(tick, Change.DELIVERY, trip, destination, null, boxes, null);
+    }
+
+    public void finish(Campaign.Outcome result) {
+        if (result == null || outcome != null) return;
+        append(result.tick(), Change.FINISH, 0, null, 0, null);
+        outcome = result;
+    }
+
+    public Replay replay() {
+        return new Replay(initial, sequence - changes.size() + 1, List.copyOf(changes), outcome);
+    }
 
     /** Kept on the participant so leaving and rejoining cannot reset or duplicate service. */
     public static final class Contribution {
@@ -113,6 +136,12 @@ public final class Chronicle {
         return id==null || id.isBlank() || roster==null?null:roster.apply(id);
     }
 
+    public Personal personal(String id) {
+        var m = member(id);
+        return m == null ? null : new Personal(m.bandages, m.revivals, m.admissions, m.discharges,
+                m.loads, m.boxes, m.returned, m.marks);
+    }
+
     private void note(Kind kind,long tick,String actor,String detail) {
         first.putIfAbsent(kind,new Moment(tick,actor,detail));
     }
@@ -134,7 +163,6 @@ public final class Chronicle {
     }
     public void delivered(long tick,String driver,int boxes,int warehouse,boolean ford) {
         if(boxes<=0)return;
-        append(tick, Change.DELIVERY, warehouse, driver, boxes, null);
         var m=member(driver);
         if(m!=null) {
             m.loads++;
@@ -165,7 +193,7 @@ public final class Chronicle {
     public void discharged(long tick,String player,long patient,long squad) {
         var m=member(player);
         if(m!=null)m.discharges++;
-        append(tick, Change.CARE, patient, player, 1, null);
+        append(tick, Change.CARE, patient, squad, player, 1, null);
         note(Kind.CARE,tick,player,"После лечения №"+patient+" из отряда №"+squad+" вернулся в резерв");
     }
     public void received(String author) {
@@ -189,11 +217,14 @@ public final class Chronicle {
         long number = sequence - changes.size();
         for (var change : changes) {
             if (change == null || change.sequence() != ++number || change.tick() < previous
-                    || change.tick() > tick || change.kind() == null || change.source() < 0
+                    || change.tick() > tick || change.kind() == null || change.source() < 0 || change.squad() < 0
                     || (change.kind() == Change.FRONT) != (change.front() != null))
                 throw new IllegalStateException("Неверная запись хроники");
             previous = change.tick();
         }
+        if (outcome != null && (outcome.tick() != tick || initial != null
+                && (changes.isEmpty() || changes.getLast().kind() != Change.FINISH || previous != tick)))
+            throw new IllegalStateException("Неверный итог хроники");
         if(first.values().stream().anyMatch(e->e==null || e.tick()<0 || e.tick()>tick || e.text()==null
                 || e.text().isBlank()) || depleted.stream().anyMatch(id->id==null || id<=0))
             throw new IllegalStateException("Неверная хроника кампании");

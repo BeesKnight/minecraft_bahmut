@@ -29,41 +29,44 @@ public final class AssaultSupport {
         nav=march.navigation();
     }
 
-    private boolean target(boolean human,int x,int z) {
-        if(x<1 || z<1)return false;
+    private boolean target(boolean human,int x,int z,double y) {
+        if(x<1 || z<1 || x>=map.width() || z>=map.length())return false;
         for(var e:nav.terrain().works().entrySet()) {
             var b=e.getKey();
             if(e.getValue()<=0 || !b.covers(x,z) || !nav.complete(b) || b.kind().cut())continue;
             var battery=map.point("enemyBunker");
             boolean hostile=b.kind()==Blueprint.Kind.GUN && b.x()==battery.x()+10 && b.z()==battery.z();
             if(human!=hostile)continue;
-            for(var c:b.cells(e.getValue())) if(c.x()==x && c.z()==z && c.y()>=64 && c.y()<=65
+            for(var c:b.cells(e.getValue())) if(c.x()==x && c.z()==z && c.y()>=Math.floor(y) && c.y()<=Math.floor(y)+1
                     && !c.tile().passable())return true;
         }
-        var gate=BattleDamage.gate(map,x+.5,65,z+.5);
+        var gate=BattleDamage.gate(map,x+.5,y+1,z+.5);
         if(gate!=null && Math.abs(z-map.spawn(!human).z())<=38)return true;
         String id=FixedFort.nearest(map,x+.5,z+.5);
-        return (human?"enemyBunker":"bunker").equals(id) && nav.terrain().standing(id);
+        return (human?"enemyBunker":"bunker").equals(id) && nav.terrain().standing(id)
+                && Math.abs(y-map.feet(x,z))<=2;
     }
 
     /** Stop at the first occupied column. Check smoke and sight up to the visible face, never through it. */
     private boolean observe(Fighter f,BreachRequest r) {
         double dx=f.targetX-f.x,dz=f.targetZ-f.z,d=Math.hypot(dx,dz);
         if(d<1)return false;
-        double px=f.x,pz=f.z;
+        double px=f.x,pz=f.z,py=nav.floor(f.x,nav.feet(f),f.z),y=py;
+        if(y<=0)return false;
         for(double step=.125;step<=Math.min(d,8);step+=.125) {
             double u=f.x+dx*step/d,v=f.z+dz*step/d;
             int x=(int)u,z=(int)v;
-            if(nav.floor(u,v)==0) {
-                if(!march.visible(f.x,f.z,px,pz) || !target(f.human,x,z))return false;
+            int floor=nav.floor(u,py,v);
+            if(floor==0) {
+                if(!march.visible(f.x,y+1.5,f.z,px,py+1.5,pz) || !target(f.human,x,z,py))return false;
                 double approach=Math.max(0,step-.85);
                 double ax=f.x+dx*approach/d,az=f.z+dz*approach/d;
-                if(!nav.clear(f.x,f.z,ax,az))return false;
+                if(!nav.clear(f.x,y,f.z,ax,nav.floor(ax,y,az),az,.3,2))return false;
                 if(r.x!=x || r.z!=z)r.release();
                 r.x=x;r.z=z;r.approachX=ax;r.approachZ=az;
                 return true;
             }
-            px=u;pz=v;
+            px=u;pz=v;py=floor;
         }
         return false;
     }
@@ -74,7 +77,7 @@ public final class AssaultSupport {
         for(var f:army.fighters()) {
             if(f.human || !f.siege() || f.nextStrike>now || helpers.containsKey(f.id)
                     || !army.squad(f.squad).assault() || f.distance2(lead.x,lead.z)>32*32
-                    || !march.visible(f.x,f.z,lead.x,lead.z))continue;
+                    || !march.visible(f.x,nav.feet(f)+1.5,f.z,lead.x,nav.feet(lead)+1.5,lead.z))continue;
             double distance=f.distance2(r.approachX,r.approachZ)+(f.sapper()?0:16);
             if(distance<score) { score=distance; best=f; }
         }
@@ -141,13 +144,15 @@ public final class AssaultSupport {
                 int radius=b.kind().radius+4;
                 if(f.distance2(b.x()+.5,b.z()+.5)<=radius*radius)return false;
             }
-            if(FixedFort.nearest(map,f.x,f.z)!=null || BattleDamage.gate(map,f.x,65,f.z)!=null)return false;
+            if(FixedFort.nearest(map,f.x,f.z)!=null || BattleDamage.gate(map,f.x,nav.feet(f)+1,f.z)!=null)return false;
             return action.test((int)f.x,(int)f.z);
         }
         var r=owner.obstruction;
+        double y=nav.floor(f.x,nav.feet(f),f.z);
         if(r==null || army.squad(owner.id)!=owner || r.helper!=f.id || owner.leader==0
-                || f.distance2(r.x+.5,r.z+.5)>2.5*2.5 || !march.visible(f.x,f.z,r.approachX,r.approachZ)
-                || !nav.clear(f.x,f.z,r.approachX,r.approachZ) || !target(false,r.x,r.z)
+                || f.distance2(r.x+.5,r.z+.5)>2.5*2.5 || !march.visible(f.x,y+1.5,f.z,r.approachX,y+1.5,r.approachZ)
+                || !nav.clear(f.x,y,f.z,r.approachX,nav.floor(r.approachX,y,r.approachZ),r.approachZ,.3,2)
+                || !target(false,r.x,r.z,y)
                 || !action.test(r.x,r.z))return false;
         helpers.remove(f.id);
         r.release();

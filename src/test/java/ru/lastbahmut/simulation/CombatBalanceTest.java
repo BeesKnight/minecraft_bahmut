@@ -43,6 +43,22 @@ class CombatBalanceTest {
         assertEquals(23,bow.arrows);
     }
 
+    @Test void aMobileBowmanTakesDistanceWhileTheDefenderKeepsHisPost() {
+        var army=new Army();
+        var bow=fighter(army,"a","archer",250.5,160.5);
+        var foe=fighter(army,Army.ENEMY,"infantry",250.5,164.5);
+        pulse(army,10);
+        assertEquals(160.5,bow.engagement.moveZ());
+        army.squad(bow.squad).issue("assault",250,200,bow);
+        pulse(army,20);
+        assertEquals(156.5,bow.engagement.moveZ());
+        assertEquals(164.5,foe.z);
+        field.tactics.update(army,21);
+        field.move(army,true,false);
+        assertTrue(bow.z<160.5);
+        assertEquals(23,bow.arrows);
+    }
+
     @Test void projectionHandoffPreservesTheTargetAndCannotFireTwice() {
         var army=new Army();
         var bow=fighter(army,"a","archer",250.5,160.5);
@@ -89,6 +105,17 @@ class CombatBalanceTest {
         assertTrue(shield.engagement.canBlock(80));
         assertTrue(shield.engagement.flank(axe.id,40,0,2));
         assertEquals(1,wing.service);
+    }
+
+    @Test void aShieldCanStopAnArrowBeforeMeleeRange() {
+        var army=new Army();
+        var shield=fighter(army,"a","heavy",250.5,160.5);
+        var bow=fighter(army,Army.ENEMY,"pillager",250.5,170.5);
+        pulse(army,10);
+        pulse(army,20);
+        assertEquals(23,bow.arrows);
+        assertEquals(20,shield.health);
+        assertEquals(0,shield.service);
     }
 
     private Army line(long seed) {
