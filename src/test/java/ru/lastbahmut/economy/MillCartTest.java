@@ -152,6 +152,7 @@ class MillCartTest {
 
     @Test void captureBeforePickupWritesOffOnlyTheWaitingBatch() {
         var c=Campaign.load(waiting);
+        int reserve=c.reserve();
         long id=request(c);
         run(c,1299,-1,7);
         assertEquals("human",c.objectives().get(7).owner());
@@ -162,10 +163,21 @@ class MillCartTest {
         assertEquals("mob",c.objectives().get(7).owner());
         assertEquals(1,flour(c).lost());
         assertEquals(0,flour(c).waiting());
-        assertTrue(c.convoys().stream().anyMatch(t->t.id()==id && t.boxes()==0 && t.cargo().contains("без муки")));
+        // If the search has yet to move the empty cart, its return leg ends at the depot immediately.
+        var empty=c.convoys().stream().filter(t->t.id()==id).findFirst();
+        if(empty.isPresent()) {
+            assertEquals(0,empty.get().boxes());
+            assertTrue(empty.get().cargo().contains("без муки"));
+            assertTrue(c.driverTrips().containsValue(id));
+        } else {
+            assertFalse(c.driverTrips().containsValue(id));
+            assertEquals(reserve,c.reserve());
+        }
+        assertTrue(c.logistics().receiptsAfter(0).stream().noneMatch(r->r.trip()==id));
         c=Campaign.load(c.save());
         run(c,6500,7,-1);
         assertTrue(c.ready("mill"));
+        assertFalse(c.driverTrips().containsValue(id));
         assertEquals(1,flour(c).lost());
         assertEquals(0,flour(c).trip());
         assertEquals(0,stock(c,FLOUR));
