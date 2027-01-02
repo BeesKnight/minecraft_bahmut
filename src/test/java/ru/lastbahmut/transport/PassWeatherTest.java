@@ -18,11 +18,12 @@ final class PassWeatherTest {
     @Test void theEscortCanWaitForVisibilityOrCrossNowAtHalfSpeed() {
         assertEquals(Winter.Weather.BLIZZARD,Winter.at(STORM).now());
         assertTrue(Winter.at(STORM).sight(120)<Winter.at(CLEAR).sight(120));
-        int normal=drive(CLEAR,3500.5,3999.5);
-        int whiteout=drive(STORM,3500.5,3999.5);
+        // The router can spend several server ticks planning before the wheels turn.
+        int normal=drive(CLEAR,3500.5,3999.5).moving();
+        int whiteout=drive(STORM,3500.5,3999.5).moving();
         assertEquals(normal*2,whiteout,4);
-        assertEquals(whiteout,drive(STORM,3999.5,3500.5),4);
-        assertEquals(normal,drive(END,3500.5,3999.5),4);
+        assertEquals(whiteout,drive(STORM,3999.5,3500.5).moving(),4);
+        assertEquals(normal,drive(END,3500.5,3999.5).moving(),4);
     }
 
     @Test void forecastUsesTheStormAtArrivalAndOnlyCountsTheSlowedSection() {
@@ -31,8 +32,8 @@ final class PassWeatherTest {
         assertEquals(50,PassWeather.delay(END-100,X,3720.5,List.of(east),0));
         assertEquals(0,PassWeather.delay(STORM,X,3400.5,List.of(new Stop(X,3499.5)),0));
         assertEquals(0,PassWeather.delay(STORM,X,4000.5,List.of(new Stop(X,4199.5)),0));
-        int before=drive(STORM-120,3400.5,4100.5);
-        int after=drive(END-100,3400.5,4100.5);
+        int before=drive(STORM-120,3400.5,4100.5).elapsed();
+        int after=drive(END-100,3400.5,4100.5).elapsed();
         assertTrue(before>after+550);
     }
 
@@ -46,7 +47,9 @@ final class PassWeatherTest {
         assertEquals(live.z(),ride.z());
     }
 
-    private static int drive(long departure,double start,double end) {
+    private record Journey(int elapsed, int moving) {}
+
+    private static Journey drive(long departure,double start,double end) {
         var road=new PassengerRoad(MAP,X,start,true,false,i->true,i->false,departure);
         var route=road.route(new Stop(X,end));
         assertNotNull(route);
@@ -54,6 +57,7 @@ final class PassWeatherTest {
         var ride=PassengerTrip.scheduled(MAP,nav,X,start,route,"На перевал",List.of(11L,12L),-312);
         assertNotNull(ride);
         assertEquals(route.seconds(),ride.seconds(departure),1);
+        int moving=0;
         for(int tick=1;tick<=2100;tick++) {
             nav.advance();
             if(tick==290) {
@@ -64,9 +68,10 @@ final class PassWeatherTest {
                 assertEquals(route.seconds(),ride.seconds(departure+tick)+tick/20,1);
             }
             var result=ride.advance(MAP,nav,true,null,(x,z)->true,(x,z)->true,departure+tick);
+            if(!ride.stopped())moving++;
             if(result==Result.ARRIVED) {
                 assertEquals(route.seconds(),tick/20.0,1.3);
-                return tick;
+                return new Journey(tick,moving);
             }
             assertEquals(Result.MOVING,result);
         }
