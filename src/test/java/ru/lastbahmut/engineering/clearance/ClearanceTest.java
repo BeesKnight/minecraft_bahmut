@@ -92,6 +92,8 @@ final class ClearanceTest {
         tick(100);
         assertEquals(2,site.payments);
         assertEquals(2,site.received.size());
+        assertEquals(log.kind().materials,clearance.credited(first.order()));
+        assertEquals(fence.kind().materials,clearance.credited(third.order()));
         assertEquals(EMPTY,clearance.preview(hollow,site).status());
     }
 
@@ -130,13 +132,16 @@ final class ClearanceTest {
         restart();
         assertEquals(40,clearance.preview(hollow,site).ticks());
         assertEquals(REPEATED,clearance.cancel("a",true,clearance.revision(),"y",id).status());
-        assertEquals(ACCEPTED,clearance.order("b",true,clearance.revision(),"z",hollow,1,site).status());
+        var next=clearance.order("b",true,clearance.revision(),"z",hollow,1,site);
+        assertEquals(ACCEPTED,next.status());
         site.treasury=true;
         site.ack=false;
         tick(40);
         assertEquals(2,clearance.pending());
         assertEquals(2,site.received.size());
         restart();
+        assertEquals(new Debris.Yield(0,0,0),clearance.credited(id));
+        assertEquals(new Debris.Yield(0,0,0),clearance.credited(next.order()));
         site.ack=true;
         tick(1);
         assertEquals(0,clearance.pending());
@@ -147,6 +152,8 @@ final class ClearanceTest {
         restart();
         tick(100);
         assertEquals(finalCount,site.payments);
+        assertEquals(log.kind().materials,clearance.credited(id));
+        assertEquals(fence.kind().materials,clearance.credited(next.order()));
         assertTrue(clearance.orders().isEmpty());
         assertEquals(log.blocks().size()+fence.blocks().size(),clearance.changes().size());
         assertTrue(clearance.changes().stream().allMatch(c->c.tile()==MapPlan.Tile.AIR));
