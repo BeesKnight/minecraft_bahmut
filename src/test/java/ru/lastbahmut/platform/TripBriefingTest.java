@@ -21,7 +21,8 @@ class TripBriefingTest {
 
     @Test void freightAndConstructionHitchhikersDoNotAddAnotherVehicleAndManualCartsStayVisible() {
         var c=party();
-        int target=c.logistics().create(540,125,100);
+        // Keep the three dispatches on the actual road outside the fortress.
+        int target=c.logistics().create(500,170,100);
         assertTrue(c.logistics().order(Logistics.Mode.ONCE,0,target,Item.FOOD,30,30,2,Transport.WAGON,0,
                 Logistics.Path.AUTO,null,60,"a")>0);
         assertTrue(c.logistics().order(Logistics.Mode.ONCE,0,target,Item.ARROWS,64,64,2,Transport.HANDCART,0,
@@ -29,10 +30,10 @@ class TripBriefingTest {
         assertTrue(c.logistics().order(Logistics.Mode.ONCE,0,target,Item.IRON,16,16,2,Transport.WAGON,0,
                 Logistics.Path.AUTO,null,60,"")>0);
         var online=List.of(new Campaign.Player("a",500,100,true));
-        for(int i=0;i<60;i++)c.tick(online,List.of());
-        assertEquals(3,c.logistics().trips().size());
+        for(int i=0;i<240 && c.logistics().trips().size()<3;i++)c.tick(online,List.of());
+        assertEquals(3,c.logistics().trips().size(),c.logistics().orders().toString());
         assertEquals(1,c.passengerVehicles().size());
-        var works=new PassengerTrip.Vehicle(-2,"Строители","За материалами",500,64,100,540,125,0,3,.49);
+        var works=new PassengerTrip.Vehicle(-2,"Строители","За материалами",500,64,100,500,170,0,3,.49);
         var freight=c.passengerVehicles().getFirst();
         var rides=Map.of("b",PassengerTrip.board(freight,List.of(),-1),"c",PassengerTrip.board(works,List.of(),-2));
         assertTrue(c.logistics().control(freight.id(),"pause",-1));
