@@ -44,10 +44,15 @@ class TextsTest {
             label(dictionary, "hud.weather." + weather.name());
             label(dictionary, "desk.weather." + weather.name());
         }
-        for (var action : ru.lastbahmut.client.orders.OrderCatalog.known())label(dictionary,"orders."+action);
+        for (var action : ru.lastbahmut.client.orders.OrderCatalog.known()) {
+            if (action.equals("shelter") || action.equals("gather"))
+                assertTrue(dictionary.has("lastbahmut.04.order."+action+"Action"));
+            else label(dictionary,"orders."+action);
+        }
         for (var action : List.of("hold","retreat","shelter","gather"))label(dictionary,"orders.short."+action);
-        for (var value : ru.lastbahmut.client.orders.OrderProgress.Progress.values())
-            label(dictionary,"orders.progress."+value.name());
+        label(dictionary,"orders.progress");
+        for (var value : CommandPlan.Progress.values())
+            assertTrue(dictionary.has("lastbahmut.04.order."+value.name().toLowerCase(java.util.Locale.ROOT)));
         for (var gate : CommandPlan.Gate.values()) {
             label(dictionary, "desk.gate." + gate.name());
             label(dictionary, "map.gate." + gate.name());

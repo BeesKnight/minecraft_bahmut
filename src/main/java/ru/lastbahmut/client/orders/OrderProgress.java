@@ -5,27 +5,29 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
+import ru.lastbahmut.military.CommandPlan.Progress;
+import ru.lastbahmut.military.CommandPlan.Status;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.client.ui.Texts;
 
 /** Recipient-local projection of a single authoritative board. The client never infers progress from distance. */
 public final class OrderProgress {
-    public enum Progress { ACCEPTED, ADVANCING, BLOCKED, COMPLETE }
+    public static String summary(Status status) {
+        String key="lastbahmut.04.order."+status.progress().name().toLowerCase(Locale.ROOT);
+        return Texts.get("orders.progress",Component.translatable(key).getString(),status.arrived(),status.total());
+    }
 
-    public record Status(long squad,long revision,Progress progress,String reasonKey,
-                         double x,double y,double z,int arrived,int total) {
-        public String summary() {
-            return Texts.get("orders.progress."+progress.name().toLowerCase(Locale.ROOT),arrived,total);
-        }
+    public static String location(Status status) {
+        String key=status.progress()==Progress.BLOCKED?"orders.obstacle":"orders.location";
+        return Texts.get(key,(int)Math.floor(status.x()),(int)Math.floor(status.y()),(int)Math.floor(status.z()));
+    }
 
-        public String location() {
-            return Texts.get(progress==Progress.BLOCKED?"orders.obstacle":"orders.location",(int)Math.floor(x),(int)Math.floor(y),(int)Math.floor(z));
-        }
-
-        public String reason() {
-            if(!reasonKey.startsWith("lastbahmut.") || !net.minecraft.locale.Language.getInstance().has(reasonKey))return "";
-            return net.minecraft.network.chat.Component.translatable(reasonKey).getString();
-        }
+    public static String reason(Status status) {
+        String key=status.reasonKey();
+        if(!key.startsWith("lastbahmut.") || !Language.getInstance().has(key))return "";
+        return Component.translatable(key).getString();
     }
 
     private Board frame;
@@ -52,12 +54,13 @@ public final class OrderProgress {
         var result=new HashMap<Long,Status>();
         var ambiguous=new java.util.HashSet<Long>();
         for(var status:snapshot) {
-            if(status.squad<=0 || !owned.contains(status.squad)
-                    || !Long.valueOf(status.revision).equals(squadRevisions.get(status.squad))
-                    || status.progress==null || status.reasonKey==null || status.total<0
-                    || status.arrived<0 || status.arrived>status.total
-                    || !Double.isFinite(status.x) || !Double.isFinite(status.y) || !Double.isFinite(status.z))continue;
-            if(result.putIfAbsent(status.squad,status)!=null)ambiguous.add(status.squad);
+            Long revision=squadRevisions.get(status.squad());
+            if(status.squad()<=0 || !owned.contains(status.squad())
+                    || revision==null || status.revision()!=revision
+                    || status.progress()==null || status.reasonKey()==null || status.total()<0
+                    || status.arrived()<0 || status.arrived()>status.total()
+                    || !Double.isFinite(status.x()) || !Double.isFinite(status.y()) || !Double.isFinite(status.z()))continue;
+            if(result.putIfAbsent(status.squad(),status)!=null)ambiguous.add(status.squad());
         }
         ambiguous.forEach(result::remove);
         return Map.copyOf(result);
