@@ -87,6 +87,7 @@ public final class FrontClient {
     private static void arrivalTransition(String campaign, ArrivalLink.Transition state) {
         if(state==ArrivalLink.Transition.STATION) {
             ArrivalClient.reset();
+            ArrivalLayers.restore();
             arrivalCampaign=campaign;
             landingCampaign=null;
             board=null;
@@ -96,6 +97,7 @@ public final class FrontClient {
         if(!campaign.equals(arrivalCampaign))return;
         arrivalCampaign=null;
         ArrivalClient.reset();
+        ArrivalLayers.restore();
         if(state==ArrivalLink.Transition.CLOSE) {
             station.reset();
             clearSession(Minecraft.getInstance());
@@ -193,6 +195,7 @@ public final class FrontClient {
 
     public FrontClient(IEventBus modBus) {
         registerArrival();
+        ArrivalLayers.register();
         RadioKey.register(modBus);
         modBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.AddLayers event) ->
                 UniformLayers.dressPlayers(event));
@@ -331,6 +334,7 @@ public final class FrontClient {
             arrivalCampaign=null;
             landingCampaign=null;
             ArrivalClient.reset();
+            ArrivalLayers.restore();
             events.reset();
             focused=false;
             alerts.clear();
