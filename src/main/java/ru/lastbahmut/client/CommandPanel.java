@@ -281,7 +281,7 @@ final class CommandPanel {
         var mark=object;
         var field=board.field();
         boolean mill=board.profile().equals("mill");
-        wrap(mark.label(),PAPER);
+        wrap(SoloHud.markLabel(mark),PAPER);
         line(get("desk.label.position"),mark.x()+" / "+mark.z(),GOLD);
         if(mill) {
             tile(0,1,get("desk.label.route"),PRIMARY,()->screen.select(2));
@@ -701,7 +701,7 @@ final class CommandPanel {
         if(!ids.isEmpty()) {
             var detail=board.field().commands().get(id);
             if(detail!=null) {
-                String group=get("desk.label.squad")+id;
+                String group=OrderWheel.squadName(id);
                 if(ranks!=null && ranks.escort()==id)group+=get("desk.label.guard");
                 line(group,detail.present()+" / "+detail.initial(),SEA);
                 var progress=OrderWheel.progress.at(board,id);

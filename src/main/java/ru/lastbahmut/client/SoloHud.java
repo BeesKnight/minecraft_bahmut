@@ -412,6 +412,11 @@ final class SoloHud {
         return y+20;
     }
 
+    static String markLabel(Board.Mark mark) {
+        if(mark.labelKey().isBlank())return mark.label();
+        return net.minecraft.network.chat.Component.translatable(mark.labelKey(),mark.labelArgs().toArray()).getString();
+    }
+
     private static int objective(GuiGraphics g,Board board,int y,int max,int limit,boolean detailed) {
         if(y+18>limit)return y;
         var player=Minecraft.getInstance().player;
@@ -441,9 +446,9 @@ final class SoloHud {
             case "priority" -> board.field().directions().stream()
                     .filter(r->Math.hypot(r.x()-aim.x(),r.z()-aim.z())<=12)
                     .map(r->get("hud.order",r.title())).findFirst().orElseGet(()->get("hud.shared"));
-            case "mission" -> op!=null && !board.field().solo()
-                    ?get("hud.objective",op.target().title()):aim.label();
-            default -> aim.label();
+            case "mission" -> aim.labelKey().isBlank() && op!=null && !board.field().solo()
+                    ?get("hud.objective",op.target().title()):markLabel(aim);
+            default -> markLabel(aim);
         };
         double distance=Math.hypot(aim.x()+.5-player.getX(),aim.z()+.5-player.getZ());
         int color=switch(aim.kind()) {

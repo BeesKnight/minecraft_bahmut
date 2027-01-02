@@ -183,7 +183,7 @@ final class FieldGuide {
                 if(ride.aboard())p.wrap(ride.title()+" · "+ride.status(),SEA);
                 else {
                     var target=board.marks().stream().filter(m->m.kind().equals("mission")).findFirst().orElse(null);
-                    if(target!=null)p.tile(0,1,target.label(),ACTIVE,()->p.focus(target.x(),target.z()));
+                    if(target!=null)p.tile(0,1,SoloHud.markLabel(target),ACTIVE,()->p.focus(target.x(),target.z()));
                 }
                 p.tile(0,1,ride.aboard()?get("desk.label.in_transit_controls"):get("desk.label.select_wagon"),PRIMARY,()->p.screen.select(8));
             }

@@ -77,6 +77,7 @@ final class OrderWheel {
     private final boolean leader;
     private final String kit;
     private final QuickOrders input;
+    private final java.util.Map<Long,Long> squadRevisions;
     private final BlockPos block;
     private final BlockState support;
     private final String cover;
@@ -106,6 +107,7 @@ final class OrderWheel {
         var target=block==null?null:new QuickOrders.Target(block.getX(),
                 (int)Math.floor(hit.getLocation().y),block.getZ());
         cover=coverAt(target);
+        squadRevisions=board.squadRevisions();
         input=new QuickOrders(memory,board.campaignId(),board.revision(),board.squads(),
                 board.field().commands(),target,Util.getMillis());
         if(toggleOnly)input.lock();
@@ -173,6 +175,7 @@ final class OrderWheel {
         else if(board.leader()!=active.leader || !board.kit().equals(active.kit)
                 || active.block!=null && (!mc.level.hasChunkAt(active.block)
                 || mc.level.getBlockState(active.block)!=active.support)
+                || !active.squadRevisions.equals(board.squadRevisions())
                 || !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands())) {
             cancel(mc);
             Link.notice.accept(get("orders.changed"));
@@ -371,21 +374,38 @@ final class OrderWheel {
         });
     }
 
+    static String squadName(long id) {
+        var order=board.squadOrders().get(id);
+        if(order==null || order.name().isBlank())return get("orders.squad",id);
+        return "№"+id+"  "+order.name();
+    }
+
     private void recipient(GuiGraphics g) {
         int x=-SIDE-CARD/2;
         String name=input.chosen()==QuickOrders.NONE?get("orders.choose"):
-                input.chosen()==QuickOrders.MOBILE?get("orders.mobile",input.size()):get("orders.squad",input.chosen());
+                input.chosen()==QuickOrders.MOBILE?get("orders.mobile",input.size()):squadName(input.chosen());
         var plan=input.plan();
         boolean group=input.chosen()==QuickOrders.MOBILE && input.size()>0;
         int top=group?-31-12*input.size():plan==null?-31:-57;
         boolean switching=input.count()>1 || input.chosen()<=0;
         box(g,-SIDE-CARD,top,CARD,(switching?55:24)-top,0xef15221d);
-        mid(g,fit(name,CARD-8),x,top+6,GOLD);
+        var order=board.squadOrders().get(input.chosen());
+        if(order!=null && order.emblem()>0 && order.emblem()<6) {
+            String symbol=switch(order.emblem()) {
+                case 1 -> "flag";
+                case 2 -> "bridge";
+                case 3 -> "care";
+                case 4 -> "wagon";
+                default -> "magnet";
+            };
+            icon(g,symbol,x-CARD/2+9,top+10,GOLD);
+            mid(g,fit(name,CARD-22),x+7,top+6,GOLD);
+        } else mid(g,fit(name,CARD-8),x,top+6,GOLD);
         if(input.size()>0)mid(g,get("orders.people",input.present(),input.initial()),x,top+19,PAPER);
         if(group) {
             int row=top+35;
             for(var id:input.selected()) {
-                mid(g,get("orders.squad",id),x,row,SEA);
+                mid(g,fit(squadName(id),CARD-8),x,row,SEA);
                 row+=12;
             }
         } else if(plan!=null) {

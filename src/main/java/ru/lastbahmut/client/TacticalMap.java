@@ -462,6 +462,7 @@ final class TacticalMap {
             if(lens.overview() && !FRONT_SITES.contains(m.kind()))continue;
             shown.add(m);
         }
+        Mark hoveredMission=null;
         for(var m:b.marks()) {
             if(m.kind().startsWith("straggler/") && (!forces || panel!=null && panel.commanding()
                     && b.squads().stream().noneMatch(k->chosen(k) && m.kind().equals("straggler/"+k))))continue;
@@ -473,7 +474,11 @@ final class TacticalMap {
             if(draft.active && m.kind().equals("work") && lens.scale()>2)continue;
             if(m.kind().equals("soloStatus"))continue;
             if(m.kind().equals("mission")) {
-                if(route==null)SoloHud.marker(g,sx(m.x()),sy(m.z()),false);
+                if(route==null) {
+                    int u=sx(m.x()),v=sy(m.z());
+                    SoloHud.marker(g,u,v,false);
+                    if(inside(mx,my) && !overOverview(mx,my) && hit(mx,my,u-11,v-11,23,23))hoveredMission=m;
+                }
                 continue;
             }
             if(lens.overview() && (m.kind().equals("work") || m.kind().equals("stale")
@@ -547,6 +552,8 @@ final class TacticalMap {
         var hover=at(mx,my);
         if(hover!=null)hint=caption(hover)+"   X "+hover.x()+"   Z "+hover.z();
         if(canSelect())commandMarks(g,b,mx,my);
+        if(hoveredMission!=null)
+            hint=caption(hoveredMission)+"   X "+hoveredMission.x()+"   Z "+hoveredMission.z();
         if(b.member() && Minecraft.getInstance().player!=null) {
             var p=Minecraft.getInstance().player;
             int a=sx(p.getX()-.5), c=sy(p.getZ()-.5);
@@ -603,7 +610,7 @@ final class TacticalMap {
             case "pin" -> pins.contains(m)?get("map.personal"):m.label();
             case "stale" -> get("map.stale")+" · "+m.label();
             case "intel" -> get(m.published()?"map.published":"map.private")+" · "+m.label();
-            default -> m.label();
+            default -> SoloHud.markLabel(m);
         };
     }
 

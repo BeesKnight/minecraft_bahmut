@@ -39,10 +39,11 @@ public final class OrderProgress {
     }
 
     /** Called with the statuses belonging to this snapshot, on the client thread. */
-    public void bind(Board incoming,Map<Long,Long> squadRevisions,List<Status> snapshot) {
+    public void bind(Board incoming) {
         clear();
         if(incoming==null || !incoming.member() || !incoming.phase().equals("ACTIVE"))return;
-        statuses=select(Set.copyOf(incoming.squads()),squadRevisions,snapshot);
+        var snapshot=incoming.squadOrders().values().stream().map(Board.SquadOrder::status).toList();
+        statuses=select(Set.copyOf(incoming.squads()),incoming.squadRevisions(),snapshot);
         frame=incoming;
     }
 
