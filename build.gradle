@@ -67,13 +67,30 @@ def smokeProfile = providers.gradleProperty('smoke').orNull
 def testId = providers.gradleProperty('lbTestId').orNull
 if (testId != null && !(testId ==~ /[0-9]{1,20}/)) throw new GradleException('Use a numeric lbTestId')
 def audition = project.hasProperty('lbAudition')
+// Manual loopback session. No smoke driver, world creation or single-player success marker on clients.
+def qaMetrics = providers.systemProperty('lastbahmut.acceptance.metrics').getOrElse('false') == 'true'
+def qa = providers.gradleProperty('lbQa').orNull
+def qaServer = qa == 'server'
+def qaClient = qa in ['alpha','bravo']
+def qaResume = project.hasProperty('lbQaResume')
+if (qa != null && (!(qaServer || qaClient) || testId == null || smokeProfile != null ||
+        audition || project.hasProperty('lbTerrainTests') || (qaClient && !project.hasProperty('lbSilent')))) {
+    throw new GradleException('Use -PlbQa=server|alpha|bravo -PlbTestId=<number>, add -PlbSilent for clients. Do not mix with smoke, terrain tests or audition.')
+}
+if (qaResume && !qaServer) throw new GradleException('Use -PlbQaResume only with -PlbQa=server')
+def qaPort = providers.gradleProperty('lbQaPort').getOrElse('25585')
+if (!(qaPort ==~ /[1-9][0-9]{3,4}/) || !(qaPort.toInteger() in 1024..65535) ||
+        (qa == null && project.hasProperty('lbQaPort'))) {
+    throw new GradleException('Use -PlbQaPort=1024..65535 with -PlbQa')
+}
 if (audition && (testId == null || smokeProfile != null || project.hasProperty('lbSilent'))) {
     throw new GradleException('Use -PlbAudition with a fresh numeric -PlbTestId and without -Psmoke or -PlbSilent')
 }
 def silentClient = !audition && (smokeProfile != null || testId != null || project.hasProperty('lbSilent'))
-def clientFolder = audition ? "run/audition-${testId}" : testId != null ? "run/check-client-${testId}" :
+def clientFolder = qaClient ? "run/qa-${qa}-${testId}" : audition ? "run/audition-${testId}" : testId != null ? "run/check-client-${testId}" :
         smokeProfile != null ? 'run/smoke' : silentClient ? 'run/silent' : 'run/client'
 if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
+if (qa != null) sourceSets.main.java.srcDir 'src/smoke/java/ru/lastbahmut/acceptance'
 if (project.hasProperty('lbTerrainTests')) {
     if (testId == null) throw new GradleException('Use -PlbTerrainTests with a fresh numeric -PlbTestId')
     sourceSets.main.java.srcDir 'src/test/gametest'
@@ -81,7 +98,7 @@ if (project.hasProperty('lbTerrainTests')) {
 jar {
     exclude '**/SmokeAssault*.class', '**/SmokeBattleClient*.class', '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
     exclude '**/SurveyGame*.class', '**/ArrivalStationGameTest*.class', '**/SawmillGame*.class', '**/TerrainWorksGame*.class', '**/TerrainImpactGame*.class', '**/ChunkFixture*.class'
-    exclude '**/SmokeCompany*.class', '**/acceptance/**'
+    exclude '**/ArmyCombatTest*.class', '**/SmokeCompany*.class', '**/AcceptanceGameTests*.class', '**/acceptance/**'
     exclude 'data/lastbahmut/structure/stand.nbt'
 }
 tasks.register('playtestZip', Zip) {
@@ -95,9 +112,11 @@ tasks.register('playtestZip', Zip) {
 }
 tasks.named('assemble') { dependsOn 'playtestZip' }
 if (smokeProfile == 'company' && testId == null) throw new GradleException('Use -PlbTestId for a separate company world')
-def serverFolder = smokeProfile == 'company' ? "run/company-${testId}" :
-        smokeProfile == 'winter-server' ? 'run/server-check-winter' :
-        smokeProfile == 'dedicated' ? 'run/server-check' : 'run/server'
+def serverSuffix = testId == null ? '' : "-${testId}"
+def serverFolder = qaServer ? "run/qa-server-${testId}" :
+        smokeProfile == 'company' ? "run/company-${testId}" :
+        smokeProfile == 'winter-server' ? "run/server-check-winter${serverSuffix}" :
+        smokeProfile == 'dedicated' ? "run/server-check${serverSuffix}" : 'run/server'
 repositories {
     mavenCentral()
     maven {
@@ -120,6 +139,12 @@ neoForge {
                 environment 'ALSOFT_DRIVERS', 'null'
             }
             gameDirectory = file(clientFolder)
+            if (qaClient) {
+                programArgument '--username'
+                programArgument(qa == 'alpha' ? 'LBQA_Alpha' : 'LBQA_Bravo')
+                programArgument '--quickPlayMultiplayer'
+                programArgument "127.0.0.1:${qaPort}"
+            }
             if (audition) systemProperty 'lastbahmut.audition', 'true'
             if (smokeProfile != null) systemProperty 'lastbahmut.smoke', smokeProfile
             if (project.hasProperty('fastCheck')) systemProperty 'lastbahmut.fastCheck', 'true'
@@ -137,7 +162,8 @@ neoForge {
             gameDirectory = file(testId == null ? 'run/gametest' : "run/gametest-${testId}")
         }
         configureEach {
-            if (smokeProfile != null || project.hasProperty("lbPlaytest")) systemProperty "lastbahmut.playtest","true"
+            if (qaMetrics && (qa != null || smokeProfile != null)) systemProperty 'lastbahmut.acceptance.metrics', 'true'
+            if (qa != null || smokeProfile != null || project.hasProperty("lbPlaytest")) systemProperty "lastbahmut.playtest","true"
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
             logLevel = org.slf4j.event.Level.INFO
         }
@@ -161,23 +187,27 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 // NeoForge userdev starts without authentication. Keep the dev instance on this machine.
 def devProperties = layout.projectDirectory.file(serverFolder + '/server.properties')
-if (audition) {
+if (qaServer) tasks.named('prepareClientRun') { doFirst { throw new GradleException('Use runServer with -PlbQa=server') } }
+def reserveClient = null
+if (audition || qaClient) {
     def folder = layout.projectDirectory.dir(clientFolder).asFile
-    def reserveAudition = tasks.register('reserveAuditionProfile') {
+    reserveClient = tasks.register(audition ? 'reserveAuditionProfile' : 'reserveQaClientProfile') {
         doLast {
             // Atomically claim this profile before NeoForge creates the game directory.
             folder.parentFile.mkdirs()
             if (!folder.mkdir()) throw new GradleException("Cannot create ${folder}. Use a fresh -PlbTestId")
         }
     }
-    tasks.named('prepareClientRun') { dependsOn reserveAudition }
+    tasks.named('prepareClientRun') { dependsOn reserveClient }
 }
-if (silentClient) {
+if (silentClient && !qaServer) {
     def options = layout.projectDirectory.file("${clientFolder}/options.txt")
     def defaults = 'soundCategory_master:0.0\nnarrator:0\n'
     if (smokeProfile == 'audio-ru') defaults += 'lang:ru_ru\n'
-    if (smokeProfile != null) defaults += 'onboardAccessibility:false\npauseOnLostFocus:false\ntutorialStep:none\n'
+    if (qaClient) defaults += (qa == 'alpha' ? 'lang:ru_ru\n' : 'lang:en_us\n')
+    if (smokeProfile != null || qaClient) defaults += 'onboardAccessibility:false\npauseOnLostFocus:false\ntutorialStep:none\n'
     def prepareSilent = tasks.register('prepareSilentClient') {
+        if (qaClient) dependsOn reserveClient
         doLast {
             // Only initialise a new profile. OpenAL stays silent even if existing settings differ.
             def file = options.asFile
@@ -199,17 +229,49 @@ if (smokeProfile != null) {
         }
     }
 }
+def qaIdentity = identityOutput.map { it.file('lastbahmut-build.txt') }
 tasks.named('runServer') {
     doFirst {
+        if (qaClient) throw new GradleException('Use runClient for QA players')
         def file = devProperties.asFile
+        def folder = file.parentFile
+        if (qaServer) {
+            standardInput = System.in // Allow the local owner to use the server console.
+            // In userdev Minecraft can skip its EULA check. Never accept on behalf of the owner.
+            folder.mkdirs()
+            def eula = new File(folder, 'eula.txt')
+            if (eula.createNewFile()) eula.text = '# https://www.minecraft.net/eula\neula=false\n'
+            def consent = new Properties()
+            eula.withInputStream { consent.load(it) }
+            if (consent.getProperty('eula') != 'true') throw new GradleException("The owner must review Minecraft EULA in ${eula}")
+            def marker = new File(folder, 'lb-qa-build.txt')
+            def buildId = qaIdentity.get().asFile.text.trim()
+            if (qaResume) {
+                if (!marker.isFile() || marker.text.trim() != buildId || !file.isFile() ||
+                        !new File(folder, 'world/level.dat').isFile()) {
+                    throw new GradleException('Resume requires the original QA server profile and BuildIdentity')
+                }
+            } else {
+                if (file.exists() || new File(folder, 'world').exists() || !marker.createNewFile()) {
+                    throw new GradleException("Use a fresh -PlbTestId or -PlbQaResume for ${folder}")
+                }
+                marker.text = buildId
+            }
+        }
         if (!file.exists()) {
             file.parentFile.mkdirs()
-            file.text = 'server-ip=127.0.0.1\nview-distance=5\nsimulation-distance=5\n'
+            def settings = 'server-ip=127.0.0.1\nview-distance=5\nsimulation-distance=5\n'
+            if (qaServer) settings += "server-port=${qaPort}\nlevel-name=world\nenable-rcon=false\nenable-query=false\n"
+            file.text = settings
         }
         def config = new Properties()
         file.withInputStream { config.load(it) }
         if (config.getProperty('server-ip') != '127.0.0.1') {
-            throw new GradleException('Set server-ip=127.0.0.1 in run/server/server.properties for the dev server.')
+            throw new GradleException("Set server-ip=127.0.0.1 in ${file} for the dev server.")
+        }
+        if (qaServer && (config.getProperty('server-port') != qaPort || config.getProperty('level-name') != 'world' ||
+                config.getProperty('enable-query') != 'false' || config.getProperty('enable-rcon') != 'false')) {
+            throw new GradleException("Check QA port, level-name=world and disabled RCON/query in ${file}")
         }
     }
 }
