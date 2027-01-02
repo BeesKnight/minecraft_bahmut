@@ -37,6 +37,32 @@ final class Ink {
     static void panel(GuiGraphics g,int x,int y,int w,int h,int c,int border) {
         box(g,x,y,w,h,c); frame(g,x,y,w,h,border);
     }
+    /** One small note opposite the vanilla tutorial area. Long key names wrap without losing the action. */
+    static void entryNote(GuiGraphics g,String heading,String message,int percent) {
+        float scale=percent/100f;
+        int room=Math.max(88,Math.min(264,(int)((g.guiWidth()-176)/scale)-14));
+        int width=Math.min(room,Math.max(len(heading),len(message)));
+        var title=FONT.split(Component.literal(heading),width);
+        var body=FONT.split(Component.literal(message),width);
+        int row=FONT.lineHeight+2;
+        g.pose().pushPose();
+        g.pose().translate(6,6,0);
+        g.pose().scale(scale,scale,1);
+        int h=(title.size()+body.size())*row+8;
+        box(g,0,0,width+14,h,0xe4101611);
+        box(g,0,0,2,h,BRASS);
+        int y=5;
+        for(var line:title) {
+            g.drawString(FONT,line,8,y,GOLD,false);
+            y+=row;
+        }
+        for(var line:body) {
+            g.drawString(FONT,line,8,y,PAPER,false);
+            y+=row;
+        }
+        g.pose().popPose();
+    }
+
     static void corners(GuiGraphics g,int x,int y,int w,int h) {
         for(int dx:new int[]{0,w-9})for(int dy:new int[]{0,h-9}) {
             int u=x+dx,v=y+dy;

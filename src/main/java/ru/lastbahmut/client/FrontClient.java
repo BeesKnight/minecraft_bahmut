@@ -22,6 +22,8 @@ import ru.lastbahmut.network.Link;
 import ru.lastbahmut.network.ArrivalLink;
 import ru.lastbahmut.client.arrival.ArrivalClient;
 import ru.lastbahmut.network.SurveyLink;
+import ru.lastbahmut.network.ReplayLink;
+import ru.lastbahmut.client.replay.ReplayHistory;
 import ru.lastbahmut.client.cartography.MapSurvey;
 import ru.lastbahmut.client.planning.WorkPreview;
 import ru.lastbahmut.client.desk.FrontHistory;
@@ -130,7 +132,7 @@ public final class FrontClient {
     static boolean fieldScreen(net.minecraft.client.gui.screens.Screen screen) {
         return screen instanceof OperationsScreen || screen instanceof LogisticsScreen
                 || screen instanceof WithdrawalScreen || screen instanceof FacilityScreen
-                || screen instanceof RideScreen || screen instanceof HamletPanel.Manifest;
+                || screen instanceof RideScreen || screen instanceof HamletPanel.Manifest || screen instanceof FieldTarget.AidSheet;
     }
 
     static boolean detailed(){return detailsHeld || mode==HudSettings.Mode.DETAILED;}
@@ -213,6 +215,7 @@ public final class FrontClient {
             event.register(DETAILS);
         });
         ru.lastbahmut.network.FacilityLink.receive=FacilityScreen::receive;
+        ReplayLink.receive=ReplayHistory::receive;
         SurveyLink.receive=window->{
             if(arriving() || board==null || !board.member() || !board.phase().equals("ACTIVE")
                     || !board.campaignId().equals(window.campaignId()))return;
@@ -307,23 +310,38 @@ public final class FrontClient {
             events.reply(reply);
             WorkPreview.reply(reply);
             if(arriving() || board==null || !board.campaignId().equals(reply.campaignId()))return;
+            FieldReport.reply(reply);
             if(Minecraft.getInstance().screen instanceof RideScreen screen)screen.reply(reply);
+            else if(Minecraft.getInstance().screen instanceof HamletPanel.Manifest screen)screen.reply(reply);
+            else if(Minecraft.getInstance().screen instanceof FieldTarget.AidSheet screen)screen.reply(reply);
         };
         Link.notice = s -> {
             if(arriving())return;
             var order=events.notice();
-            if(order!=null)s=eventText(order,s);
+            if(order!=null && net.minecraft.locale.Language.getInstance().has(order.key())) {
+                if(Minecraft.getInstance().screen==null) {
+                    alerts.postEvent(FieldAlerts.Priority.ORDER,order,net.minecraft.Util.getMillis());
+                    return;
+                }
+                s=net.minecraft.network.chat.Component.translatable(order.key(),order.args().toArray()).getString();
+            }
             if (Minecraft.getInstance().screen instanceof OperationsScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof RideScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof HamletPanel.Manifest screen)screen.feedback(s);
+            else if (Minecraft.getInstance().screen instanceof FieldTarget.AidSheet screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof FacilityScreen screen)screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof LogisticsScreen screen) screen.feedback(s);
             else if (Minecraft.getInstance().screen instanceof WithdrawalScreen screen) screen.feedback(s);
             else if(Minecraft.getInstance().screen==null)alerts.post(FieldAlerts.Priority.ORDER,s,net.minecraft.Util.getMillis());
         };
-        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> tick(Minecraft.getInstance()));
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> {
+            ReplayLink.tick();
+            tick(Minecraft.getInstance());
+        });
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             OrderWheel.reset();
+            ReplayLink.reset();
+            ReplayHistory.clear();
             WorkPreview.bind(null,null,null,null);
             FieldTarget.reset();
             discardActions();
@@ -331,6 +349,7 @@ public final class FrontClient {
             SoloHud.clear();
             trenchHints.clear();
             world=null;
+            FieldBindings.resetEntry();
             station.reset();
             arrivalCampaign=null;
             landingCampaign=null;
@@ -395,16 +414,15 @@ public final class FrontClient {
             event.setCanceled(true);
         });
     }
-    private static String eventText(Board.Event event,String fallback) {
-        if(!net.minecraft.locale.Language.getInstance().has(event.key()))return fallback;
-        return net.minecraft.network.chat.Component.translatable(event.key(),event.args().toArray()).getString();
-    }
-
     private static Insignia guardInsignia(net.minecraft.world.entity.Entity entity) {
         var name=entity.getCustomName();
         if(name==null)return null;
         var insignia=Insignia.read(name.getStyle().getInsertion());
         return insignia!=null && insignia.rank()==Insignia.Rank.GUARD?insignia:null;
+    }
+
+    private static boolean atStation(Minecraft mc) {
+        return mc.level!=null && mc.level.dimension().equals(ru.lastbahmut.platform.ArrivalStation.STATION);
     }
 
     private static boolean inField(Minecraft mc) {
@@ -425,7 +443,8 @@ public final class FrontClient {
 
     private static void flushOrder(Minecraft mc) {
         var order=events.take();
-        if(order!=null && inField(mc))alerts.post(FieldAlerts.Priority.ORDER,eventText(order,""),net.minecraft.Util.getMillis());
+        if(order!=null && inField(mc) && net.minecraft.locale.Language.getInstance().has(order.key()))
+            alerts.postEvent(FieldAlerts.Priority.ORDER,order,net.minecraft.Util.getMillis());
     }
 
     private static void tick(Minecraft mc) {
@@ -434,7 +453,6 @@ public final class FrontClient {
         if(Playtest.ENABLED)measure(mc);
         FrontWeather.update(mc,board);
         OrderWheel.check(mc);
-        FieldTarget.release(mc);
         if(mc.level!=world) {
             if(world!=null)clearSession(mc);
             world=mc.level;
@@ -442,7 +460,8 @@ public final class FrontClient {
         boolean active=mc.player!=null && mc.isWindowActive() && mc.getOverlay()==null;
         if(!active && focused)cancelInput(mc,false);
         focused=active;
-        if(arriving() || !active || mc.screen!=null || OrderWheel.showing()) {
+        FieldTarget.release(mc);
+        if(arriving() || atStation(mc) || !active || mc.screen!=null || OrderWheel.showing()) {
             stopWork(mc);
             // Preserve a report explicitly previewed by the desk for the first tap after closing it.
             drain();
@@ -467,17 +486,16 @@ public final class FrontClient {
             if(!FieldBindings.blocked(OPEN))openDesk(mc);
             return;
         }
-        if(map && !FieldBindings.blocked(MAP))toggle();
         if(!inField(mc)) {
             stopWork(mc);
             return;
         }
+        if(map && !FieldBindings.blocked(MAP))toggle();
         if(ride && !FieldBindings.blocked(ROAD)) {
             stopWork(mc);
             var trips=board.field().transport();
             if(trips.available() && board.profile().equals("long")) {
-                if(trips.aboard())trips.options().stream().filter(o->o.enabled() && o.action().startsWith("ride leave"))
-                        .findFirst().ifPresent(o->Link.command(board.revision(),o.action()));
+                if(trips.aboard())RideScreen.aboard(mc);
                 else mc.setScreen(new RideScreen());
             }
             return;
@@ -500,13 +518,14 @@ public final class FrontClient {
 
     private static void openDesk(Minecraft mc) {
         var target=board!=null && board.field().casualty()?null:FieldTarget.aimed(mc);
+        if(FieldTarget.openObject(mc,target))return;
         if(target!=null && target.card().equals("yard")) {
             // The siege yard is a supply page. Opening it spends nothing and sends no order.
             var screen=new OperationsScreen();
             screen.select(2);
             mc.setScreen(screen);
         } else if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
-        else if(!openGun(mc) && !FieldTarget.openCart(mc))Link.command(-1,"menu");
+        else if(!openGun(mc) && !FieldTarget.openCart(mc) && !FieldTarget.openAid(mc))Link.command(-1,"menu");
     }
 
     private static void stopWork(Minecraft mc) {
@@ -551,9 +570,14 @@ public final class FrontClient {
         else if(mc.screen instanceof FacilityScreen facility)facility.cancelInput();
         else if(mc.screen instanceof RideScreen ride)ride.cancelInput();
         else if(mc.screen instanceof HamletPanel.Manifest cart)cart.cancelInput();
+        else if(mc.screen instanceof FieldTarget.AidSheet aid)aid.cancelInput();
     }
 
     private static void clearSession(Minecraft mc) {
+        ReplayLink.reset();
+        ReplayHistory.clear();
+        if(mc.screen instanceof ReplayScreen)mc.setScreen(null);
+        FieldBindings.resetEntry();
         WorkPreview.bind(null,null,null,null);
         events.reset();
         cancelInput(mc,true);
@@ -649,9 +673,14 @@ public final class FrontClient {
             ArrivalClient.render(event.getGuiGraphics(),event.getPartialTick().getGameTimeDeltaPartialTick(false));
             return;
         }
-        if(arriving() || mc.screen!=null || mc.getOverlay()!=null || mc.player==null || mc.options.hideGui
-                || frame==null || !frame.member())return;
+        if(arriving() || atStation(mc) || mc.screen!=null || mc.getOverlay()!=null || mc.player==null || mc.options.hideGui
+                || frame==null)return;
         var g=event.getGuiGraphics();
+        if(!frame.member() || !frame.phase().equals("ACTIVE") && !frame.phase().equals("FINISHED")) {
+            if(showHints && !minimal() && mc.isWindowActive() && mc.player.isAlive() && !mc.player.isSpectator())
+                FieldBindings.entry(g,frame);
+            return;
+        }
         if(OrderWheel.showing()) {
             OrderWheel.render(g);
             SoloHud.danger(g);

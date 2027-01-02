@@ -13,6 +13,7 @@ import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.client.planning.SupplyForecast;
 import ru.lastbahmut.client.uniform.FieldIcon;
 import ru.lastbahmut.economy.SupplyView;
+import ru.lastbahmut.maps.routing.Routing;
 import static ru.lastbahmut.client.planning.PlanText.*;
 import ru.lastbahmut.evacuation.Withdrawal.Bay;
 import ru.lastbahmut.evacuation.Withdrawal.Draft;
@@ -40,7 +41,7 @@ final class WithdrawalScreen extends Screen {
     private long rendered=-1;
     private List<Long> roster=List.of();
     private Draft requested;
-    private long previousPreview;
+    private long previousPreview,requestUntil;
     private Preview review;
     private Panel state;
     private String previous="",notice="";
@@ -173,6 +174,7 @@ final class WithdrawalScreen extends Screen {
     private void preview(Draft draft) {
         if(send("base "+draft.options())) {
             requested=draft;
+            requestUntil=net.minecraft.Util.getMillis()+12000;
             previousPreview=state.preview()==null?0:state.preview().id();
         }
     }
@@ -296,29 +298,38 @@ final class WithdrawalScreen extends Screen {
     }
     private void report(){
         int y=61;
-        for(var line:state.report()){
+        var report=state.seconds()<=0 && !state.active()?List.of(tr("convoyNone")):state.report();
+        for(var line:report){
             if(hit(mx,my,359,y-1,322,12))tip=line;
             text(g,fit(line,322),359,y,y==61?GOLD:PAPER);
             y+=12;
         }
         if(!state.active()){
-            preview(Math.max(y+8,137));
+            if(state.seconds()>0)text(g,fit(tr("convoyCheck"),322),359,y,SEA);
+            preview(Math.max(y+14,137));
             return;
         }
         y=137;
         for(var c:state.wagons()){
             if(c.relief())continue;
-            panel(g,357,y,328,66,INK,c.broken()?RED:LINE);
-            icon(g,"wagon",369,y+11,c.broken()?RED:SEA);
-            String name=tr("wagon_name",c.id(),c.phase(),c.boxes()+2*c.passengers());
-            text(g,fit(name,226),380,y+7,PAPER);
-            end(g,c.seconds()<0?tr("stopped"):tr("seconds",c.seconds()),677,y+7,GOLD);
+            boolean blocked=c.routeStatus()==Routing.Status.NO_PATH;
+            boolean routing=c.routeStatus()==Routing.Status.CALCULATING;
+            boolean alert=c.broken() || blocked;
+            panel(g,357,y,328,66,INK,alert?RED:LINE);
+            (alert?FieldIcon.BLOCKED:FieldIcon.WAGON).draw(g,363,y+5);
+            String name=Component.translatable(c.labelKey(),c.labelArgs().toArray()).getString();
+            String eta=blocked || c.seconds()<0?tr("stopped"):c.staging() || routing?"…":tr("seconds",c.seconds());
+            text(g,fit(name,289-len(eta)),380,y+7,alert?RED:PAPER);
+            end(g,eta,677,y+7,GOLD);
+            if(hit(mx,my,357,y,328,18))tip=c.crewIds().isEmpty()?name:
+                    name+" · "+tr("convoyCrew",c.tripId(),c.driverId(),c.crewIds().size());
             var transfer=state.transfers().stream().filter(t->t.wagon()==c.id()).findFirst().orElse(null);
             wagonFocus="/"+c.id()+(transfer==null?"":"/"+transfer.incident()+"/"+transfer.receiver());
-            String cargo=c.manifest().isBlank()?tr("pending",c.reserved()):c.manifest();
+            String cargo=tr("convoyLoad",c.passengers(),c.boxes(),c.boxes()+2*c.passengers(),state.limit(),c.reserved());
             if(transfer!=null && transfer.ordered())
-                cargo=tr("haul",transfer.receiver(),transfer.boxes(),transfer.seconds(),transfer.first());
-            if(hit(mx,my,365,y+20,312,13))tip=cargo;
+                cargo=tr("haul",transfer.receiver(),transfer.boxes(),transfer.seconds(),
+                        transfer.choices().isEmpty()?transfer.first():name(transfer.choices().getFirst()));
+            if(hit(mx,my,365,y+20,312,13))tip=c.manifest().isBlank()?cargo:c.manifest();
             if(transfer==null || transfer.ordered())text(g,fit(cargo,312),365,y+22,transfer==null?SOFT:GOLD);
             if(c.broken()){
                 boolean command=canOrder();
@@ -351,11 +362,20 @@ final class WithdrawalScreen extends Screen {
                             command && pick>=0?()->send(transfer.command(first)):null);
                 }
             } else {
-                text(g,(int)c.x()+" "+(int)c.z()+" · "+(c.ford()?tr("ford_way"):tr("road_way")),365,y+44,SEA);
+                String route=blocked?tr("convoyRoute"):c.staging()?tr("convoyWaiting"):routing?tr("convoyPlot"):
+                        (int)c.x()+" / "+(int)c.y()+" / "+(int)c.z()+" · "+tr(c.ford()?"ford_way":"road_way");
+                text(g,fit(route,152),365,y+44,blocked?RED:SEA);
+                if(hit(mx,my,365,y+38,152,19))tip=route;
                 button(tr("send"),523,y+38,152,GOLD,canOrder() && c.loading()?()->send("send "+c.id()):null);
             }
             wagonFocus="";
             y+=69;
+        }
+        var dest=bay(state.to());
+        if(dest!=null && dest.open() && y<=327) {
+            int free=Math.max(0,dest.slots()-dest.used());
+            int aboard=state.wagons().stream().mapToInt(w->w.boxes()).sum();
+            text(g,fit(tr("convoySlot",dest.id(),free,aboard),320),359,y+5,aboard>free?RED:SEA);
         }
     }
     private void preview(int y) {
@@ -382,7 +402,12 @@ final class WithdrawalScreen extends Screen {
         text(g,tr("wards"),359,y+166,SOFT);
         String lock=src.id()==dst.id()?tr("same"):!dst.receiving().isEmpty()?dst.receiving():
                 !dst.open() || !src.open() && !src.evacuated()?tr("no_match"):"";
-        if(!lock.isEmpty())text(g,lock,359,y+186,RED);
+        if(!lock.isEmpty())text(g,fit(lock,320),359,y+186,RED);
+        else if(source!=null && dst.open()) {
+            var load=SupplyForecast.load(source.available(),count,heavy,limit);
+            int excess=Math.min(load.capacity(),load.boxes())-Math.max(0,dst.slots()-dst.used());
+            if(excess>0)text(g,fit(tr("convoyOverflow",excess),320),359,y+186,GOLD);
+        }
     }
 
     private void confirmation(Preview offer) {
@@ -395,7 +420,8 @@ final class WithdrawalScreen extends Screen {
             text(g,fit(line,W-68),34,y,y==54?GOLD:PAPER);
             y+=17;
         }
-        text(g,tr("recheck"),27,296,SOFT);
+        text(g,fit(tr("convoyWarning",offer.draft().from(),offer.draft().to()),650),27,290,RED);
+        text(g,tr("recheck"),27,305,SOFT);
         button(tr("cancel_key"),40,325,244,PAPER,this::decline);
         button(tr("close_confirm",offer.draft().from()),372,325,292,RED,()->{
             if(review==offer && board.ticks()<offer.expires() && send(offer.confirm()))dismiss();
@@ -412,6 +438,10 @@ final class WithdrawalScreen extends Screen {
         }
         update();
         tip="";
+        if(requested!=null && net.minecraft.Util.getMillis()>=requestUntil) {
+            requested=null;
+            feedback(tr("convoyPending"));
+        }
         if(review!=null && (board.ticks()>=review.expires() || !minecraft.isWindowActive() || !canOrder()))decline();
         if(decision!=null && (decision.revision()!=board.revision() || decision.started()!=state.started()
                 || !canOrder() || decision.expires()<net.minecraft.Util.getMillis() || !minecraft.isWindowActive())) {

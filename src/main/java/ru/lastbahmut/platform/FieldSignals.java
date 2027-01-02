@@ -80,7 +80,7 @@ final class FieldSignals {
         if (player.distanceToSqr(at.x()+.5,at.y(),at.z()+.5)>144
                 || !player.serverLevel().hasChunk(at.x() >> 4,at.z() >> 4)) return false;
         if (target.kind()==Kind.HELP)
-            return Medics.localHelp(player.serverLevel(),player,m,target.id());
+            return target.equals(Medics.localHelp(player.serverLevel(),player,m,target.id()));
         if (target.kind()!=Kind.CONTACT && (!c.friendlyAt(at.x(),at.z()) || c.withdrawal().closed(at.x(),at.z())))
             return false;
         return c.visible(player.getX(),player.getEyeY(),player.getZ(),at.x()+.5,at.y()+.5,at.z()+.5);
@@ -90,7 +90,7 @@ final class FieldSignals {
         var ctx = context(m,player);
         if (ctx==null) return null;
         var options = m.campaign.teamSignals().options(m.campaign,ctx.actor(),ctx.origin(),ctx.radio(),ctx.targets());
-        if (!options.kinds().contains(Kind.HELP) || Medics.personalHelp(player.serverLevel(),player,m))
+        if (!options.kinds().contains(Kind.HELP) || Medics.personalHelp(player.serverLevel(),player,m)!=null)
             return options;
         var kinds = options.kinds().stream().filter(k -> k!=Kind.HELP).toList();
         return new TeamSignals.Options(options.replies(),kinds,options.channels(),
@@ -121,7 +121,7 @@ final class FieldSignals {
             var channel = words.length==2 ? Channel.FIELD : Channel.valueOf(words[2].toUpperCase(Locale.ROOT));
             long id = words.length==2 ? 0 : Long.parseLong(words[3]);
             if (id<0 || kind==Kind.DONE || channel==Channel.RADIO && !ctx.radio()) return refused();
-            if (kind==Kind.HELP && id==0 && !Medics.personalHelp(player.serverLevel(),player,m)) return refused();
+            if (kind==Kind.HELP && id==0 && Medics.personalHelp(player.serverLevel(),player,m)==null) return refused();
             var point = ctx.origin();
             if (id>0) {
                 var target = ctx.targets().stream().filter(t -> t.kind()==kind && t.id()==id).findFirst();

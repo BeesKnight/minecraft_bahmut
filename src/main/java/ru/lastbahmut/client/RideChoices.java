@@ -11,7 +11,7 @@ import ru.lastbahmut.client.interactions.Boarding;
 /** Paginated projection of actual server offers. The first page favours the selected squad. */
 final class RideChoices {
     record Row(Option option,Offer offer) {
-        boolean enabled() {return option.enabled() && (offer!=null || Boarding.planned(option));}
+        boolean enabled() {return option.enabled() && (offer!=null || Boarding.planned(option) || control(option));}
 
         boolean same(Row other) {
             // Moving wagons may change cells while retaining the same booking and opaque id.
@@ -30,15 +30,25 @@ final class RideChoices {
     private long sentRevision;
     private int page;
 
+    static boolean control(Option option) {
+        return !option.terms().isEmpty() && (option.action().equals("ride leave") || option.action().startsWith("ride drive "));
+    }
+
     void update(List<Option> options,long squad,long version) {
         update(options,squad,version,List.of(),"",0);
     }
 
     void update(List<Option> options,long squad,long version,List<Offer> offers,String match,long tick) {
+        update(options,squad,version,offers,match,tick,false);
+    }
+
+    void update(List<Option> input,long squad,long version,List<Offer> offers,String match,long tick,boolean aboard) {
+        var options=input.stream().filter(o->control(o)==aboard).toList();
         var choices=new ArrayList<Option>();
         // Medical stops are already ranked by the server. Never mix them with civilian rides.
         for(var o:options)if(o.action().startsWith("ride aid "))choices.add(o);
-        if(choices.isEmpty()) {
+        if(aboard)choices.addAll(options);
+        else if(choices.isEmpty()) {
             add(choices,options,"ride squad "+squad+" ");
             add(choices,options,"ride front ");
             add(choices,options,"ride return "+squad);
@@ -46,7 +56,7 @@ final class RideChoices {
             for(var o:options)if(o.enabled() && !choices.contains(o))choices.add(o);
             for(var o:options)if(!o.enabled() && !choices.contains(o))choices.add(o);
         }
-        routes=choices.stream().map(o->new Row(o,Boarding.planned(o)?null:
+        routes=choices.stream().map(o->new Row(o,aboard || Boarding.planned(o)?null:
                 Boarding.find(o,offers,match,version,tick).orElse(null))).toList();
         if(!campaign.equals(match))cancelSession();
         if(version!=revision)selected=null;

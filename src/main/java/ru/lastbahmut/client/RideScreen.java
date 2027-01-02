@@ -3,6 +3,7 @@ package ru.lastbahmut.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.List;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -21,18 +22,34 @@ import static ru.lastbahmut.client.ui.Texts.get;
 final class RideScreen extends Screen {
     private static final int W=412,H=218;
     private final String match=board.campaignId();
+    private final boolean controls=board.field().transport().aboard();
     private final RideChoices choices=new RideChoices();
     private float scale;
     private int x,y;
     private String notice="";
     private List<Row> visible=List.of();
     private Row highlighted;
-    private long revision,drawnAt;
+    private long revision,drawnAt,noticeUntil;
     private boolean changed,receipt,enterHeld;
 
     RideScreen() {
-        super(Component.translatable("lastbahmut.03.use.ride.title"));
+        super(Component.translatable(board.field().transport().aboard()?
+                "lastbahmut.03.use.ride.controls":"lastbahmut.03.use.ride.title"));
         refresh();
+    }
+    /** A passenger with only a safe dismount keeps the direct V shortcut. */
+    static void aboard(Minecraft mc) {
+        if(!FieldTarget.deployed(mc) || mc.screen!=null || mc.getOverlay()!=null || !mc.isWindowActive())return;
+        var trips=board.field().transport();
+        if(!trips.available() || !trips.aboard())return;
+        if(trips.options().size()==1) {
+            var exit=trips.options().getFirst();
+            if(exit.enabled() && exit.action().equals("ride leave") && RideChoices.control(exit)) {
+                Link.command(board.revision(),exit.booking());
+                return;
+            }
+        }
+        mc.setScreen(new RideScreen());
     }
     /** Entry from the field or HQ. Only preselect the offer originally shown to the player. */
     RideScreen(Option option,Offer offer) {
@@ -56,13 +73,17 @@ final class RideScreen extends Screen {
     private boolean available() {
         return board!=null && board.member() && board.campaignId().equals(match) && board.phase().equals("ACTIVE")
                 && !board.paused() && !board.field().casualty() && board.field().transport().available()
-                && !board.field().transport().aboard();
+                && board.field().transport().aboard()==controls;
+    }
+    private boolean interactive() {
+        return available() && FieldTarget.deployed(minecraft) && minecraft.isWindowActive()
+                && minecraft.getOverlay()==null && minecraft.screen==this;
     }
     void refresh() {
         if(!available()) {if(minecraft!=null)onClose();return;}
         boolean held=choices.ready();
         choices.update(board.field().transport().options(),OrderWheel.selected(),board.revision(),
-                board.offers(),match,board.ticks());
+                board.offers(),match,board.ticks(),controls);
         if(held && !choices.ready())changed=true;
     }
     void cancelInput() {
@@ -81,18 +102,21 @@ final class RideScreen extends Screen {
     }
     // Link delivers the localized notice immediately after the structured response.
     void feedback(String message) {
-        if(receipt)notice=message;
+        if(receipt) {
+            notice=message;
+            noticeUntil=Util.getMillis()+2200;
+        }
         receipt=false;
     }
-    @Override public void tick() {if(!available() || !FieldTarget.atFront(minecraft))onClose();}
+    @Override public void tick() {if(!available() || !FieldTarget.deployed(minecraft))onClose();}
     private void more() {
-        if(choices.pending() || !available() || !FieldTarget.active(minecraft))return;
+        if(choices.pending() || !interactive())return;
         var screen=new OperationsScreen();
         screen.select(8);
         minecraft.setScreen(screen);
     }
     void confirm() {
-        if(!available() || !FieldTarget.active(minecraft) || minecraft.player.isUsingItem())return;
+        if(!interactive() || minecraft.player.isUsingItem())return;
         refresh();
         String command=choices.confirm();
         if(!command.isEmpty())choices.requested(Link.request(choices.revision(),command));
@@ -100,7 +124,7 @@ final class RideScreen extends Screen {
     void choose(int i) {choices.choose(i);notice="";changed=false;}
 
     private void chooseSeen(int index) {
-        if(choices.pending() || !available() || !FieldTarget.active(minecraft))return;
+        if(choices.pending() || !interactive())return;
         if(Util.getMillis()-drawnAt>300 || !choices.chooseSeen(index,visible,revision)) {
             choices.clearSelection();
             changed=true;
@@ -108,6 +132,7 @@ final class RideScreen extends Screen {
                 changed=false;
                 var o=visible.get(index).option();
                 notice=o.enabled()?get("use.ride.wait"):o.detail();
+                noticeUntil=Util.getMillis()+2200;
             }
         } else {changed=false;notice="";}
     }
@@ -118,7 +143,7 @@ final class RideScreen extends Screen {
     }
 
     private void turn(int step) {
-        if(choices.pending() || !available() || !FieldTarget.active(minecraft))return;
+        if(choices.pending() || !interactive())return;
         choices.turn(step);
         visible=List.of();
         highlighted=null;
@@ -141,7 +166,7 @@ final class RideScreen extends Screen {
             box(g,0,0,W,H,0xf018241c);
             box(g,0,0,W,2,BRASS);
             (medical?FieldIcon.AMBULANCE:FieldIcon.WAGON).draw(g,13,9);
-            bold(g,get(medical?"use.ride.medical":"use.ride.title"),32,12,PAPER);
+            bold(g,get(controls?"use.ride.controls":medical?"use.ride.medical":"use.ride.title"),32,12,PAPER);
             if(choices.pages()>1) {
                 panel(g,186,6,20,17,hit(u,v,186,6,20,17)?HOVER:PANEL,EDGE);
                 mid(g,"‹",196,10,GOLD);
@@ -150,8 +175,8 @@ final class RideScreen extends Screen {
                 mid(g,"›",264,10,GOLD);
             }
             end(g,get("use.cart.close"),W-14,12,SOFT);
-            String status=choices.pending()?get("use.ride.pending"):changed?get("use.ride.changed"):
-                    notice.isEmpty()?board.field().transport().status():notice;
+            String status=choices.pending()?get("use.ride.pending"):changed?get(controls?"use.ride.check":"use.ride.changed"):
+                    notice.isEmpty() || drawnAt>=noticeUntil?board.field().transport().status():notice;
             text(g,fit(status,W-28),14,28,GOLD);
             int i=0;
             for(var row:visible) {
@@ -172,9 +197,9 @@ final class RideScreen extends Screen {
             if(i==0)text(g,get("use.ride.none"),15,54,SOFT);
             boolean go=choices.ready();
             panel(g,12,181,185,24,hit(u,v,12,181,185,24)?HOVER:PANEL,EDGE);
-            mid(g,fit(get("use.ride.all",FieldBindings.keyName(FrontClient.OPEN)),174),104,189,PAPER);
+            mid(g,fit(get(controls?"use.cart.hq":"use.ride.all",FieldBindings.keyName(FrontClient.OPEN)),174),104,189,PAPER);
             panel(g,203,181,W-215,24,go?(hit(u,v,203,181,W-215,24)?PARCHMENT:GOLD):DEEP,go?BRASS:LINE);
-            String action=choices.pending()?"use.ride.pending":!go?"use.ride.pick":
+            String action=choices.pending()?"use.ride.pending":controls?go?"use.ride.apply":"use.ride.choose":!go?"use.ride.pick":
                     highlighted!=null && highlighted.offer()!=null?"use.ride.board":"use.ride.go";
             mid(g,fit(get(action),W-225),(W+191)/2,189,go?PRINT:SOFT);
         });
@@ -201,7 +226,7 @@ final class RideScreen extends Screen {
         return super.keyReleased(key,scan,mods);
     }
     @Override public boolean keyPressed(int key,int scan,int mods) {
-        if(!available() || !FieldTarget.active(minecraft))return true;
+        if(!interactive())return true;
         if(FrontClient.ROAD.matches(key,scan)){onClose();return true;}
         if(FrontClient.OPEN.matches(key,scan)){more();return true;}
         if(key>='1' && key<='3'){chooseSeen(key-'1');return true;}

@@ -5,7 +5,10 @@ import static ru.lastbahmut.client.ui.Texts.get;
 import net.minecraft.client.Minecraft;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.TransportView.Option;
-import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.client.desk.BriefingText;
+import ru.lastbahmut.client.hud.FieldObjective;
+import ru.lastbahmut.client.interactions.Boarding;
+import ru.lastbahmut.client.planning.PlanText;
 import ru.lastbahmut.solo.WinterGoals;
 import static ru.lastbahmut.client.CommandPanel.*;
 import static ru.lastbahmut.client.FrontClient.board;
@@ -23,7 +26,7 @@ final class FieldGuide {
         var player=Minecraft.getInstance().player;
         long metres=Math.round(Math.hypot(player.getX()-option.x(),player.getZ()-option.z()));
         boolean active=option.index()==selected;
-        p.tile(0,1,option.title()+" · "+option.benefit()+"   "+metres+get("desk.label.m"),active?ACTIVE:DEFAULT,()->{
+        p.tile(0,1,FieldObjective.route(board,option)+" · "+BriefingText.benefit(option.index())+"   "+metres+get("desk.label.m"),active?ACTIVE:DEFAULT,()->{
             selected=option.index();
             p.focus(option.x(),option.z());
         });
@@ -38,13 +41,13 @@ final class FieldGuide {
         p.wrap(get("desk.label.hold_the_flag_circle_for_65_s_once_the_b"),SOFT);
     }
 
-    private void firstDelivery(ru.lastbahmut.economy.FirstDelivery.View batch) {
+    void firstDelivery(ru.lastbahmut.economy.FirstDelivery.View batch) {
         String name=switch(batch.site()) {
             case "sawmill" -> get("desk.label.sawmill");
             case "farmEast" -> get("desk.label.east_farm");
             default -> get("desk.label.west_farm");
         };
-        String cargo=Logistics.name(batch.type().product)+" × "+batch.type().quantity;
+        String cargo=PlanText.name(batch.type().product)+" × "+batch.type().quantity;
         String trip=get("desk.label.convoy")+batch.trip();
         String stock=get("desk.label.depot_3")+batch.destination();
         boolean loss=batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.LOST;
@@ -74,7 +77,7 @@ final class FieldGuide {
         var target=plan.target();
         var wing=plan.wing();
         p.key(wing==null?get("desk.label.joint_operation"):get("desk.label.group")+wing.number()+(plan.commander()?get("desk.label.you_lead"):get("desk.label.task")));
-        p.tile(0,1,target.title()+" · "+target.benefit(),ACTIVE,()->p.focus(target.x(),target.z()));
+        p.tile(0,1,FieldObjective.route(board,target)+" · "+target.x()+" / "+target.z(),ACTIVE,()->p.focus(target.x(),target.z()));
         p.wrap(plan.summary(),PAPER);
         if(preparing) {
             String status=plan.countdown()>0?get("desk.label.depart_in")+plan.countdown()+get("desk.label.s"):get("desk.label.ready_2")+plan.readyCount()+"/"+plan.total();
@@ -85,7 +88,7 @@ final class FieldGuide {
             int task=i+1;
             String owner=plan.owners().get(i);
             boolean mine=plan.duty()==task;
-            p.tile(0,1,plan.duties().get(i)+" · "+(mine?get("desk.label.release"):owner.isEmpty()?get("desk.label.claim"):owner),
+            p.tile(0,1,FieldObjective.duty(board,i+1)+" · "+(mine?get("desk.label.release"):owner.isEmpty()?get("desk.label.claim"):owner),
                     mine?ACTIVE:owner.isEmpty()?DEFAULT:LOCKED,()->p.send("duty "+(mine?0:task)));
             var cart=board.field().hamlet();
             if(i==1 && cart!=null && HamletGuide.standby(false,preparing,plan.total(),plan.owners())) {
@@ -113,7 +116,7 @@ final class FieldGuide {
         int other=3-wing.number();
         p.line(get("desk.label.group_1")+wing.firstCount()+get("desk.label.people_2"),get("desk.label.group_2")+wing.secondCount()+get("desk.label.people_2"),SEA);
         var route=wing.other();
-        p.tile(0,1,get("desk.label.group")+other+" · "+route.title()+" · "+route.benefit(),DEFAULT,()->p.focus(route.x(),route.z()));
+        p.tile(0,1,get("desk.label.group")+other+" · "+FieldObjective.route(board,route)+" · "+route.x()+" / "+route.z(),DEFAULT,()->p.focus(route.x(),route.z()));
         p.wrap(get("desk.label.shared_reserve")+wing.reserve()+get("desk.label.ties_favour_group")+wing.priority()+".",PAPER);
         if(wing.headquarters()) {
             int next=3-wing.priority();
@@ -141,9 +144,9 @@ final class FieldGuide {
         if(alarm!=null)p.tile(0,1,alarm.benefit()+" · "+alarm.title(),DANGER,()->p.focus(alarm.x(),alarm.z()));
         if(request!=null) {
             p.key(get("desk.label.nearby_request")+request.id());
-            p.tile(0,1,request.title(),ACTIVE,()->p.focus(request.x(),request.z()));
-            p.wrap(request.action(),PAPER);
-            p.wrap(request.ignored(),SOFT);
+            p.tile(0,1,BriefingText.request(request),ACTIVE,()->p.focus(request.x(),request.z()));
+            p.wrap(BriefingText.instruction(request,false),PAPER);
+            p.wrap(BriefingText.instruction(request,true),SOFT);
             switch(request.kind()) {
                 case CART -> p.tile(0,1,get("desk.label.help_convoy"),DEFAULT,()->Minecraft.getInstance().setScreen(new WithdrawalScreen(p.screen)));
                 case LOFT,CONVOY,PATROL -> p.tile(0,1,get("desk.label.recon"),DEFAULT,()->p.screen.select(3));
@@ -152,7 +155,13 @@ final class FieldGuide {
                     p.primary(get("desk.label.rescue_sergeant")+request.source(),"rescue "+request.source());
                     p.tile(0,1,get("desk.label.medical"),DEFAULT,()->p.screen.select(4));
                 }
-                case ARROWS -> p.tile(0,1,get("desk.label.supply"),DEFAULT,()->p.logistics(1));
+                case ARROWS,BANDAGES -> p.tile(0,1,get("desk.label.supply"),DEFAULT,()->p.logistics(1));
+                case MISSING,ISOLATED -> p.tile(0,1,get("desk.label.orders"),DEFAULT,()->{
+                    p.focus(request.x(),request.z());
+                    p.screen.select(0);
+                });
+                case WORKSHOP -> p.tile(0,1,get("desk.label.shifts_and_orders"),DEFAULT,()->p.logistics(3));
+                case CARGO -> p.tile(0,1,get("desk.label.convoys"),DEFAULT,()->p.logistics(2));
                 default -> {}
             }
         }
@@ -164,7 +173,7 @@ final class FieldGuide {
             for(var r:choices)route(r);
             var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
             if(choice!=null && field.canOpenFront())
-                p.tile(0,1,(field.solo()?get("desk.label.start_battle"):get("desk.label.propose"))+choice.title(),PRIMARY,()->{
+                p.tile(0,1,(field.solo()?get("desk.label.start_battle"):get("desk.label.propose"))+FieldObjective.route(board,choice),PRIMARY,()->{
                     p.send("advance "+(choice.index()-3));
                     selected=-1;
                 });
@@ -175,7 +184,7 @@ final class FieldGuide {
             if(shift!=null) {
                 p.key(shift.name());
                 var recipe=shift.recipe();
-                p.wrap(Logistics.name(recipe.product)+" × "+recipe.quantity+get("desk.label.to_rear")+Board.time(shift.seconds()*20L)+get("desk.label.delivery"),PAPER);
+                p.wrap(PlanText.name(recipe.product)+" × "+recipe.quantity+get("desk.label.to_rear")+Board.time(shift.seconds()*20L)+get("desk.label.delivery"),PAPER);
                 if(shift.blocked().isEmpty())
                     p.primary(get("desk.label.order_batch")+recipe.team+get("desk.label.people_2"),"firstshift "+shift.lane());
                 else p.tile(0,1,shift.blocked(),LOCKED,null);
@@ -191,14 +200,14 @@ final class FieldGuide {
                 p.tile(0,1,ride.aboard()?get("desk.label.in_transit_controls"):get("desk.label.select_wagon"),PRIMARY,()->p.screen.select(8));
             }
         }
-        p.key(get("desk.label.construction_supplies"));
-        p.wrap(field.industry(),PAPER);
-        p.tile(0,1,get("desk.label.produce_building_materials"),DEFAULT,()->p.logistics(LogisticsScreen.MATERIALS));
-        if(!preparing && plan.commander()) {
-            p.key(get("desk.label.change_objective"));
+        if(p.fold(Fold.INDUSTRY,get("desk.label.construction_supplies"))) {
+            p.wrap(field.industry(),PAPER);
+            p.tile(0,1,get("desk.label.produce_building_materials"),DEFAULT,()->p.logistics(LogisticsScreen.MATERIALS));
+        }
+        if(!preparing && plan.commander() && p.fold(Fold.CHANGE_TARGET,get("desk.label.change_objective"))) {
             for(var r:choices)route(r);
             var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
-            if(choice!=null)p.tile(0,1,get("desk.label.new_objective")+choice.title(),PRIMARY,()->{
+            if(choice!=null)p.tile(0,1,get("desk.label.new_objective")+FieldObjective.route(board,choice),PRIMARY,()->{
                 p.send("objective "+choice.index());
                 selected=-1;
                 p.screen.scroll=0;
@@ -206,6 +215,7 @@ final class FieldGuide {
             if(field.solo())p.cmd(0,1,get("desk.label.defer_for_2_min"),"solo next");
         }
         if(!field.solo()) {
+            if(!p.fold(Fold.ALLIES,get("desk.label.players")))return;
             for(var ally:board.marks())if(ally.kind().equals("friend")) {
                 boolean tracking=SoloHud.tracking(ally.label());
                 p.tile(0,1,(tracking?get("desk.label.clear_route_2"):get("desk.label.go_to_ally_2"))+ally.label(),tracking?ACTIVE:DEFAULT,()->{
@@ -222,12 +232,52 @@ final class FieldGuide {
                 p.cmd(0,1,"№"+ranks.escort()+get("desk.label.follow_me"),"solo escort");
             else p.wrap(get("desk.label.another_commander_controls_the_escort"),SOFT);
         } else {
-            String reason=ranks.reason(6);
+            String reason=BriefingText.recruitment(ranks,6);
             if(reason.isEmpty())p.cmd(0,1,get("desk.label.recruit_escort_6_people"),"solo escort");
             else p.wrap(reason,GOLD);
         }
         p.tile(0,2,get("desk.label.squads"),DEFAULT,()->p.screen.select(0));
         p.tile(1,2,get("desk.label.crew"),DEFAULT,()->{p.page=1;p.screen.select(1);});
+    }
+
+    /** Pick only an available offer. A preview never books a vehicle or estimates travel time. */
+    void arrival(int x,int z,boolean objective) {
+        var view=board.field().transport();
+        if(!view.available())return;
+        if(view.aboard()) {
+            p.wrap(view.title()+" · "+view.status(),SEA);
+            p.tile(0,1,get("desk.label.in_transit_controls"),PRIMARY,()->p.screen.select(8));
+            return;
+        }
+        Option best=null;
+        double distance=Double.POSITIVE_INFINITY;
+        for(var o:view.options()) {
+            if(!o.enabled() || !Boarding.planned(o) && Boarding.find(o,board.offers(),
+                    board.campaignId(),board.revision(),board.ticks()).isEmpty())continue;
+            double d=objective?Math.hypot(o.destinationX()-x,o.destinationZ()-z):
+                    Math.hypot(o.x()-view.x(),o.z()-view.z());
+            if(d<distance) {best=o;distance=d;}
+        }
+        double walk=Math.hypot(x-view.x(),z-view.z());
+        if(objective && (best==null || distance>=walk)) {
+            p.wrap(get("desk.brief.walk",(int)Math.ceil(walk)),SOFT);
+            p.tile(0,1,get("desk.brief.guide"),PRIMARY,()->SoloHud.trackPoint(x,z));
+            return;
+        }
+        if(best==null) {
+            p.wrap(view.status(),SOFT);
+            p.tile(0,1,get("desk.label.wagon_rides"),DEFAULT,()->p.screen.select(8));
+            return;
+        }
+        var option=best;
+        p.wrap(get(objective?"desk.brief.plan":"desk.brief.pickup",(int)Math.ceil(distance)),SEA);
+        p.tile(0,1,get("desk.brief.ride")+" · "+option.title(),PRIMARY,()->openTrip(option));
+    }
+
+    void openTrip(Option option) {
+        p.screen.select(8);
+        p.screen.scroll=0;
+        showRoute(option);
     }
 
     Option preview() {
@@ -259,20 +309,32 @@ final class FieldGuide {
             p.line(get("desk.label.remaining")+view.remaining()+get("desk.label.m"),get("desk.label.guards")+view.guards(),SEA);
             if(view.seconds()>0)p.label(get("desk.label.arrival")+Board.time(view.seconds()*20L),SOFT);
         }
-        for(var option:view.options()) {
+        // The selected route stays above the fold after opening it from the map or briefing.
+        var selected=preview();
+        var rows=view.options();
+        if(!view.aboard() && selected!=null) {
+            var ordered=new java.util.ArrayList<>(rows);
+            ordered.remove(selected);
+            ordered.addFirst(selected);
+            rows=ordered;
+        }
+        for(var option:rows) {
             if(view.aboard()) {
-                p.tile(0,1,option.title(),option.enabled()?PRIMARY:LOCKED,()->p.send(option.action()));
+                p.tile(0,1,option.title(),option.enabled()?PRIMARY:LOCKED,()->p.send(option.booking()));
                 p.wrap(option.detail(),SOFT);
                 continue;
             }
             boolean active=option.sameTrip(trip);
-            p.tile(0,1,option.title(),active?ACTIVE:DEFAULT,()->showRoute(option));
-            p.wrap(option.detail(),active?PAPER:SOFT);
+            p.tile(0,1,option.title(),active?ACTIVE:DEFAULT,()->{
+                showRoute(option);
+                p.screen.scroll=0;
+            });
+            if(active || !option.enabled())p.wrap(option.detail(),active?PAPER:SOFT);
             if(active) {
                 p.line(get("desk.label.from")+option.x()+" / "+option.z(),get("desk.label.to")+option.destinationX()+" / "+option.destinationZ(),GOLD);
                 if(!option.enabled())continue;
                 var frame=board;
-                var offer=ru.lastbahmut.client.interactions.Boarding.find(option,frame.offers(),
+                var offer=Boarding.find(option,frame.offers(),
                         frame.campaignId(),frame.revision(),frame.ticks());
                 if(offer.isPresent()) {
                     p.tile(0,1,get("desk.label.board"),PRIMARY,()->{
@@ -280,7 +342,7 @@ final class FieldGuide {
                                 || !board.campaignId().equals(frame.campaignId())))return;
                         net.minecraft.client.Minecraft.getInstance().setScreen(new RideScreen(option,offer.get()));
                     });
-                } else if(ru.lastbahmut.client.interactions.Boarding.planned(option))
+                } else if(Boarding.planned(option))
                     p.primary(get("desk.label.depart"),option.booking());
                 else p.wrap(get("map.route.pending"),GOLD);
             }

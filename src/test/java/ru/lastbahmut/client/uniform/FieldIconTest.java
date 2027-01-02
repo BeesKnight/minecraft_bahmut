@@ -3,10 +3,18 @@ package ru.lastbahmut.client.uniform;
 import java.util.HashSet;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
+import ru.lastbahmut.logistics.Transport;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class FieldIconTest {
+    @Test void everySupplyTransportHasItsOwnSign() {
+        var assigned=new HashSet<FieldIcon>();
+        assertEquals(FieldIcon.CARGO,FieldIcon.transport(null));
+        assigned.add(FieldIcon.CARGO);
+        for (var type:Transport.values()) assertTrue(assigned.add(FieldIcon.transport(type)),type.name());
+    }
+
     @Test void distinctSilhouettesAtOneToOneInGreyscaleOnSnowAndCharcoal() throws Exception {
         try (var stream=getClass().getResourceAsStream("/assets/lastbahmut/"+FieldIcon.PATH)) {
             assertNotNull(stream);

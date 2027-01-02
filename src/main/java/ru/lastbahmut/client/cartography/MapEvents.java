@@ -38,5 +38,7 @@ public final class MapEvents {
         if(last==null)return null;
         return new Event(last.x,last.z,last.kind.equals("intel") || last.kind.equals("bridge") && blocked);
     }
+    /** A changed objective need not be a success or a reopening. */
+    public boolean reopened(){return last!=null && last.kind.equals("bridge") && !blocked;}
     public Event flash(long tick){return tick<until?last():null;}
 }

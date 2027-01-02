@@ -175,7 +175,7 @@ public final class Chronicle {
         earlier.addAll(own.values());
         return new PublicReplay(start, outcome.tick(), !earlier.isEmpty(), List.copyOf(held),
                 visible.subList(skip, visible.size()), contribution.service(), contribution.captures(),
-                List.copyOf(earlier.values()));
+                List.copyOf(earlier));
     }
 
     private static void count(Map<PublicKind,PublicTotal> totals, PublicChange change) {

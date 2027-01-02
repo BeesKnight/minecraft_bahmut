@@ -25,6 +25,18 @@ public record Insignia(Rank rank,int variant,boolean sergeant) {
         }
     }
 
+    /** Actors marks commanders as promoted too. Their rank supersedes both
+     * sergeant stripes, including on the low-detail model. */
+    public boolean stripes() { return sergeant && (rank==Rank.GUARD || rank==Rank.LINE); }
+
+    public int commandBands() {
+        return switch (rank) {
+            case GUARD, LINE -> 0;
+            case OFFICER -> 1;
+            case GENERAL -> 2;
+        };
+    }
+
     /** lb.uniform.guard or lb.uniform.guard:123:sergeant, with a positive stable fighter number. */
     public static Insignia read(String marker) {
         if (marker==null || marker.length()>48) return null;

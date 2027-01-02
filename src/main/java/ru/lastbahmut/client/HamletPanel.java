@@ -7,8 +7,10 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
+import ru.lastbahmut.api.FieldExchange.Reply;
 import ru.lastbahmut.client.interactions.CartAim;
 import ru.lastbahmut.client.interactions.CartOffer;
+import ru.lastbahmut.client.interactions.FieldRequest;
 import ru.lastbahmut.client.uniform.FieldIcon;
 import ru.lastbahmut.evacuation.Hamlet;
 import ru.lastbahmut.evacuation.Hamlet.Cargo;
@@ -138,7 +140,8 @@ final class HamletPanel {
         private CartOffer drawn,confirmation;
         private String notice="";
         private long until,nextPress,drawnAt;
-        private boolean waiting;
+        private FieldRequest pending;
+        private boolean receipt;
         private int x,y,w,focus,heldKey=-1;
 
         Manifest(Cargo target) {
@@ -173,8 +176,19 @@ final class HamletPanel {
             nextPress=Util.getMillis()+350;
         }
 
+        void reply(Reply reply) {
+            receipt=pending!=null && pending.accepts(reply);
+            if(!receipt)return;
+            pending=null;
+            drawn=null;
+        }
+
         void feedback(String reply) {
-            waiting=false;
+            if(receipt)show(reply);
+            receipt=false;
+        }
+
+        private void show(String reply) {
             notice=reply;
             until=Util.getMillis()+2200;
         }
@@ -183,13 +197,13 @@ final class HamletPanel {
 
         private void choose(int index) {
             long now=Util.getMillis();
-            if(waiting || now<nextPress || !available() || !FieldTarget.active(minecraft) || drawn==null || now-drawnAt>300
+            if(pending!=null || now<nextPress || !available() || !FieldTarget.active(minecraft) || drawn==null || now-drawnAt>300
                     || !CartAim.canInspect(minecraft,board.field().hamlet()))return;
             // The explicit B card is separate from vanilla use. A stowed shield may stay equipped.
-            if(minecraft.player.isUsingItem()) {feedback(get("use.work.hands"));return;}
+            if(minecraft.player.isUsingItem()) {show(get("use.work.hands"));return;}
             if(!drawn.sameLoad(current()) || confirmation!=null && !drawn.sameLoad(confirmation)) {
                 confirmation=null;
-                feedback(get("use.cart.changed"));
+                show(get("use.cart.changed"));
                 return;
             }
             String command;
@@ -210,9 +224,8 @@ final class HamletPanel {
             }
             if(command.isEmpty())return;
             confirmation=null;
-            waiting=true;
             nextPress=now+350;
-            Link.command(drawn.revision(),command);
+            pending=FieldRequest.send(campaign,drawn.revision(),command);
         }
 
         private void cancel() {
@@ -221,7 +234,7 @@ final class HamletPanel {
         }
 
         private void hq() {
-            if(!available() || !FieldTarget.active(minecraft) || waiting || confirmation!=null)return;
+            if(!available() || !FieldTarget.active(minecraft) || pending!=null || confirmation!=null)return;
             onClose();
             Link.command(-1,"menu");
         }
@@ -286,8 +299,9 @@ final class HamletPanel {
             drawnAt=Util.getMillis();
             if(confirmation!=null && !drawn.sameLoad(confirmation)) {
                 confirmation=null;
-                feedback(get("use.cart.changed"));
+                show(get("use.cart.changed"));
             }
+            boolean waiting=pending!=null;
             int hover=row(mx,my);
             box(g,x,y,w,H,0xf018241c);
             box(g,x,y,2,H,BRASS);

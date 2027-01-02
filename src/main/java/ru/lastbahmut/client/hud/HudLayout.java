@@ -16,7 +16,16 @@ public record HudLayout(int width, int height, int mapSize, int mapTop) {
         int right = mapSize > 0 ? mapLeft() - 8 : width - LEFT;
         return Math.min(364, right - LEFT);
     }
+    /** Effects use up to two rows at the upper right, even when the map is off. */
+    public int leftWidth(int effects) {
+        return Math.min(leftWidth(),Math.max(154,width-2*LEFT-25*effects));
+    }
     public int topLimit() { return height / 2 - 16; }
+
+    /** Keep at least the wound headline or transport status visible when the prompt moves up. */
+    public int promptLimit(boolean casualty,boolean aboard) {
+        return topLimit()-(casualty?41:aboard?39:0);
+    }
 
     /** Prefer the normal glance line. Move long offers above the crosshair on small displays. */
     public int promptTop(int boxHeight, int headerEnd) {

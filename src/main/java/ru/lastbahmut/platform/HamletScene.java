@@ -58,12 +58,13 @@ final class HamletScene {
     private static HamletRoute route(ServerLevel level,Match m) {
         return new HamletRoute(m.campaign,(x,z)->{
             int escorts=0;
+            int feet=m.map.feet(x.intValue(),z.intValue());
             for(var p:level.players()) {
                 var member=m.s.team.get(Match.id(p));
                 if(member!=null && member.down==0 && member.respawn==0 && p.isAlive() && !p.isSpectator()
-                        && !m.s.transport.aboard(p) && p.distanceToSqr(x,m.map.feet((int)x,(int)z),z)<400
+                        && !m.s.transport.aboard(p) && p.distanceToSqr(x,feet,z)<400
                         && m.campaign.navigation().visible(p.getX(),p.getEyeY(),p.getZ(),
-                            x,m.map.feet((int)x,(int)z)+1.4,z))escorts++;
+                            x,feet+1.4,z))escorts++;
             }
             return escorts;
         });

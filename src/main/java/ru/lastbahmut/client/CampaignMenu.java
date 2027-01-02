@@ -157,6 +157,13 @@ final class CampaignMenu {
     }
 
     static void results(CommandPanel p) {
+        var replay=ru.lastbahmut.client.replay.ReplayHistory.current(board);
+        if(replay!=null) {
+            p.tile(0,1,get("replay.open"),CommandPanel.ACTIVE,()->{
+                if(ru.lastbahmut.client.replay.ReplayHistory.current(board)==replay)
+                    Minecraft.getInstance().setScreen(new ReplayScreen(p.screen,board,replay));
+            });
+        }
         p.wrap(get("desk.label.return_to_the_lobby_one_minute_after_the"),SOFT);
         if(board.leader())p.primary(get("desk.label.back_to_lobby"),"replay campaign");
     }

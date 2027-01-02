@@ -4,6 +4,8 @@ import ru.lastbahmut.maps.Grid;
 import net.minecraft.client.gui.GuiGraphics;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.client.desk.DeskPage;
+import ru.lastbahmut.client.desk.BriefingText;
+import ru.lastbahmut.client.hud.FieldObjective;
 import ru.lastbahmut.client.desk.DeskOrders;
 import ru.lastbahmut.client.desk.DeskSubmission;
 import ru.lastbahmut.client.orders.OrderProgress;
@@ -35,7 +37,7 @@ final class CommandPanel {
     private Board.Mark object;
     private int returnScroll;
     private boolean details,settings,barracks,primaryVisible;
-    enum Fold { GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW, OBJECTIVES, DEPOTS, REAR }
+    enum Fold { TEAM, INDUSTRY, CHANGE_TARGET, ALLIES, SERVICE, CLASS_LIST, REPORTS, ARCHIVE, GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW, OBJECTIVES, DEPOTS, REAR, SIGNAL_TARGETS }
     private final java.util.Set<Fold> expanded=java.util.EnumSet.noneOf(Fold.class);
 
     boolean fold(Fold id,String title) {
@@ -138,11 +140,13 @@ final class CommandPanel {
         y=start+2-screen.scroll;
         if(empty)create();
         else if(building){
-            label(board.detail(),PAPER);
-            label(board.headline(),GOLD);
+            line(get("desk.profile."+board.profile()),board.width()+" × "+board.length(),PAPER);
             var pct=java.util.regex.Pattern.compile("(\\d+)%").matcher(board.headline());
-            if(pct.find())progress(Integer.parseInt(pct.group(1)),100,SEA);
-            wrap(board.advice(),SOFT);
+            if(pct.find()) {
+                line(get("desk.label.preparing_2"),pct.group(),GOLD);
+                progress(Integer.parseInt(pct.group(1)),100,SEA);
+            }
+            wrap(get("desk.brief.building"),SOFT);
             cmd(0,1,get("desk.label.refresh"),"view");
         } else if(current==DeskPage.JOIN)join();
         else if(!board.member() || lobby)lobby(ended);
@@ -189,6 +193,7 @@ final class CommandPanel {
 
     private boolean telegraph;
     private final FieldGuide guide=new FieldGuide(this);
+    private final SignalDesk signals=new SignalDesk(this);
     private final RearDesk rear=new RearDesk(this);
     ru.lastbahmut.api.TransportView.Option tripPreview() {return screen.tab==8?guide.preview():null;}
     private java.util.List<String> offices;
@@ -210,7 +215,7 @@ final class CommandPanel {
             }
             int flag=Grid.slot(at.x(),at.z(),map);
             boolean ready=(board.field().workshop().control() & 1<<flag)!=0;
-            tile(0,2,ru.lastbahmut.maps.Workstations.title(id),DEFAULT,()->focus(at.x(),at.z()));
+            tile(0,2,Component.translatable(ru.lastbahmut.maps.Workstations.titleKey(id)).getString(),DEFAULT,()->focus(at.x(),at.z()));
             tile(1,2,ready?get("desk.label.open_shifts"):get("desk.label.out_of_contact"),ready?ACTIVE:LOCKED,()->send("telegraph "+id));
         }
     }
@@ -226,6 +231,7 @@ final class CommandPanel {
             closeObject();
             all=false;mobile=false;picked.clear();operation="";
             guide.clear();
+            signals.clear();
             rear.clear();
             outbound.clear();inbox.clear();comment="";address=0;
             offices=null;telegraph=false;details=false;settings=false;barracks=false;
@@ -245,6 +251,7 @@ final class CommandPanel {
                 else if(!board.marks().contains(old))object=screen.map.chart==null?null:screen.map.chart.sites().stream()
                         .filter(m->m.kind().equals(old.kind()) && m.x()==old.x() && m.z()==old.z()).findFirst().orElse(null);
                 if(object==null){
+                    screen.endInspection();
                     screen.cancelInput();
                     screen.scroll=returnScroll;
                     screen.feedback(get("desk.label.the_object_changed_select_it_again"));
@@ -263,7 +270,7 @@ final class CommandPanel {
     void inspect(Board.Mark mark){
         if(!board.member() || board.paused() || board.field().stalled() || board.field().casualty()
                 || !board.phase().equals("ACTIVE"))return;
-        if(object==null)returnScroll=screen.scroll;
+        if(object==null){returnScroll=screen.scroll;screen.beginInspection();}
         object=mark;
         screen.scroll=0;
         screen.map.surface();
@@ -276,19 +283,84 @@ final class CommandPanel {
         if(object==null)return false;
         object=null;
         screen.scroll=returnScroll;
+        screen.endInspection();
         return true;
+    }
+
+    private void terrain(Board.Mark mark){
+        var survey=screen.map.survey();
+        if(survey==null)return;
+        var column=survey.column(mark.x(),mark.z());
+        var cell=survey.at(mark.x(),mark.z(),0);
+        if(column==null || cell==null)return;
+        String terrain=get("map.terrain."+cell.feature().name().toLowerCase(java.util.Locale.ROOT));
+        line(terrain,column.feet()==0?get("map.ground_height",column.ground()):"Y "+column.feet(),PAPER);
+        int low=column.ground(),high=low;
+        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
+            var near=survey.column(mark.x()+dx,mark.z()+dz);
+            if(near==null)continue;
+            low=Math.min(low,near.ground());
+            high=Math.max(high,near.ground());
+        }
+        if(low!=high)label(get("desk.brief.slope",low,high),SOFT);
+        var kind=!column.debrisId().isEmpty()?ru.lastbahmut.api.WorkOffer.Kind.DEBRIS:
+                column.road()==ru.lastbahmut.api.TerrainWindow.Road.DAMAGED?ru.lastbahmut.api.WorkOffer.Kind.REPAIR:null;
+        if(kind==null || !board.workKinds().contains(kind))return;
+        String action=get(kind==ru.lastbahmut.api.WorkOffer.Kind.DEBRIS?"plan.works.debris":"plan.works.repair");
+        tile(0,1,action+" · "+get("plan.works.inspect"),PRIMARY,()->{
+            var latest=screen.map.survey();
+            if(latest==null || !column.equals(latest.column(mark.x(),mark.z()))
+                    || !screen.map.draft.beginAt(kind,mark.x(),mark.z())) {
+                screen.feedback(get("plan.works.changed"));
+                return;
+            }
+            screen.select(1);
+            page=0;
+            screen.scroll=0;
+        });
+    }
+
+    private void position(Board.Mark mark) {
+        var field=board.field();
+        if(mark.friendlyFlag())label(get("desk.brief.controlled"),SEA);
+        if(mark.kind().equals("bridge") && field.broken())label(get("desk.brief.bridge"),RED);
+        var capture=field.capture();
+        if(capture!=null && capture.x()==mark.x() && capture.z()==mark.z()) {
+            var me=net.minecraft.client.Minecraft.getInstance().player;
+            double distance=Math.hypot(me.getX()-mark.x(),me.getZ()-mark.z());
+            wrap(get(FieldObjective.actionKey(capture,distance)),capture.blocked()?GOLD:PAPER);
+            if(capture.total()>0) {
+                int pct=Math.clamp(100L*capture.progress()/capture.total(),0,100);
+                label(get("desk.brief.progress",pct),PAPER);
+                progress(pct,100,capture.blocked()?GOLD:SEA);
+            }
+        }
+        if(board.marks().stream().anyMatch(m->m.kind().equals("intel")
+                && Math.hypot(m.x()-mark.x(),m.z()-mark.z())<=32))
+            wrap(get("desk.brief.threat"),RED);
+        for(var route:field.directions())if(route.x()==mark.x() && route.z()==mark.z())
+            line(FieldObjective.route(board,route),BriefingText.benefit(route.index()),SEA);
+        terrain(mark);
     }
 
     private void objectCard(){
         var mark=object;
         var field=board.field();
         boolean mill=board.profile().equals("mill");
-        wrap(SoloHud.markLabel(mark),PAPER);
-        line(get("desk.label.position"),mark.x()+" / "+mark.z(),GOLD);
+        wrap(mark.kind().equals("position")?get("desk.label.position"):SoloHud.markLabel(mark),PAPER);
+        var me=net.minecraft.client.Minecraft.getInstance().player;
+        int range=(int)Math.round(Math.hypot(mark.x()-me.getX(),mark.z()-me.getZ()));
+        line(mark.x()+" / "+mark.z(),get("desk.brief.distance",range),GOLD);
+        if(!mill)switch(mark.kind()){
+            case "work","bridge","position","flag","magnet","point","mill","base","crate" -> position(mark);
+        }
         if(mill) {
             tile(0,1,get("desk.label.route"),PRIMARY,()->screen.select(2));
         } else switch(mark.kind()){
-            case "care","return","hospital","courtyard" -> tile(0,1,get("desk.label.medical"),PRIMARY,()->screen.select(4));
+            case "care","return","hospital","courtyard" -> {
+                if(board.desk().here())label(get("desk.brief.medical",board.desk().wounded()),GOLD);
+                tile(0,1,get("desk.label.medical"),PRIMARY,()->screen.select(4));
+            }
             case "friend" -> {
                 boolean tracking=SoloHud.tracking(mark.label());
                 if(mark.medic())label(get("desk.label.medic"),SEA);
@@ -296,42 +368,84 @@ final class CommandPanel {
                         ()->SoloHud.track(tracking?"":mark.label()));
                 var plan=field.operation();
                 if(plan!=null)for(int i=0;i<plan.owners().size();i++)if(plan.owners().get(i).equals(mark.label()))
-                    wrap(plan.duties().get(i),SOFT);
+                    wrap(FieldObjective.duty(board,i+1),SOFT);
+                for(var call:board.signals())if(call.sender().equals(mark.label()) && call.expires()>board.ticks()
+                        && call.status()!=ru.lastbahmut.campaign.TeamSignals.Status.CANCELLED)
+                    wrap(Component.translatable(call.kind().key()).getString()+" · "+
+                            Component.translatable(call.status().key()).getString(),GOLD);
                 tile(0,1,get("desk.label.signals"),DEFAULT,()->screen.select(5));
             }
             case "wagon" -> {
-                if(field.transport().available())tile(0,1,get("desk.label.wagon_rides"),PRIMARY,()->screen.select(8));
+                if(field.transport().available()) {
+                    var choices=field.transport().options().stream().filter(o->o.x()==mark.x() && o.z()==mark.z()).toList();
+                    if(choices.size()==1 && !field.transport().aboard()) {
+                        var ride=choices.getFirst();
+                        wrap(ride.detail(),SOFT);
+                        tile(0,1,get("desk.brief.trips"),PRIMARY,()->guide.openTrip(ride));
+                    } else tile(0,1,get("desk.label.wagon_rides"),PRIMARY,()->screen.select(8));
+                }
                 tile(0,1,get("desk.label.convoys"),DEFAULT,()->logistics(2));
             }
-            case "crate" -> tile(0,1,get("desk.label.depots_and_trips"),PRIMARY,()->logistics(0));
-            case "desk" -> tile(0,1,get("desk.label.operation"),PRIMARY,()->screen.select(7));
+            case "crate" -> {
+                for(var store:field.workshop().stores())if(store.x()==mark.x() && store.z()==mark.z())
+                    wrap(get("desk.brief.material",store.basic(),store.steel()),SEA);
+                tile(0,1,get("desk.label.depots_and_trips"),PRIMARY,()->logistics(0));
+            }
+            case "desk" -> {
+                stock();
+                tile(0,1,get("desk.label.operation"),PRIMARY,()->screen.select(7));
+            }
             case "squad" -> {
                 var ids=field.arrows().stream().filter(a->a.x()==mark.x() && a.z()==mark.z()
                         && board.squads().contains(a.id())).map(Board.Arrow::id).distinct().toList();
-                for(var id:ids)tile(0,1,get("desk.label.roster_2")+id,PRIMARY,()->{
-                    screen.select(DeskSection.ROSTER);
-                    pick(0);pick(id);
-                });
+                for(var id:ids) {
+                    var detail=field.commands().get(id);
+                    if(detail==null)continue;
+                    line(OrderWheel.squadName(id),get("desk.brief.roster",detail.present(),detail.initial()),SEA);
+                    wrap(get("desk.brief.command",detail.controller()),SOFT);
+                    var state=OrderWheel.progress.at(board,id);
+                    if(state!=null && !OrderProgress.reason(state).isEmpty())wrap(OrderProgress.reason(state),GOLD);
+                    tile(0,2,get("desk.label.orders"),PRIMARY,()->{
+                        screen.select(0);
+                        pick(0);pick(id);
+                    });
+                    tile(1,2,get("desk.label.roster_2")+id,DEFAULT,()->{
+                        screen.select(DeskSection.ROSTER);
+                        pick(0);pick(id);
+                    });
+                }
             }
             case "base" -> {
-                tile(0,1,get("desk.label.barracks"),PRIMARY,()->screen.select(DeskSection.ROSTER));
+                stock();
+                tile(0,1,get("desk.label.barracks"),PRIMARY,()->{
+                    screen.select(0);barracks=true;screen.scroll=0;
+                });
                 tile(0,1,get("desk.label.depots_and_trips"),DEFAULT,()->logistics(0));
             }
-            case "work","bridge" -> {
-                if(mark.kind().equals("work"))tile(0,1,get("desk.label.shifts_and_orders"),DEFAULT,()->logistics(3));
-                tile(0,1,get("desk.label.crew"),PRIMARY,()->{screen.select(1);page=1;});
-                tile(0,1,get("desk.label.blueprint"),DEFAULT,()->{screen.select(1);page=0;});
+            case "work","bridge","mill" -> {
+                if(!mark.kind().equals("bridge"))tile(0,1,get("desk.label.shifts_and_orders"),PRIMARY,()->logistics(3));
+                tile(0,1,get("desk.label.crew"),DEFAULT,()->{screen.select(1);page=1;screen.scroll=0;});
+                tile(0,1,get("desk.label.blueprint"),DEFAULT,()->{screen.select(1);page=0;screen.scroll=0;});
+                if(mark.kind().equals("bridge"))tile(0,1,get("desk.label.convoys"),DEFAULT,()->logistics(2));
             }
             case "intel","stale","loft","pigeon" -> tile(0,1,get("desk.label.recon"),PRIMARY,()->screen.select(3));
             default -> {
-                for(var option:field.directions())if(option.x()==mark.x() && option.z()==mark.z())
-                    wrap(option.benefit(),SEA);
                 if(board.desk().command())primary(get("desk.label.team_objective_5_min"),"priority "+mark.x()+" "+mark.z());
                 if(board.profile().equals("long"))tile(0,1,get("desk.label.operation"),DEFAULT,()->screen.select(7));
-                tile(0,1,get("desk.label.shifts_and_orders"),DEFAULT,()->logistics(3));
+                if(mark.kind().equals("position"))tile(0,1,get("desk.page.works"),DEFAULT,()->{
+                    screen.select(1);page=0;screen.scroll=0;
+                });
+                else tile(0,1,get("desk.label.shifts_and_orders"),DEFAULT,()->logistics(3));
             }
         }
-        if(!mill)tile(0,1,get("desk.label.orders"),DEFAULT,()->{
+        if(!mark.kind().equals("friend")) {
+            var point=SoloHud.waypoint();
+            boolean tracked=point!=null && point.x()==mark.x() && point.z()==mark.z();
+            tile(0,1,get(tracked?"desk.label.clear_route":"desk.brief.guide"),tracked?ACTIVE:DEFAULT,()->{
+                if(tracked)SoloHud.clearPoint();else SoloHud.trackPoint(mark.x(),mark.z());
+            });
+        }
+        if(!mill && !mark.kind().equals("squad"))tile(0,1,get("desk.label.orders"),DEFAULT,()->{
             screen.select(0);
             screen.map.surface();screen.map.tx=mark.x();screen.map.tz=mark.z();
         });
@@ -339,10 +453,18 @@ final class CommandPanel {
     }
 
     private void join(){
-        wrap(board.headline(),GOLD);
-        wrap(board.detail(),PAPER);
-        primary(get("desk.label.join_the_squad"),"join");
-        wrap(board.advice(),SOFT);
+        line(get("desk.profile."+board.profile()),board.paused()?get("desk.label.paused"):get("desk.label.in_battle"),GOLD);
+        line(get("desk.brief.team",board.players()),Board.time(board.ticks()),SEA);
+        if(board.players()>=12)wrap(get("desk.brief.full"),GOLD);
+        else primary(get("desk.label.join_the_squad"),"join");
+        if(!board.profile().equals("mill")) {
+            wrap(get("desk.brief.join"),SOFT);
+            if(fold(Fold.CLASS_LIST,get("desk.label.equipment")))
+                for(var kit:Board.KITS) {
+                    key(get("desk.role."+kit));
+                    wrap(CampaignMenu.role(kit),PAPER);
+                }
+        }
         participants();
     }
 
@@ -466,13 +588,13 @@ final class CommandPanel {
 
     private void create(){
         if(!board.leader()){
-            wrap(board.detail(),PAPER);wrap(board.advice(),SOFT);
+            wrap(get("desk.brief.wait"),PAPER);
             cmd(0,1,get("desk.label.refresh"),"view");return;
         }
         key(get("desk.label.theatre_of_operations"));
         for(int i=0;i<4;i++){
             int k=i;boolean on=MAPS[i].equals(profile);
-            boolean over=y>=start && y+21<=bottom && screen.area(x,y,w,21,"",()->profile=MAPS[k]);
+            boolean over=y>=start && y+21<=bottom && screen.area(x,y,w,21,"",get("desk.profile."+MAPS[i]),()->profile=MAPS[k]);
             box(g,x,y,w,21,over?HOVER:on?0xff27423f:SURFACE);
             if(on)box(g,x,y,3,21,SEA);
             icon(g,i==0?"mill":i==3?"frost":"flag",x+13,y+10,on?SEA:SOFT);
@@ -504,14 +626,19 @@ final class CommandPanel {
         wrap(get("desk.label.one_map_per_save"),GOLD);
     }
     private void lobby(boolean ended){
-        label(board.detail(),PAPER);progress(board.readyCount(),Math.max(1,board.players()),SEA);
-        if(!board.rows().isEmpty())wrap(board.rows().getFirst(),SOFT);
+        line(get("desk.brief.team",board.players()),get("desk.brief.ready",board.readyCount(),board.players()),PAPER);
+        progress(board.readyCount(),Math.max(1,board.players()),SEA);
+        if(board.profile().equals("mill")) {
+            int variant=java.util.Arrays.asList(VARIANTS).indexOf(board.variant());
+            label(get(SCENES[Math.max(0,variant)]),GOLD);
+        } else wrap(get("desk.difficulty."+board.difficulty())+" · "+get("desk.brief.ties"),SOFT);
         // Keep the party in view while choosing gear. Long rosters follow the ready button.
         boolean party=board.profile().equals("long") && board.players()>=2 && board.players()<=4;
         if(party)participants();
         if(!board.member()){
-            if(!ended)primary(get("desk.label.join_the_squad"),"join");
-            else label(get("desk.label.match_over"),GOLD);
+            if(ended)label(get("desk.label.match_over"),GOLD);
+            else if(board.players()>=12)label(get("desk.brief.full"),GOLD);
+            else primary(get("desk.label.join_the_squad"),"join");
         } else {
             var suggested=board.field().recommendation();
             if(board.profile().equals("long") && Board.KITS.contains(suggested)) {
@@ -536,10 +663,15 @@ final class CommandPanel {
         key(get("desk.label.players"));
         for(int i=1;i<board.rows().size();i++) label(board.rows().get(i),board.rows().get(i).startsWith("✓")?SEA:SOFT);
     }
+    private boolean millCommand() {
+        var player=net.minecraft.client.Minecraft.getInstance().player;
+        return board.leader() || player!=null && player.getGameProfile().getName().equals(board.field().deputy());
+    }
     private void evacuate(){
         line(get("desk.label.time_left"),Board.time(3600-board.ticks()),board.ticks()>3000?RED:GOLD);
-        label(board.headline(),GOLD);
-        label(board.detail(),SOFT);
+        wrap(get("desk.brief.mill"),PAPER);
+        line(millRoad(),get("desk.label.crates_2")+" · "+board.field().limit(),SOFT);
+        wrap(board.headline(),GOLD);
         if(board.field().broken() || board.field().closed()) {
             for(var cart:board.field().wagons())if(cart.eta()<0)
                 wrap(get("desk.label.no_route")+cart.id(),RED);
@@ -561,18 +693,23 @@ final class CommandPanel {
             y+=43;
         }
         y+=6;
-        for(int i=2;i<board.rows().size();i++)label(board.rows().get(i),PAPER);
         progress((int)board.ticks(),3600,board.ticks()>3000?RED:GOLD);
-        if(board.leader()) {
+        if(millCommand()) {
             cmd(0,2,get("desk.label.exit_a"),"send A");cmd(1,2,get("desk.label.exit_b"),"send B");
             cmd(0,2,get("desk.label.stop_loading"),"cancel");cmd(1,2,get("desk.label.resume"),"resume");
             tile(0,1,get("desk.label.leave_now"),DANGER,()->screen.confirm(get("desk.label.leave_now"),"urgent"));
         }
-        wrap(board.advice(),SOFT);
+        if(fold(Fold.REPORTS,get("desk.brief.detail"))) {
+            for(int i=2;i<board.rows().size();i++)wrap(board.rows().get(i),PAPER);
+            wrap(board.advice(),SOFT);
+        }
+    }
+    private String millRoad() {
+        return get(board.field().broken()?"desk.brief.bridge":board.field().closed()?"desk.brief.entry":"desk.brief.open");
     }
     private void cargo(){
-        label(board.detail(),PAPER);
-        if(board.leader()){
+        line(millRoad(),get("desk.label.crates_2")+" · "+board.field().limit(),PAPER);
+        if(millCommand()){
             key(get("desk.label.load_first"));
             cmd(0,2,get("desk.label.medicine"),"priority medicine");cmd(1,2,get("desk.label.shells_2"),"priority shells");
             cmd(0,2,get("desk.label.rations_2"),"priority rations");cmd(1,2,get("desk.label.stone"),"priority stone");
@@ -584,14 +721,16 @@ final class CommandPanel {
         for(var c:board.field().wagons())line(get("desk.label.wagon")+c.id(),get("desk.label.free")+(20-c.used()),SEA);
     }
     private void road(){
-        label(board.detail(),PAPER);
+        label(millRoad(),PAPER);
         for(var c:board.field().wagons())line(c.id()+"  "+(c.detour()?get("desk.label.detour"):get("desk.label.direct_route")),c.eta()<0?"—":Board.time(c.eta()),SEA);
-        key(get("desk.label.timing"));
-        for(var s:board.ledger())label(s,SOFT);
-        if(!board.leader())return;
+        if(fold(Fold.ARCHIVE,get("desk.label.timing")))for(var s:board.ledger())wrap(s,SOFT);
+        if(!millCommand())return;
         key(get("desk.label.controls"));
         cmd(0,2,get("desk.label.cover"),"cover");cmd(1,2,get("desk.label.signals"),"link");
-        cmd(0,2,get("desk.label.block_road"),"close-entry");cmd(1,2,get("desk.label.break_bridge"),"break");
+        tile(0,2,get("desk.label.block_road"),board.field().closed()?LOCKED:DANGER,
+                ()->screen.confirm(get("desk.label.block_road"),"close-entry"));
+        tile(1,2,get("desk.label.break_bridge"),board.field().broken()?LOCKED:DANGER,
+                ()->screen.confirm(get("desk.label.break_bridge"),"break"));
         cmd(0,2,get("desk.label.repair"),"repair");cmd(1,2,get("desk.label.save"),"save");
     }
 
@@ -753,13 +892,14 @@ final class CommandPanel {
         }
         if(ids.isEmpty() || barracks && (section==0 || rosterPage())) {
             if(ranks!=null) {
-                label(ranks.summary(),SOFT);
+                label(get("desk.brief.squads",Math.max(ranks.controlled(),ranks.owned()),ranks.limit()),SOFT);
                 if(ranks.controlled()!=ranks.owned())line(get("desk.label.under_command")+ranks.controlled(),
                         get("desk.label.recruited")+ranks.owned(),PAPER);
             }
             counter(get("desk.label.soldiers"),size,()->size=Math.max(3,size-1),()->size=Math.min(16,size+1));
             String staff=size<6?"":size<8?get("desk.label.medic_2"):get("desk.label.medic_and_engineer");
-            String reason=ranks==null?"":ranks.reason(size);
+            String reason=ranks==null?"":BriefingText.recruitment(ranks,size);
+            if(ranks!=null)wrap(get("desk.brief.cost",size,size,size/4*24),SOFT);
             if(reason.isEmpty())primary(get("desk.label.recruit")+size+staff,"recruit "+size);
             else {
                 tile(0,1,reason,LOCKED,null);
@@ -884,7 +1024,9 @@ final class CommandPanel {
                         get("desk.label.to_disband_commander")+board.field().leader()+get("desk.label.must_revoke_the_transfer_disbanding_requ")+v.owner()+".",SOFT);
             } else tile(0,1,get("desk.label.recall_and_disband")+id,DANGER,()->screen.confirm(get("desk.label.recall_and_disband")+id,"disband "+id));
             var card=board.field().squads().getOrDefault(id,List.of());
-            for(int i=0;i<card.size();i++)if(i!=1)wrap(card.get(i),SOFT);
+            wrap(get("desk.brief.command",v.controller()),SEA);
+            if(!card.isEmpty() && fold(Fold.SERVICE,get("desk.label.briefing")))
+                for(int i=0;i<card.size();i++)if(i!=1)wrap(card.get(i),SOFT);
             var alerts=board.marks().stream().filter(m->m.kind().equals("straggler/"+id)).toList();
             if(!alerts.isEmpty()) {
                 key(get("desk.label.needs_help")+alerts.size());
@@ -900,7 +1042,7 @@ final class CommandPanel {
             if(v.bandages()>0 || v.engineer()) line(get("desk.label.bandages")+v.bandages(),v.engineer()?get("desk.label.engineer_on_duty"):"",SEA);
             if(!v.posts().isEmpty()) {
                 key(get("desk.label.battle_positions"));
-                for(var post:v.posts()) line("№"+post.fighter()+"  "+post.role(),post.x()+" / "+post.z(),SEA);
+                for(var post:v.posts()) line("№"+post.fighter()+"  "+TacticalMap.postRole(post.role()),post.x()+" / "+post.z(),SEA);
             }
             key(get("desk.label.retreat_policy"));
             cmd(0,3,get("desk.label.cautious"),"order "+id+" cautious "+screen.target());
@@ -940,7 +1082,8 @@ final class CommandPanel {
             cmd(0,1,get("desk.label.clear_trench_start")+stake.x()+" / "+stake.z(),"works unmark "+stake.expires());
         if(page!=2 && screen.map.tx>=0)for(var plot:state.plots()) {
             if(!plot.ready() || !plot.plan().covers(screen.map.tx,screen.map.tz) || plot.garrison().isBlank())continue;
-            wrap(plot.plan().kind().title+" · "+plot.garrison(),SEA);
+            String key="lastbahmut.01.plan."+plot.plan().kind().name().toLowerCase(java.util.Locale.ROOT);
+            wrap(Component.translatable(key).getString()+" · "+plot.garrison(),SEA);
             break;
         }
         if(page==2){
@@ -1304,7 +1447,7 @@ final class CommandPanel {
                 :get("desk.label.signals_without_voice_select_a_phrase_to")),SOFT);
         key(get("desk.label.signal_my_position"));
         wrap(ru.lastbahmut.client.orders.FieldSignals.suggestion(board),SEA);
-        signals();
+        signals.draw();
         FieldBindings.warning(this);
         y+=5;
         if(fold(Fold.FREQUENCY,get("desk.label.frequency")+" · "+RadioKey.channelName(board.radio())))
@@ -1313,55 +1456,6 @@ final class CommandPanel {
         if(board.profile().equals("mill"))post(board.field().mail());
         else if(fold(Fold.STATION,get("desk.label.station")+(board.broadcasting()?" · "+get("hud.broadcast"):"")))
             CampaignMenu.radio(this);
-    }
-
-    private void signals() {
-        var options=board.signalOptions();
-        if(options==null && board.profile().equals("mill")) {
-            cmd(0,2,get("desk.label.help_2"),"signal help");
-            cmd(1,2,get("desk.label.on_my_way"),"signal go");
-            cmd(0,2,get("desk.label.holding"),"signal hold");
-            cmd(1,2,get("desk.label.falling_back"),"signal back");
-            return;
-        }
-        if(options!=null && options.nextSignalTick()>board.ticks())
-            label(get("orders.signal.wait",Board.time(options.nextSignalTick()-board.ticks()+19)),SOFT);
-        if(options!=null && options.channels().contains(ru.lastbahmut.campaign.TeamSignals.Channel.FIELD)) {
-            var kinds=options.kinds();
-            for(int i=0;i<kinds.size();i++) {
-                var kind=kinds.get(i);
-                String name=Component.translatable(kind.key()).getString();
-                int columns=i==kinds.size()-1 && i%2==0?1:2;
-                tile(i%2,columns,name,DEFAULT,()->{
-                    var latest=board.signalOptions();
-                    if(latest!=null && latest.kinds().contains(kind) && latest.nextSignalTick()<=board.ticks())
-                        send("signal "+kind.name().toLowerCase(java.util.Locale.ROOT));
-                });
-            }
-        }
-        var signals=board.signals().stream().filter(s->s.expires()>board.ticks()).toList();
-        if(signals.isEmpty())return;
-        key(get("orders.signal.history"));
-        for(var signal:signals) {
-            var point=signal.point();
-            String title=signal.sender()+" · "+Component.translatable(signal.kind().key()).getString();
-            tile(0,1,title,DEFAULT,()->focus(point.x(),point.z()));
-            String state=Component.translatable(signal.status().key()).getString();
-            if(!signal.helper().isBlank())state+=" · "+signal.helper();
-            line(state,Board.time(signal.expires()-board.ticks()+19),SEA);
-            if(options==null)continue;
-            var answers=options.replies().getOrDefault(signal.id(),List.of());
-            for(int i=0;i<answers.size();i++) {
-                var answer=answers.get(i);
-                tile(i,answers.size(),get("orders.signal."+answer.name().toLowerCase(java.util.Locale.ROOT)),
-                        answer==ru.lastbahmut.campaign.TeamSignals.Status.CANCELLED?DANGER:DEFAULT,()->{
-                    var latest=board.signalOptions();
-                    if(latest!=null && board.ticks()<signal.expires()
-                            && latest.replies().getOrDefault(signal.id(),List.of()).contains(answer))
-                        send("signal reply "+signal.id()+" "+answer.name().toLowerCase(java.util.Locale.ROOT));
-                });
-            }
-        }
     }
 
     private void frequencies(){
@@ -1386,16 +1480,78 @@ final class CommandPanel {
         if(board.leader())cmd(0,1,get("desk.label.save_campaign"),"save");
 
     }
+    private void briefing() {
+        var field=board.field();
+        line(BriefingText.phase(board),get("desk.brief.team",board.players()),SEA);
+        if(field.stalled() || board.paused())return;
+        if(field.casualty()) {
+            wrap(CareText.headline(board),GOLD);
+            tile(0,1,get("desk.label.medical"),PRIMARY,()->screen.select(screen.tabs().indexOf(DeskPage.CARE)));
+            return;
+        }
+        if(board.profile().equals("mill")) {
+            line(millRoad(),Board.time(3600-board.ticks()),GOLD);
+            wrap(board.headline(),PAPER);
+            tile(0,1,get("desk.page.evacuation"),PRIMARY,()->screen.select(0));
+            return;
+        }
+        var plan=field.operation();
+        if(plan!=null) {
+            var target=plan.target();
+            tile(0,1,FieldObjective.route(board,target)+" · "+target.x()+" / "+target.z(),ACTIVE,
+                    ()->focus(target.x(),target.z()));
+            var alert=plan.defence();
+            if(alert!=null)tile(0,1,alert.benefit()+" · "+alert.title(),DANGER,()->focus(alert.x(),alert.z()));
+            if(!field.solo()) {
+                int job=plan.duty()>0?plan.duty()-1:plan.owners().indexOf("");
+                if(job>=0 && job<plan.duties().size()) {
+                    String label=get(plan.duty()>0?"desk.brief.yours":"desk.brief.vacancy");
+                    tile(0,1,label+" · "+FieldObjective.duty(board,job+1),DEFAULT,()->screen.select(7));
+                }
+            }
+            if(field.workshop().preparation() || !field.transport().available())
+                tile(0,1,get("desk.label.operation"),PRIMARY,()->screen.select(7));
+            else guide.arrival(target.x(),target.z(),true);
+        } else if(field.transport().available())guide.arrival(0,0,false);
+        else tile(0,1,get("desk.label.orders"),PRIMARY,()->screen.select(0));
+        if(fold(Fold.TEAM,get("desk.label.players"))) {
+            if(!field.leader().isBlank())wrap(get("desk.brief.command",field.leader()),SEA);
+            for(var name:field.roster()) {
+                var ally=board.marks().stream().filter(m->m.kind().equals("friend") && m.label().equals(name)).findFirst();
+                if(ally.isPresent()) {
+                    var mark=ally.get();
+                    tile(0,1,name+" · "+mark.x()+" / "+mark.z(),DEFAULT,()->inspect(mark));
+                } else label(name,SOFT);
+            }
+            if(plan!=null && !field.solo()) {
+                for(int i=0;i<Math.min(plan.duties().size(),plan.owners().size());i++) {
+                    int task=i+1;
+                    String owner=plan.owners().get(i),duty=FieldObjective.duty(board,i+1);
+                    if(owner.isEmpty())tile(0,1,duty+" · "+get("desk.label.claim"),DEFAULT,()->send("duty "+task));
+                    else line(duty,owner,SOFT);
+                }
+            }
+        }
+        if(fold(Fold.REPORTS,get("desk.brief.detail"))) {
+            if(plan!=null)wrap(plan.summary(),PAPER);
+            if(field.broken())wrap(get("desk.brief.bridge"),RED);
+            stock();
+            for(var batch:field.deliveries())guide.firstDelivery(batch);
+            if(field.transport().available())tile(0,1,get("desk.label.wagon_rides"),DEFAULT,()->screen.select(8));
+            tile(0,1,get("desk.label.supply"),DEFAULT,()->screen.select(2));
+        }
+    }
+
+    private void stock() {
+        var ranks=board.field().recruitment();
+        if(ranks!=null)wrap(get("desk.brief.stock",ranks.people(),ranks.kits(),ranks.arrows()),PAPER);
+        if(board.desk().here())
+            line(get("desk.label.rations")+board.desk().food(),get("desk.label.materials")+board.desk().material(),GOLD);
+    }
+
     private void journal(){
         if(board.phase().equals("ACTIVE")){
-            wrap(board.headline(),PAPER);
-            if(!board.field().stalled())wrap(board.detail(),SOFT);
-            var operation=board.field().operation();
-            if(operation!=null) {
-                tile(0,1,operation.target().title(),ACTIVE,()->focus(operation.target().x(),operation.target().z()));
-                wrap(operation.summary(),SEA);
-            }
-            if(board.field().transport().available())tile(0,1,get("desk.label.wagon_rides"),DEFAULT,()->screen.select(8));
+            briefing();
             tile(0,1,get("desk.label.settings"),settings?ACTIVE:DEFAULT,()->settings=!settings);
             if(settings){
                 String wheel=FieldBindings.keyName(FrontClient.WHEEL);
@@ -1416,7 +1572,7 @@ final class CommandPanel {
         key(get("desk.label.outcome"));
         if(!mill && board.outcome()!=null)CampaignMenu.outcome(this,board.outcome());
         else {
-            label(board.headline(),SEA);label(board.detail(),PAPER);
+            wrap(board.headline(),SEA);wrap(board.detail(),PAPER);
             wrap(board.advice(),GOLD);
         }
         if(mill && board.leader()){
@@ -1425,10 +1581,10 @@ final class CommandPanel {
         }
         if(!mill){
             CampaignMenu.results(this);
-            history();
+            if(ru.lastbahmut.client.replay.ReplayHistory.current(board)==null)history();
         }
-        key(get("desk.label.briefing"));
-        for(var s:board.rows())if(mill)label(s,SOFT);else wrap(s,SOFT);
+        if(!board.rows().isEmpty() && fold(Fold.ARCHIVE,get("desk.label.briefing")))
+            for(var s:board.rows())wrap(s,SOFT);
     }
 
     private void history() {

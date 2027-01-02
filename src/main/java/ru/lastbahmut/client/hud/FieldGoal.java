@@ -26,8 +26,11 @@ public final class FieldGoal {
                 return new Mark(squad.x(), squad.z(), Long.toString(selected), Mark.ALLY, "regroup");
         }
         if (priority != null) return priority; // Even a friendly position may have a deliberate defence order.
-        if (!assigned && mission != null) for (var mark : marks)
-            if (mark.friendlyFlag() && mark.x() == mission.x() && mark.z() == mission.z()) return null;
+        if (mission != null && (!assigned || mission.labelKey().equals("lastbahmut.04.solo.push")
+                || mission.labelKey().startsWith("lastbahmut.04.solo.winter."))) {
+            for (var mark : marks) if (mark.friendlyFlag() && mark.x() == mission.x() && mark.z() == mission.z())
+                return duty!=null && (duty.x()!=mark.x() || duty.z()!=mark.z()) ? duty : null;
+        }
         return mission!=null?mission:duty;
     }
 }

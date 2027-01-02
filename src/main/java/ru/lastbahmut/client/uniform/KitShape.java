@@ -9,7 +9,34 @@ public enum KitShape {
     VIKING, KNIGHT, SNIPER, ARCHER, ENGINEER, MEDIC, SCOUT, SAPPER, OFFICER;
 
     public enum Part { HAT, TRIM, CHEST, PACK }
-    public record Box(Part part,int color,float x,float y,float z,float w,float h,float d) {}
+    /** The server offers "carry drop" only to active stretcher bearers. Other carry
+     * actions (e.g. joining a pair) must not put away the player's tools. */
+    public enum Posture {
+        FOOT, SEATED, CLIMB, STRETCHER, PRONE;
+
+        public static Posture of(boolean seated,boolean climbing,boolean prone,String carryAction) {
+            if (seated) return SEATED;
+            if (prone) return PRONE;
+            if (climbing) return CLIMB;
+            return carryAction!=null && carryAction.startsWith("carry drop ")?STRETCHER:FOOT;
+        }
+
+        public boolean chest() { return this==FOOT || this==SEATED; }
+        public boolean pack() { return this==FOOT; }
+    }
+
+    public record Box(Part part,int color,float x,float y,float z,float w,float h,float d) {
+        /** Rows in CarriageFrame are .93 blocks apart. Round in only the projecting
+         * edges so the peak clears an adjacent level head even when both turn. */
+        public Box seated() {
+            if (part!=Part.HAT && part!=Part.TRIM) return this;
+            double radius=Math.hypot(Math.max(-x,x+w),Math.max(-z,z+d));
+            if (radius<=7.26) return this;
+            // Keep overlapping bands at different depths to prevent z-fighting.
+            float k=(float)((7.26+.12*(radius-7.26)/(radius-7.0))/radius);
+            return new Box(part,color,x*k,y,z*k,w*k,h,d*k);
+        }
+    }
 
     private static final int FELT=0xff284b60, HIDE=0xff74432b, WOOD=0xffae7041, INK=0xff29242a,
             GOLD=0xffe6af51, LINEN=0xffffefc3, IRON=0xff879fa3, MOSS=0xff58603d, FUR=0xff564133;
@@ -50,9 +77,9 @@ public enum KitShape {
                 b.add(new Box(Part.TRIM,HIDE,-5.21f,-8.22f,-5.21f,10.42f,.61f,10.42f));
                 b.add(new Box(Part.CHEST,GOLD,-3.58f,2.02f,-4.01f,1.31f,4.8f,1.12f));
                 b.add(new Box(Part.CHEST,INK,-3.79f,1.43f,-4.18f,1.73f,1.09f,1.46f));
-                b.add(new Box(Part.PACK,HIDE,1.03f,1,3.03f,2.67f,9.21f,2.41f));
+                b.add(new Box(Part.PACK,HIDE,1.03f,1.9f,3.03f,2.67f,8.31f,2.41f));
                 for (int i=0;i<3;i++)
-                    b.add(new Box(Part.PACK,LINEN,1.28f+.77f*i,-1.23f+.41f*i,4.22f,.47f,2.52f,.46f));
+                    b.add(new Box(Part.PACK,LINEN,1.28f+.77f*i,.11f+.41f*i,4.22f,.47f,2.52f,.46f));
             }
             case ARCHER -> {
                 b.add(new Box(Part.HAT,FELT,-5.16f,-9.62f,-5.16f,10.32f,2.87f,10.32f));
@@ -67,7 +94,7 @@ public enum KitShape {
                 // Straw-coloured brim, metal head lamp and a hammer in the pack loop.
                 b.add(new Box(Part.HAT,WOOD,-5.16f,-10.05f,-5.16f,10.32f,2.57f,10.32f));
                 b.add(new Box(Part.HAT,GOLD,-5.73f,-7.6f,-5.94f,11.46f,.71f,11.82f));
-                b.add(new Box(Part.TRIM,INK,-1.64f,-9.67f,-5.47f,3.28f,2.6f,.68f));
+                b.add(new Box(Part.HAT,INK,-1.64f,-9.67f,-5.47f,3.28f,2.6f,.68f));
                 b.add(new Box(Part.TRIM,LINEN,-1.12f,-9.22f,-5.69f,2.24f,1.68f,.34f));
                 b.add(new Box(Part.PACK,HIDE,-3.79f,3.5f,3.01f,7.58f,6.52f,2.48f));
                 b.add(new Box(Part.PACK,WOOD,1.12f,1.1f,5.48f,1.06f,8.31f,1.1f));
@@ -77,7 +104,12 @@ public enum KitShape {
                 b.add(new Box(Part.HAT,LINEN,-5.13f,-10.18f,-5.13f,10.26f,3.87f,10.26f));
                 b.add(new Box(Part.HAT,FELT,-.58f,-9.82f,-5.24f,1.16f,3.09f,.18f));
                 b.add(new Box(Part.HAT,FELT,-1.61f,-8.92f,-5.29f,3.22f,1.28f,.22f));
-                b.add(new Box(Part.CHEST,LINEN,1.31f,1.84f,-3.32f,2.94f,3.12f,.33f));
+                // Keep the tab visible when the medic puts down the pack to take a seat.
+                b.add(new Box(Part.CHEST,LINEN,.61f,1.84f,-3.32f,3.21f,3.36f,.33f));
+                b.add(new Box(Part.CHEST,FELT,1.82f,2.22f,-3.4f,.78f,2.6f,.13f));
+                b.add(new Box(Part.CHEST,FELT,.94f,3.1f,-3.43f,2.54f,.84f,.13f));
+                b.add(new Box(Part.TRIM,FELT,-.58f,-9.82f,5.06f,1.16f,3.09f,.18f));
+                b.add(new Box(Part.TRIM,FELT,-1.61f,-8.92f,5.07f,3.22f,1.28f,.22f));
                 b.add(new Box(Part.PACK,LINEN,-3.78f,2.62f,3,7.56f,6.72f,2.82f));
                 b.add(new Box(Part.PACK,FELT,-.83f,3.19f,5.78f,1.66f,5.63f,.19f));
                 b.add(new Box(Part.PACK,FELT,-2.88f,5.19f,5.86f,5.76f,1.62f,.19f));
@@ -95,6 +127,7 @@ public enum KitShape {
             case SAPPER -> {
                 b.add(new Box(Part.HAT,INK,-5.18f,-9.7f,-5.18f,10.36f,3.03f,10.36f));
                 b.add(new Box(Part.HAT,HIDE,-5.25f,-8.91f,-5.25f,10.5f,1.33f,10.5f));
+                b.add(new Box(Part.HAT,IRON,-3.39f,-9.04f,-5.64f,6.78f,1.82f,.51f));
                 for (int side:new int[]{-1,1}) {
                     b.add(new Box(Part.TRIM,IRON,side*2-1.6f,-9.49f,-5.78f,3.2f,2.72f,.81f));
                     b.add(new Box(Part.TRIM,INK,side*2-1.12f,-9.04f,-5.98f,2.24f,1.82f,.24f));

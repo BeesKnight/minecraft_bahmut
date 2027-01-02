@@ -20,6 +20,7 @@ final class TacticalMap {
     static final List<Mark> pins=new ArrayList<>();
     static String campaign="";
     private static MapPosition saved;
+    // 0 is the surface, positive numbers are server sections. A negative value is a printed Y slice.
     private static int floor;
     private static MapEvents events=new MapEvents();
     static void clear() {
@@ -52,6 +53,9 @@ final class TacticalMap {
     private MapMenu menu;
     private View painted,view;
     private Mark pressed;
+    private long pressedSquad;
+    private List<Long> routeSelection=List.of();
+    private final List<Chart.Ladder> visibleLadders=new ArrayList<>();
     private Board source;
     private int button=-1,choice;
     private double px,py,dx,dy,clickX,clickY;
@@ -59,7 +63,7 @@ final class TacticalMap {
     private boolean append,shift,ctrl,panning,moved,overviewDrag;
     private int ox,oy,ow,oh;
     String hint="";
-    private boolean fresh;
+    private boolean fresh,drawnRoute,drawnIntent;
     TacticalMap(boolean mini) { this.mini=mini; }
 
     void remember(Board board) {
@@ -115,6 +119,7 @@ final class TacticalMap {
     }
     String help() {
         if(menu!=null)return get("map.help.menu");
+        if(floor<0)return get("map.help.plan");
         if(floor!=0)return get("map.help.upper");
         if(boxing())return get("map.help.box",boxed().size());
         if(panel!=null && panel.routeMode())return get("map.help.route");
@@ -139,7 +144,7 @@ final class TacticalMap {
     void focusEvent(Board b) {
         var e=events.last();
         if(e==null)panel.screen.feedback(get("map.unknown"));
-        else {surface();lens.near(e.x()+.5,e.z()+.5,152);}
+        else {surface();if(e.danger())intel=true;lens.near(e.x()+.5,e.z()+.5,152);}
     }
 
     void clearSelection() {
@@ -152,6 +157,8 @@ final class TacticalMap {
         button=-1;
         menu=null;
         pressed=null;
+        pressedSquad=0;
+        routeSelection=List.of();
         source=null;
         draft.release();
         moved=panning=overviewDrag=false;
@@ -169,6 +176,25 @@ final class TacticalMap {
         if(!shift)return ids;
         return b.squads().stream().filter(id->ids.contains(id) || panel.explicitSquad(id)
                 && b.field().commands().containsKey(id) && b.field().commands().get(id).mobile()).toList();
+    }
+
+    private long squadAt(Board b,Mark mark,double mx,double my) {
+        if(!canSelect())return 0;
+        if(mark!=null) {
+            if(!mark.kind().equals("squad"))return 0;
+            // A displaced label selects only an unambiguous unit at its anchor.
+            long match=0;
+            for(var a:b.field().arrows()) {
+                if(mark.x()!=a.x() || mark.z()!=a.z() || !b.squads().contains(a.id()))continue;
+                var plan=b.field().commands().get(a.id());
+                if(match!=0 || plan==null || !plan.mobile() || plan.demobilizing())return 0;
+                match=a.id();
+            }
+            return match;
+        }
+        var dots=dots(b);
+        long id=SquadFrame.nearest(dots,mx-x,my-y);
+        return id!=0 && dots.stream().anyMatch(d->d.id()==id && d.mobile())?id:0;
     }
 
     private Mark at(double mx,double my) {
@@ -205,10 +231,17 @@ final class TacticalMap {
         if(!pan && !lens.contains(mx-x,my-y))return true;
         var mark=floor!=0?null:at(mx,my);
         if(key==1) {
-            if(!FrontClient.board.member())return true;
+            if(!FrontClient.board.member() || !exists(mark,FrontClient.board))return true;
             int u=mark==null?wx(mx):mark.x(), v=mark==null?wz(my):mark.z();
-            if(floor==0 && mark==null && !pinned(u,v))addPin(u,v);
-            menu=MapMenu.open(u,v,(int)mx,(int)my,x,y,w,h,mark,floor,survey());
+            int planY=0;
+            if(transform().equals(painted))for(var ladder:visibleLadders) {
+                if(!hit(mx,my,sx(ladder.x())-4,sy(ladder.z())-5,9,11))continue;
+                u=ladder.x();v=ladder.z();
+                planY=-floor==ladder.high()?ladder.low():ladder.high();
+                break;
+            }
+            if(floor==0 && mark==null && planY==0 && !pinned(u,v))addPin(u,v);
+            menu=MapMenu.open(u,v,(int)mx,(int)my,x,y,w,h,mark,floor,survey(),planY);
             choice=-1;
             return true;
         }
@@ -219,6 +252,8 @@ final class TacticalMap {
         shift=Screen.hasShiftDown();
         ctrl=Screen.hasControlDown();
         append=shift && panel!=null && panel.routeMode();
+        if(append)routeSelection=source.squads().stream().filter(panel::chosen).toList();
+        if(!pan)pressedSquad=squadAt(source,pressed,mx,my);
         panning=pan;
         px=dx=mx;py=dy=my;
         return true;
@@ -246,6 +281,11 @@ final class TacticalMap {
                     || source.field().casualty()!=b.field().casualty() || !source.squads().equals(b.squads()))return true;
             dx=mx;dy=my;
             moved|=Math.hypot(px-mx,py-my)>3;
+            if((append || pressedSquad!=0 || boxing()) && (!source.squadRevisions().equals(b.squadRevisions())
+                    || shift!=Screen.hasShiftDown() || ctrl!=Screen.hasControlDown())) {
+                panel.screen.feedback(get("map.focus"));
+                return true;
+            }
             if(moved) {
                 if(boxing())panel.selectSquads(boxed());
                 return true;
@@ -263,7 +303,8 @@ final class TacticalMap {
             clickTime=now;clickX=px;clickY=py;
             if(floor!=0)return true;
             if(append) {
-                if(panel.routeMode() && source.revision()==b.revision() && shift==Screen.hasShiftDown()
+                if(panel.routeMode() && source.revision()==b.revision()
+                        && routeSelection.equals(b.squads().stream().filter(panel::chosen).toList())
                         && source.field().commands().equals(b.field().commands()) && !b.paused() && !b.field().casualty()) {
                     tx=u;tz=v;
                     panel.stage(u,v);
@@ -271,7 +312,8 @@ final class TacticalMap {
                 return true;
             }
             if(canSelect() && (ctrl || shift || pressed==null || pressed.kind().equals("squad"))) {
-                long id=SquadFrame.nearest(dots(b),px-x,py-y);
+                long id=squadAt(b,pressed,px,py);
+                if(id!=pressedSquad){panel.screen.feedback(get("map.focus"));return true;}
                 if(id!=0) {
                     if(ctrl)panel.pick(id);
                     else if(!shift)panel.selectSquads(List.of(id));
@@ -331,6 +373,13 @@ final class TacticalMap {
             }
             case ZOOM -> lens.near(u+.5,v+.5,84);
             case SURFACE -> surface();
+            case PLAN -> {
+                if(m.nextY()<=0)return;
+                floor=-m.nextY();
+                tx=tz=-1;
+                draft.clear();
+                lens.near(u+.5,v+.5,Math.min(64,w/lens.scale()));
+            }
             case FLOOR -> {
                 var relief=survey();
                 var cell=relief==null?null:relief.at(u,v,m.nextFloor());
@@ -346,6 +395,7 @@ final class TacticalMap {
     boolean contextKey(int key) {
         if(menu==null) {
             if(key==GLFW.GLFW_KEY_ESCAPE && button>=0){cancelGesture();return true;}
+            if(key==GLFW.GLFW_KEY_ESCAPE && floor!=0){surface();return true;}
             return false;
         }
         switch(key) {
@@ -373,6 +423,7 @@ final class TacticalMap {
                 case ZOOM -> get("map.zoom");
                 case SURFACE -> get("map.surface");
                 case FLOOR -> get("map.levels",m.nextY());
+                case PLAN -> get("map.plan",m.nextY());
             };
             v+=MapMenu.ROW;
             boolean hot=m.row(mx,my)==i || choice==i;
@@ -384,9 +435,11 @@ final class TacticalMap {
     void paint(GuiGraphics g, Board b, int mx,int my,float scale) {
         if(fresh){if(tx<0)region(b);fresh=false;}
         if(mini)focus(b);
-        else if(lens.overview() || lens.scale()<1 || survey()==null || survey().empty())surface();
+        else if(lens.overview() || lens.scale()<1 || floor>0 && (survey()==null || survey().empty()))surface();
+        if(menu!=null && (!b.member() || menu.floor()!=floor || !exists(menu.mark(),b)))menu=null;
         var map=chart.map;
-        hint="";labels.clear();shown.clear();targets.clear();
+        hint="";labels.clear();shown.clear();targets.clear();visibleLadders.clear();
+        drawnRoute=drawnIntent=false;
         if(!mini)painted=transform();
         clip(g,x,y,w,h,scale);
         box(g,x,y,w,h,DEEP);
@@ -399,7 +452,9 @@ final class TacticalMap {
             if(!mini)mid(g,get("map.loading"),x+w/2,y+h/2,SOFT);
             unclip(g);return;
         }
-        chart.draw(g,l,t,r-l,d-t);
+        if(mini || floor>=0)chart.draw(g,l,t,r-l,d-t);
+        // Printed routes go under observed works and damage, never on top of them.
+        if(!mini && routes && floor==0 && !lens.overview())roads(g,b);
         terrain(g,mx,my);
         box(g,l,t,r-l,d-t,0x15111e22);
         if(mini) {
@@ -412,26 +467,26 @@ final class TacticalMap {
         if(floor!=0) {
             ow=0;
             hud(g);
+            if(floor<0)access(g,mx,my);
+            else altitudes(g);
             if(menu!=null)popup(g,mx,my);
             unclip(g);
             frame(g,x,y,w,h,EDGE);
             return;
         }
-        if(sites && lens.scale()>=3)access(g,mx,my);
         if(lens.overview())directory(g,b,mx,my,l,t,r);
-        if(routes)roads(g,b);
         var route=SoloHud.route(b);
-        if(route!=null) {
-            if(routes)trail(g,route);
+        if(routes && !lens.overview() && route!=null) {
+            trail(g,route);
             SoloHud.marker(g,sx(route.next().x()),sy(route.next().z()),false);
         }
         var ride=b.field().transport();
-        if(ride.aboard()) dotted(g,sx(ride.x()),sy(ride.z()),sx(ride.destinationX()),sy(ride.destinationZ()),GOLD);
-        else if(panel!=null && panel.screen.tab==8) {
+        if(routes && !lens.overview() && ride.aboard()) dotted(g,sx(ride.x()),sy(ride.z()),sx(ride.destinationX()),sy(ride.destinationZ()),GOLD);
+        else if(routes && !lens.overview() && panel!=null && panel.screen.tab==8) {
             var trip=panel.tripPreview();
             if(trip!=null)journey(g,trip);
         }
-        if(routes && forces) for(var a:b.field().arrows()) if(chosen(a.id())) {
+        if(routes && forces && !lens.overview()) for(var a:b.field().arrows()) if(chosen(a.id())) {
             if(!a.task().equals("follow"))order(g,a);
             var detail=b.field().commands().get(a.id());
             if(detail==null) continue;
@@ -441,7 +496,7 @@ final class TacticalMap {
                 prevX=stage.x();prevZ=stage.z();
             }
         }
-        if(b.field().broken()){
+        if(b.field().broken() || b.field().closed()){
             var p=map.point("bridge");
             badge(g,sx(p.x()),sy(p.z()),8,0xff842d28,RED);
             icon(g,"close",sx(p.x()),sy(p.z()),PAPER);
@@ -455,7 +510,7 @@ final class TacticalMap {
         hud(g);
         if(!lens.overview()) overview(g); else ow=0;
         if(sites) for(var m:chart.sites()) {
-            if(m.kind().equals("bridge")&&b.field().broken())continue;
+            if(m.kind().equals("bridge") && (b.field().broken() || b.field().closed()))continue;
             // Keep the live depot card instead of printing its static name a second time.
             if(m.kind().equals("crate") && b.marks().stream().anyMatch(a->a.kind().equals("crate")
                     && Math.abs(a.x()-m.x())<10 && Math.abs(a.z()-m.z())<10))continue;
@@ -463,26 +518,35 @@ final class TacticalMap {
             shown.add(m);
         }
         Mark hoveredGoal=null;
+        var goal=SoloHud.goal(b);
         for(var m:b.marks()) {
             if(m.kind().startsWith("straggler/") && (!forces || panel!=null && panel.commanding()
                     && b.squads().stream().noneMatch(k->chosen(k) && m.kind().equals("straggler/"+k))))continue;
             boolean on=switch(m.kind()){
-                case "intel","stale","loft","pigeon" -> intel;
-                case "squad","wagon","friend","work" -> forces;
+                case "intel","loft","pigeon" -> intel;
+                case "squad","wagon","friend" -> forces;
+                case "work","crate","point","courtyard","hospital","base" -> sites;
+                case "stale" -> false;
                 default -> true;
             };
             if(draft.active && m.kind().equals("work") && lens.scale()>2)continue;
             if(m.kind().equals("soloStatus"))continue;
+            if(m.kind().equals("stale")) {
+                if(intel && grid && !lens.overview())oldReport(g,m,mx,my);
+                continue;
+            }
             if(m.kind().equals("mission") || m.kind().equals("duty")) {
-                if(route==null && (m.kind().equals("mission") || SoloHud.goal(b)==m)) {
+                if((route==null || !routes || lens.overview()) && Objects.equals(goal,m)) {
                     int u=sx(m.x()),v=sy(m.z());
                     SoloHud.marker(g,u,v,false);
                     if(inside(mx,my) && !overOverview(mx,my) && hit(mx,my,u-11,v-11,23,23))hoveredGoal=m;
                 }
                 continue;
             }
-            if(lens.overview() && (m.kind().equals("work") || m.kind().equals("stale")
-                    || m.kind().startsWith("straggler/")))continue;
+            if(lens.overview() && !Objects.equals(goal,m) && !switch(m.kind()) {
+                case "player","priority","desk","return","flag","magnet","squad","bridge","pin" -> true;
+                default -> false;
+            })continue;
             if(on)shown.add(m);
         }
         if(b.member())shown.addAll(pins);
@@ -539,10 +603,10 @@ final class TacticalMap {
             targets.add(new Target(m,a-7,c-7,15,15));
             badge(g,a,c,radius,INK,ink);
             if(late){box(g,a-1,c-4,3,5,ink);box(g,a-1,c+2,3,2,ink);}
-            else if(m.kind().equals("stale"))icon(g,"clock",a,c,ink);
             else icon(g,m.kind().equals("return")?"flag":m.kind(),a,c,ink);
             labels.add(new int[]{a-7,c-7,15,15});large.add(new Symbol(m,a,c));
         }
+        if(sites && lens.scale()>=3 && !draft.active)access(g,mx,my);
         for(var symbol:large) {
             var m=symbol.mark();
             if(lens.scale()<1 && m.kind().equals("point"))continue;
@@ -552,6 +616,7 @@ final class TacticalMap {
         var hover=at(mx,my);
         if(hover!=null)hint=caption(hover)+"   X "+hover.x()+"   Z "+hover.z();
         if(canSelect())commandMarks(g,b,mx,my);
+        altitudes(g);
         if(hoveredGoal!=null)
             hint=caption(hoveredGoal)+"   X "+hoveredGoal.x()+"   Z "+hoveredGoal.z();
         if(b.member() && Minecraft.getInstance().player!=null) {
@@ -598,10 +663,11 @@ final class TacticalMap {
                 if(id!=0)return get("map.group","").strip();
                 id=a.id();
             }
-            if(id!=0)return get("map.group",id);
+            if(id!=0)return squadName(board,id);
+            return get("map.group","").strip();
         }
         var name=caption(m);
-        if(m.kind().equals("pin") && !m.labelKey().isBlank())return name;
+        if(m.kind().equals("pin"))return name;
         int dot=name.indexOf(" · ");
         return dot<0?name:name.substring(0,dot);
     }
@@ -609,21 +675,58 @@ final class TacticalMap {
     private String caption(Mark m) {
         return switch(m.kind()) {
             case "pin" -> pins.contains(m)?get("map.personal"):SoloHud.markLabel(m);
-            case "stale" -> get("map.stale")+" · "+m.label();
-            case "intel" -> get(m.published()?"map.published":"map.private")+" · "+m.label();
+            case "squad" -> abbreviated(m,FrontClient.board);
+            case "stale" -> get("map.stale")+" · "+get(m.published()?"map.published":"map.private");
+            case "intel" -> report(m);
             default -> SoloHud.markLabel(m);
         };
     }
 
+    private String report(Mark m) {
+        String source=get(m.published()?"map.published":"map.private");
+        var board=FrontClient.board;
+        long seen=-1;
+        if(board!=null)for(var fix:board.field().workshop().evidence()) {
+            if(fix.x()!=m.x() || fix.z()!=m.z())continue;
+            if(seen>=0 && seen!=fix.seen()) {seen=-1;break;}
+            seen=fix.seen();
+        }
+        // Do not infer timestamps or authors by parsing the displayed text.
+        if(seen>=0 && seen<=board.ticks())source+=" · "+get("map.age",Board.time(board.ticks()-seen));
+        return source+" · "+SoloHud.markLabel(m);
+    }
+
+    /** Old contacts are only historical areas on the grid, with no target or exact coordinate. */
+    private void oldReport(GuiGraphics g,Mark m,int mx,int my) {
+        int x0=m.x()/20*20,z0=m.z()/20*20;
+        int u=x+lens.u(x0),v=y+lens.v(z0);
+        int right=x+lens.u(Math.min(chart.map.width(),x0+20));
+        int bottom=y+lens.v(Math.min(chart.map.length(),z0+20));
+        if(right<x || bottom<y || u>=x+w || v>=y+h)return;
+        box(g,u,v,right-u,bottom-v,0x24352f26);
+        frame(g,u,v,right-u,bottom-v,0xa48d897a);
+        if(right-u>=14 && bottom-v>=14)icon(g,"clock",u+7,v+7,SOFT);
+        if(hit(mx,my,u,v,right-u,bottom-v))hint=caption(m);
+    }
+
     private void access(GuiGraphics g,int mx,int my) {
         for(var ladder:chart.ladders) {
+            if(floor<0 && (-floor<ladder.low() || -floor>ladder.high()))continue;
             int u=sx(ladder.x()),v=sy(ladder.z());
             if(!available(u-4,v-5,9,11))continue;
+            var live=survey();
+            var cell=floor==0 && live!=null?live.at(ladder.x(),ladder.z(),0):null;
+            if(cell!=null && switch(cell.feature()){
+                case BLOCKED,WORK,DAMAGED,IMPASSABLE -> true;
+                default -> false;
+            })continue;
+            labels.add(new int[]{u-4,v-5,9,11});
+            visibleLadders.add(ladder);
             box(g,u-4,v-5,9,11,INK);
             box(g,u-3,v-4,1,9,GOLD);
             box(g,u+3,v-4,1,9,GOLD);
             for(int i=-3;i<=3;i+=3)box(g,u-2,v+i,5,1,PAPER);
-            if(hit(mx,my,u-4,v-5,9,11))hint=get("map.up",ladder.low(),ladder.high());
+            if(hit(mx,my,u-4,v-5,9,11))hint=get("map.up",ladder.low(),ladder.high())+" · "+get("map.section");
         }
     }
 
@@ -634,33 +737,80 @@ final class TacticalMap {
     }
 
     private void terrain(GuiGraphics g,int mx,int my) {
-        var survey=survey();
-        if(survey==null || survey.empty())return;
-        if(!mini && floor!=0)box(g,x,y,w,h,0xa617201c);
-        if((mini || floor==0) && (lens.overview() || lens.scale()<1))return;
         int layer=mini?0:floor;
+        if(!mini && lens.overview())return;
+        if(layer>0)box(g,x,y,w,h,0xc617201c);
         int minX=Math.max(0,wx(x)),maxX=Math.min(chart.map.width()-1,wx(x+w));
         int minZ=Math.max(0,wz(y)),maxZ=Math.min(chart.map.length()-1,wz(y+h));
-        for(int row=minZ/MapSurvey.SIDE;row<=maxZ/MapSurvey.SIDE;row++)for(int col=minX/MapSurvey.SIDE;col<=maxX/MapSurvey.SIDE;col++) {
-            for(var run:survey.runs(col,row,layer)) {
-                if(run.x()>maxX || run.x()+run.length()<=minX || run.z()<minZ || run.z()>maxZ)continue;
-                int u=lens.u(run.x()),v=lens.v(run.z());
-                box(g,x+u,y+v,lens.u(run.x()+run.length())-u,lens.v(run.z()+1)-v,run.argb());
+        var survey=survey();
+        if(layer<0 || survey!=null && !survey.empty()) {
+            var print=layer<0?chart.section(-layer):null;
+            int side=print==null?MapSurvey.SIDE:16;
+            for(int row=minZ/side;row<=maxZ/side;row++)for(int col=minX/side;col<=maxX/side;col++) {
+                var runs=print==null?survey.runs(col,row,layer):print.runs(col,row);
+                for(var run:runs) {
+                    if(run.x()>maxX || run.x()+run.length()<=minX || run.z()<minZ || run.z()>maxZ)continue;
+                    int u=lens.u(run.x()),v=lens.v(run.z());
+                    int width=lens.u(run.x()+run.length())-u,height=lens.v(run.z()+1)-v;
+                    box(g,x+u,y+v,Math.max(1,width),Math.max(1,height),run.argb());
+                }
             }
         }
         if(mini)return;
-        if(floor!=0) {
-            var label=get("map.layer",floor);
+        if(layer!=0) {
+            var label=fit(layer<0?get("map.printed",-layer):get("map.layer",layer),w-60);
             box(g,x+6,y+6,len(label)+10,15,DEEP);
-            text(g,label,x+11,y+10,PAPER);
+            text(g,label,x+11,y+10,layer<0?GOLD:PAPER);
             labels.add(new int[]{x+6,y+6,len(label)+10,15});
         }
-        var c=survey.at(wx(mx),wz(my),floor);
-        if(c!=null) {
-            var column=floor==0?survey.column(c.x(),c.z()):null;
-            String name=get("map.terrain."+c.feature().name().toLowerCase(Locale.ROOT));
-            hint=column!=null && column.feet()==0?name+" · "+get("map.ground_height",c.y()):name+" · Y "+c.y();
+        if(!inside(mx,my) || !lens.contains(mx-x,my-y) || panning || draft.active || layer<0)return;
+        int u=wx(mx),v=wz(my);
+        var c=survey==null?null:survey.at(u,v,layer);
+        if(c==null) {
+            if(layer==0 && lens.scale()>=3 && grid)hint=get("map.printed_ground",chart.atlas.feet(u,v));
+            return;
         }
+        var column=layer==0?survey.column(u,v):null;
+        String name=get("map.terrain."+c.feature().name().toLowerCase(Locale.ROOT));
+        if(column!=null && column.feet()==0) {
+            hint=name+" · "+get("map.ground_height",c.y());
+            return;
+        }
+        hint=name+" · Y "+c.y();
+        if(column!=null && column.ground()!=column.feet())hint+=" · "+get("map.ground_height",column.ground());
+        if(lens.scale()>=3) {
+            int min=c.y(),max=c.y();
+            for(int i=0;i<4;i++) {
+                var n=survey.at(u+(i==0?-1:i==1?1:0),v+(i==2?-1:i==3?1:0),layer);
+                if(n==null || n.feature()==MapSurvey.Feature.IMPASSABLE)continue;
+                var adjacent=layer==0?survey.column(n.x(),n.z()):null;
+                if(adjacent!=null && adjacent.feet()==0)continue;
+                min=Math.min(min,n.y());max=Math.max(max,n.y());
+            }
+            if(min!=max)hint+=" · "+get("map.relief",min,max);
+        }
+    }
+
+    private void altitudes(GuiGraphics g) {
+        if(lens.scale()<3 || floor<0 || draft.active || draft.aiming || boxing())return;
+        int step=gridStep(64);
+        var live=survey();
+        if(live==null && !grid)return;
+        int minX=Math.max(0,wx(x)),maxX=Math.min(chart.map.width()-1,wx(x+w));
+        int minZ=Math.max(0,wz(y)),maxZ=Math.min(chart.map.length()-1,wz(y+h));
+        for(int i=(minX+step-1)/step*step;i<=maxX;i+=step)
+            for(int j=(minZ+step-1)/step*step;j<=maxZ;j+=step) {
+                var cell=live==null?null:live.at(i,j,floor);
+                if(cell==null && (floor!=0 || !grid))continue;
+                var column=live==null || floor!=0?null:live.column(i,j);
+                if(column!=null && column.feet()==0)continue;
+                String value=cell!=null?"Y "+cell.y():"~"+chart.atlas.feet(i,j);
+                int u=sx(i),v=sy(j),width=len(value)+6;
+                if(!available(u-2,v-5,width,11))continue;
+                labels.add(new int[]{u-2,v-5,width,11});
+                box(g,u-2,v-5,width,11,0xac142226);
+                text(g,value,u+1,v-4,cell==null?SOFT:PAPER);
+            }
     }
 
     private void journey(GuiGraphics g,ru.lastbahmut.api.TransportView.Option trip) {
@@ -702,6 +852,7 @@ final class TacticalMap {
         for(int k=start;k<=Math.min(steps,start+Math.max(w,h)+2);k+=2) {
             int u=(int)Math.round(x1+k*vx),v=(int)Math.round(y1+k*vy);
             if(!inside(u,v))continue;
+            drawnRoute=true;
             box(g,u-2,v-2,5,5,INK);
             box(g,u-1,v-1,3,3,GOLD);
         }
@@ -736,7 +887,7 @@ final class TacticalMap {
             if(goal!=null)waypoint(signs,px,py,goal.x(),goal.z());
             else roads(g,b);
         }
-        if(b.field().broken()) {
+        if(b.field().broken() || b.field().closed()) {
             var bridge=chart.map.point("bridge");
             badge(g,sx(bridge.x()),sy(bridge.z()),5,0xff842d28,RED);
             icon(g,"close",sx(bridge.x()),sy(bridge.z()),PAPER);
@@ -744,10 +895,11 @@ final class TacticalMap {
         var flash=events.flash(b.ticks());
         if(flash!=null) {
             var edge=MiniMap.destination(px,py,sx(flash.x())-x,sy(flash.z())-y,w,h);
-            signs.add(new MiniMap.Pin(flash.danger()?MiniMap.Sign.DANGER:MiniMap.Sign.OPEN,edge.x(),edge.y()));
+            var sign=flash.danger()?MiniMap.Sign.DANGER:events.reopened()?MiniMap.Sign.OPEN:MiniMap.Sign.CHANGE;
+            signs.add(new MiniMap.Pin(sign,edge.x(),edge.y()));
         }
         for(var site:chart.sites())if(site.kind().equals("hospital"))plot(signs,site);
-        for(var mark:b.marks())plot(signs,mark);
+        for(var mark:b.marks())if(!mark.kind().equals("stale"))plot(signs,mark);
         var layout=MiniMap.layout(signs,px,py,w,h);
         for(var placed:layout) {
             var pin=placed.pin();
@@ -786,7 +938,38 @@ final class TacticalMap {
     }
 
     private boolean chosen(long id) {
-        return panel!=null && panel.commanding()?panel.chosen(id):selected==0||selected==id;
+        return panel!=null && panel.selectionAllowed()?panel.chosen(id):selected==id;
+    }
+
+    static String postRole(String role) {
+        return switch(role) {
+            case "Бойница" -> get("map.post.slit");
+            case "Стрелок" -> get("map.post.rifle");
+            case "Медик" -> get("map.post.medical");
+            case "Вход" -> get("map.post.entrance");
+            case "Щит" -> get("map.post.shield");
+            case "Ремонт" -> get("map.post.repair");
+            case "Укрытие" -> get("map.post.cover");
+            case "Резерв" -> get("map.post.reserve");
+            case "Прикрытие" -> get("map.post.support");
+            case "Внешний дозор" -> get("map.post.guard");
+            default -> role;
+        };
+    }
+
+    private static String squadName(Board board,long id) {
+        var order=board.squadOrders().get(id);
+        return order==null || order.name().isBlank()?get("map.group",id):"№"+id+" · "+order.name();
+    }
+
+    private String squadHint(Board board,Board.Arrow a) {
+        var plan=board.field().commands().get(a.id());
+        String name=squadName(board,a.id());
+        if(plan!=null && !plan.mobile())return get("map.post.garrison",name);
+        var order=board.squadOrders().get(a.id());
+        if(order==null)return get("map.squad",a.id(),OrderWheel.label(a.task()));
+        var status=order.status();
+        return get("map.squad_progress",name,OrderWheel.label(a.task()),status.arrived(),status.total());
     }
 
     private void commandMarks(GuiGraphics g,Board b,int mx,int my) {
@@ -797,13 +980,16 @@ final class TacticalMap {
             if(inside(u,v) && !overOverview(u,v)) {
                 if(boxing()?selection.contains(a.id()):chosen(a.id()))frame(g,u-10,v-10,21,21,SEA);
                 if(available(u-6,v-6,13,13)){badge(g,u,v,6,INK,BLUE);icon(g,"squad",u,v,BLUE);}
-                if(hit(mx,my,u-8,v-8,17,17) && at(mx,my)==null)
-                    hint=get("map.squad",a.id(),OrderWheel.label(a.task()));
+                if(hit(mx,my,u-8,v-8,17,17)) {
+                    var hovered=at(mx,my);
+                    if(hovered==null || hovered.kind().equals("squad") && hovered.x()==a.x() && hovered.z()==a.z())
+                        hint=squadHint(b,a);
+                }
             }
             if(!chosen(a.id()))continue;
             var plan=b.field().commands().get(a.id());
             if(plan==null)continue;
-            if(routes) {
+            if(routes && !lens.overview()) {
                 int i=0;
                 for(var step:plan.queue()) {
                     i++;
@@ -828,7 +1014,7 @@ final class TacticalMap {
                 int r=lens.scale()>=6?2:1;
                 box(g,u-r-1,v-r-1,2*r+3,2*r+3,INK);
                 box(g,u-r,v-r,2*r+1,2*r+1,color);
-                if(hit(mx,my,u-r-1,v-r-1,2*r+3,2*r+3))hint=get("map.post",a.id(),post.role(),post.fighter());
+                if(hit(mx,my,u-r-1,v-r-1,2*r+3,2*r+3))hint=get("map.post",a.id(),postRole(post.role()),post.fighter());
             }
         }
     }
@@ -860,10 +1046,13 @@ final class TacticalMap {
         }
         if(margin>=84 && h>190) {
             int u=right+10,v=y+50;
-            String[] keys={"friend","flag","wagon","hospital","work","intel","pin"};
-            int[] colors={SEA,BLUE,GOLD,SEA,SOFT,RED,GOLD};
+            String[] keys={"flag","squad","bridge","hospital","pin"};
+            int[] colors={BLUE,BLUE,PAPER,SEA,GOLD};
             for(int i=0;i<keys.length;i++){
-                icon(g,keys[i],u+4,v+4,colors[i]);text(g,fit(get("map.legend."+keys[i]),margin-29),u+16,v,SOFT);v+=17;
+                String key=keys[i];
+                if(key.equals("squad") && !forces || (key.equals("hospital") || key.equals("bridge")) && !sites
+                        || key.equals("pin") && pins.isEmpty() && b.marks().stream().noneMatch(mark->mark.kind().equals("pin")))continue;
+                icon(g,key,u+4,v+4,colors[i]);text(g,fit(get("map.legend."+key),margin-29),u+16,v,SOFT);v+=17;
             }
         }
         if(hit(mx,my,x,y,margin,h))hint=get("map.region");
@@ -882,6 +1071,7 @@ final class TacticalMap {
         for(double k=start;k<stop;k+=7) {
             int u=(int)Math.round(x0+vx*k),v=(int)Math.round(y0+vy*k);
             if(!hit(u,v,x,y,w,h))continue;
+            drawnIntent=true;
             box(g,u-2,v-2,4,4,0xc4123339);box(g,u-1,v-1,2,2,tint);
         }
         if(mini)return;
@@ -894,6 +1084,7 @@ final class TacticalMap {
         return true;
     }
     private void tag(GuiGraphics g,Mark m,String name,int a,int c,int color) {
+        name=fit(name,Math.clamp(w/4,66,156));
         int width=len(name)+8;
         int[][] options={{a+10,c-6},{a-width-10,c-6},{a-width/2,c+10},{a-width/2,c-22}};
         for(var option:options) {
@@ -979,6 +1170,18 @@ final class TacticalMap {
         frame(g,a,c,Math.max(3,r-a),Math.max(3,d-c),GOLD);
         labels.add(new int[]{ox-4,oy-4,ow+8,oh+8});
     }
+    private int routeKey(GuiGraphics g,int u,int v,boolean solid) {
+        String title=get(solid?"map.legend.route":"map.legend.intent");
+        int width=23+len(title);
+        if(u+width>x+w-Math.max(44,Math.min(h/3,120)*chart.map.width()/chart.map.length()+15))return u;
+        box(g,u,v-4,width,15,0xe0122024);
+        if(solid)box(g,u+4,v+3,11,2,GOLD);
+        else for(int i=0;i<3;i++)box(g,u+4+i*4,v+3,2,2,SEA);
+        text(g,title,u+18,v,PAPER);
+        labels.add(new int[]{u,v-4,width,15});
+        return u+width+3;
+    }
+
     private void hud(GuiGraphics g) {
         int a=x+w-19,c=y+26;
         box(g,a-11,c-19,23,36,0xd9132126);
@@ -992,11 +1195,16 @@ final class TacticalMap {
         labels.add(new int[]{a-12,c-19,25,37});
         int step=gridStep(32);
         int length=(int)(step*lens.scale()), v=y+h-17;
-        int width=length+len(get("map.scale",step))+18;
+        String caption=get("map.scale",step);
+        if(floor==0)caption+=" · "+get(lens.overview()?"map.view.front":lens.scale()>=3?"map.view.detail":"map.view.district");
+        int width=length+len(caption)+18;
         box(g,x+7,v-4,width,15,0xe0122024);
         box(g,x+12,v+4,length,2,PAPER); box(g,x+12,v+4,length/2,2,GOLD);
         box(g,x+12,v,1,6,GOLD);box(g,x+11+length,v,1,6,PAPER);
-        text(g,get("map.scale",step),x+length+18,v,PAPER);
+        text(g,caption,x+length+18,v,PAPER);
         labels.add(new int[]{x+7,v-4,width,15});
+        int edge=x+width+11;
+        if(drawnRoute)edge=routeKey(g,edge,v,true);
+        if(drawnIntent)routeKey(g,edge,v,false);
     }
 }

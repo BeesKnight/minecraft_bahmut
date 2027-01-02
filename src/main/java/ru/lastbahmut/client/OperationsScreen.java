@@ -37,6 +37,18 @@ final class OperationsScreen extends Screen {
     int w,h,mx,my,tab,scroll,scrollMax;
     Board.Gun focusGun;
     Board.Mark focusSite;
+    Board.Mark focusObject;
+    private Area inspectionFocus;
+
+    void beginInspection() {
+        inspectionFocus=input.layers()?null:input.focused();
+        input.unfocus();
+    }
+
+    void endInspection() {
+        restore=inspectionFocus;
+        inspectionFocus=null;
+    }
     private float scale;
     private int split,top,bottom;
     private String toast="",tip="";
@@ -404,6 +416,10 @@ final class OperationsScreen extends Screen {
             frameTop();
             map.bounds(board.profile().isBlank()?panel.profile:board.profile(),10,top,split-14,bottom-top);
             if(focusGun!=null && map.lens!=null){map.surface();map.draft.focusGun(focusGun);focusGun=null;}
+            if(focusObject!=null && map.lens!=null) {
+                panel.inspect(focusObject);
+                focusObject=null;
+            }
             if(focusSite!=null && map.lens!=null) {
                 map.surface();
                 map.tx=focusSite.x();map.tz=focusSite.z();

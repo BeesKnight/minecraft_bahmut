@@ -18,6 +18,16 @@ final class CareText {
         return get("care.countdown",state,Board.time(remaining+19L));
     }
 
+    static String support(Board board) {
+        // Unkeyed solo status is a second rendering of the medical headline, often with its own timer.
+        for(var mark:board.marks())if(mark.kind().equals("soloStatus") && !mark.labelKey().isBlank())
+            return SoloHud.markLabel(mark);
+        var care=board.field().care();
+        if(care.downTicks()>0 && care.aidCommand().isBlank() && !care.aidHint().isBlank())
+            return Component.translatable("lastbahmut.04.care.requested").getString();
+        return "";
+    }
+
     static String price(Triage.Prompt care) {
         var cost=care.refusal();
         if(cost==null)return care.giveUpCost();

@@ -3,14 +3,17 @@ package ru.lastbahmut.client;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Supplier;
+import net.minecraft.network.chat.Component;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.TeamSignals;
 import ru.lastbahmut.economy.FirstDelivery;
 import ru.lastbahmut.client.ui.Texts;
 import ru.lastbahmut.medical.Triage;
 
 /** Brief local receipts. A danger or a nearby casualty always takes the only hint slot. */
 final class FieldAlerts {
-    enum Priority { ORDER, DELIVERY, NEWS }
+    enum Priority { ORDER, DELIVERY, SIGNAL, NEWS }
     enum Key { AID, CARRY, REPORT }
 
     /** A key cannot spend a bandage, honey or a pigeon on a different offer between frames. */
@@ -34,7 +37,9 @@ final class FieldAlerts {
 
     @FunctionalInterface interface Translation { String get(String key, Object... args); }
     private final Translation language;
-    FieldAlerts() { this(Texts::get); }
+    FieldAlerts() {
+        this((key,args)->key.startsWith("lastbahmut.")?Component.translatable(key,args).getString():Texts.get(key,args));
+    }
     FieldAlerts(Translation language) { this.language=language; }
 
     /** Keep receipt identity independent of language and never infer delivery from an ETA. */
@@ -45,7 +50,10 @@ final class FieldAlerts {
                     : language.get("hud.delivery.arrived",trip,name,quantity,destination);
         }
     }
-    private record Alert(Priority priority,String text,Receipt receipt,long first,long last,int count) {}
+    private record Alert(Priority priority,Object identity,Supplier<String> text,long first,long last,int count) {}
+    private record SignalId(long id, TeamSignals.Status status) {}
+    private record EventId(long id) {}
+    record Notice(Priority priority, String text) {}
     private final Deque<Alert> recent=new ArrayDeque<>();
     private Offer shown;
     private Key requested;
@@ -109,35 +117,65 @@ final class FieldAlerts {
                 default -> "hud.delivery.goods";
             };
             var receipt=new Receipt(batch.trip(),product,batch.type().quantity,batch.destination(),lost);
-            post(Priority.DELIVERY,"",receipt,now);
+            post(Priority.DELIVERY,receipt,()->receipt.render(language),now);
         }
     }
 
     void post(Priority priority,String text,long now) {
-        if(text==null || text.isBlank())return;
-        post(priority,text,null,now);
+        if(text!=null && !text.isBlank())post(priority,text,()->text,now);
     }
 
-    private void post(Priority priority,String text,Receipt receipt,long now) {
+    void postEvent(Priority priority,Board.Event event,long now) {
+        if(!event.key().isBlank())post(priority,new EventId(event.id()),
+                ()->language.get(event.key(),event.args().toArray()),now);
+    }
+
+    /** A reply replaces the earlier state, even if a more urgent hint occupied the slot. */
+    void signals(List<TeamSignals.View> previous,List<TeamSignals.View> current,long previousTick,long tick,long now) {
+        if(previous.isEmpty() && current.isEmpty())return;
+        recent.removeIf(a->a.identity instanceof SignalId id && current.stream().noneMatch(
+                s->s.id()==id.id && s.status()==id.status && s.expires()>tick));
+        for(var signal:current) {
+            if(signal.expires()<=tick || signal.tick()>tick)continue;
+            var old=previous.stream().filter(s->s.id()==signal.id()).findFirst().orElse(null);
+            if(old==null ? signal.tick()<previousTick || tick-signal.tick()>40 : old.status()==signal.status())continue;
+            var id=new SignalId(signal.id(),signal.status());
+            post(Priority.SIGNAL,id,()->signalLabel(signal),now);
+        }
+    }
+
+    String signalLabel(TeamSignals.View signal) {
+        String text=signal.sender()+" · "+language.get(signal.kind().key());
+        if(signal.status()==TeamSignals.Status.SENT || signal.kind()==TeamSignals.Kind.DONE)return text;
+        String state=language.get(signal.status().key());
+        return text+" · "+state+(signal.helper().isBlank()?"":" · "+signal.helper());
+    }
+
+    private void post(Priority priority,Object identity,Supplier<String> text,long now) {
         recent.removeIf(a->now-a.first>=10000);
-        var old=recent.stream().filter(a->a.priority==priority && a.text.equals(text)
-                && java.util.Objects.equals(a.receipt,receipt)).findFirst().orElse(null);
-        if(old!=null && receipt!=null)return;
+        var old=recent.stream().filter(a->a.priority==priority && a.identity.equals(identity)).findFirst().orElse(null);
+        // Packet replays carry the same ID. Only unkeyed, independent notices use a repeat counter.
+        if(old!=null && !(identity instanceof String))return;
         if(old!=null)recent.remove(old);
         if(recent.size()>=24)recent.removeLast();
-        recent.addFirst(new Alert(priority,text,receipt,old==null?now:old.first,now,old==null?1:old.count+1));
+        recent.addFirst(new Alert(priority,identity,text,old==null?now:old.first,now,old==null?1:old.count+1));
     }
 
-    String hint(String danger,String care,String obstacle,long now) {
-        if(danger!=null)return danger;
-        if(care!=null)return care;
-        if(obstacle!=null)return obstacle;
+    Notice notice(long now) {
         Alert best=null;
         for(var a:recent) {
             if(now-a.last>=2000)break;
             if(best==null || a.priority.compareTo(best.priority)<0)best=a;
         }
         if(best==null)return null;
-        return best.receipt==null ? best.text+(best.count>1?" ×"+best.count:"") : best.receipt.render(language);
+        return new Notice(best.priority,best.text.get()+(best.count>1?" ×"+best.count:""));
+    }
+
+    String hint(String danger,String care,String obstacle,long now) {
+        if(danger!=null)return danger;
+        if(care!=null)return care;
+        if(obstacle!=null)return obstacle;
+        var active=notice(now);
+        return active==null?null:active.text;
     }
 }

@@ -31,7 +31,8 @@ final class ArrivalLayers {
         });
         NeoForge.EVENT_BUS.addListener((ToastAddEvent event)->{
             if(ArrivalClient.inScene() && event.getToast() instanceof TutorialToast tutorial) {
-                deferred.addLast(tutorial);
+                // Repeated updates of the same lesson must not replay it several times on landing.
+                if(!deferred.contains(tutorial))deferred.addLast(tutorial);
                 event.setCanceled(true);
             }
         });

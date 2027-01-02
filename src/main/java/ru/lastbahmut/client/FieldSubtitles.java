@@ -106,10 +106,9 @@ final class FieldSubtitles {
     static void message(ClientChatReceivedEvent.System event) {
         if(!event.isOverlay() || !(event.getMessage().getContents() instanceof TranslatableContents content))return;
         var mc=Minecraft.getInstance();
-        if(!inField(mc))return;
-        if(feed.receive(true,content.getKey(),event.getMessage()::getString,Util.getMillis())
-                // Cancelling system chat also skips the user's built-in narrator.
-                && !mc.options.narrator().get().shouldNarrateSystem())event.setCanceled(true);
+        // Preserve Minecraft's narrator and its single accompanying action-bar caption.
+        if(!inField(mc) || mc.options.narrator().get().shouldNarrateSystem())return;
+        if(feed.receive(true,content.getKey(),event.getMessage()::getString,Util.getMillis()))event.setCanceled(true);
     }
 
     static void bell(double x,double z) {

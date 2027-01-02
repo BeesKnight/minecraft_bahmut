@@ -10,6 +10,7 @@ import ru.lastbahmut.maps.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import ru.lastbahmut.client.ui.Texts;
+import ru.lastbahmut.client.cartography.PrintedLevel;
 import static ru.lastbahmut.client.Ink.*;
 
 /** Only static cartography is cached. Never cache another player's intelligence or world state here. */
@@ -69,7 +70,17 @@ final class Chart {
     }
     record Ladder(int x,int z,int low,int high) {}
     List<Ladder> ladders=List.of();
-    private record Sheet(NativeImage image,Atlas.Ground mask,List<Ladder> ladders) {}
+    private record Sheet(NativeImage image,Atlas.Ground mask,List<Ladder> ladders,MapPlan plan) {}
+    private MapPlan plan;
+    private PrintedLevel section;
+    private int sectionY;
+    PrintedLevel section(int y) {
+        if(section==null || sectionY!=y) {
+            section=new PrintedLevel(plan,y);
+            sectionY=y;
+        }
+        return section;
+    }
 
     /** Printed access symbols, never a promise that an entrance is still passable. */
     private static List<Ladder> access(MapPlan plan) {
@@ -117,7 +128,7 @@ final class Chart {
                 int c=rgb[i++];
                 pixels.setPixelRGBA(x,z,(c&0xff00ff00)|((c&255)<<16)|((c>>>16)&255));
             }
-            return new Sheet(pixels,data.ground(),access(plan));
+            return new Sheet(pixels,data.ground(),access(plan),plan);
         } catch(Throwable error) {
             pixels.close();
             throw error;
@@ -137,6 +148,7 @@ final class Chart {
             Minecraft.getInstance().getTextureManager().register(location,surface);
             atlas=sheet.mask;
             ladders=sheet.ladders;
+            plan=sheet.plan;
             texture=location;
         } catch(Throwable error) {
             if(surface==null) sheet.image.close();

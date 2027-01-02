@@ -22,6 +22,20 @@ final class InsigniaTest {
         assertEquals(-1,Insignia.read("lb.uniform.line").variant());
     }
 
+    @Test void commandRankOverridesTheServerPromotionFlagOnEveryMesh() {
+        var guard=Insignia.read("lb.uniform.guard:42:sergeant");
+        var officer=Insignia.read("lb.uniform.officer:42:sergeant");
+        var general=Insignia.read("lb.uniform.general:42:sergeant");
+        assertTrue(guard.stripes());
+        assertFalse(officer.stripes());
+        assertFalse(general.stripes());
+        assertEquals(0,guard.commandBands());
+        assertEquals(1,officer.commandBands());
+        assertEquals(2,general.commandBands());
+        assertEquals(guard.variant(),officer.variant());
+        assertEquals(officer.variant(),general.variant());
+    }
+
     @Test void unrelatedOrDamagedMetadataLeavesTheVanillaModel() {
         assertNull(Insignia.read(null));
         for (String end:new String[]{"s",":",":1",":1:",":0:regular",":1:extra:regular",

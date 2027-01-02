@@ -41,6 +41,7 @@ public final class BuilderRenderer {
     }
     // This stack is only a client render input. The server never equips, drops or gives a cargo item.
     private static final ItemStack BUNDLE=new ItemStack(Items.BARREL);
+    private static final ThreadLocal<Surfaces> SURFACES=ThreadLocal.withInitial(Surfaces::new);
     private BuilderRenderer() {}
 
     @SubscribeEvent
@@ -56,7 +57,8 @@ public final class BuilderRenderer {
         boolean near=client.getEntityRenderDispatcher().distanceToSqr(villager)<32*32;
         var tool=switch(assignment.phase()) {
             case carry,hold -> BUNDLE;
-            default -> villager.getMainHandItem();
+            case dig,build -> villager.getMainHandItem();
+            default -> ItemStack.EMPTY;
         };
         float partial=event.getPartialTick();
         var rig=BuilderRig.sample(assignment,villager.level().getGameTime(),partial,
@@ -71,7 +73,7 @@ public final class BuilderRenderer {
             stack.scale(-.0625f,-.0625f,.0625f);
             var vertices=buffers.getBuffer(RenderType.entityCutout(ATLAS));
             int overlay=LivingEntityRenderer.getOverlayCoords(villager,0);
-            (near?NEAR:FAR)[index].draw(rig,new Surfaces(stack.last(),vertices,light,overlay));
+            SURFACES.get().draw((near?NEAR:FAR)[index],rig,stack.last(),vertices,light,overlay);
             if (!tool.isEmpty()) {
                 stack.mulPose(rig.tool());
                 client.getItemRenderer().renderStatic(villager,tool,ItemDisplayContext.NONE,false,
@@ -109,22 +111,34 @@ public final class BuilderRenderer {
         private static final int[][] FACES={{0,2,3,1},{5,7,6,4},{4,6,2,0},{1,3,7,5},{4,0,1,5},{2,6,7,3}};
         private static final int[][] NORMALS={{0,0,-1},{0,0,1},{-1,0,0},{1,0,0},{0,-1,0},{0,1,0}};
         private static final int[] TINT={-1,0xffeeeeee,0xffeeeeee,0xffeeeeee,-1,0xffcdcdcd};
-        private final PoseStack.Pose root;
-        private final VertexConsumer out;
-        private final int light,overlay;
+        private PoseStack.Pose root;
+        private VertexConsumer out;
+        private int light,overlay;
         private final Matrix4f frame=new Matrix4f();
         private final Matrix3f normals=new Matrix3f();
         private final Vector3f[] corner=new Vector3f[8];
         private final Vector3f[] facing=new Vector3f[6];
 
-        Surfaces(PoseStack.Pose root,VertexConsumer out,int light,int overlay) {
+        Surfaces() {
+            for (int i=0;i<8;i++) corner[i]=new Vector3f();
+            for (int i=0;i<6;i++) facing[i]=new Vector3f();
+        }
+
+        // Reuse corner and normal buffers across every worker. Release the current
+        // frame before rendering any held item, which can invoke other renderers.
+        void draw(BuilderModel model,BuilderRig.Frame rig,PoseStack.Pose root,VertexConsumer out,int light,int overlay) {
             this.root=root;
             this.out=out;
             this.light=light;
             this.overlay=overlay;
-            for (int i=0;i<8;i++) corner[i]=new Vector3f();
-            for (int i=0;i<6;i++) facing[i]=new Vector3f();
+            try {
+                model.draw(rig,this);
+            } finally {
+                this.root=null;
+                this.out=null;
+            }
         }
+
         @Override public void part(Matrix4f transform,List<Box> boxes) {
             root.pose().mul(transform,frame);
             // Rig transforms are rigid, so only the rotation is needed for normals.
@@ -134,7 +148,8 @@ public final class BuilderRenderer {
                 int[] n=NORMALS[i];
                 normals.transform(n[0],n[1],n[2],facing[i]);
             }
-            for (var b : boxes) {
+            for (int index=0;index<boxes.size();index++) {
+                var b=boxes.get(index);
                 for (int i=0;i<8;i++) frame.transformPosition((i&1)==0 ? b.x0() : b.x1(),
                         (i&2)==0 ? b.y0() : b.y1(),(i&4)==0 ? b.z0() : b.z1(),corner[i]);
                 for (int face=0;face<6;face++) {

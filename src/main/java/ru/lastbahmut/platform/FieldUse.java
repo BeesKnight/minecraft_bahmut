@@ -37,13 +37,14 @@ public final class FieldUse {
     }
 
     static boolean vanilla(PlayerInteractEvent.RightClickBlock event) {
+        var block=event.getLevel().getBlockState(event.getPos()).getBlock();
+        if(block instanceof DoorBlock || block instanceof FenceGateBlock)return true;
         if(busy(event.getEntity())) {
             // PASS skips the furniture container and lets Minecraft try item use, including the other hand.
             event.setCancellationResult(InteractionResult.PASS);
             event.setCanceled(true);
             return true;
         }
-        var block=event.getLevel().getBlockState(event.getPos()).getBlock();
-        return block instanceof DoorBlock || block instanceof FenceGateBlock;
+        return false;
     }
 }

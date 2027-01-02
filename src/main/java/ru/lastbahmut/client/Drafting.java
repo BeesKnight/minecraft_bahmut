@@ -67,12 +67,16 @@ final class Drafting {
         var source=stock();
         return tr("balance",source.basic()-quote.basic(),source.steel()-quote.steel());
     }
+    private static String issue(Planner.Part part) {
+        String key=part.reason().key();
+        return key.isEmpty()?part.error():net.minecraft.network.chat.Component.translatable(key).getString();
+    }
     String obstacle() {
         if(map.floor()!=0)return tr("upstairs");
         for(int i=0;i<quote.parts().size();i++) {
             var part=quote.parts().get(i);
             if(!part.allowed() && (quoted.removed() & (1<<i))==0)
-                return tr("section",i+1,part.missing()?tr("shortage"):tr("shift"));
+                return tr("section",i+1,issue(part));
         }
         return quote.accepted()==0?tr("none"):"";
     }
@@ -89,6 +93,23 @@ final class Drafting {
     private String debrisId="";
     private WorkPreview.Selection selection() {return new WorkPreview.Selection(work,points,debrisId);}
     boolean drawingWork(){return work!=null;}
+
+    /** Open a surveyed target from its map card. Only the estimate button contacts the server. */
+    boolean beginAt(WorkOffer.Kind kind,int x,int z) {
+        if(kind!=WorkOffer.Kind.DEBRIS && kind!=WorkOffer.Kind.REPAIR)return false;
+        var source=WorkPreview.current(board);
+        var survey=map.survey();
+        if(source==null || !source.supports(kind) || source.waiting() || map.floor()!=0 || survey==null)return false;
+        var column=survey.column(x,z);
+        if(column==null)return false;
+        var target=new WorkPreview.Selection(kind,java.util.List.of(new Cell(x,column.feet(),z)),
+                kind==WorkOffer.Kind.DEBRIS?column.debrisId():"");
+        if(!source.visible(target) || !WorkPreview.fits(target))return false;
+        stop();
+        work=kind;
+        active=true;
+        return markPoint(x,z,false);
+    }
 
     private void inspect(WorkPreview source,WorkPreview.Selection selected,WorkPreview.Action action) {
         if(!active || work==null || !selected.equals(selection()))return;
@@ -142,6 +163,8 @@ final class Drafting {
                 case DEBRIS -> "works.debrisHint";
                 default -> "works.choose";
             }),SOFT);
+            if(!points.isEmpty() && work!=WorkOffer.Kind.SECTOR)
+                p.label(tr("works.last",points.size(),points.getLast().y()),PAPER);
             boolean fits=WorkPreview.fits(selected);
             if(!fits)p.wrap(tr("works.tooLong"),GOLD);
             p.tile(0,1,tr("works.inspect"),fits && selected.complete() && !drawing?CommandPanel.PRIMARY:CommandPanel.LOCKED,
@@ -153,17 +176,27 @@ final class Drafting {
             } else {
                 if(offer.workId()>0)p.line(tr("works.job",offer.workId()),offer.progress()+"%",SEA);
                 p.progress(offer.progress(),100,SEA);
+                if(offer.canCancel())p.label(tr("works.team",offer.crew()),SOFT);
                 if(offer.kind()==WorkOffer.Kind.ROAD || offer.kind()==WorkOffer.Kind.REPAIR)
                     p.line(tr("works.reserved"),Integer.toString(offer.reserved()),PAPER);
             }
             if(!offer.reasonKey().isBlank())p.wrap(net.minecraft.network.chat.Component.translatable(
                     offer.reasonKey(),offer.reasonArgs().toArray()).getString(),RED);
             var blocked=offer.blockedAt();
-            if(blocked!=null)p.wrap(tr("works.obstacle",blocked.x(),blocked.y(),blocked.z()),RED);
+            if(blocked!=null) {
+                p.wrap(tr("works.obstacle",blocked.x(),blocked.y(),blocked.z()),RED);
+                p.tile(0,1,tr("works.locate"),CommandPanel.DEFAULT,()->p.focus(blocked.x(),blocked.z()));
+                if(work==WorkOffer.Kind.ROAD)p.wrap(tr("works.roadHint"),SOFT);
+            }
             int section=WorkPreview.firstBlocked(offer);
             if(section!=0)p.wrap(tr("works.section",section),RED);
             if(offer.stage()==WorkOffer.Stage.QUOTE) {
-                p.wrap(tr("works.price",offer.cost(),offer.available()),PAPER);
+                if(work==WorkOffer.Kind.ROAD || work==WorkOffer.Kind.REPAIR) {
+                    p.wrap(tr("works.price",offer.cost(),offer.available()),PAPER);
+                    int left=offer.available()-offer.cost();
+                    if(left<0)p.wrap(tr("works.short",-left),RED);
+                    else if(offer.canAccept())p.wrap(tr("works.held",offer.cost(),left),SOFT);
+                }
                 p.wrap(tr("works.crew",offer.crew(),time(offer.ticks())),PAPER);
             }
             if(offer.trip()!=null) {
@@ -172,6 +205,12 @@ final class Drafting {
                         offer.sections().stream().filter(WorkOffer.Section::bridge).count()),SOFT);
                 p.wrap(tr("works.time",time(trip.before()),time(trip.after()),time(trip.detour())),PAPER);
                 if(!WorkPreview.savesTime(trip))p.wrap(tr("works.no_gain"),GOLD);
+                else if(trip.before()>=0)p.wrap(tr("works.saving",time(trip.before()-trip.after())),SEA);
+            } else if(!offer.sections().isEmpty()) {
+                var levels=offer.sections().stream().filter(s->!s.junction()).mapToInt(s->s.at().y()).summaryStatistics();
+                if(levels.getCount()>0)p.wrap(tr("works.profile",levels.getCount(),levels.getMin(),levels.getMax(),
+                        offer.sections().size()-levels.getCount()),SOFT);
+                if(work==WorkOffer.Kind.ROAD && offer.stage()==WorkOffer.Stage.QUOTE)p.label(tr("works.noEta"),SOFT);
             }
             if(offer.objects()>0) {
                 p.wrap(tr("works.objects",offer.objects()),PAPER);
@@ -222,11 +261,26 @@ final class Drafting {
         return true;
     }
 
-    private void showWork(GuiGraphics g,WorkPreview source) {
+    private void showWork(GuiGraphics g,WorkPreview source,int mx,int my) {
         var offer=source.offer(selection());
+        // The dotted guide connects only the player's own waypoints. Solid sections come from the server.
+        if(work==WorkOffer.Kind.ROAD)for(int n=1;n<points.size();n++) {
+            var a=points.get(n-1);
+            var b=points.get(n);
+            int x=map.sx(a.x()),y=map.sy(a.z()),dx=map.sx(b.x())-x,dy=map.sy(b.z())-y;
+            double distance=Math.hypot(dx,dy);
+            for(double d=7;d<distance-6;d+=5) {
+                int u=x+(int)(dx*d/distance),v=y+(int)(dy*d/distance);
+                if(map.inside(u,v))box(g,u,v,2,2,GOLD);
+            }
+        }
+        int index=0;
         if(offer!=null)for(var part:offer.sections()) {
+            if(!part.junction())index++;
             int x=map.sx(part.at().x()),y=map.sy(part.at().z());
             if(!map.inside(x,y))continue;
+            if(hit(mx,my,x-3,y-3,7,7) && !map.overOverview(mx,my))
+                map.hint=part.junction()?tr("works.connect",part.at().y()):tr("works.segment",index,part.at().y());
             if(part.blocked())mid(g,"!",x,y-4,RED);
             else box(g,x-1,y-1,3,3,part.bridge()?BLUE:part.junction()?SEA:GOLD);
         }
@@ -424,7 +478,7 @@ final class Drafting {
         if(work!=null) {
             var source=WorkPreview.current(board);
             if(!active || source==null || !source.supports(work) || map.survey()==null || map.survey().empty())stop();
-            else showWork(g,source);
+            else showWork(g,source,mx,my);
             return;
         }
         if(!active || tool==null)return;
@@ -456,7 +510,7 @@ final class Drafting {
             if(map.inside(mx,my) && b.covers(map.wx(mx),map.wz(my)))
                 map.hint=tr("section",index+1,part.allowed()
                         ?tr("kind."+b.kind().name().toLowerCase(java.util.Locale.ROOT))+" · "+tr("seconds",Math.ceilDiv(part.ticks(),20))
-                        :skip?tr("skip"):part.missing()?tr("shortage"):part.error())+elevation(b);
+                        :skip?tr("skip"):issue(part))+elevation(b);
             index++;
         }
     }

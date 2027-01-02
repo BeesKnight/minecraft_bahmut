@@ -2,7 +2,9 @@ package ru.lastbahmut.client;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import ru.lastbahmut.api.Board;
 import ru.lastbahmut.network.Link;
 
 import static ru.lastbahmut.client.FrontClient.*;
@@ -12,7 +14,63 @@ import static ru.lastbahmut.client.ui.Texts.get;
 /** Read the user's actual bindings. Never rewrite another mod's keys. */
 final class FieldBindings {
     private static final KeyMapping[] FIELD={OPEN,MAP,WHEEL,AID,CARRY,ROAD,SPOT,RadioKey.KEY,DETAILS};
+    private static String lastStep;
+    private static long showUntil;
     private FieldBindings() {}
+
+    static void resetEntry() {
+        lastStep=null;
+        showUntil=0;
+    }
+
+    /** Outside the station, one hint points to HQ. Joining and starting still need explicit actions. */
+    private static String step(Board frame) {
+        return switch(frame.phase()) {
+            case "EMPTY" -> frame.leader()?"entry.choose":"entry.wait";
+            case "BUILDING" -> "entry.building";
+            case "LOBBY" -> {
+                if(!frame.member())yield frame.players()>=12?"entry.full":"entry.join";
+                if(!frame.ready())yield "entry.equip";
+                if(frame.leader() && frame.readyCount()==frame.players())yield "entry.start";
+                yield "entry.ready";
+            }
+            case "ACTIVE" -> {
+                if(frame.member())yield null;
+                if(frame.players()>=12)yield "entry.full";
+                yield frame.paused()?"entry.paused":"entry.late";
+            }
+            default -> null;
+        };
+    }
+
+    /** No second prompt on every network revision. The first visible frame starts the reading time. */
+    static void entry(GuiGraphics g,Board frame) {
+        String step=step(frame);
+        if(step==null)return;
+        if((step.equals("entry.join") || step.equals("entry.late")) && Minecraft.getInstance().player.isPassenger())
+            step="entry.dismount";
+        long now=net.minecraft.Util.getMillis();
+        if(!step.equals(lastStep)) {
+            lastStep=step;
+            showUntil=now+12000;
+        }
+        if(now>=showUntil && !detailed())return;
+        if(OPEN.isUnbound()) {
+            entryNote(g,actionName(OPEN),get("entry.bind"),textScale);
+            return;
+        }
+        var other=conflict(OPEN);
+        if(other!=null) {
+            entryNote(g,label(OPEN),get("entry.conflict",actionName(other)),textScale);
+            return;
+        }
+        String profile=switch(frame.profile()) {
+            case "mill","blitz","normal","long" -> get("desk.profile."+frame.profile());
+            default -> "";
+        };
+        String heading=label(OPEN)+(profile.isEmpty()?"":"  ·  "+profile);
+        entryNote(g,heading,get(step),textScale);
+    }
 
     static String keyName(KeyMapping key) {
         return key.isUnbound()?get("bind.none"):key.getTranslatedKeyMessage().getString();
@@ -38,6 +96,7 @@ final class FieldBindings {
         if(key.isUnbound())return true;
         var other=conflict(key);
         if(other==null)return false;
+        if(key==OPEN)resetEntry();
         Link.notice.accept(get("bind.blocked",label(key),actionName(other)));
         return true;
     }

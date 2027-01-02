@@ -7,6 +7,7 @@ import java.util.List;
 public record WheelLayout(float x,float y,float scale) {
     public static final int R=108, HUB=44, CENTER=-1, GAP=-2, RIM=-3, OUT=-4;
     public static final int SIDE=116, CARD=144;
+    public static final int SQUAD_Y=24, GROUP_Y=49;
     public static final int CONFIRM_Y=4, CANCEL_Y=31, BUTTON=22;
 
     public static WheelLayout fit(int width,int height,int percent) {
@@ -21,6 +22,23 @@ public record WheelLayout(float x,float y,float scale) {
     public double localY(double screen){return (screen-y)/scale;}
     public static boolean button(double x,double y,int top) {
         return x>=SIDE && x<SIDE+CARD && y>=top && y<top+BUTTON;
+    }
+
+    public static int squadWidth(int count) {return CARD/Math.clamp(count,1,5);}
+    public static int squadLeft(int index,int count) {
+        int width=squadWidth(count);
+        return -SIDE-CARD+(CARD-width*Math.min(count,5))/2+width*(index-1);
+    }
+
+    /** 0 is the explicit mobile group. No other left-card click may fall through to an order. */
+    public static int recipient(double x,double y,int count) {
+        if(x< -SIDE-CARD || x>=-SIDE)return -1;
+        if(y>=GROUP_Y && y<GROUP_Y+BUTTON)return 0;
+        if(y>=SQUAD_Y && y<SQUAD_Y+BUTTON)for(int i=1;i<=Math.min(count,5);i++) {
+            int left=squadLeft(i,count);
+            if(x>=left && x<left+squadWidth(count)-1)return i;
+        }
+        return -1;
     }
 
     public record Run(int x,int y,int width,int part) {}

@@ -13,7 +13,11 @@ import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.lwjgl.glfw.GLFW;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.client.cartography.MapSurvey;
 import ru.lastbahmut.client.orders.FormationSketch;
+import ru.lastbahmut.client.orders.CoverSketch;
+import ru.lastbahmut.maps.Grid;
 import ru.lastbahmut.client.orders.WheelLayout;
 import ru.lastbahmut.client.uniform.FieldIcon;
 import ru.lastbahmut.core.Playtest;
@@ -80,7 +84,11 @@ final class OrderWheel {
     private final java.util.Map<Long,Long> squadRevisions;
     private final BlockPos block;
     private final BlockState support;
-    private final String cover;
+    private final Cover cover;
+    private CoverSketch sketch;
+    private final int feet;
+    private final int boundary;
+    private Board checked;
     private final Playtest.Participant participant;
     private final long opened;
     private int keyboard=-1;
@@ -106,23 +114,69 @@ final class OrderWheel {
         support=block==null?null:level.getBlockState(block);
         var target=block==null?null:new QuickOrders.Target(block.getX(),
                 (int)Math.floor(hit.getLocation().y),block.getZ());
-        cover=coverAt(target);
+        feet=feetAt(target);
+        cover=coverAt(target,feet);
+        boundary=preparationBoundary();
+        var waiting=new java.util.HashSet<Long>();
+        for(long id:board.squads())if(waitingForLeader(id))waiting.add(id);
         squadRevisions=board.squadRevisions();
         input=new QuickOrders(memory,board.campaignId(),board.revision(),board.squads(),
-                board.field().commands(),target,Util.getMillis());
+                board.field().commands(),target,Util.getMillis(),waiting,boundary);
         if(toggleOnly)input.lock();
     }
 
-    private static String coverAt(QuickOrders.Target target) {
-        if(target!=null)for(var plot:board.field().workshop().plots()) {
-            if(!plot.ready() || plot.health()<=0 || !plot.plan().covers(target.x(),target.z()))continue;
-            switch(plot.plan().kind()) {
-                case FORT,BUNKER -> {return "orders.fort";}
-                case DITCH,TRENCH -> {return "orders.trench";}
-                case WALL -> {return "orders.wall";}
+    private static int preparationBoundary() {
+        return board.field().workshop().preparation()?Grid.depth(board.length()):-1;
+    }
+
+    private static boolean waitingForLeader(long id) {
+        var order=board.squadOrders().get(id);
+        return order!=null && "lastbahmut.04.order.leader".equals(order.status().reasonKey());
+    }
+
+    private static int feetAt(QuickOrders.Target target) {
+        if(target==null)return 0;
+        var survey=MapSurvey.forMap(board.campaignId(),board.profile());
+        var column=survey==null?null:survey.column(target.x(),target.z());
+        return column==null?0:column.feet();
+    }
+
+    /** Nearby known works are landmarks, never a promise of free posts. */
+    private record Cover(String key,int x,int z) {}
+    private static Cover coverAt(QuickOrders.Target target,int feet) {
+        if(target==null)return null;
+        int layer=feet==0?target.y():feet;
+        Cover best=null;
+        int distance=Integer.MAX_VALUE;
+        for(var plot:board.field().workshop().plots()) {
+            if(!plot.ready() || plot.health()<=0)continue;
+            var plan=plot.plan();
+            switch(plan.kind()) {
+                case FORT,BUNKER,DITCH,TRENCH,WALL,ROOF -> {}
+                default -> {continue;}
             }
+            int x=Math.clamp(target.x(),plan.minX(),plan.maxX());
+            int z=Math.clamp(target.z(),plan.minZ(),plan.maxZ());
+            int dx=x-target.x(),dz=z-target.z();
+            if(Math.abs(dx)>6 || Math.abs(dz)>6 || dx*dx+dz*dz>=distance)continue;
+            int grade=plan.terraced()?plan.feet():plan.feet(x,z);
+            if(layer<grade-(plan.kind().cut()?2:0) || layer>grade+1)continue;
+            best=new Cover(plan.titleKey(),x,z);
+            distance=dx*dx+dz*dz;
         }
-        return "";
+        return best;
+    }
+
+    private boolean unchanged() {
+        if(checked==board)return true;
+        if(board.leader()!=leader || !board.kit().equals(kit) || preparationBoundary()!=boundary
+                || !squadRevisions.equals(board.squadRevisions())
+                || !input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands()))return false;
+        for(long id:board.squads())if(waitingForLeader(id)!=input.waitingForLeader(id))return false;
+        if(!java.util.Objects.equals(cover,coverAt(input.target,feet)))return false;
+        sketch=null;
+        checked=board;
+        return true;
     }
 
     private static boolean available(Minecraft mc) {
@@ -172,11 +226,8 @@ final class OrderWheel {
         if(board!=null)selected();
         if(active==null)return;
         if(!available(mc) || mc.level!=active.level)cancel(mc);
-        else if(board.leader()!=active.leader || !board.kit().equals(active.kit)
-                || active.block!=null && (!mc.level.hasChunkAt(active.block)
-                || mc.level.getBlockState(active.block)!=active.support)
-                || !active.squadRevisions.equals(board.squadRevisions())
-                || !active.input.valid(board.campaignId(),board.revision(),board.squads(),board.field().commands())) {
+        else if(!active.unchanged() || active.block!=null && (!mc.level.hasChunkAt(active.block)
+                || mc.level.getBlockState(active.block)!=active.support || active.feet!=feetAt(active.input.target))) {
             cancel(mc);
             Link.notice.accept(get("orders.changed"));
         }
@@ -235,18 +286,17 @@ final class OrderWheel {
         if(active==null || action==GLFW.GLFW_RELEASE)return;
         check(mc);
         if(active==null)return;
-        if(key>='0' && key<='5') {
+        if(key>='0' && key<='9') {
             for(var slot:mc.options.keyHotbarSlots)if(slot.matches(key,scan))slot.consumeClick();
-            if(action==GLFW.GLFW_PRESS) {
-                active.input.lock();
-                active.input.choose(key-'0');
-            }
+            if(action==GLFW.GLFW_PRESS)active.choose(key<='5'?key-'0':-1);
             return;
         }
         if(action!=GLFW.GLFW_PRESS)return;
         var wheel=active;
         switch(key) {
+            case GLFW.GLFW_KEY_UP,GLFW.GLFW_KEY_DOWN -> wheel.cycle(key==GLFW.GLFW_KEY_UP?-1:1);
             case GLFW.GLFW_KEY_LEFT,GLFW.GLFW_KEY_RIGHT -> {
+                wheel.confirmVisible=false;
                 wheel.input.browse();
                 wheel.lastMouse=pointer(mc);
                 int start=wheel.keyboard>=0?wheel.keyboard:geometry.part(wheel.lastMouse.x,wheel.lastMouse.y);
@@ -281,11 +331,21 @@ final class OrderWheel {
     }
     static void scroll(InputEvent.MouseScrollingEvent event) {
         if(active==null)return;
-        check(Minecraft.getInstance());
-        if(active==null)return;
         event.setCanceled(true);
-        active.input.lock();
-        active.input.cycle(-(int)Math.signum(event.getScrollDeltaY()));
+        check(Minecraft.getInstance());
+        if(active!=null)active.cycle(-(int)Math.signum(event.getScrollDeltaY()));
+    }
+
+    private void choose(int index) {
+        confirmVisible=false;
+        input.lock();
+        input.choose(index);
+    }
+    private void cycle(int step) {
+        if(step==0)return;
+        confirmVisible=false;
+        input.lock();
+        input.cycle(step);
     }
 
     private record Pointer(double x,double y) {}
@@ -311,6 +371,11 @@ final class OrderWheel {
         if(button!=GLFW.GLFW_MOUSE_BUTTON_LEFT)return;
         var wheel=active;
         wheel.keyboard=-1;
+        int index=WheelLayout.recipient(x,y,wheel.input.count());
+        if(index>=0) {
+            wheel.choose(index);
+            return;
+        }
         if(wheel.confirmVisible && !wheel.input.pending().isEmpty() && WheelLayout.button(x,y,CONFIRM_Y))
             wheel.finish(mc,wheel.input.confirm());
         else wheel.pick(mc,geometry.part(x,y));
@@ -339,6 +404,7 @@ final class OrderWheel {
     private void paint(GuiGraphics g,Pointer pointer) {
         if(!pointer.equals(lastMouse))keyboard=-1;
         int hover=keyboard>=0?keyboard:geometry.part(pointer.x,pointer.y);
+        int chosen=input.pending().isEmpty()?hover:OrderCatalog.CURRENT.ring().indexOf(input.pending());
         var layout=WheelLayout.fit(g.guiWidth(),g.guiHeight(),FrontClient.textScale);
         g.drawManaged(()->{
             g.pose().pushPose();
@@ -348,7 +414,8 @@ final class OrderWheel {
                 int ink=switch(run.part()) {
                     case RIM -> BRASS;
                     case GAP -> DEEP;
-                    default -> run.part()==hover?GOLD:run.part()%2==0?0xee202c25:0xee303e34;
+                    default -> run.part()==chosen?GOLD:run.part()==hover?HOVER:
+                            run.part()%2==0?0xee202c25:0xee303e34;
                 };
                 box(g,run.x(),run.y(),run.width(),1,ink);
             }
@@ -356,9 +423,9 @@ final class OrderWheel {
                 int x=geometry.labelX(i),y=geometry.labelY(i);
                 Order order=RING.get(i);
                 boolean blocked=input.blocked(order.name)!=QuickOrders.Denial.NONE;
-                icon(g,blocked?"close":order.icon,x,y-7,i==hover?DEEP:blocked?SOFT:GOLD);
+                icon(g,blocked?"close":order.icon,x,y-7,i==chosen?DEEP:blocked?SOFT:GOLD);
                 String label=order.shortLabel();
-                int color=i==hover?DEEP:blocked?SOFT:PAPER;
+                int color=i==chosen?DEEP:blocked?SOFT:PAPER;
                 if(RING.size()>6 && len(label)>geometry.labelWidth(i)) {
                     float scale=(float)geometry.labelWidth(i)/len(label);
                     g.pose().pushPose();
@@ -368,8 +435,9 @@ final class OrderWheel {
                     g.pose().popPose();
                 } else mid(g,label,x,y+3,color);
             }
-            recipient(g);
-            intent(g,pointer,hover);
+            String preview=action(chosen);
+            recipient(g,pointer,preview);
+            intent(g,pointer,hover,preview);
             g.pose().popPose();
         });
     }
@@ -380,15 +448,14 @@ final class OrderWheel {
         return "№"+id+"  "+order.name();
     }
 
-    private void recipient(GuiGraphics g) {
+    private void recipient(GuiGraphics g,Pointer pointer,String preview) {
         int x=-SIDE-CARD/2;
         String name=input.chosen()==QuickOrders.NONE?get("orders.choose"):
                 input.chosen()==QuickOrders.MOBILE?get("orders.mobile",input.size()):squadName(input.chosen());
         var plan=input.plan();
-        boolean group=input.chosen()==QuickOrders.MOBILE && input.size()>0;
-        int top=group?-31-12*input.size():plan==null?-31:-57;
-        boolean switching=input.count()>1 || input.chosen()<=0;
-        box(g,-SIDE-CARD,top,CARD,(switching?55:24)-top,0xef15221d);
+        boolean group=input.chosen()==QuickOrders.MOBILE && input.size()>0 && input.size()<=5;
+        int top=group?-31-12*input.size():plan==null?-22:-65;
+        box(g,-SIDE-CARD,top,CARD,SQUAD_Y-top,0xef15221d);
         var order=board.squadOrders().get(input.chosen());
         if(order!=null && order.emblem()>0 && order.emblem()<6) {
             String symbol=switch(order.emblem()) {
@@ -401,44 +468,89 @@ final class OrderWheel {
             icon(g,symbol,x-CARD/2+9,top+10,GOLD);
             mid(g,fit(name,CARD-22),x+7,top+6,GOLD);
         } else mid(g,fit(name,CARD-8),x,top+6,GOLD);
-        if(input.size()>0)mid(g,get("orders.people",input.present(),input.initial()),x,top+19,PAPER);
+        if(group || plan!=null)mid(g,get("orders.people",input.present(),input.initial()),x,top+19,PAPER);
         if(group) {
             int row=top+35;
             for(var id:input.selected()) {
-                mid(g,fit(squadName(id),CARD-8),x,row,SEA);
+                String count=Integer.toString(board.field().commands().get(id).present());
+                text(g,fit(squadName(id),CARD-18-len(count)),x-CARD/2+6,row,SEA);
+                end(g,count,x+CARD/2-6,row,PAPER);
                 row+=12;
             }
         } else if(plan!=null) {
-            var formation=plan.narrow()?CommandPlan.Formation.COLUMN:plan.formation();
             int n=Math.min(16,plan.present());
-            for(int i=0;i<n;i++) {
-                var dot=FormationSketch.dot(formation,i,n);
-                box(g,x+dot.x()-1,dot.y()-12,3,formation==CommandPlan.Formation.COLUMN?1:3,i==0?GOLD:SEA);
+            if(preview.equals("shelter") && input.target!=null)previewCover(g,x,n);
+            else {
+                var formation=plan.narrow()?CommandPlan.Formation.COLUMN:plan.formation();
+                for(int i=0;i<n;i++) {
+                    var dot=FormationSketch.dot(formation,i,n);
+                    box(g,x+dot.x()-1,dot.y()-12,3,formation==CommandPlan.Formation.COLUMN?1:3,i==0?GOLD:SEA);
+                }
+                String label=get("orders."+formation.name().toLowerCase(Locale.ROOT));
+                mid(g,fit(get("orders.preview",label),CARD-8),x,8,SEA);
             }
-            String label=get("orders."+formation.name().toLowerCase(Locale.ROOT));
-            mid(g,fit(get("orders.preview",label),CARD-8),x,8,SEA);
         }
-        if(!switching)return;
-        box(g,x-56,22,112,1,LINE);
-        mid(g,input.count()==1?get("orders.single"):get("orders.change",input.count()),x,28,PAPER);
-        mid(g,get("orders.group"),x,41,PAPER);
+        int over=WheelLayout.recipient(pointer.x,pointer.y,input.count());
+        String hint=over>0?squadName(input.idAt(over)):input.count()==1?get("orders.single"):
+                get("orders.change",Math.min(input.count(),5));
+        if(plan==null && !group)mid(g,fit(get("orders.change",Math.min(input.count(),5)),CARD-8),x,2,PAPER);
+        for(int i=1;i<=Math.min(input.count(),5);i++) {
+            int left=squadLeft(i,input.count()),w=squadWidth(input.count())-1;
+            boolean selected=i==input.choice();
+            panel(g,left,SQUAD_Y,w,BUTTON,over==i?HOVER:selected?SURFACE:DEEP,selected?GOLD:LINE);
+            String key=input.count()==1?get("orders.single"):Integer.toString(i);
+            mid(g,fit(key,w-4),left+w/2,SQUAD_Y+7,selected?GOLD:PAPER);
+        }
+        boolean mobile=input.choice()==0;
+        panel(g,-SIDE-CARD,GROUP_Y,CARD,BUTTON,over==0?HOVER:mobile?SURFACE:DEEP,mobile?GOLD:LINE);
+        String groupLabel=get("orders.group")+" · "+input.mobileCount();
+        mid(g,fit(groupLabel,CARD-6),x,GROUP_Y+7,mobile?GOLD:input.mobileCount()>0?PAPER:SOFT);
+        if(over>=0) {
+            box(g,-SIDE-CARD,GROUP_Y+BUTTON,CARD,17,DEEP);
+            mid(g,fit(over==0?get("orders.posts"):hint,CARD-6),x,GROUP_Y+BUTTON+4,SEA);
+        }
     }
 
-    private void intent(GuiGraphics g,Pointer p,int hover) {
+    private void previewCover(GuiGraphics g,int x,int count) {
+        if(sketch==null)sketch=CoverSketch.around(input.target.x(),feet,input.target.z(),
+                MapSurvey.forMap(board.campaignId(),board.profile()),board.field().workshop().plots());
+        int shown=Math.min(count,sketch.places().size());
+        if(shown==0) {
+            icon(g,"shelter",x,-17,GOLD);
+            mid(g,fit(get("orders.findCover"),CARD-8),x,3,SEA);
+            return;
+        }
+        for(var wall:sketch.walls())box(g,x+wall.x()*3,-14+wall.y()*3,3,3,EDGE);
+        frame(g,x-1,-15,5,5,GOLD);
+        for(int i=0;i<shown;i++) {
+            var dot=sketch.places().get(i);
+            box(g,x+dot.x()*3,-14+dot.y()*3,2,2,SEA);
+        }
+        mid(g,fit(get("orders.coverPlan",shown,count),CARD-6),x,12,SEA);
+    }
+
+    private void intent(GuiGraphics g,Pointer p,int hover,String selected) {
         int x=SIDE+CARD/2;
         boolean pending=!input.pending().isEmpty();
-        String selected=pending?input.pending():action(hover);
         var denial=input.blocked(selected.isEmpty()?"follow":selected);
         String title=denial!=QuickOrders.Denial.NONE?get("orders."+denial.name().toLowerCase(Locale.ROOT)):
                 selected.equals("follow")?get("orders.player"):input.target==null?get("orders.ground"):
                 get("orders.target",input.target.x(),input.target.z());
-        box(g,SIDE,-57,CARD,85,0xef15221d);
-        mid(g,fit(title,CARD-8),x,-51,denial==QuickOrders.Denial.NONE?SEA:RED);
-        if(input.target!=null && !selected.equals("follow")) {
-            String height=get("orders.height",input.target.y());
-            mid(g,fit(cover.isEmpty()?height:height+" · "+get(cover),CARD-8),x,-38,PAPER);
+        boolean ground=input.target!=null && !selected.equals("follow");
+        boolean nearby=ground && cover!=null;
+        int top=nearby?-74:ground?-61:-48;
+        box(g,SIDE,top,CARD,28-top,0xef15221d);
+        mid(g,fit(title,CARD-8),x,top+6,denial==QuickOrders.Denial.NONE?SEA:RED);
+        if(ground) {
+            String height=feet==0?get("orders.aim",input.target.y()):feet==input.target.y()
+                    ?get("orders.height",feet):get("orders.layers",input.target.y(),feet);
+            mid(g,fit(height,CARD-8),x,top+19,PAPER);
         }
-        if(!selected.isEmpty() && RING.size()>6)mid(g,label(selected),x,-27,PAPER);
+        if(nearby) {
+            String kind=Component.translatable(cover.key).getString();
+            mid(g,fit(get("orders.near",kind,cover.x,cover.z),CARD-8),x,top+32,SEA);
+        }
+        if(!selected.isEmpty())mid(g,fit(label(selected),CARD-8),x,-29,PAPER);
         if(input.queued()>0)mid(g,get("orders.queue",input.queued()),x,-14,GOLD);
         else if(input.disbanding())mid(g,get("orders.return"),x,-14,GOLD);
         else if(!pending)mid(g,get("orders.keyboard"),x,-14,SOFT);
@@ -446,7 +558,7 @@ final class OrderWheel {
             boolean over=WheelLayout.button(p.x,p.y,CONFIRM_Y);
             panel(g,SIDE,CONFIRM_Y,CARD,BUTTON,over?GOLD:DEEP,GOLD);
             String replace=keyboard<0?get("orders.replace",label(selected)):get("orders.enter",label(selected));
-            mid(g,replace,x,CONFIRM_Y+7,over?DEEP:GOLD);
+            mid(g,fit(replace,CARD-8),x,CONFIRM_Y+7,over?DEEP:GOLD);
         } else {
             String key=FieldBindings.keyName(FrontClient.WHEEL);
             String hint=input.fixed()?get("orders.click"):get("orders.release",key);
@@ -463,18 +575,23 @@ final class OrderWheel {
     /** One field status for the selected squad. Keep it clear of the hotbar and objective. */
     static void status(GuiGraphics g,int y,int width,boolean detailed) {
         if(!board.phase().equals("ACTIVE") || board.squads().isEmpty() || width<70 || y<0)return;
-        long id=selected();
+        long selected=selected();
+        long report=progress.recent(board,selected);
+        long id=report>0?report:selected;
         var v=board.field().commands().get(id);
         if(v==null)return;
         String line="№"+id+"  "+v.present()+"/"+v.initial()+"  ·  "+(v.demobilizing()?get("orders.back"):label(v.action()));
         String detail="";
         var status=progress.at(board,id);
         if(status!=null && !v.demobilizing()) {
-            if(detailed) {
-                String reason=OrderProgress.reason(status);
-                detail=reason.isEmpty()?OrderProgress.summary(status):OrderProgress.summary(status)+" · "+reason;
-            } else if(status.progress()==CommandPlan.Progress.BLOCKED) {
-                line="№"+id+"  ·  "+OrderProgress.summary(status);
+            if(detailed || status.progress()==CommandPlan.Progress.BLOCKED || report>0) {
+                boolean secure=status.progress()==CommandPlan.Progress.COMPLETE
+                        && (v.action().equals("hold") || v.action().equals("cover") || v.action().equals("shelter"));
+                String summary=secure?get("orders.secured"):OrderProgress.summary(status);
+                if(detailed) {
+                    String reason=OrderProgress.reason(status);
+                    detail=reason.isEmpty()?summary:summary+" · "+reason;
+                } else line="№"+id+"  ·  "+summary;
             }
         } else if(detailed) {
             if(!v.queue().isEmpty()) {

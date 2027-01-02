@@ -36,6 +36,7 @@ final class FieldBearing {
         y=Math.clamp(y,Math.min(96,h/2),Math.max(h/2,h-117));
         return new Pin(x,y,edge,edge==0 && original==y);
     }
+    static String direction(int dy) { return dy>2?"↑ ":dy< -2?"↓ ":""; }
     static void draw(GuiGraphics g,Board.Mark mission) { Scene.draw(g,mission); }
     static String floor(Board.Mark target) { return Scene.floor(target); }
 
@@ -45,16 +46,27 @@ final class FieldBearing {
         static String floor(Board.Mark target) {
             var mc=Minecraft.getInstance();
             if(mc.level==null || mc.player==null)return "";
+            if(target.kind().equals("friend")) {
+                var ally=ally(mc,target);
+                if(ally==null || !mc.player.hasLineOfSight(ally))return "";
+                return direction(ally.getBlockY()-mc.player.getBlockY());
+            }
             var point=new BlockPos.MutableBlockPos(target.x(),mc.player.getBlockY(),target.z());
             if(!mc.level.hasChunkAt(point))return "";
             for(int dy=-12;dy<=12;dy++) {
                 point.setY(mc.player.getBlockY()+dy);
                 if(mc.level.getBlockState(point).is(Blocks.LODESTONE)) {
-                    if(dy< -2 && seesStair(mc,point))return "↓ "+get("hud.stairs")+" · ";
-                    return dy>2?"↑ ":dy< -2?"↓ ":"";
+                    String arrow=direction(dy);
+                    return !arrow.isEmpty() && seesStair(mc,point)?arrow+get("hud.stairs")+" · ":arrow;
                 }
             }
             return "";
+        }
+
+        private static net.minecraft.world.entity.player.Player ally(Minecraft mc,Board.Mark mission) {
+            return mc.level.players().stream().filter(p->p.getGameProfile().getName().equals(mission.label())
+                    && !p.isInvisibleTo(mc.player) && !p.isSpectator() && p.isAlive()
+                    && p.getBlockX()==mission.x() && p.getBlockZ()==mission.z()).findFirst().orElse(null);
         }
 
         /** The tower stairs have a known horizontal offset. A blocked or missing stair is not a route. */
@@ -95,10 +107,9 @@ final class FieldBearing {
             if(!loaded(mc,pos,x,z))return;
             Vec3 end;
             if(mission.kind().equals("friend")) {
-                var ally=mc.level.players().stream().filter(p->p.getGameProfile().getName().equals(mission.label())
-                        && !p.isInvisibleTo(mc.player) && !p.isSpectator()).findFirst().orElse(null);
-                if(ally==null || ally.getBlockX()!=x || ally.getBlockZ()!=z)return;
-                end=ally.getEyePosition();
+                var ally=ally(mc,mission);
+                if(ally==null)return;
+                end=ally.position().add(0,.15,0);
             } else {
                 var block=mc.level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING,new BlockPos(x,mc.player.getBlockY(),z));
                 if(block.getY()<=mc.level.getMinBuildHeight())return;

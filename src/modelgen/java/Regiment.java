@@ -107,7 +107,7 @@ final class Regiment {
 
     // Own pixel stencils, in FieldIcon order. Ten square cells with a one-pixel ink keyline.
     private static void signs(Path assets) throws IOException {
-        var image=new BufferedImage(96,48,BufferedImage.TYPE_INT_ARGB);
+        var image=new BufferedImage(96,60,BufferedImage.TYPE_INT_ARGB);
         // Soldier, section, sergeant, casualty, medic, stretcher, engineer, commander
         row(image,0,"""
                 ...####... ....##.... ....++.... ....++.... ....##.... .......... ...ooo.... ....++....
@@ -159,6 +159,19 @@ final class Regiment {
                 #++#++o... o.oooo...o oooooo.o.. .####.###. ooooooooo. .....#+++# ++........ ...ooooo..
                 #++#+o.... .oooo.ooo. oooooo.... ..###.##.. ooooooooo. ......#+## ++........ ....ooo...
                 .##....... ..oooooo.. .......... ...####... +++.++.++. .......##. .......... .....o....
+                """);
+        // Porter, heavy wagon, sleigh, locomotive, wreck, field gun, ladder, gate
+        row(image,4,"""
+                ..###..... .......... .......... .##....... .......... .......... .oo....oo. ....##....
+                .#####.... .+++..+++. .....###.. ..##..++++ .......... ........oo .oo++++oo. ..######..
+                ..###.++++ .+#+..+#+. .#..#####. ......+..+ .++....++. .....ooooo .oo....oo. .##....##.
+                ...#..+##+ .+++..+++. .#..#####. .ooo..+..+ ..++..++.. ..oooooo.. .oo++++oo. ##.oooo.##
+                ..###.+##+ oooooooooo .++++++++. ..o...+..+ ...++++... ooooo...+. .oo....oo. ##.o..o.##
+                .#o##.++++ ++++++++++ .++++++++. oooooo++++ .ooo++ooo. oooo..+++. .oo++++oo. ##.oooo.##
+                #.o##..... ++++++++++ ..o....o.. oooooooooo ...++++... ...###..+. .oo....oo. ##.o..o.##
+                ..o..o.... .##.##.##. ..o....o.# ++++++++++ ..++..++.. ..##+##... .oo++++oo. ##.o..o.##
+                ..o...o... #.+#.+#.+# #########. .##..###.. .++....++. ...###.... .oo....oo. ##.o..o.##
+                .oo...oo.. .##.##.##. .......... .......... oo......oo .......... .oo....oo. ##......##
                 """);
         var dir=Files.createDirectories(assets.resolve("textures/gui/field"));
         ImageIO.write(image,"png",dir.resolve("signs.png").toFile());

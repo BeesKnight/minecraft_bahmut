@@ -16,6 +16,10 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.Depot.Shift;
+import ru.lastbahmut.economy.Freight.TripView;
+import ru.lastbahmut.maps.routing.Routing;
+import ru.lastbahmut.client.ui.Texts;
 import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.economy.Logistics;
 import ru.lastbahmut.economy.ProductionPlan;
@@ -57,7 +61,7 @@ final class LogisticsScreen extends Screen {
     private long trip=-1,until;
     private long pending,retryAt;
     private Item item=Item.ARROWS,back;
-    private Recipe recipe;
+    private Recipe recipe,initialRecipe;
 
     LogisticsScreen(Screen parent) {
         super(Component.translatable("lastbahmut.03.plan.supply"));
@@ -66,6 +70,10 @@ final class LogisticsScreen extends Screen {
     LogisticsScreen(Screen parent,int page) {
         this(parent);
         tab=Math.clamp(page,0,TABS.length-1);
+    }
+    LogisticsScreen(Screen parent,Recipe initial) {
+        this(parent,3);
+        initialRecipe=initial;
     }
     void cancelInput() { controls.reset(); }
     void feedback(String response) { toast=response; until=Util.getMillis()+4500; pending=0; }
@@ -177,7 +185,8 @@ final class LogisticsScreen extends Screen {
         var s=selected(store);
         if(s==null) {heading(tr("no_match"));return;}
         heading(tr("stock_title",label(s.id()),s.used(),s.slots(),s.status(),s.wagons()));
-        text(g,tr("free_stock"),270,104,SOFT);
+        button(412,99,128,tr("storeMap"),false,()->focus(s.x(),s.z(),label(s.id())));
+        text(g,fit(tr("free_stock"),138),270,104,SOFT);
         button(546,99,120,tr(showAll?"in_stock":"all"),false,()->showAll=!showAll);
         int nRows=0;
         for(var k:ITEMS) {
@@ -226,7 +235,7 @@ final class LogisticsScreen extends Screen {
         left(tr("orders"),view.orders().size());
         int n=0;
         for (var o:view.orders()) row(n++,o.id(),tr("order",o.id(),name(o.item()),o.target(),o.priority()),
-                tr("need",o.status(),o.need()),o.id()==order,()->order=o.id());
+                tr("need",o.paused()?tr("haulPaused"):o.status(),o.need()),o.id()==order,()->order=o.id());
         var picked=view.orders().stream().filter(o->o.id()==order).findFirst().orElse(null);
         int id=picked==null?-1:picked.id();
         boolean paused=picked!=null && picked.paused();
@@ -282,7 +291,7 @@ final class LogisticsScreen extends Screen {
                 ()->send("request "+(paused?"resume ":"pause ")+id):null);
         button(544,301,122,tr("cancel"),false,picked!=null && view.manager()?()->send("request cancel "+id):null);
         hint(!lock.isEmpty()?lock:picked==null?tr("request_hint"):
-                tr("request_status",picked.status(),picked.need(),picked.incoming(),picked.goal()));
+                tr("request_status",picked.paused()?tr("haulPaused"):picked.status(),picked.need(),picked.incoming(),picked.goal()));
     }
     private void request() {
         String prefix=switch(mode) { case 0->"request add"; case 1->"route once"; case 2->"route regular"; default->"route lead"; };
@@ -290,6 +299,16 @@ final class LogisticsScreen extends Screen {
             (vehicle==0?"auto":VEHICLES[vehicle])+" "+(guards<0?"auto":guards)+
             (mode==0?"":" "+Logistics.Path.values()[path]+" "+(back==null?"none":back)+" "+interval));
     }
+    private static String leg(TripView trip) {
+        if(trip.paused())return tr("haulPaused");
+        return switch(trip.motion()) {
+            case CALCULATING -> tr("haulPlot");
+            case NO_PATH -> tr("haulBlocked");
+            case ARRIVED -> tr("haulArrived");
+            case READY -> tr("haulEta",ProductionPlan.time(trip.seconds()));
+        };
+    }
+
     private void trips() {
         left(tr("road"),view.trips().size());
         number(270,289,193,tr("repair_depot"),label(store),d->store=cycle(store,d,false));
@@ -297,7 +316,7 @@ final class LogisticsScreen extends Screen {
         hint(view.vehicle());
         int n=0;
         for (var t:view.trips()) row(n++,t.id(),"№"+t.id()+" · "+vehicle(t.type())+" → №"+t.target(),
-            t.label(),trip==t.id(),()->trip=t.id());
+            leg(t),trip==t.id(),()->trip=t.id());
         var t=view.trips().stream().filter(v->trip==v.id()).findFirst().orElse(null);
         if (t==null) {
             heading(tr("manage"));
@@ -306,9 +325,13 @@ final class LogisticsScreen extends Screen {
             return;
         }
         heading(tr("convoy",t.id())+" · "+vehicle(t.type()));
-        text(g,label(t.source())+"   →   "+label(t.target()),270,109,GOLD);
+        FieldIcon.transport(t.type()).draw(g,650,75);
+        String eta=leg(t);
+        text(g,fit(label(t.source())+"   →   "+label(t.target()),387-len(eta)),270,109,GOLD);
+        end(g,eta,666,109,t.motion()==Routing.Status.NO_PATH?RED:SEA);
         text(g,fit(t.label(),395),270,127,PAPER);
-        text(g,tr("trip_status",t.boxes(),t.type().slots(),t.crew(),t.x(),t.z()),270,146,SOFT);
+        String height=t.y()>0?"   Y "+(int)Math.floor(t.y()):"";
+        text(g,fit(tr("trip_status",t.boxes(),t.type().slots(),t.crew(),t.x(),t.z())+height,395),270,146,SOFT);
         button(270,171,193,t.paused()?tr("continue"):tr("pause"),true,view.manager()?
             ()->send("route "+(t.paused()?"resume ":"pause ")+t.id()):null);
         button(470,171,196,tr("pilot"),false,view.manager()?()->send("route auto "+t.id()):null);
@@ -317,12 +340,19 @@ final class LogisticsScreen extends Screen {
         button(270,260,193,tr("supply_map"),false,()->focus(t.x(),t.z(),tr("convoy",t.id())));
         button(470,260,196,tr("recall"),false,view.manager()?()->send("route recall "+t.id()):null);
     }
+    private static String shiftState(Shift job) {
+        if(job.waiting()>0 && job.detail().trip()==0)return tr("batchPickup");
+        if(job.limit()>0 && job.completed()>=job.limit())return tr("batchCompleted");
+        if(job.workers()==0 && job.waiting()==0)return tr("batchIdle");
+        return job.status();
+    }
+
     private void production() {
         left(tr("plants"),RECIPES.length);
         for(var s:view.production()) {
             var r=s.recipe();
             row(r.ordinal(),r.ordinal(),name(r.product)+" · "+s.workers()+" / "+r.team,
-                    s.status()+" · "+label(s.recipient()),r==recipe,()->select(r));
+                    shiftState(s)+" · "+label(s.recipient()),r==recipe,()->select(r));
         }
         if(recipe==null)select(RECIPES[0]);
         var job=view.production().get(recipe.ordinal());
@@ -334,7 +364,8 @@ final class LogisticsScreen extends Screen {
             batches=Math.ceilDiv(100,recipe.quantity);
             if(workers==0)workers=Math.min(recipe.team,view.reserve()+job.workers());
         });
-        text(g,fit(tr("shift_status",job.workers(),recipe.team,job.status()),275),270,102,PAPER);
+        text(g,fit(tr("shift_status",job.workers(),recipe.team,shiftState(job)),275),270,102,PAPER);
+        if(hit(mx,my,270,99,275,14))tip=job.status();
         end(g,d.workers()>0?tr("left",ProductionPlan.time(d.left())):tr("full",ProductionPlan.time(d.seconds())),666,102,SOFT);
         box(g,270,115,396,3,DEEP);box(g,270,115,396*job.progress()/100,3,SEA);
         boolean mill=recipe==Recipe.MILL && "long".equals(board.profile());
@@ -345,6 +376,7 @@ final class LogisticsScreen extends Screen {
         if(mill)text(g,fit(tr("flour",(long)d.rear()*recipe.quantity,d.lost()),395),270,137,SOFT);
         int y=mill?150:140;
         Recipe supplier=null;
+        if(plan.inputs().isEmpty())text(g,tr("batchDry"),270,y,SOFT);
         for(var cost:plan.inputs().entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
             var k=cost.getKey();
             int stock=selected(0).available().getOrDefault(k,0);
@@ -366,8 +398,15 @@ final class LogisticsScreen extends Screen {
                 button(495,144,171,tr("supply_map"),false,()->focus(x,z,d.trip()>0?tr("convoy",d.trip()):site(step.site())));
             }
         }
-        text(g,fit(batches==0?tr("one_batch",recipe.quantity,ProductionPlan.time(plan.firstSeconds())):
-                tr("units_per_batch",recipe.quantity,batches,plan.output()),395),270,177,PAPER);
+        // The depot shares one cycle across recipes except for accelerated opening batches.
+        int regular=view.production().stream().mapToInt(s->s.detail().seconds()).max().orElse(d.seconds());
+        int duration=SupplyForecast.productionSeconds(plan,recipe,workers,regular);
+        String output=batches==0?tr("one_batch",recipe.quantity,workers==0?"—":ProductionPlan.time(plan.firstSeconds())):
+                tr("units_per_batch",recipe.quantity,batches,plan.output());
+        String total=workers==0?tr("batchNoStaff"):batches==0?"":tr("batchTime",ProductionPlan.time(duration));
+        text(g,fit(output,386-len(total)),270,177,PAPER);
+        end(g,total,666,177,workers==0 || supplier!=null?GOLD:SEA);
+        if(hit(mx,my,270,173,396,16))tip=output+" · "+(workers==0?tr("batchHold"):tr("batchRisk"));
         number(270,198,193,tr("workers"),""+workers,n->workers=Math.clamp(workers+n,0,recipe.team));
         number(470,198,196,tr("receiver"),label(recipient),n->recipient=cycle(recipient,n,false));
         number(270,238,193,tr("limit"),batches==0?tr("unlimited"):""+batches,
@@ -379,8 +418,15 @@ final class LogisticsScreen extends Screen {
         String action=workers==0?tr("dismiss"):tr("assign",plan.output(),recipient,ProductionPlan.time(plan.firstSeconds()));
         button(270,282,396,lock.isEmpty()?action:lock,true,lock.isEmpty()?
                 ()->send("store production "+recipe+" "+workers+" "+recipient+" "+batches+" "+jobPriority):null);
-        text(g,tr("delivery",view.reserve(),plan.staffLeft()),270,310,SOFT);
-        hint(plan.staffLeft()==0?tr("no_driver"):mill?tr("mill_hint"):tr("plan_hint"));
+        var dest=selected(recipient);
+        if(dest!=null && workers>0) {
+            int free=dest.slots()-dest.used();
+            int slots=Math.ceilDiv(plan.output(),Logistics.units(recipe.product));
+            text(g,fit(tr("batchFree",recipient,free,slots),395),270,305,slots>free?GOLD:SOFT);
+        }
+        text(g,fit(tr("staff",view.reserve(),plan.staffLeft()),395),270,318,SOFT);
+        hint(plan.staffLeft()==0?tr("no_driver"):supplier!=null?tr("batchDelay"):
+                mill?tr("mill_hint"):batches>0?tr("batchRisk"):tr("plan_hint"));
     }
 
     private void focus(int x,int z,String title) {
@@ -513,7 +559,17 @@ final class LogisticsScreen extends Screen {
         }
         text(g,tr("slots",Logistics.slots(goods)),270,231,GOLD);
         text(g,tr("quartermaster"),465,105,SOFT);
-        text(g,fit(view.quartermaster(),195),465,120,PAPER);
+        text(g,fit(view.roster().contains(view.quartermaster())?view.quartermaster():tr("noOfficer"),195),465,120,PAPER);
+        String modeName=Texts.get("rear."+view.mode().name().toLowerCase(Locale.ROOT));
+        text(g,fit(tr("modeSummary",modeName,view.goals().size()),201),465,217,GOLD);
+        if(!view.goals().isEmpty()) {
+            var next=view.goals().getFirst();
+            String goal=Texts.get("rear."+next.request().goal().name().toLowerCase(Locale.ROOT));
+            text(g,fit(tr("rank",next.request().priority())+" · "+goal,201),465,230,PAPER);
+            String state=RearDesk.status(next);
+            text(g,fit(state,201),465,243,SOFT);
+            if(hit(mx,my,465,228,201,27))tip=goal+" · "+state;
+        }
         number(465,143,201,tr("candidate"),candidate==null?tr("remove"):candidate,d->{
             int i=Math.floorMod((candidate==null?-1:view.roster().indexOf(candidate))+1+d,view.roster().size()+1)-1;
             candidate=i<0?null:view.roster().get(i);
@@ -548,6 +604,11 @@ final class LogisticsScreen extends Screen {
                 newDepot=false;
             }
             view=next;
+            if(initialRecipe!=null) {
+                select(initialRecipe);
+                scroll=Math.max(0,initialRecipe.ordinal()-4);
+                initialRecipe=null;
+            }
             if(candidate!=null && !view.roster().contains(candidate)) {
                 candidate=null;
                 removedCandidate=true;

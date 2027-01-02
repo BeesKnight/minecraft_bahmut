@@ -49,9 +49,14 @@ final class BuilderRigTest {
                         assertEquals(1f,matrix.determinant(),.001f);
                     });
                     for (var leg:new BuilderRig.Limb[]{pose.leftLeg(),pose.rightLeg()}) {
-                        float sole=leg.end().transformPosition(new Vector3f(0,2.25f,0)).y;
-                        assertTrue(sole<=.001f);
-                        if (!moving) assertEquals(0f,sole,.001f);
+                        // The long toe swings downwards when the boot tilts. Check both ends
+                        // of both sole edges using the shared near/distant boot dimensions.
+                        for (int corner=0;corner<4;corner++) {
+                            float x=(corner&1)==0?-2:2, z=(corner&2)==0?-3.46f:2.26f;
+                            float sole=leg.end().transformPosition(new Vector3f(x,2.25f,z)).y;
+                            assertTrue(sole<=.001f);
+                            if (!moving) assertEquals(0f,sole,.001f);
+                        }
                     }
                 }
             }

@@ -23,6 +23,12 @@ public final class SupplyForecast {
         return new Batch(count,recipe.quantity*count,Map.copyOf(inputs),reserve+assigned-workers,time);
     }
 
+    /** The opening batch can use an accelerated cycle. Use a regular cycle for later batches. */
+    public static int productionSeconds(Batch plan,Recipe recipe,int workers,int regularCycle) {
+        if(workers<=0)return -1;
+        return plan.firstSeconds()+Math.ceilDiv((plan.batches()-1)*recipe.team*regularCycle,workers);
+    }
+
     /** Available stock only. Stretchers have priority and can reduce the actual cargo space. */
     public record Load(int boxes,int capacity,int stretchers,int minimumLeft,int crewLimit) {}
     public static Load load(Map<Item,Integer> available,int wagons,boolean heavy,int limit) {

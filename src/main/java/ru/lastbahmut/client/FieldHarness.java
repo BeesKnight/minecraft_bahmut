@@ -39,11 +39,11 @@ public final class FieldHarness {
     @SubscribeEvent
     public static void attach(EntityRenderersEvent.AddLayers event) {
         if (event.getRenderer(EntityType.CREEPER) instanceof LivingEntityRenderer<?,?> r)
-            equip(r,"body",coat(false));
+            equip(r,"body",1.94f,0,coat(false));
         if (event.getRenderer(EntityType.WITCH) instanceof LivingEntityRenderer<?,?> r)
-            equip(r,"body",coat(true));
+            equip(r,"body",1.94f,0,coat(true));
         if (event.getRenderer(EntityType.SPIDER) instanceof LivingEntityRenderer<?,?> r)
-            equip(r,"body1",new Piece[]{
+            equip(r,"body1",-1.38f,0,new Piece[]{
                     box(WOOL,-5.24f,-4.24f,-4.8f,10.48f,5.63f,9.6f),
                     box(LEATHER,-5.43f,-4.43f,-1,10.86f,8.7f,2),
                     box(PIPING,-5.32f,.64f,-4.86f,10.64f,.85f,9.72f),
@@ -52,7 +52,7 @@ public final class FieldHarness {
             });
         if (event.getRenderer(EntityType.RAVAGER) instanceof LivingEntityRenderer<?,?> r)
             // The body is pitched by +90 degrees. Local Y runs aft, Z points up.
-            equip(r,"body",new Piece[]{
+            equip(r,"body",0,1.81f,new Piece[]{
                     box(WOOL,-7.31f,-6,1.8f,14.62f,20,11.55f),
                     box(LEATHER,-7.64f,1.1f,-7.35f,15.28f,2.9f,21.04f),
                     box(PIPING,-7.48f,-6.1f,1.62f,14.96f,20.2f,1.13f),
@@ -74,21 +74,24 @@ public final class FieldHarness {
     }
 
     private static <T extends LivingEntity,M extends EntityModel<T>> void equip(
-            LivingEntityRenderer<T,M> renderer,String bone,Piece[] pieces) {
+            LivingEntityRenderer<T,M> renderer,String bone,float dy,float dz,Piece[] pieces) {
         if (!(renderer.getModel() instanceof HierarchicalModel<?> model)) return;
         ModelPart root=model.root();
-        if (root.hasChild(bone)) renderer.addLayer(new Layer<>(renderer,root,root.getChild(bone),pieces));
+        if (root.hasChild(bone)) renderer.addLayer(new Layer<>(renderer,root,root.getChild(bone),dy,dz,pieces));
     }
 
     private static final class Layer<T extends LivingEntity,M extends EntityModel<T>> extends RenderLayer<T,M> {
         private final ModelPart root,body;
         private final Piece[] pieces;
+        private final float dy,dz;
 
-        Layer(LivingEntityRenderer<T,M> renderer,ModelPart root,ModelPart body,Piece[] pieces) {
+        Layer(LivingEntityRenderer<T,M> renderer,ModelPart root,ModelPart body,float dy,float dz,Piece[] pieces) {
             super(renderer);
             this.root=root;
             this.body=body;
             this.pieces=pieces;
+            this.dy=dy/16;
+            this.dz=dz/16;
         }
 
         @Override public void render(PoseStack pose,MultiBufferSource buffers,int light,T actor,
@@ -107,7 +110,7 @@ public final class FieldHarness {
             }
             // The same band follows the animated body even at distance. Keep all faces,
             // limbs and the witch's potion hand free of human head or arm attachments.
-            if (tag.sergeant()) trim=BRASS;
+            if (tag.stripes()) trim=BRASS;
             int count=Minecraft.getInstance().getEntityRenderDispatcher().distanceToSqr(actor)<40*40?pieces.length:3;
             int overlay=LivingEntityRenderer.getOverlayCoords(actor,0);
             var out=buffers.getBuffer(UniformLayers.CLOTH);
@@ -119,6 +122,12 @@ public final class FieldHarness {
                     Piece piece=pieces[i];
                     int color=piece.color==WOOL?wool:piece.color==PIPING?trim:piece.color;
                     piece.cube.compile(pose.last(),out,light,overlay,color);
+                }
+                // Copy the same fitted collar once for officers, twice for generals.
+                // The spider's band climbs its abdomen, the ravager's runs along local Z.
+                for (int i=0;i<tag.commandBands();i++) {
+                    pose.translate(0,dy,dz);
+                    pieces[2].cube.compile(pose.last(),out,light,overlay,i==0?BRASS:0xffffefbb);
                 }
             } finally { pose.popPose(); }
         }
