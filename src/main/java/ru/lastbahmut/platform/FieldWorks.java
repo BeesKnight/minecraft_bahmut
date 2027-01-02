@@ -471,6 +471,7 @@ final class FieldWorks {
         sites.add(site);
         Construction.project(level,site,sites);
         stakes.remove(player);
+        m.returns.action(m,m.s.team.get(player),ru.lastbahmut.core.ReturnWatch.Action.BUILD);
         return "Укрытие готово · "+x+" / "+z;
     }
 

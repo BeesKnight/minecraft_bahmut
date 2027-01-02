@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.function.IntPredicate;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.maps.BattleMap;
@@ -25,6 +26,7 @@ public final class PassengerRoad {
     private final int[] previous;
     private final boolean[] own;
     private final IntPredicate neutral;
+    private final BiPredicate<Stop,Stop> clear;
 
     public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
                          IntPredicate supplied,IntPredicate neutral) {
@@ -33,7 +35,13 @@ public final class PassengerRoad {
 
     public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
                          IntPredicate supplied,IntPredicate neutral,long departure) {
+        this(map,x,z,bridge,preparing,supplied,neutral,departure,(a,b)->true);
+    }
+
+    public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
+                         IntPredicate supplied,IntPredicate neutral,long departure,BiPredicate<Stop,Stop> clear) {
         this.map=map;
+        this.clear=clear;
         this.departure=departure;
         this.x=x;
         this.z=z;
@@ -46,21 +54,68 @@ public final class PassengerRoad {
         Arrays.fill(previous,-1);
         own=new boolean[previous.length];
         for(int i=0;i<own.length;i++)own[i]=(!preparing || i<3) && supplied.test(i);
-        origin=Grid.slot((int)x,(int)z,map);
-        if(!inside(x,z) || !own[origin] && !approach(origin))return;
+        origin=junction(x,z);
+        if(!inside(x,z) || !access(Grid.slot((int)x,(int)z,map)) || !access(origin))return;
         previous[origin]=origin;
-        var queue=new ArrayDeque<Integer>();
-        queue.add(origin);
-        while(!queue.isEmpty()) {
-            int current=queue.remove();
+        // A closed central crossing costs two extra turns of 360 m each. Count actual
+        // metres, otherwise a western destination can cross the same bank three times.
+        double[] distance=new double[own.length];
+        Arrays.fill(distance,Double.POSITIVE_INFINITY);
+        distance[origin]=0;
+        var settled=new boolean[own.length];
+        while(true) {
+            int current=-1;
+            for(int i=0;i<distance.length;i++)if(!settled[i] && previous[i]>=0 && (own[i] || i==origin)
+                    && (current<0 || distance[i]<distance[current]))current=i;
+            if(current<0)break;
+            settled[current]=true;
             for(int next:new int[]{current+3,current-3,current-1,current+1}) {
-                if(next<0 || next>=previous.length || previous[next]!=-1 || !edge(current,next))continue;
+                if(next<0 || next>=previous.length || settled[next] || !edge(current,next))continue;
                 if(!own[next] && !approach(next))continue;
+                var from=current==origin?new Stop(x,z):new Stop(road(current),row(current));
+                var path=new ArrayList<Stop>();
+                connect(path,from,current,next,own[next]?row(next):stop(next).z());
+                double candidate=distance[current]+metres(from,path);
+                if(candidate>=distance[next])continue;
+                distance[next]=candidate;
                 previous[next]=current;
-                if(own[next])queue.add(next);
             }
         }
     }
+
+    /** Test whole stretches, including the gaps between two otherwise safe junctions. */
+    public static BiPredicate<Stop,Stop> avoid(List<Campaign.Unit> units) {
+        var enemy=units.stream().filter(u->!u.human()).toList();
+        return (a,b)->{
+            double dx=b.x()-a.x(),dz=b.z()-a.z(),length2=dx*dx+dz*dz;
+            for(var u:enemy) {
+                double x=u.x()-a.x(),z=u.z()-a.z();
+                double t=length2==0?0:Math.clamp((x*dx+z*dz)/length2,0,1);
+                x-=t*dx;z-=t*dz;
+                if(x*x+z*z<48*48)return false;
+            }
+            return true;
+        };
+    }
+
+    private double metres(Stop from,List<Stop> path) {
+        double distance=0;
+        for(var next:path) {
+            if(!clear.test(from,next))return Double.POSITIVE_INFINITY;
+            distance+=Math.hypot(next.x()-from.x(),next.z()-from.z());
+            from=next;
+        }
+        return distance;
+    }
+
+    // The sector boundary precedes the water. Use the actual bank for route planning,
+    // while still checking possession of the sector in which the passenger stands.
+    private int junction(double px,double pz) {
+        int slot=Grid.slot((int)px,(int)pz,map);
+        return slot/3==river && pz<map.point("bridge").z()+.5?slot-3:slot;
+    }
+
+    private boolean access(int slot) {return own[slot] || approach(slot);}
 
     private boolean inside(double px,double pz) {
         return px>0 && px<map.width() && pz>0 && pz<map.length();
@@ -75,13 +130,17 @@ public final class PassengerRoad {
         if(Math.abs(a-b)==1)return a/3==b/3 && own[a] && own[b];
         if(!own[a] && b!=a-3 || !own[b] && a!=b-3)return false;
         if(Math.max(a,b)/3!=river)return true;
-        return a%3==0 || bridge && a%3==1;
+        return a%3==0 || a%3==1 && (bridge || own[a-1] && own[b-1]);
+    }
+
+    private boolean reachable(int i) {
+        return previous[i]>=0 && route(stop(i))!=null;
     }
 
     private int rear(int lane,int sector) {
         if(lane<0 || lane>2)return -1;
         for(int i=Math.min(sector,own.length/3-1)*3+lane;i>=3;i-=3)
-            if(previous[i]>=0)return i;
+            if(reachable(i))return i;
         return -1;
     }
 
@@ -90,7 +149,7 @@ public final class PassengerRoad {
         double distance=Double.POSITIVE_INFINITY;
         for(int i=3;i<previous.length;i++)if(previous[i]>=0 && own[i]) {
             double d=Math.hypot(road(i)-road(slot),row(i)-row(slot));
-            if(d<distance) {distance=d;best=i;}
+            if(d<distance && reachable(i)) {distance=d;best=i;}
         }
         return best;
     }
@@ -100,7 +159,7 @@ public final class PassengerRoad {
     public int front(Campaign.Assignment squad,int operation) {
         if(preparing)return -1;
         int requested=-1;
-        if(squad!=null) {
+        if(squad!=null && (!squad.action().equals("follow") || Math.hypot(squad.x()-x,squad.z()-z)>24)) {
             boolean follow=squad.action().equals("follow");
             int px=follow?squad.x():squad.targetX(),pz=follow?squad.z():squad.targetZ();
             int target=rear(Grid.lane(px,map.width()),Grid.sector(pz,map.length()));
@@ -109,8 +168,8 @@ public final class PassengerRoad {
         }
         boolean complete=true;
         for(boolean supplied:own)if(!supplied){complete=false;break;}
-        if(operation>=3 && operation<own.length && !complete) {
-            int target=rear(operation%3,operation/3);
+        if(operation>=3 && operation<own.length) {
+            int target=rear(operation%3,complete?own.length/3-1:operation/3);
             if(target>=0)return target;
             requested=operation;
         }
@@ -119,9 +178,9 @@ public final class PassengerRoad {
             if(target>=0)return target;
         }
         int best=-1;
-        for(int i=3;i<previous.length;i++)if(previous[i]>=0 && own[i] && (best<0 || i/3>best/3
-                || i/3==best/3 && Math.abs(road(i)-x)<Math.abs(road(best)-x)))best=i;
-        if(best<0)for(int lane:new int[]{1,0,2})if(previous[lane+3]>=0)return lane+3;
+        for(int i=previous.length-1;i>=3;i--)if(own[i] && (best<0 || i/3==best/3
+                && Math.abs(road(i)-x)<Math.abs(road(best)-x)) && reachable(i))best=i;
+        if(best<0)for(int lane:new int[]{1,0,2})if(reachable(lane+3))return lane+3;
         return best;
     }
 
@@ -158,38 +217,48 @@ public final class PassengerRoad {
 
     public Route route(Stop end) {
         if(!inside(end.x(),end.z()))return null;
-        int goal=Grid.slot((int)end.x(),(int)end.z(),map);
-        if(previous[goal]<0 || !own[goal] && end.z()>row(goal)-55)return null;
+        int goal=junction(end.x(),end.z());
+        if(!access(Grid.slot((int)end.x(),(int)end.z(),map)) || previous[goal]<0
+                || !own[goal] && end.z()>row(goal)-55)return null;
         var slots=new ArrayDeque<Integer>();
         for(int i=goal;i!=origin;i=previous[i])slots.addFirst(i);
         int current=origin;
         boolean ford=false;
         var path=new ArrayList<Stop>();
-        double u=x,v=z;
+        Stop from=new Stop(x,z);
         for(int next:slots) {
-            boolean across=current/3==next/3;
-            if(across && Math.abs(v-row(current))>1)path.add(new Stop(road(current),row(current)));
-            if(!across && Math.abs(u-road(current))>1)path.add(new Stop(road(current),v));
-            if(!across && Math.max(current,next)/3==river && current%3==0)ford=true;
-            u=road(next);
-            v=row(next);
-            if(next!=goal || across)path.add(new Stop(u,v));
+            ford|=connect(path,from,current,next,next==goal?end.z():row(next));
+            from=path.getLast();
             current=next;
         }
         // Enter the fortress by its gate. Cutting diagonally towards the hospital
         // would drive the ambulance straight into the outside wall.
-        if(Math.abs(end.x()-road(goal))>8 && Math.abs(end.z()-v)>8)
-            path.add(new Stop(road(goal),end.z()));
-        path.add(end);
+        if(Math.abs(end.z()-from.z())>1 && Math.abs(end.x()-from.x())>1) {
+            if(Math.abs(from.x()-road(goal))>1)path.add(new Stop(road(goal),from.z()));
+            if(Math.abs(end.x()-road(goal))>1)path.add(new Stop(road(goal),end.z()));
+        }
+        if(path.isEmpty() || !end.equals(path.getLast()))path.add(end);
         return itinerary(path,ford);
     }
 
-    private Route itinerary(List<Stop> path,boolean ford) {
-        double distance=0,u=x,v=z;
-        for(Stop p:path) {
-            distance+=Math.hypot(u-p.x(),v-p.z());
-            u=p.x();v=p.z();
+    private boolean connect(List<Stop> path,Stop from,int a,int b,double endZ) {
+        boolean across=a/3==b/3;
+        if(Math.abs(from.x()-road(a))>1 && (!across || Math.abs(from.z()-row(a))>1))
+            path.add(new Stop(road(a),from.z()));
+        if(across) {
+            if(Math.abs(from.z()-row(a))>1)path.add(new Stop(road(a),row(a)));
+            path.add(new Stop(road(b),row(b)));
+            return false;
         }
+        boolean ford=Math.max(a,b)/3==river && (a%3==0 || !bridge);
+        if(ford && a%3==1)path.addAll(PassengerTrip.bypass(map,a<b));
+        path.add(new Stop(road(b),endZ));
+        return ford;
+    }
+
+    private Route itinerary(List<Stop> path,boolean ford) {
+        double distance=metres(new Stop(x,z),path);
+        if(!Double.isFinite(distance))return null;
         return new Route(List.copyOf(path),(int)Math.ceil(distance),ford,PassWeather.delay(departure,x,z,path,0));
     }
 }

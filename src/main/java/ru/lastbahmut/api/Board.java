@@ -12,6 +12,10 @@ public record Board(String phase, String profile, String variant, int difficulty
                        int deliveries, int reserve, int food, int material, int shells, int mail, int orders) {
         public static final Desk NONE=new Desk(false,false,false,0,0,0,0,0,0,0,0,0,0,0,0);
     }
+    public Mark returnPoint() {
+        for(var mark:marks)if(mark.kind.equals("return"))return mark;
+        return null;
+    }
     public record Mark(int x, int z, String label, int color, String kind) {
         public static final int ALLY=0xff63c5ef;
         public boolean friendlyFlag() {return kind.equals("flag") && color==ALLY;}

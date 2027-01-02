@@ -109,7 +109,7 @@ public final class FrontClient {
             OrderWheel.check(mc);
             if (mc.screen instanceof OperationsScreen screen) {
                 screen.update(old);
-                if(open && board.desk().here())screen.select(7);
+                if(open && board.desk().here() && !board.field().casualty())screen.select(7);
             }
             else if(mc.screen instanceof RideScreen screen)screen.refresh();
             else if ((mc.screen instanceof LogisticsScreen || mc.screen instanceof WithdrawalScreen)
@@ -137,7 +137,7 @@ public final class FrontClient {
             FieldTarget.release(Minecraft.getInstance());
             while (OPEN.consumeClick()) {
                 if(!Minecraft.getInstance().isWindowActive() || FieldBindings.blocked(OPEN))continue;
-                var target=FieldTarget.aimed(Minecraft.getInstance());
+                var target=board!=null && board.field().casualty()?null:FieldTarget.aimed(Minecraft.getInstance());
                 if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
                 else Link.command(-1,"menu");
             }
@@ -297,10 +297,11 @@ public final class FrontClient {
             String obstacle=capture!=null && capture.blocked()?capture.action():null;
             String hint=alerts.hint(danger,careHint(),obstacle,net.minecraft.Util.getMillis());
             var wagon=board.field().hamlet();
-            if(hint==null && showHints && wagon!=null && wagon.near())
+            boolean fieldHints=showHints && !board.field().casualty();
+            if(hint==null && fieldHints && wagon!=null && wagon.near())
                 hint=OPEN.getTranslatedKeyMessage().getString()+" · Последний обоз · "+wagon.status();
-            if(hint==null && showHints && !mc.player.isUsingItem())hint=tip(mc);
-            if(hint==null && showHints && !board.field().mail().hint().isEmpty())
+            if(hint==null && fieldHints && !mc.player.isUsingItem())hint=tip(mc);
+            if(hint==null && fieldHints && !board.field().mail().hint().isEmpty())
                 hint=SPOT.getTranslatedKeyMessage().getString()+" · "+board.field().mail().hint();
             if(board.station().contains("В ЭФИРЕ"))text(g,fit(board.station(),u-20),14,41,RED);
             SoloHud.draw(g,board);

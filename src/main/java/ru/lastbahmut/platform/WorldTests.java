@@ -397,6 +397,7 @@ public final class WorldTests {
         m.s.mapVersion=m.map.version();
         m.s.team.put(id,new Match.Member("Commander"));
         for(var other:others)m.s.team.put(Match.id(other),new Match.Member(other.getGameProfile().getName()));
+        for(var member:m.s.team.values())member.number=++m.s.nextMember;
         m.start();
         return m;
     }
@@ -837,6 +838,89 @@ public final class WorldTests {
         System.out.println("LB-ESCORT PASS six passengers + two wounded + reload + disconnect");
     }
 
+    private static void ambulance(GameTestHelper test) {
+        var world=test.getLevel();
+        var rider=passenger(test,"AmbulanceDriver");
+        var patient=passenger(test,"Stretcher");
+        var party=java.util.List.of(rider,patient);
+        var m=winterParty(rider,patient);
+        for(int x=450;x<=511;x++)for(int z=90;z<=210;z++) {
+            world.setBlock(new BlockPos(x,63,z),Blocks.SNOW_BLOCK.defaultBlockState(),2);
+            for(int y=64;y<=67;y++)world.setBlock(new BlockPos(x,y,z),Blocks.AIR.defaultBlockState(),2);
+        }
+        buildArea(world,m,450,511,90,210);
+        var id=Match.id(rider);
+        String casualty=Match.id(patient);
+        m.s.team.get(id).kit="medic";
+        for(var p:party) {
+            world.addNewPlayer(p);
+            Participants.enter(world,p,m,m.s.team.get(Match.id(p)));
+            p.setPos(500.5,64,p==rider?100.5:101.5);
+        }
+        var wounded=m.s.team.get(casualty);
+        Medics.wound(world,patient,m,wounded);
+        Orders.execute(world,rider,m,Medics.prompt(world,rider,m).aidCommand());
+        for(int i=0;i<60;i++)Medics.tick(world,m,party);
+        Orders.execute(world,rider,m,Medics.prompt(world,rider,m).carryCommand());
+        String cmd="ride aid hospital "+casualty;
+        String answer=Orders.execute(world,rider,m,cmd);
+        test.assertTrue(TransportService.mounted(rider) && Medics.status(m,wounded).contains("до остановки"),
+                "No ETA aboard the ambulance: "+answer);
+        int stock=m.campaign.materials(),deadline=wounded.down;
+        var holding=party.stream().map(p->new Campaign.Player(Match.id(p),500,100,false)).toList();
+        var gate=m.map.point("hospital");
+        int elapsed=0;
+        while(m.s.transport.aboard(rider) && elapsed<400) {
+            if(elapsed==20) {
+                Orders.execute(world,rider,m,"pause on");
+                m.s.transport.suspend(rider);
+                Medics.clear(world,m);
+                var paused=m.bytes();
+                m.restore(paused);
+                // No bearer at resume. Drop the stretcher on solid ground, never at seat height.
+                m.s.transport.cancelOnResume(m,id);
+                var injury=m.s.team.get(casualty).injury;
+                test.assertTrue(!m.s.transport.aboard(rider) && injury.care.lead()==null && injury.y==64
+                        && world.getBlockState(BlockPos.containing(injury.x,63,injury.z)).isSolid(),
+                        "Offline bearer left the patient above the road");
+                // Same checkpoint, this time the driver returned before resuming.
+                m.restore(paused);
+                wounded=m.s.team.get(casualty);
+                Orders.execute(world,rider,m,"pause off");
+                test.assertTrue(id.equals(wounded.injury.care.lead()) && m.s.transport.aboard(rider),
+                        "A returning driver lost the stretcher");
+            }
+            if(elapsed==30) {
+                // Script a pass through the admission area while the physical seat is still occupied.
+                rider.setPos(gate.x()+.5,64,gate.z()+.5);
+                Medics.anchorStretcher(m,rider);
+            }
+            Medics.tick(world,m,party);
+            test.assertTrue(wounded.injury.care.bed()==null && wounded.down==deadline-elapsed-1 && stock==m.campaign.materials(),
+                    "A passing seat bought a bed, or the clock stopped at "+elapsed);
+            m.campaign.tick(holding,m.s.transport.presence(m));
+            m.s.transport.update(world,m,party);
+            elapsed++;
+            if(elapsed==21)test.assertTrue(TransportService.mounted(rider),"Ambulance did not resume");
+        }
+        test.assertTrue(!rider.isPassenger() && Math.hypot(rider.getX()-gate.x(),rider.getZ()-gate.z())<16
+                && id.equals(wounded.injury.care.lead()),"Ambulance failed to reach the ward: "+rider.position());
+        rider.setPos(gate.x()+.5,64,gate.z()-5.5);
+        Medics.anchorStretcher(m,rider);
+        Medics.tick(world,m,party);
+        test.assertTrue(wounded.injury.care.bed()!=null && m.campaign.materials()==stock-2,
+                "Admission on foot did not bill two materials");
+        Medics.tick(world,m,party);
+        test.assertTrue(m.campaign.materials()==stock-2,"Double charge for admission");
+        Medics.clear(world,m);
+        m.s.transport.clear();
+        for(var p:party) {
+            Participants.leave(p);
+            world.removePlayerImmediately(p,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        }
+        System.out.println("LB-AMBULANCE PASS pause, absent/returned bearer, no bill aboard, one admission after "+elapsed+" ticks");
+    }
+
     private static void relief(GameTestHelper test) {
         var world=test.getLevel();
         var first=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"LeadMedic"));
@@ -858,6 +942,7 @@ public final class WorldTests {
         test.assertTrue(offer.aidCommand().equals("aid bandage p"+Match.id(patient))
                 && offer.aidCommand().equals(competing.aidCommand()),"No shared dressing target");
         int a=first.getInventory().countItem(Items.PAPER),b=second.getInventory().countItem(Items.PAPER);
+        Orders.execute(world,patient,m,"giveup");
         Orders.execute(world,first,m,offer.aidCommand());
         test.assertTrue(Medics.status(m,wounded).contains("Commander") && Medics.status(m,wounded).contains("3 с"),
                 "No helper or ETA");
@@ -865,6 +950,8 @@ public final class WorldTests {
         for(int i=0;i<60;i++)Medics.tick(world,m,players);
         test.assertTrue(first.getInventory().countItem(Items.PAPER)==a-1 && second.getInventory().countItem(Items.PAPER)==b
                 && wounded.down==ru.lastbahmut.medical.MedicalStation.EVACUATION_TICKS,"Two dressings billed");
+        test.assertTrue(Orders.execute(world,patient,m,"giveup confirm").contains("заново") && wounded.down>0,
+                "Pre-dressing refusal applied after stabilization");
         var npc=m.campaign.units().stream().filter(Campaign.Unit::human).findFirst().orElseThrow().id();
         m.campaign.seated(npc,500.5,103.5,-1);
         m.campaign.killed(npc);
@@ -898,8 +985,15 @@ public final class WorldTests {
         Medics.tick(world,m,players);
         test.assertTrue(wounded.injury.waitingForBed && wounded.injury.care.bed()==null && wounded.down==before-1,
                 "Evacuation clock paused in a queue");
+        Orders.execute(world,patient,m,"leave");
+        test.assertTrue(m.s.departed.get(Match.id(patient))==wounded && Match.id(second).equals(wounded.injury.care.lead()),
+                "Patient exit severed the stretcher");
+        Orders.execute(world,second,m,"leave ");
+        test.assertTrue(wounded.injury.care.lead()==null && wounded.injury.care.partner()==null,
+                "Bearer left without releasing the stretcher");
+        Orders.execute(world,first,m,"leave");
+        test.assertTrue(!m.campaign.rescue().busy(Match.id(first)),"Absent medic kept the soldier");
         Medics.clear(world,m);
-        for(var player:players)Participants.leave(player);
         replacement(test,first,second);
         forwardPost(test,second);
         for(var player:players)world.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
@@ -912,9 +1006,11 @@ public final class WorldTests {
         var first=passenger(test,"ForwardRider");
         world.addNewPlayer(first);
         var players=java.util.List.<net.minecraft.server.level.ServerPlayer>of(first,second);
-        int slowest=0;
+        int slowest=0,lastAction=0;
         for(int index=3;index<=5;index++) {
             var m=winterParty(first,second);
+            var events=new java.util.ArrayList<String>();
+            m.returns=new ReturnEvents(events::add);
             var flag=m.map.flags().get(index);
             int x=flag.x(),z=flag.z();
             for(var p:players) {
@@ -942,14 +1038,21 @@ public final class WorldTests {
                 var original=world.getBlockState(obstacle);
                 if(trial==3)world.setBlock(obstacle,Blocks.STONE.defaultBlockState(),2);
                 var patient=m.s.team.get(Match.id(first));
+                events.clear();
+                patient.falls=(index-3)*4+trial;
                 int wx=x+trial*15,wz=z+220-trial*40;
                 first.setPos(wx+.5,64,wz+.5);
                 Medics.wound(world,first,m,patient);
+                var view=Views.forPlayer(first,m);
+                var post=view.returnPoint();
+                test.assertTrue(post!=null && post.z()==site.z() && (trial!=3 || post.x()!=obstacle.getX())
+                        && view.field().care().giveUpCost().contains("резерва")
+                        && Views.forPlayer(second,m).returnPoint()==null,"Private post forecast missing or leaked: "+post);
                 int ticks=0;
                 var holding=java.util.List.of(new Campaign.Player(Match.id(first),wx,wz,false),assault.getLast());
                 while(first.isSpectator() && ticks<90*20) {
                     Medics.tick(world,m,players);
-                    if(first.isSpectator())m.campaign.tick(holding,java.util.List.of());
+                    m.campaign.tick(holding,java.util.List.of());
                     ticks++;
                 }
                 var at=first.blockPosition();
@@ -957,13 +1060,38 @@ public final class WorldTests {
                         && at.getZ()==site.z() && Math.abs(at.getX()-x)<=16 && at.getY()==site.y()
                         && (trial!=3 || !at.equals(obstacle)),"Expected forward post near "+site+" at "+at+" after "+ticks);
                 slowest=Math.max(slowest,ticks);
+                test.assertTrue(events.size()==1 && events.getFirst().contains("/post answer=arrived reason=- ms="+ticks*50)
+                        && Views.forPlayer(first,m).returnPoint()==null,"Spawn counted as action: "+events);
                 if(trial==3)world.setBlock(obstacle,original,2);
+                // A scripted casualty waits two blocks from the post. Count a completed dressing, not the click.
+                second.setPos(at.getX()+.5,64,at.getZ()+2.5);
+                Medics.wound(world,second,m,m.s.team.get(Match.id(second)));
+                if(!first.getInventory().contains(new net.minecraft.world.item.ItemStack(Items.PAPER)))
+                    first.getInventory().add(new net.minecraft.world.item.ItemStack(Items.PAPER));
+                String aid=Medics.prompt(world,first,m).aidCommand();
+                test.assertTrue(aid.equals("aid bandage p"+Match.id(second)),"No wounded partner at the post: "+aid);
+                Orders.execute(world,first,m,aid);
+                var acting=java.util.List.of(new Campaign.Player(Match.id(first),at.getX(),at.getZ(),true));
+                for(int care=0;care<105;care++) {
+                    if(care==50 && trial==1)m.restore(m.bytes());
+                    Medics.tick(world,m,players);
+                    m.campaign.tick(acting,java.util.List.of());
+                    m.returns.tick(m,players);
+                    if(care<99)test.assertTrue(events.size()==1,"Incomplete dressing counted: "+events);
+                }
+                test.assertTrue(events.size()==2 && events.getLast().endsWith("/post answer=active reason=care ms="+(ticks+100)*50),
+                        "First action not observed exactly once: "+events);
+                lastAction=Math.max(lastAction,ticks+100);
+                events.forEach(System.out::println);
                 Medics.clear(world,m);
+                second.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
+                second.setHealth(second.getMaxHealth());
+                second.setPos(x+.5,64,z+.5);
             }
             for(var p:players)Participants.leave(p);
         }
         world.removePlayerImmediately(first,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-        System.out.println("LB-POST PASS 12 returns across three posts, max "+slowest+" ticks");
+        System.out.println("LB-POST PASS 12 returns across three posts, max "+slowest+" ticks, scripted dressing by "+lastAction);
     }
 
     private static void replacement(GameTestHelper test,FakePlayer first,FakePlayer second) {
@@ -976,6 +1104,8 @@ public final class WorldTests {
             var member=m.s.team.get(Match.id(p));
             Participants.enter(world,p,m,member);
             Medics.wound(world,p,m,member);
+            test.assertTrue(Medics.prompt(world,p,m).giveUpCost().contains("резерв пуст"),
+                    "No warning about an empty reserve");
             Orders.execute(world,p,m,"giveup");
             test.assertTrue(member.down>0 && Medics.prompt(world,p,m).giveUpCommand().equals("giveup confirm"),
                     "Single click cost a life");
@@ -1316,6 +1446,7 @@ public final class WorldTests {
             protectedSeat(test);
             woundedEscort(test);
             relief(test);
+            ambulance(test);
         }
         for (var player:players) {
             Orders.execute(world,player,m,"leave");

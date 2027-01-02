@@ -19,6 +19,9 @@ public final class Chronicle {
     public static final class Contribution {
         private int bandages,revivals,admissions,discharges,loads,boxes,returned,marks;
 
+        // A discharge may be credited long after the helper left. Count only hands-on care.
+        public int directCare() {return bandages+revivals+admissions;}
+
         public List<String> report() {
             var result=new ArrayList<String>();
             if(bandages+revivals>0)result.add("Перевязок "+bandages+" · подъёмов "+revivals);

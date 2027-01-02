@@ -27,9 +27,25 @@ class RadioFramesTest {
         assertFalse(frames.allow(30,true,false,false,false));
         assertTrue(frames.waiting());
         assertFalse(frames.allow(30+RadioState.TIMEOUT,true,false,false,false));
-        frames.keyUp();
+        frames.observeInput(true,false);
         assertFalse(frames.waiting());
         assertTrue(frames.allow(31+RadioState.TIMEOUT,true,false,false,false));
+    }
+
+    @Test void syntheticKeyUpDuringMapOrAltTabDoesNotUnlockSpeech() {
+        frames.press();
+        frames.acknowledge(100);
+        frames.release(true,30);
+        frames.released();
+        frames.observeInput(false,false);
+        assertTrue(frames.waiting());
+        assertFalse(frames.allow(40,false,false,false,false));
+        frames.observeInput(true,true);
+        assertTrue(frames.waiting());
+        assertFalse(frames.allow(42+RadioState.TIMEOUT,true,false,false,false));
+        frames.observeInput(true,false);
+        assertFalse(frames.waiting());
+        assertTrue(frames.allow(43+RadioState.TIMEOUT,true,false,false,false));
     }
 
     @Test void localRouteResumesAfterAReleaseReplyOrTimeout() {
@@ -49,7 +65,7 @@ class RadioFramesTest {
         frames.acknowledge(100);
         frames.reset(true);
         assertFalse(frames.allow(10,true,false,false,false));
-        frames.keyUp();
+        frames.observeInput(true,false);
         frames.press();
         assertFalse(frames.allow(11,true,false,false,false));
     }

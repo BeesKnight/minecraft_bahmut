@@ -3,6 +3,8 @@ package ru.lastbahmut.voice;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -76,6 +78,80 @@ class RadioStateTest {
         assertTrue(state.recipients(sender,tx,id -> "east").isEmpty());
         state.leave(sender);
         assertNull(state.transmission(sender,2));
+    }
+
+    @Test void returningToAnOldFrequencyCannotReviveTheOldSentenceOrTurnItIntoProximitySpeech() {
+        squad.keySet().forEach(state::join);
+        press(sender,true,"west",1);
+        var tx=state.transmission(sender,1);
+        assertEquals("",press(sender,true,"east",2));
+        assertNull(state.transmission(sender,3));
+        var blocked=state.capture(sender,3);
+        assertNotNull(blocked);
+        assertTrue(state.recipients(sender,blocked,squad::get).isEmpty());
+        assertTrue(state.recipients(sender,tx,squad::get).isEmpty());
+        assertEquals("",press(sender,true,"west",4));
+        assertNull(state.transmission(sender,4));
+        press(sender,false,"west",5);
+        assertNull(state.capture(sender,5));
+        assertEquals("west",press(sender,true,"west",6));
+        assertNotEquals(tx.stream(),state.transmission(sender,6).stream());
+    }
+
+    @Test void channelLossBetweenHeartbeatsSilencesTheRouteUntilTimeout() {
+        squad.keySet().forEach(state::join);
+        press(sender,true,"west",1);
+        var tx=state.transmission(sender,1);
+        assertTrue(state.recipients(sender,tx,id->null).isEmpty());
+        assertFalse(state.microphone(sender,tx,2,true));
+        assertNull(state.transmission(sender,2));
+        assertNotNull(state.capture(sender,RadioState.TIMEOUT));
+        assertNull(state.capture(sender,1+RadioState.TIMEOUT));
+    }
+
+    @Test void stationRequiresRecentSpeechNotOnlyTheRoutingKey() {
+        state.join(sender);
+        press(sender,true,"west",0);
+        var tx=state.transmission(sender,1);
+        assertFalse(state.transmitting(sender,1));
+        assertTrue(state.microphone(sender,tx,2,true));
+        assertTrue(state.transmitting(sender,3));
+        press(sender,true,"west",40);
+        assertFalse(state.microphone(sender,tx,50,true));
+        assertFalse(state.transmitting(sender,2+RadioState.TIMEOUT));
+        var renewed=state.transmission(sender,3+RadioState.TIMEOUT);
+        assertTrue(state.microphone(sender,renewed,4+RadioState.TIMEOUT,true));
+        assertTrue(state.transmitting(sender,4+RadioState.TIMEOUT));
+        assertTrue(state.microphone(sender,renewed,5+RadioState.TIMEOUT,false));
+        assertFalse(state.transmitting(sender,6+RadioState.TIMEOUT));
+        state.microphone(sender,renewed,7+RadioState.TIMEOUT,true);
+        press(sender,false,"west",8+RadioState.TIMEOUT);
+        assertFalse(state.transmitting(sender,9+RadioState.TIMEOUT));
+    }
+
+    @Test void releaseDuringRecipientLookupCannotLeakOrReopenThePreviousStream() throws Exception {
+        squad.keySet().forEach(state::join);
+        press(sender,true,"west",1);
+        var tx=state.transmission(sender,1);
+        var started=new CompletableFuture<Void>();
+        var resume=new CompletableFuture<Void>();
+        var lookup=CompletableFuture.supplyAsync(()->state.recipients(sender,tx,id->{
+            if(sender.equals(id)) {
+                started.complete(null);
+                resume.orTimeout(3,TimeUnit.SECONDS).join();
+            }
+            return squad.get(id);
+        }));
+        try {
+            started.get(3,TimeUnit.SECONDS);
+            press(sender,false,"west",2);
+            press(sender,true,"west",3);
+        } finally {
+            resume.complete(null);
+        }
+        assertTrue(lookup.get(3,TimeUnit.SECONDS).isEmpty());
+        assertFalse(state.microphone(sender,tx,4,true));
+        assertFalse(state.transmitting(sender,5));
     }
 
     @Test void pulseExtendsTheSameStreamUntilReleaseOrTimeout() {

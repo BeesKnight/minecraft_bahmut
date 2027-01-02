@@ -70,13 +70,14 @@ final class TransportService {
         // A departure ordered in the same frame as the solo signal moves only on the next tick.
         return c.preparationLeft()>0 && !c.startsNextTick();
     }
-    private static PassengerRoad roads(Match m,ServerPlayer p) {
+    private static PassengerRoad roads(Match m,ServerPlayer p,List<Campaign.Unit> units) {
         var c=m.campaign;
         var flags=c.objectives();
         return new PassengerRoad(m.map,p.getX(),p.getZ(),c.bridgeOpen(),preparing(c),slot->{
             var at=flags.get(slot);
             return c.friendlyAt(at.x(),at.z()) && c.roadSafe(at.x(),at.z());
-        },slot->flags.get(slot).owner().equals("neutral") && flags.get(slot).progress()==0,m.time());
+        },slot->flags.get(slot).owner().equals("neutral") && flags.get(slot).progress()==0,m.time(),
+                PassengerRoad.avoid(units));
     }
     private static boolean safeRoad(Match m,double x,double z) {
         var c=m.campaign;
@@ -92,7 +93,8 @@ final class TransportService {
     private static List<Trip> trips(Match m,ServerPlayer player,Medics.Ambulance ambulance) {
         var c=m.campaign;
         var id=Match.id(player);
-        var road=roads(m,player);
+        var units=c.units();
+        var road=roads(m,player,units);
         var options=new ArrayList<Trip>();
         if(ambulance!=null) {
             for(var ward:ambulance.wards()) {
@@ -111,13 +113,12 @@ final class TransportService {
         var operation=c.operation(id);
         int target=operation==null || operation.target()==null?-1:operation.target().index();
         var squads=c.assignments(id);
-        var units=squads.isEmpty()?List.<Campaign.Unit>of():c.units();
         var home=PassengerTrip.destination(m.map,0,0,false,true);
         for(var squad:squads) {
             if(c.solo()!=null && c.solo().escort()==squad.id())continue;
-            int index=road.front(squad,target);
             boolean follows="follow".equals(squad.action());
             var guards=follows?guards(m,player,units,squad.id()):List.<Long>of();
+            int index=road.front(guards.isEmpty()?squad:null,target);
             long wounded=c.rescue().patients().stream().filter(t->t.squad()==squad.id()).count();
             String seats=follows?guards.size()+" едут · "+wounded+" ранены":"К отряду · без охранения";
             String reason=follows && guards.isEmpty()?"Соберите отряд в 24 м":"";
@@ -245,7 +246,8 @@ final class TransportService {
         }
         if(r==null)return "Не хватает места для повозки. Выйдите на широкую дорогу.";
         var bench=r.bench();
-        if(!safeRoad(m,r.x(),r.z()) || !safeRoad(m,bench.x(),bench.z()) || !clear(level,r.x(),r.z()))
+        if(!safeRoad(m,r.x(),r.z()) || !safeRoad(m,bench.x(),bench.z())
+                || !passable(level,r.x(),r.z()) || !passable(level,bench.x(),bench.z()))
             return "Посадка перекрыта. Нужен ровный участок со свободным проходом.";
         if(!s.mount(level,p,r))return "Сиденье недоступно. Дождитесь остановки или выберите другой рейс.";
         p.stopUsingItem();
@@ -257,6 +259,10 @@ final class TransportService {
     }
 
     boolean aboard(ServerPlayer player){return rides.containsKey(Match.id(player));}
+    int rideSeconds(String id,long tick) {
+        var ride=rides.get(id);
+        return ride==null?-1:ride.leaving()?0:ride.seconds(tick);
+    }
     static boolean mounted(ServerPlayer p){return p.getVehicle()!=null && p.getVehicle().getTags().contains("lb.passenger");}
     boolean embarked(long id) {return rides.values().stream().anyMatch(r->r.guards().contains(id));}
     List<Campaign.Presence> presence(Match m) {
@@ -298,8 +304,7 @@ final class TransportService {
             if(seat!=null && seat.isAlive() && p.getVehicle()!=seat)r.leave();
             var live=wagons.stream().filter(v->v.id()==r.vehicle()).findFirst().orElse(null);
             var result=r.advance(m.map,m.campaign.navigation(),m.campaign.bridgeOpen(),live,
-                    (x,z)->clear(level,x,z) && level.noCollision(new AABB(x-.32,65,z-.32,x+.32,67,z+.32)),
-                    (x,z)->safeRoad(m,x,z),m.time());
+                    (x,z)->passable(level,x,z),(x,z)->safeRoad(m,x,z),m.time());
             if(result!=Result.MOVING || !mount(level,p,r)) {
                 if(result!=Result.ARRIVED && "long".equals(System.getProperty("lastbahmut.smoke")))
                     System.out.println("LB-ROAD exit "+result+" position "+r.x()+" "+r.z()+" passenger="+p.isPassenger());
@@ -349,6 +354,10 @@ final class TransportService {
         return true;
     }
 
+    private static boolean passable(ServerLevel level,double x,double z) {
+        return clear(level,x,z) && level.noCollision(new AABB(x-.32,65,z-.32,x+.32,67.25,z+.32));
+    }
+
     private static boolean clear(ServerLevel level,double x,double z) {
         var floor=BlockPos.containing(x,63,z);
         if(!level.hasChunkAt(floor))return false;
@@ -392,12 +401,12 @@ final class TransportService {
         // and keep the escort on its own bank, never on a destroyed span.
         String id=Match.id(p);
         var r=rides.remove(id);
+        Medics.disconnect(m,id,r);
         if(r==null)return;
         var seat=seats.remove(id);
         if(seat!=null){if(p.getVehicle()==seat)p.stopRiding();seat.discard();}
         for(var guard:r.guards())m.campaign.seated(guard,r.safeX(),r.safeZ(),-1);
         if(clear(level,r.safeX(),r.safeZ()))p.teleportTo(r.safeX(),64,r.safeZ());
-        Medics.anchorStretcher(m,p);
     }
 
     /** A planned break discards only the projected seat, including when a player logs out. */
@@ -410,6 +419,7 @@ final class TransportService {
 
     void cancelOnResume(Match m,String id) {
         var r=rides.remove(id);
+        Medics.disconnect(m,id,r);
         if(r==null)return;
         for(var unit:r.guards())m.campaign.seated(unit,r.safeX(),r.safeZ(),-1);
         var member=m.s.team.get(id);

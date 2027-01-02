@@ -10,6 +10,16 @@ import java.util.List;
 /** Only the dedicated test profile can open this disposable save. Launch twice to test restart. */
 @EventBusSubscriber(modid="lastbahmut",value=Dist.DEDICATED_SERVER)
 public final class SmokeServer {
+    public static void wound(net.minecraft.server.MinecraftServer server,java.util.UUID id) {
+        server.execute(()->{
+            var level=server.getLevel(MatchServer.FRONT);
+            var match=Match.of(level);
+            var player=server.getPlayerList().getPlayer(id);
+            if(match.active() && player!=null && player.level()==level && match.s.team.containsKey(id.toString()))
+                Medics.wound(level,player,match,match.s.team.get(id.toString()));
+        });
+    }
+
     /** Set up the state after identification. The actual send still goes through the client key mapping. */
     public static void observation(net.minecraft.server.MinecraftServer server,java.util.UUID scout) {
         server.execute(()->{

@@ -15,6 +15,69 @@ class PassengerRoadTest {
     private static final BattleMap MAP=BattleMap.load("long");
     private static final double X=500.5,Z=100.5;
 
+    @Test void boardingAnEscortAtTheVillageUsesItsOperationInsteadOfTheCurrentStop() {
+        var escort=new Campaign.Assignment(31,498,699,500,696,"follow");
+        var roads=new PassengerRoad(MAP,X,695.5,false,false,i->i<6 || i%3==0 && i<=21,i->false);
+        assertEquals(21,roads.front(escort,21));
+        assertEquals(5,roads.front(escort,5));
+        assertEquals(21,roads.front(escort,-1));
+        var secured=new PassengerRoad(MAP,X,695.5,true,false,i->true,i->false);
+        assertEquals(27,secured.front(escort,3));
+        assertEquals(29,secured.front(escort,5));
+    }
+
+    @Test void aPatrolBetweenSafePostsCutsTheExpressOrMakesItTakeAnotherOwnedLane() {
+        var hostile=new Campaign.Unit(8,false,"archer",4,X+47,995,10,X,995);
+        var clear=PassengerRoad.avoid(List.of(hostile));
+        var roads=new PassengerRoad(MAP,X,Z,true,false,i->i<3 || i%3==1,i->false,0,clear);
+        assertEquals(4,roads.front(null,13));
+        assertNull(roads.route(roads.stop(7)));
+        drive(roads.route(roads.stop(4)),true);
+        var bypass=new PassengerRoad(MAP,X,Z,true,false,i->i<15,i->false,0,clear);
+        assertEquals(13,bypass.front(null,13));
+        var route=bypass.route(bypass.stop(13));
+        assertTrue(route.metres()>2600);
+        drive(route,true);
+        var friendly=new Campaign.Unit(2,true,"archer",4,X,995,10,X,995);
+        var direct=new PassengerRoad(MAP,X,Z,true,false,i->i<15,i->false,0,PassengerRoad.avoid(List.of(friendly)));
+        assertEquals(2095,direct.route(direct.stop(13)).metres());
+    }
+
+    @Test void nearBankUsesTheActualRiverInsteadOfTheEarlierSectorBoundary() {
+        var origin=new Stop(X,2510.5);
+        var roads=new PassengerRoad(MAP,origin.x(),origin.z(),false,false,i->true,i->false);
+        var north=roads.route(roads.stop(13));
+        var south=roads.route(roads.stop(16));
+        assertFalse(north.ford());
+        assertTrue(south.ford());
+        assertTrue(south.seconds()>55);
+        assertTrue(south.path().contains(new Stop(140.5,2450.5)));
+        assertTrue(south.path().contains(new Stop(140.5,2650.5)));
+        assertEquals(north.seconds(),drive(north,false,origin),2);
+        assertEquals(south.seconds(),drive(south,false,origin),2);
+        var blocked=new PassengerRoad(MAP,origin.x(),origin.z(),false,false,i->i!=16,i->false);
+        assertNull(blocked.route(blocked.stop(13)));
+        var lostFord=new PassengerRoad(MAP,origin.x(),origin.z(),false,false,i->i!=12,i->false);
+        assertNull(lostFord.route(lostFord.stop(16)));
+    }
+
+    @Test void theWesternLaneDoesNotDoubleBackToTheBrokenBridgeAfterUsingTheFord() {
+        var roads=new PassengerRoad(MAP,X,Z,false,false,i->true,i->false);
+        var west=roads.route(roads.stop(27));
+        assertTrue(west.ford());
+        assertEquals(4955,west.metres());
+        drive(west,false);
+    }
+
+    @Test void aSafeJunctionDoesNotGuaranteeASafePlatformFiftyFiveMetresBeforeIt() {
+        var enemy=new Campaign.Unit(2,false,"archer",4,X,680,10,X,680);
+        var roads=new PassengerRoad(MAP,X,Z,true,false,i->i<5,i->false,0,PassengerRoad.avoid(List.of(enemy)));
+        assertNotNull(roads.route(new Stop(X,750.5)));
+        assertNull(roads.route(roads.stop(4)));
+        assertEquals(3,roads.front(null,4));
+        drive(roads.route(roads.stop(3)),true);
+    }
+
     @Test void splitFrontUsesTheSquadThenThePlanAndNeverReturnsToTheFirstVillageByDefault() {
         var roads=new PassengerRoad(MAP,X,Z,false,false,i->i<6 || i%3==0 && i<=21,i->false);
         var west=new Campaign.Assignment(31,500,110,160,3970,"hold");
@@ -149,7 +212,7 @@ class PassengerRoadTest {
     private static void drive(PassengerRoad.Route route,boolean intact) {
         drive(route,intact,new Stop(X,Z));
     }
-    private static void drive(PassengerRoad.Route route,boolean intact,Stop origin) {
+    private static int drive(PassengerRoad.Route route,boolean intact,Stop origin) {
         var nav=new Navigation(MAP);
         nav.bridge(intact);
         var ride=PassengerTrip.scheduled(MAP,nav,origin.x(),origin.z(),route,"До поста",List.of(11L,12L),-142);
@@ -167,10 +230,10 @@ class PassengerRoadTest {
             if(result==Result.ARRIVED) {
                 assertEquals(route.path().getLast().z(),ride.z(),3);
                 assertTrue(tick/20<480);
-                return;
+                return Math.ceilDiv(tick+1,20);
             }
             assertEquals(Result.MOVING,result,"Недоступная остановка "+ride.x()+" / "+ride.z());
         }
-        fail("Рейс не доехал");
+        return fail("Рейс не доехал");
     }
 }

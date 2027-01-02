@@ -139,8 +139,11 @@ public final class Campaign {
         return accepting() && solo!=null && solo.aid(this,army,x,z,reachable);
     }
     public BattleMap.Point reinforcementPost(double x,double z,java.util.function.Predicate<BattleMap.Point> safe) {
+        return reinforcementPost(x,z,-1,safe);
+    }
+    public BattleMap.Point reinforcementPost(double x,double z,int lane,java.util.function.Predicate<BattleMap.Point> safe) {
         return preparationLeft()>0 ? reinforcementPoint() :
-                ru.lastbahmut.solo.Relay.select(front,army,time,x,z,reinforcementPoint(),
+                ru.lastbahmut.solo.Relay.select(front,army,time,x,z,reinforcementPoint(),lane,
                     pos->friendlyAt(pos.x(),pos.z()) && !withdrawal.closed(pos.x(),pos.z()) && safe.test(pos));
     }
     public boolean roadSafe(double x,double z) {
@@ -318,6 +321,13 @@ public final class Campaign {
     }
 
     public record Capture(int x,int z,int radius,String title,String action,int progress,int total,boolean blocked) {}
+
+    public boolean securing(double x,double z) {
+        if(!accepting() || time<battleAt || !inside(x,z))return false;
+        var f=front.flag(Grid.slot((int)x,(int)z,map));
+        return f.owner()!=HUMAN && f.challenger()==HUMAN && !f.disputed()
+                && (f.planting()>0 || f.progress()>0) && Math.hypot(f.x-x,f.z-z)<=12;
+    }
 
     /** Nearby players need the capture state, never the positions or number of hidden defenders. */
     public Capture captureNear(double x,double z) {

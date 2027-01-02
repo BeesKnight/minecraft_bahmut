@@ -49,6 +49,7 @@ final class OperationsScreen extends Screen {
         }
     }
     private int landingTab(){
+        if(!board.paused() && board.field().casualty() && tabs().contains("Медицина"))return tabs().indexOf("Медицина");
         if(tabs()!=WINTER)return 0;
         if(board.field().transport().aboard())return 8;
         return board.desk().here() || board.field().operation()!=null || board.field().hamlet()!=null?7:0;
@@ -74,7 +75,7 @@ final class OperationsScreen extends Screen {
             select(landingTab());panel.squad=0;map.tx=map.tz=-1;panel.limit=board.field().limit();
             if(previous==null || !previous.member() && board.member())map.lens=null;
             map.chart=null;
-        } else if(previous.paused()!=board.paused()) {
+        } else if(previous.paused()!=board.paused() || !previous.field().casualty() && board.field().casualty()) {
             select(landingTab());
         } else if(!previous.field().transport().aboard() && board.field().transport().aboard()) {
             // Return the camera to the road once the server confirms boarding.

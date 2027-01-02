@@ -120,6 +120,8 @@ final class Skirmish {
         var src=event.getSource();
         var m=match(who,src);
         if(m==null)return;
+        if(who.getTags().contains(Actors.ENEMY) && src.getEntity() instanceof ServerPlayer attacker)
+            m.returns.action(m,m.s.team.get(Match.id(attacker)),ru.lastbahmut.core.ReturnWatch.Action.HIT);
         if(who instanceof ServerPlayer p && p.getHealth()>0 && p.getHealth()<=p.getMaxHealth()*.35f) {
             var me=Classes.active(p,m,"viking");
             if(me!=null && me.nextRage<=m.time()) {

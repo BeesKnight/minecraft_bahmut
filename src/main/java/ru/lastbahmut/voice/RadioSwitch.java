@@ -23,7 +23,7 @@ public final class RadioSwitch {
     private static BiConsumer<Long,String> onReply = (pulse,channel) -> {};
 
     public static void onReply(BiConsumer<Long,String> listener) { onReply = listener; }
-    public static boolean transmitting(UUID player) { return SERVER.transmission(player,System.nanoTime())!=null; }
+    public static boolean transmitting(UUID player) { return SERVER.transmitting(player,System.nanoTime()); }
     public static boolean available() {
         var current=voice;
         return current!=null && current.available.getAsBoolean();
@@ -38,18 +38,20 @@ public final class RadioSwitch {
         var current=voice;
         return current!=null && current.keyHeld.getAsBoolean();
     }
-    public static boolean waiting() {
-        if(FRAMES.waiting() && !keyHeld())FRAMES.keyUp();
-        return FRAMES.waiting();
+    public static boolean waiting() {return FRAMES.waiting();}
+    public record Input(long session,boolean available,boolean waiting) {}
+    public static synchronized Input observeInput(boolean inField) {
+        if(FRAMES.waiting())FRAMES.observeInput(inField,keyHeld());
+        return new Input(session,available(),FRAMES.waiting());
     }
     public static long timeout() { return RadioState.TIMEOUT; }
     public static void acknowledged(long deadline) {FRAMES.acknowledge(deadline);}
     public static void endRelease() {FRAMES.released();}
     public static void disconnected() {connected(null,null);}
     public static void reset() {FRAMES.release(keyHeld(),System.nanoTime());}
-    public static Press press(long pulse,boolean held) {
+    public static Press press(long pulse,boolean held,boolean interrupted) {
         if(held)FRAMES.press();
-        else reset();
+        else FRAMES.release(interrupted || keyHeld(),System.nanoTime());
         return new Press(pulse,held);
     }
 

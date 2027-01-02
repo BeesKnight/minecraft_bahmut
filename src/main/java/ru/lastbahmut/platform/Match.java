@@ -33,6 +33,7 @@ final class Match extends SavedData {
         long rageEnd, nextRage;
         transient long aimedAt = -1;
         int kills, orders, falls;
+        ru.lastbahmut.core.ReturnWatch returnWatch;
         Chronicle.Contribution service=new Chronicle.Contribution();
         long nextSignal,signalUntil;
         int signalX,signalZ;
@@ -82,6 +83,7 @@ final class Match extends SavedData {
     MillSession mill;
     Campaign campaign;
     final Actors actors = new Actors();
+    ReturnEvents returns=new ReturnEvents(ru.lastbahmut.core.Playtest.ENABLED?ru.lastbahmut.core.Playtest::log:null);
     final CampaignRescue rescue = new CampaignRescue();
     MillScene scene = new MillScene(s.scene);
     private ServerLevel world;

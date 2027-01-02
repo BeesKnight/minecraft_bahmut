@@ -1,5 +1,8 @@
 package ru.lastbahmut.medical;
 
+import java.util.Set;
+import java.util.function.Supplier;
+
 /**
  * One casualty owns all work on it. The caller advances only while the match runs and supplies
  * reach and inventory checks for the assigned helper. Only a completion event consumes an item.
@@ -52,12 +55,28 @@ public final class FieldCare {
         } else if (player.equals(partner)) partner = null;
     }
 
-    public boolean admit(String place) {
-        if (phase != Phase.STABLE || place.isBlank()) return false;
+    /** Check before allocating beds, so a failed field lift does not waste the last evacuation tick. */
+    public boolean interruptRevive(int remaining, boolean ready) {
+        if (phase != Phase.STABLE || helper == null || ready && (remaining > 1 || work == 1)) return false;
+        release(helper);
+        return true;
+    }
+
+    public boolean canAdmit() {
+        return phase == Phase.STABLE && helper == null;
+    }
+
+    /** Only the winning admission can debit the ward. A failed payment leaves both the
+     * stretcher and the shared set of player/NPC beds untouched. */
+    public Rescue.Supply admit(String place, Set<String> occupied, Supplier<Rescue.Supply> payment) {
+        if (!canAdmit() || place.isBlank() || occupied.contains(place)) return Rescue.Supply.MISSING;
+        var paid = payment.get();
+        if (paid == null || paid == Rescue.Supply.MISSING) return Rescue.Supply.MISSING;
+        occupied.add(place);
         phase = Phase.IN_BED;
         bed = place;
         clear();
-        return true;
+        return paid;
     }
 
     private void clear() {

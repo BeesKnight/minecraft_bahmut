@@ -47,6 +47,26 @@ class TriageTest {
         assertTrue(Triage.matches(new String[]{"aid","revive","p1"},fallback.aidCommand()));
     }
 
+    @Test void aSecondPatientUnderTheCrosshairCannotStealAnOccupiedTarget() {
+        var occupied=new Triage.Target("p1","Илья",300,1,true,false,true,true,true);
+        var far=new Triage.Target("n6","№6",80,9,true,true,false,false,false);
+        var stable=new Triage.Target("p2","Пётр",99,4,true,false,false,true,false);
+        for(var group:List.of(List.of(occupied,stable,far),List.of(far,stable,occupied))) {
+            var offer=Triage.suggest(group,true,true,true);
+            assertEquals("",offer.aidCommand());
+            assertEquals("",offer.carryCommand());
+            assertTrue(offer.aidHint().contains("Илья"));
+            assertTrue(offer.carryHint().contains("Илья"));
+        }
+        assertEquals("aid revive p2",Triage.suggest(List.of(far,stable),true,true,true).aidCommand());
+    }
+
+    @Test void explicitConfirmationCannotBeInferredFromAnUntargetedCommand() {
+        assertFalse(Triage.matches(new String[]{"giveup"},"giveup confirm"));
+        assertTrue(Triage.matches(new String[]{"aid"},"aid bandage n6"));
+        assertTrue(Triage.matches(new String[]{"carry"},"carry lift p1"));
+    }
+
     @Test void assignedStretcherOffersASecondPlaceOnly() {
         var carrying=new Triage.Target("p1","Илья",600,1,false,false,false,true,true);
         var next=Triage.suggest(List.of(carrying),true,true,true);

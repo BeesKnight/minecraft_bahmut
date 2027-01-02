@@ -95,6 +95,14 @@ final class SoloHud {
         }
         int y=board.station().contains("В ЭФИРЕ")?58:41;
         int max=g.guiWidth()-Math.clamp(g.guiWidth()/6,82,132)-25;
+        if(board.field().casualty()) {
+            String aid=FrontClient.OPEN.getTranslatedKeyMessage().getString()+" · Медицина";
+            if(!note.isEmpty() && !note.equals(board.headline()))aid+="   "+note;
+            int w=Math.min(max,len(aid)+18);
+            box(g,7,y,w,17,0xe012201a);
+            text(g,fit(aid,w-14),15,y+4,SEA);
+            return;
+        }
         var ride=board.field().transport();
         String key=FrontClient.ROAD.getTranslatedKeyMessage().getString();
         if(ride.aboard()) {

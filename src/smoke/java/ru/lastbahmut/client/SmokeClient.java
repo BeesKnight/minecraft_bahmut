@@ -24,6 +24,7 @@ public final class SmokeClient {
     private static boolean sprint;
     private static int beforeCrew;
     private static long wheelVersion;
+    private static OperationsScreen.Control refusal;
     private static long requested,orderedStart,radioRevision;
     private static int beforeDeparture;
     private static boolean firstOnBoard;
@@ -807,11 +808,79 @@ public final class SmokeClient {
             case 8 -> {
                 if (board.ticks()<208) return;
                 shot(mc,"field");
+                if(PROFILE.equals("blitz")) {
+                    ru.lastbahmut.platform.SmokeServer.wound(mc.getSingleplayerServer(),mc.player.getUUID());
+                    step(113);return;
+                }
                 if (PROFILE.equals("mill") && Boolean.getBoolean("lastbahmut.fastCheck")) {
                     var server=mc.getSingleplayerServer();
                     server.execute(()->server.tickRateManager().requestGameToSprint(2250));
                 }
                 cmd="save";
+            }
+            case 113 -> {
+                if(!board.field().casualty() || !mc.player.isSpectator())return;
+                if(board.returnPoint()==null || !board.field().care().giveUpCost().contains("резерва"))
+                    throw new IllegalStateException("Missing return point or cost");
+                shot(mc,"wounded");
+                net.minecraft.client.KeyMapping.click(FrontClient.OPEN.getKey());
+                step(114);return;
+            }
+            case 114 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.tab!=4)
+                    throw new IllegalStateException("B did not open the medical tab");
+                shot(mc,"casualty");
+                if(!press(mc,FrontClient.CARRY.getTranslatedKeyMessage().getString()+" · Вернуться в крепости"))return;
+                step(115);return;
+            }
+            case 115 -> {
+                if(board.returnPoint()==null || !board.returnPoint().label().startsWith("Крепость"))
+                    throw new IllegalStateException("Home choice rejected");
+                refusal=((OperationsScreen)mc.screen).visibleControl("Отказаться от помощи…");
+                if(refusal==null) {
+                    if(ticks>wait+120)throw new IllegalStateException("No refusal control");
+                    ((OperationsScreen)mc.screen).mouseScrolled(mc.screen.width-20,mc.screen.height/2.,0,-1);
+                    return;
+                }
+                mc.screen.mouseClicked(refusal.x(),refusal.y(),0);
+                step(119);return;
+            }
+            case 119 -> {
+                if(!board.field().care().giveUpCommand().equals("giveup confirm"))
+                    throw new IllegalStateException("First click did not show a warning");
+                mc.screen.mouseClicked(refusal.x(),refusal.y(),0);
+                step(120);return;
+            }
+            case 120 -> {
+                if(!board.field().care().giveUpCommand().equals("giveup") || !mc.player.isSpectator())
+                    throw new IllegalStateException("Repeat click at the same location did not cancel the refusal");
+                if(!press(mc,"Отказаться от помощи…"))return;
+                step(116);return;
+            }
+            case 116 -> {
+                if(!board.field().care().giveUpCommand().equals("giveup confirm") || !mc.player.isSpectator())
+                    throw new IllegalStateException("No warning before losing a life");
+                shot(mc,"confirm");
+                if(!press(mc,"Подтвердить потерю жизни"))return;
+                step(117);return;
+            }
+            case 117 -> {
+                if(!board.headline().startsWith("Пополнение") || !board.field().care().giveUpCommand().isEmpty())
+                    throw new IllegalStateException("Expected reinforcement after confirmation");
+                mc.setScreen(null);
+                if(Boolean.getBoolean("lastbahmut.fastCheck")) {
+                    var server=mc.getSingleplayerServer();
+                    server.execute(()->server.tickRateManager().requestGameToSprint(320));
+                }
+                step(118);return;
+            }
+            case 118 -> {
+                if(mc.player.isSpectator() || board.field().casualty())return;
+                if(board.returnPoint()!=null || mc.player.getHealth()<=1)
+                    throw new IllegalStateException("Stale location or health after reinforcement");
+                System.out.println("LB-MEDICAL-CLIENT PASS wound, B, fortress, warning, confirmation and return");
+                Link.command(board.revision(),"save");
+                step(9);return;
             }
             case 9 -> {
                 if (PROFILE.equals("mill")) {

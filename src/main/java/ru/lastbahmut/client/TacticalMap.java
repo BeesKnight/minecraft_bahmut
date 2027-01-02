@@ -215,7 +215,7 @@ final class TacticalMap {
         if(b.member())shown.addAll(pins);
         // Place the top priority symbols first, keeping a clear ring around each.
         shown.sort(Comparator.comparingInt(m->m.kind().startsWith("straggler/")?1:switch(m.kind()) {
-            case "priority","desk"->-1;
+            case "priority","desk","return"->-1;
             case "player"->0;
             case "pin","care","intel","wagon","friend"->1;
             case "magnet","flag","hospital","bridge"->2;
@@ -237,7 +237,7 @@ final class TacticalMap {
             }
             int ink=m.color();
             boolean late=m.kind().startsWith("straggler/");
-            if(m.kind().equals("priority")) {
+            if(m.kind().equals("priority") || m.kind().equals("return")) {
                 int halo=mini?5:12;
                 frame(g,a-halo,c-halo,2*halo+1,2*halo+1,INK);
                 corners(g,a-halo,c-halo,2*halo+1,2*halo+1);
@@ -250,7 +250,7 @@ final class TacticalMap {
                 continue;
             }
             int radius=7;
-            boolean compact=!late && lens.scale()<.62 && !m.kind().equals("priority") && !m.kind().equals("desk") && !m.kind().equals("intel") && !m.kind().equals("pin")
+            boolean compact=!late && lens.scale()<.62 && !m.kind().equals("priority") && !m.kind().equals("return") && !m.kind().equals("desk") && !m.kind().equals("intel") && !m.kind().equals("pin")
                     && !m.kind().equals("care") && !m.kind().equals("wagon");
             if(!available(a-radius,c-radius,15,15) && (late||m.kind().equals("wagon")||m.kind().equals("care"))) {
                 for(int[] offset:new int[][]{{0,20},{-21,0},{21,0},{0,-20},{-21,20},{21,20}}) {
@@ -272,7 +272,7 @@ final class TacticalMap {
             }
             badge(g,a,c,radius,INK,ink);
             if(late){box(g,a-1,c-4,3,5,ink);box(g,a-1,c+2,3,2,ink);}
-            else icon(g,m.kind(),a,c,ink);
+            else icon(g,m.kind().equals("return")?"flag":m.kind(),a,c,ink);
             labels.add(new int[]{a-7,c-7,15,15});large.add(new Symbol(m,a,c));
         }
         if(!mini) for(var symbol:large) {

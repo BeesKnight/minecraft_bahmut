@@ -16,7 +16,7 @@ import ru.lastbahmut.military.Army;
 /** One casualty record per missing soldier, never a second active army unit. */
 public final class Rescue {
     public enum Supply {
-        BANDAGE("1 бинт с местного склада"), MATERIAL("2 стройматериала из крепости"), MISSING("нет припасов");
+        BANDAGE("1 бинт с местного склада"), MATERIAL("2 стройматериала из крепости"), MISSING("нет припасов"), DRILL("");
         public final String label;
         Supply(String label){this.label=label;}
     }

@@ -90,6 +90,13 @@ public final class PassengerTrip {
     public static boolean crossing(BattleMap map,double x,double z) {
         return Math.abs(z-map.point("bridge").z()-.5)<=map.riverRadius()+4;
     }
+    static List<Stop> bypass(BattleMap map,boolean southbound) {
+        var first=map.point(southbound?"westA":"westB");
+        var second=map.point(southbound?"westB":"westA");
+        double road=map.point("bridge").x()+.5;
+        return List.of(new Stop(road,first.z()+.5),new Stop(first.x()+.5,first.z()+.5),
+                new Stop(second.x()+.5,second.z()+.5),new Stop(road,second.z()+.5));
+    }
     public long vehicle(){return vehicle;}
     public String title(){return title;}
     public double x(){return x;}
@@ -160,12 +167,9 @@ public final class PassengerTrip {
                     Math.hypot(live.endX-destination().x,live.endZ-destination().z)>6)return Result.ARRIVED;
             path=List.of(new Stop(live.endX,live.endZ));
         } else {
-            if(!open && !detour && (z-b.z())*(path.get(leg).z-b.z())<0) {
-                var north=map.point("westA");
-                var south=map.point("westB");
-                int first=z<b.z()?north.z():south.z(),second=z<b.z()?south.z():north.z();
-                path.addAll(leg,List.of(new Stop(b.x()+.5,first+.5),new Stop(north.x()+.5,first+.5),
-                        new Stop(north.x()+.5,second+.5),new Stop(b.x()+.5,second+.5)));
+            double river=b.z()+.5;
+            if(!open && !detour && (z-river)*(path.get(leg).z-river)<0) {
+                path.addAll(leg,bypass(map,z<river));
                 detour=true;
             }
             var goal=path.get(leg);
@@ -178,7 +182,8 @@ public final class PassengerTrip {
         var seat=bench(nx,nz,heading);
         if(!safeRoad.test(nx,nz) || !safeRoad.test(seat.x,seat.z))return Result.THREAT;
         // A passenger service may wait for a loaded, clear road. A freight wagon has its own timetable.
-        if(!passable.test(nx,nz))return vehicle==0 && ++stalled<=60?Result.MOVING:Result.BLOCKED;
+        if(!passable.test(nx,nz) || !passable.test(seat.x,seat.z))
+            return vehicle==0 && ++stalled<=60?Result.MOVING:Result.BLOCKED;
         if(moved) {
             yaw=heading;
             stalled=0;

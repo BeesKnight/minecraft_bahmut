@@ -215,11 +215,13 @@ public final class MatchServer {
             long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
             String reply = m.s.requests.execute(p.getUUID(),id,rev,before,line,()->{
-                if(line.equals("leave"))m.s.transport.disconnect(level,p,m);
                 String outcome = Orders.execute(level,p,m,line);
                 var who=m.s.team.get(Match.id(p));
                 if(who!=null && (outcome.startsWith("Приказ получен") || outcome.startsWith("Приказ принят")
-                        || outcome.startsWith("Этап добавлен")))who.orders++;
+                        || outcome.startsWith("Этап добавлен"))) {
+                    who.orders++;
+                    m.returns.action(m,who,ru.lastbahmut.core.ReturnWatch.Action.ORDER);
+                }
                 m.s.revision++;
                 return outcome;
             });
@@ -444,6 +446,7 @@ public final class MatchServer {
             c.commanders(m.s.leader,m.s.deputy);
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator() && !m.s.transport.aboard(p))).toList(),m.s.transport.presence(m));
+            m.returns.tick(m,players);
             m.s.hamlet.tick(level,m);
             m.s.transport.update(level,m,players);
             m.rescue.update(level,c,players);

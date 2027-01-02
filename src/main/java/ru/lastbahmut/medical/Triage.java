@@ -7,8 +7,16 @@ import java.util.List;
 public final class Triage {
     private Triage() {}
     public record Prompt(String aidCommand, String aidHint, String carryCommand, String carryHint,
-                         String giveUpCommand) {
-        public static final Prompt NONE = new Prompt("", "", "", "", "");
+                         String giveUpCommand,String giveUpCost) {
+        public static final Prompt NONE = new Prompt("", "", "", "", "", "");
+    }
+
+    /** A confirmation never covers a change in the casualty's condition or the price of a return. */
+    public record Refusal(int seconds,boolean campaign,boolean empty,FieldCare.Phase phase) {
+        public String price() {
+            return "Потеря жизни · "+seconds+" с"+(campaign?" · 1 из резерва":"")
+                    +(empty?" · резерв пуст, придётся ждать":"");
+        }
     }
 
     public record Target(String id, String name, int remaining, double distance2, boolean aimed,
@@ -35,6 +43,10 @@ public final class Triage {
         return patients.stream().filter(t -> carry ? !t.bleeding :
                         t.bleeding || t.aimed || medic && t.canRevive && !t.carrying)
                 .min(Comparator.comparingInt((Target t)->priority(t,carry,medic,bandage,honey))
+                        // The look ray can intersect more than one casualty. The front one wins,
+                        // even when a less visible patient beyond it has a shorter deadline.
+                        .thenComparingDouble(t->t.aimed?t.distance2:0)
+                        .thenComparing(t->t.aimed && !t.occupied && (carry || !t.carrying))
                         .thenComparing(t->!t.bleeding)
                         .thenComparingInt(Target::remaining)
                         .thenComparingDouble(Target::distance2)
@@ -46,8 +58,8 @@ public final class Triage {
         Target carry=choose(patients,true,medic,bandage,honey);
         String action="", hint="", lift="", transport="";
         if(aid!=null) {
-            if(aid.occupied || aid.carrying)hint=aid.name+" · уже помогают";
-            else if(!aid.bleeding && (!medic || !aid.canRevive))hint=aid.name+" · нужны носилки";
+            if(aid.occupied || aid.carrying)hint=aid.title()+" · уже помогают";
+            else if(!aid.bleeding && (!medic || !aid.canRevive))hint=aid.title()+" · нужны носилки";
             else {
                 boolean ready=aid.bleeding?bandage:honey;
                 if(ready)action=aid.aid();
@@ -56,18 +68,19 @@ public final class Triage {
             }
         }
         if(carry!=null) {
-            if(carry.occupied)transport=carry.name+" · носилки заняты";
+            if(carry.occupied)transport=carry.title()+" · носилки заняты";
             else {
                 lift=carry.carry();
                 transport=(carry.carrying?"Помочь нести ":"Взять на носилки ")+carry.title();
             }
         }
-        return new Prompt(action,hint,lift,transport,"");
+        return new Prompt(action,hint,lift,transport,"","");
     }
 
     /** A targeted action can only apply to the advertised identity and phase. */
     public static boolean matches(String[] args,String expected) {
-        return !expected.isEmpty() && (args.length==1 && expected.startsWith(args[0]+" ")
+        return !expected.isEmpty() && (args.length==1 && (args[0].equals("aid") || args[0].equals("carry"))
+                && expected.startsWith(args[0]+" ")
                 || String.join(" ",args).equals(expected));
     }
 }

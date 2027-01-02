@@ -31,7 +31,7 @@ public final class RadioPlugin implements VoicechatPlugin {
         registration.registerEvent(ClientSoundEvent.class, e -> {
             var client=e.getVoicechat();
             if(!RadioSwitch.FRAMES.allow(System.nanoTime(),client.isPushToTalkKeyPressed(),
-                    client.isDisabled() || client.isMuted(),client.getGroup()!=null,e.isWhispering()))e.cancel();
+                    client.isDisconnected() || client.isDisabled() || client.isMuted(),client.getGroup()!=null,e.isWhispering()))e.cancel();
         });
         registration.registerEvent(PlayerConnectedEvent.class, e -> radio.join(e.getConnection().getPlayer().getUuid()));
         registration.registerEvent(PlayerDisconnectedEvent.class, e -> radio.leave(e.getPlayerUuid()));
@@ -49,17 +49,22 @@ public final class RadioPlugin implements VoicechatPlugin {
         if (speaker == null || event.isCancelled()) return;
         var id = speaker.getPlayer().getUuid();
         var radio = RadioSwitch.SERVER;
-        var tx = radio.transmission(id, System.nanoTime());
+        long now=System.nanoTime();
+        var tx=radio.capture(id,now);
         if (tx == null || !event.cancel()) return;
         // Never relay a private group conversation, a whisper, or a disabled speaker.
-        if (!enabled(speaker) || event.getPacket().isWhispering()) return;
+        if (!enabled(speaker) || event.getPacket().isWhispering()) {
+            radio.microphone(id,tx,now,false);
+            return;
+        }
         var listeners = radio.recipients(id, tx, MatchServer::radio, MatchServer::hearsStation);
-        if (listeners.isEmpty()) return;
+        if(!radio.microphone(id,tx,System.nanoTime(),event.getPacket().getOpusEncodedData().length!=0) || listeners.isEmpty())return;
         var packet = event.getPacket().staticSoundPacketBuilder().channelId(tx.stream()).sender(id).build();
         var api = event.getVoicechat();
         for (var receiver : listeners) {
             var target = api.getConnectionOf(receiver);
-            if (enabled(target)) api.sendStaticSoundPacketTo(target, packet);
+            if(radio.transmission(id,System.nanoTime())!=tx)return;
+            if(enabled(target))api.sendStaticSoundPacketTo(target,packet);
         }
     }
 }

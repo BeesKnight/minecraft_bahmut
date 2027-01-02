@@ -44,6 +44,7 @@ final class Orders {
         }
         if (action.equals("leave")) {
             if (me != null) {
+                s.transport.disconnect(level,player,m);
                 if (m.active() && Participants.enrolled(player)) Participants.stash(player,me);
                 if(m.campaign!=null) m.campaign.logistics().dismiss(key);
                 me.field=null;

@@ -222,6 +222,15 @@ final class Views {
                 && h.phase()!=ru.lastbahmut.evacuation.Hamlet.Phase.LOST)
             marks.add(new Mark(h.x(),h.z(),"Последний обоз · "+h.status(),0xffffc66a,"wagon"));
         SoloFront.marks(p,m,marks,firstShift);
+        var care=Medics.prompt(p.serverLevel(),p,m);
+        if(member && (me.down>0 || me.respawn>0) && !care.carryCommand().isEmpty() && m.campaign!=null) {
+            var point=SoloFront.preview(p.serverLevel(),m,p,me.injury);
+            String site=me.injury.returnHome?"Крепость":
+                    point.equals(m.campaign.reinforcementPoint())?"Тыл · пост недоступен":"Передовой пост";
+            String label=site+" · "+point.x()+" / "+point.z();
+            marks.add(new Mark(point.x(),point.z(),label,0xff75edcd,"return"));
+            detail=(me.down>0?"Если погибнете · ":"Сбор · ")+label;
+        }
         var desk=CommandDesk.view(p,m,marks);
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
@@ -236,7 +245,7 @@ final class Views {
                         enabled?m.campaign.directions(id):List.of(),
                         enabled?m.campaign.captureNear(p.getX(),p.getZ()):null,transport,
                         enabled && s.profile.equals("long")?SoloFront.industry(m.campaign):"",
-                        Medics.prompt(p.serverLevel(),p,m),operation,h,
+                        care,operation,h,
                         member && m.campaign!=null && m.campaign.respite(),
                         member && s.paused && !s.stalled && m.campaign!=null?briefing(m,id,post,h):List.of(),
                         member?me.number:0,member && (me.down>0 || me.respawn>0),

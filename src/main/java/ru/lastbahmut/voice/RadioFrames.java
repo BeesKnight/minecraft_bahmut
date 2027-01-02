@@ -30,7 +30,9 @@ final class RadioFrames {
     }
 
     synchronized void released() {releaseUntil=0;}
-    synchronized void keyUp() {waitForKeyUp=false;}
+    synchronized void observeInput(boolean inField,boolean keyHeld) {
+        if(inField && !keyHeld)waitForKeyUp=false;
+    }
     synchronized boolean waiting() {return waitForKeyUp;}
 
     synchronized boolean allow(long now,boolean ptt,boolean disabled,boolean inGroup,boolean whispering) {

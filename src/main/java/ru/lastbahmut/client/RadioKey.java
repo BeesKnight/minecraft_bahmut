@@ -23,8 +23,13 @@ public final class RadioKey {
     public static void register(IEventBus modBus) {
         modBus.addListener((RegisterKeyMappingsEvent event) -> event.register(KEY));
         RadioSwitch.onReply((pulse,frequency) -> {
-            if(control.acknowledge(pulse,frequency,System.nanoTime()))RadioSwitch.acknowledged(control.readyUntil());
-            else if(!control.pressed() && pulse==control.pulse() && frequency.isEmpty())RadioSwitch.endRelease();
+            switch(control.acknowledge(pulse,frequency,RadioSwitch.session(),System.nanoTime())) {
+                case READY -> RadioSwitch.acknowledged(control.readyUntil());
+                case INTERRUPTED -> apply(Minecraft.getInstance(),RadioControl.Action.INTERRUPT);
+                case STALE -> {
+                    if(!control.pressed() && pulse==control.pulse() && frequency.isEmpty())RadioSwitch.endRelease();
+                }
+            }
         });
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> tick());
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
@@ -40,9 +45,10 @@ public final class RadioKey {
     static String status() {
         if(RadioSwitch.waiting())return "Рация · отпустите кнопку речи";
         if(interrupted())return "Рация · эфир завершён";
+        if(control.releaseRequired())return "Рация · отпустите "+keyName();
         if(!control.pressed())return null;
         return (ready()?"● Готово · нажмите речь":"○ Жду частоту")+" · "+
-                FrontClient.board.radio().toUpperCase(java.util.Locale.ROOT);
+                control.channel().toUpperCase(java.util.Locale.ROOT);
     }
 
     static void phrases(Minecraft mc) {
@@ -68,12 +74,15 @@ public final class RadioKey {
             return;
         }
         var board=FrontClient.board;
-        boolean permitted=!RadioSwitch.waiting() && mc.screen==null && mc.getOverlay()==null && mc.isWindowActive()
-                && !OrderWheel.showing() && board!=null && board.member() && board.phase().equals("ACTIVE")
-                && !board.paused();
+        // B can wait for a server reply before the screen opens. End routing at the request.
+        boolean inField=RadioControl.inField(mc.isWindowActive(),mc.screen!=null,mc.getOverlay()!=null,
+                OrderWheel.showing(),FrontClient.OPEN.isDown());
+        var input=RadioSwitch.observeInput(inField);
+        boolean permitted=inField && !input.waiting() && board!=null && board.member()
+                && board.phase().equals("ACTIVE") && !board.paused();
         if(permitted && click && FieldBindings.blocked(KEY))permitted=false;
-        var action=control.tick(permitted,RadioSwitch.available(),click,KEY.isDown(),
-                board==null?"":board.campaignId(),board==null?"":board.radio(),RadioSwitch.session(),System.nanoTime());
+        var action=control.tick(permitted,input.available(),click,KEY.isDown(),
+                board==null?"":board.campaignId(),board==null?"":board.radio(),input.session(),System.nanoTime());
         apply(mc,action);
     }
 
@@ -84,7 +93,8 @@ public final class RadioKey {
             return;
         }
         boolean held=action==RadioControl.Action.PRESS;
-        if(mc.getConnection()!=null)PacketDistributor.sendToServer(RadioSwitch.press(control.pulse(),held));
+        if(mc.getConnection()!=null)PacketDistributor.sendToServer(
+                RadioSwitch.press(control.pulse(),held,action==RadioControl.Action.INTERRUPT));
         if(mc.getConnection()==null)RadioSwitch.reset();
         if(held)interruptedUntil=0;
         if(action==RadioControl.Action.INTERRUPT && mc.player!=null) {

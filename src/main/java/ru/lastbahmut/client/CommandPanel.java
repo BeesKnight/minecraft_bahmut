@@ -970,13 +970,36 @@ final class CommandPanel {
         wrap("Отметьте письма и опубликуйте их у действующего штаба. Без выбора публикуется вся свежая почта.",SOFT);
     }
     private void medics(){
-        relief();
-        key("Помощь рядом");
         var care=board.field().care();
+        boolean casualty=board.field().casualty();
+        if(casualty)wrap(board.headline(),PAPER);
+        else {
+            relief();
+            key("Помощь рядом");
+        }
         if(!care.aidHint().isEmpty())tile(0,1,FrontClient.AID.getTranslatedKeyMessage().getString()+" · "+care.aidHint(),care.aidCommand().isEmpty()?LOCKED:PRIMARY,
                 ()->send(care.aidCommand()));
         if(!care.carryHint().isEmpty())tile(0,1,FrontClient.CARRY.getTranslatedKeyMessage().getString()+" · "+care.carryHint(),care.carryCommand().isEmpty()?LOCKED:DEFAULT,
                 ()->send(care.carryCommand()));
+        if(casualty) {
+            var post=board.returnPoint();
+            if(post!=null) {
+                tile(0,1,post.label(),ACTIVE,()->focus(post.x(),post.z()));
+                wrap(care.carryCommand().equals("carry front")?"Вы выбрали возвращение в крепости.":
+                        "Место пополнения уточним перед высадкой. Если путь опасен, вас отправят в тыл.",SOFT);
+            }
+            if(!care.giveUpCommand().isEmpty()) {
+                wrap(care.giveUpCost(),GOLD);
+                // Keep confirmation away from the original click, including a fast double click.
+                if(care.giveUpCommand().equals("giveup confirm")) {
+                    primary("Продолжить ждать помощь","giveup cancel");
+                    tile(0,1,"Подтвердить потерю жизни",DANGER,()->send(care.giveUpCommand()));
+                } else tile(0,1,"Отказаться от помощи…",DANGER,()->send(care.giveUpCommand()));
+            }
+            relief();
+            if(!care.giveUpCommand().isEmpty())wrap("Перевязка даёт 8 минут на эвакуацию. Медик может вернуть вас в строй в поле.",SOFT);
+            return;
+        }
         if(care.aidHint().isEmpty() && care.carryHint().isEmpty())wrap("Подойдите к раненому на четыре блока.",SOFT);
         wrap("Медик может поднять стабилизированного бойца. Следующий подъём доступен после визита в госпиталь.",SOFT);
         if(!board.profile().equals("mill")){
@@ -984,8 +1007,6 @@ final class CommandPanel {
             primary("Запросить вывоз","rescue");
             for(String s:board.field().rescue())wrap(s,PAPER);
         }
-        if(!care.giveUpCommand().isEmpty())tile(0,1,care.giveUpCommand().equals("giveup confirm")
-                ?"Подтвердить потерю жизни":"Отказаться от помощи…",DANGER,()->send(care.giveUpCommand()));
     }
     private int recipient;
     private void delegate() {

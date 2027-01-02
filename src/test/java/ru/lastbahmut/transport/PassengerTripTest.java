@@ -12,6 +12,16 @@ class PassengerTripTest {
     private static final BattleMap MAP=BattleMap.load("long");
     private static final Gson JSON=new Gson();
 
+    @Test void physicalObstacleAtTheFrontBenchStopsTheRideBeforeItsCentreTouchesTheWall() {
+        var nav=new Navigation(MAP);
+        var trip=PassengerTrip.board(new Vehicle(19,"Обоз","",500.5,701,500,820,0,20,.6),List.of(),-54);
+        var next=new Vehicle(19,"Обоз","",500.5,701.6,500,820,0,20,.6);
+        assertTrue(trip.bench().z()<702.5);
+        assertEquals(Result.BLOCKED,trip.advance(MAP,nav,true,next,(x,z)->z<702.5));
+        assertEquals(701,trip.z());
+        assertTrue(trip.bench().z()<702.5);
+    }
+
     @Test void aDelayedSectionOfRoadDoesNotEjectThePartyOrSkipAnObstacle() {
         var nav=new Navigation(MAP);
         var r=PassengerTrip.express(MAP,nav,500.5,585.5,new Stop(500.5,695.5),"Рейс",List.of(),-45);

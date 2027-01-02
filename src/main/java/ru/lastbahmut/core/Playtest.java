@@ -27,7 +27,7 @@ public final class Playtest {
             if(!ROLES.contains(role))role="unknown";
             if(!MODES.contains(profile))profile="unknown";
         }
-        private String prefix(long tick) {return "LB-PLAY tick="+tick+" participant="+number+" role="+role+" mode="+profile;}
+        String prefix(long tick) {return "LB-PLAY tick="+tick+" participant="+number+" role="+role+" mode="+profile;}
     }
     public static Activity activity(boolean active,boolean casualty,boolean aboard,boolean screen,boolean planning) {
         if(!active)return Activity.INACTIVE;
@@ -67,6 +67,12 @@ public final class Playtest {
 
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String action,String reply) {
+        if(action.equals("giveup") && reply.startsWith("На подтверждение есть 10 с."))return "preview reason=confirmation";
+        if(starts(reply,"Цель или действие изменились","Запросите отказ заново"))return "denied reason=stale";
+        if(starts(reply,"Запрос передан в штаб.","Пополнение в крепости.","Пополнение у безопасного знамени",
+                "Перенос прекращён.","Отказ отменён.","Вы отказались от эвакуации.")
+                || action.equals("carry") && (reply.contains(" • Тащите в одиночку.") || reply.contains(" • Взяли носилки вдвоём.")))
+            return "accepted reason=-";
         if(action.equals("works") && reply.matches("Начало [0-9]+ / [0-9]+ · .*"))return "accepted reason=-";
         if((action.equals("store") || action.equals("facility"))
                 && reply.matches(".+ · [0-9]+ чел[.] · .+ × [0-9]+ → тыл №0 · [0-9]+:[0-9]{2}"))return "accepted reason=-";
