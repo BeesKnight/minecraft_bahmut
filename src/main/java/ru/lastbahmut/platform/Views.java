@@ -252,6 +252,18 @@ final class Views {
             if(status!=null)orders.put(squad,new Board.SquadOrder(
                     m.campaign.squadName(squad),m.campaign.squadEmblem(squad),status));
         }
+        var duty=ArmyDuties.forPlayer(p,m);
+        if(duty!=null)marks.add(new Mark(duty.x(),duty.z(),"",0xffdae7c8,"duty",false,false,
+                duty.key(),List.of()));
+        var outcome=member && m.campaign!=null ? m.campaign.outcome() : null;
+        if(outcome!=null) {
+            var personal=outcome.contributions().get(id);
+            outcome=new ru.lastbahmut.campaign.Campaign.Outcome(outcome.tick(),outcome.winner(),
+                    outcome.people(),outcome.enemies(),outcome.humanLosses(),outcome.enemyLosses(),
+                    outcome.deliveries(),outcome.lostConvoys(),outcome.reserve(),outcome.wounded(),
+                    outcome.rescued(),outcome.spentLives(),outcome.stores(),outcome.objectives(),
+                    personal==null ? Map.of() : Map.of(id,personal));
+        }
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
@@ -283,7 +295,7 @@ final class Views {
                     (me.basicKit?" · запасной меч":""):"",
                 member && m.campaign!=null && Classes.near(p,m),desk,
                 member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
-                offers,boardingOffers(p,offers),Map.copyOf(orders));
+                offers,boardingOffers(p,offers),Map.copyOf(orders),outcome);
     }
     private static Map<UUID,UUID> boardingOffers(ServerPlayer p,List<ru.lastbahmut.api.FieldExchange.Offer> offers) {
         if(offers.isEmpty())return Map.of();
