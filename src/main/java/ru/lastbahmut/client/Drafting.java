@@ -153,6 +153,9 @@ final class Drafting {
         var survey=map.survey();
         var cell=survey==null?null:survey.at(x,z,map.floor());
         if(cell==null)return false;
+        var column=survey.column(x,z);
+        if(column!=null && column.feet()==0 && work!=WorkPreview.Kind.DEBRIS && work!=WorkPreview.Kind.AREA
+                && work!=WorkPreview.Kind.SECTOR)return false;
         var point=new Point(x,cell.y(),z);
         if(drag && work==WorkPreview.Kind.AREA) {
             if(points.size()==2)points.removeLast();
@@ -308,7 +311,7 @@ final class Drafting {
         int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
         for(int x=b.minX();x<=b.maxX();x++)for(int z=b.minZ();z<=b.maxZ();z++) {
             var c=survey.at(x,z,map.floor());
-            if(c==null)return "";
+            if(c==null || c.feature()==ru.lastbahmut.client.cartography.MapSurvey.Feature.IMPASSABLE)return "";
             low=Math.min(low,c.y());
             high=Math.max(high,c.y());
         }

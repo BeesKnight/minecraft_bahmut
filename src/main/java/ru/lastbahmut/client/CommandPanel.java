@@ -1300,7 +1300,8 @@ final class CommandPanel {
             frequencies();
         if(fold(Fold.COMMAND,get("desk.label.command")))commanders();
         if(board.profile().equals("mill"))post(board.field().mail());
-        else if(fold(Fold.STATION,get("desk.label.station")))CampaignMenu.radio(this);
+        else if(fold(Fold.STATION,get("desk.label.station")+(board.broadcasting()?" · "+get("hud.broadcast"):"")))
+            CampaignMenu.radio(this);
     }
 
     private void frequencies(){

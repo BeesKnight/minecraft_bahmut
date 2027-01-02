@@ -313,6 +313,7 @@ final class SoloHud {
         }
         String radio=RadioKey.status();
         if(radio!=null)y=line(g,y,max,FieldIcon.RADIO,radio,RadioKey.ready()?SEA:GOLD);
+        if(board.broadcasting())y=line(g,y,max,FieldIcon.RADIO,get("hud.broadcast"),SEA);
         y=FieldSubtitles.draw(g,y,max);
         y=hint(g,layout,y,prompt(mc,board));
         if(board.field().casualty()) {
@@ -373,6 +374,7 @@ final class SoloHud {
     private static int ride(GuiGraphics g,Board board,int y,int max,int limit) {
         if(y+18>limit)return y;
         var ride=board.field().transport();
+        if(ride.seconds()<0)return line(g,y,max,FieldIcon.ROAD,ride.status(),GOLD);
         String range=get("hud.distance",ride.remaining())+(ride.seconds()>0?" · ≈ "+Board.time(ride.seconds()*20L):"");
         boolean leaving=ride.options().stream().noneMatch(o->o.enabled() && o.action().equals("ride leave"));
         y=strip(g,y,max,FieldIcon.WAGON,ride.title(),range,null,GOLD);

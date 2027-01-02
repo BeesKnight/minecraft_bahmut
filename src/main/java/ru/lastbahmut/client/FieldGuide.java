@@ -40,7 +40,7 @@ final class FieldGuide {
 
     private void firstDelivery(ru.lastbahmut.economy.FirstDelivery.View batch) {
         String name=switch(batch.site()) {
-            case "sawmill" -> get("desk.label.village");
+            case "sawmill" -> get("desk.label.sawmill");
             case "farmEast" -> get("desk.label.east_farm");
             default -> get("desk.label.west_farm");
         };
@@ -50,7 +50,13 @@ final class FieldGuide {
         boolean loss=batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.LOST;
         p.key(get("desk.label.first_batch")+name);
         p.tile(0,1,cargo+" · "+batch.x()+" / "+batch.z(),loss?DANGER:ACTIVE,()->p.focus(batch.x(),batch.z()));
-        String eta=ru.lastbahmut.economy.ProductionPlan.time(batch.seconds());
+        String eta=switch(batch.motion()) {
+            case CALCULATING -> get("map.route.calculating");
+            case NO_PATH -> get("map.route.no_path");
+            case ARRIVED -> get("map.route.arrived");
+            case READY, NONE -> batch.seconds()<0?get("map.route.pending"):
+                    ru.lastbahmut.economy.ProductionPlan.time(batch.seconds());
+        };
         String status=switch(batch.phase()) {
             case PRODUCTION -> batch.status()+(batch.seconds()>0?get("desk.label.production_2")+eta:"");
             case WAITING -> get("desk.label.ready_3")+batch.status();
@@ -61,7 +67,7 @@ final class FieldGuide {
             case LOST -> trip+get("desk.label.lost_with_cargo_inspect_the_ambush_site");
         };
         p.wrap(status,loss?RED:PAPER);
-        if(batch.trip()!=0 && !batch.status().isEmpty())p.wrap(batch.status(),GOLD);
+        if(batch.trip()!=0 && !batch.status().isEmpty() && batch.seconds()>0)p.wrap(batch.status(),GOLD);
     }
 
     private void shared(Board.Operation plan,boolean preparing) {
@@ -246,7 +252,7 @@ final class FieldGuide {
         if(view.aboard())p.wrap(view.title(),GOLD);
         else if(board.field().solo())p.line(get("desk.label.escort_aboard"),Integer.toString(view.guards()),SEA);
         p.wrap(view.status(),PAPER);
-        if(view.aboard()) {
+        if(view.aboard() && view.seconds()>=0) {
             p.line(get("desk.label.remaining")+view.remaining()+get("desk.label.m"),get("desk.label.guards")+view.guards(),SEA);
             if(view.seconds()>0)p.label(get("desk.label.arrival")+Board.time(view.seconds()*20L),SOFT);
         }
@@ -261,7 +267,19 @@ final class FieldGuide {
             p.wrap(option.detail(),active?PAPER:SOFT);
             if(active) {
                 p.line(get("desk.label.from")+option.x()+" / "+option.z(),get("desk.label.to")+option.destinationX()+" / "+option.destinationZ(),GOLD);
-                if(option.enabled())p.primary(option.action().startsWith("ride board ")?get("desk.label.board"):get("desk.label.depart"),option.booking());
+                if(!option.enabled())continue;
+                var frame=board;
+                var offer=ru.lastbahmut.client.interactions.Boarding.find(option,frame.offers(),
+                        frame.campaignId(),frame.revision(),frame.ticks());
+                if(offer.isPresent()) {
+                    p.tile(0,1,get("desk.label.board"),PRIMARY,()->{
+                        if(board!=frame && (board.revision()!=frame.revision()
+                                || !board.campaignId().equals(frame.campaignId())))return;
+                        net.minecraft.client.Minecraft.getInstance().setScreen(new RideScreen(option,offer.get()));
+                    });
+                } else if(ru.lastbahmut.client.interactions.Boarding.planned(option))
+                    p.primary(get("desk.label.depart"),option.booking());
+                else p.wrap(get("map.route.pending"),GOLD);
             }
         }
         if(!view.aboard() && preview()==null) {
