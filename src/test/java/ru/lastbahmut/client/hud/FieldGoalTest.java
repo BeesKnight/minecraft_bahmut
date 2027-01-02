@@ -39,4 +39,13 @@ class FieldGoalTest {
         var hq=new Mark(100,300,"",0,"priority");
         assertSame(hq,FieldGoal.choose(List.of(friendly,hq,mission),false,null,"",false,false,List.of(),-1));
     }
+
+    @Test void classGuidanceOnlyAppearsWhenThereIsNoHigherPriorityGoal() {
+        var duty=new Mark(50,60,"",0,"duty",false,false,"lastbahmut.04.duty.rearm",List.of());
+        assertSame(duty,FieldGoal.choose(List.of(duty),false,null,"",false,false,squads,6));
+        assertSame(mission,FieldGoal.choose(List.of(mission,duty),false,null,"",false,false,squads,6));
+        assertSame(order,FieldGoal.choose(List.of(order,duty),false,null,"",false,false,squads,6));
+        assertSame(personal,FieldGoal.choose(List.of(duty),false,personal,"",false,false,squads,6));
+        assertNull(FieldGoal.choose(List.of(duty),true,null,"",false,false,squads,6));
+    }
 }

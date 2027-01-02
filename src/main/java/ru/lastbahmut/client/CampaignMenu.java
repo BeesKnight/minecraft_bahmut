@@ -3,6 +3,10 @@ package ru.lastbahmut.client;
 import static ru.lastbahmut.client.ui.Texts.get;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.client.planning.PlanText;
+import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.api.Board;
 import static ru.lastbahmut.client.FrontClient.board;
 import static ru.lastbahmut.client.Ink.*;
@@ -102,6 +106,54 @@ final class CampaignMenu {
         p.cmd(0,3,get("desk.label.listen"),"station listen");
         p.cmd(1,3,get("desk.label.transmit"),"station talk");
         p.cmd(2,3,get("desk.label.off"),"station off");
+    }
+
+    static void outcome(CommandPanel p,Campaign.Outcome result) {
+        String title=Component.translatable(result.reasonKey(),result.args().toArray()).getString();
+        p.line(title,Board.time(result.tick()),SEA);
+        p.line(get("outcome.allies"),get("outcome.forces",result.people(),result.humanLosses()),PAPER);
+        p.line(get("outcome.enemies"),get("outcome.forces",result.enemies(),result.enemyLosses()),PAPER);
+        p.line(get("outcome.convoys"),result.deliveries()+" / "+result.lostConvoys(),PAPER);
+        p.line(get("outcome.medical"),result.wounded()+" / "+result.rescued(),PAPER);
+        p.line(get("outcome.reserve"),result.reserve()+" / "+result.spentLives(),PAPER);
+        if(result.contributions().size()==1)personal(p,result.contributions().values().iterator().next());
+        if(!result.objectives().isEmpty() && p.fold(CommandPanel.Fold.OBJECTIVES,get("outcome.objectives")))
+            for(var point:result.objectives())position(p,point);
+        if(!result.stores().isEmpty() && p.fold(CommandPanel.Fold.DEPOTS,get("outcome.stores")))
+            for(var store:result.stores()) {
+                p.key(get("map.depot",store.id())+"  ·  "+store.x()+" / "+store.z());
+                if(!store.open())p.label(get("outcome.closed"),SOFT);
+                if(store.goods().isEmpty())p.label(get("outcome.empty"),SOFT);
+                for(var item:Item.values()) {
+                    int count=store.goods().getOrDefault(item,0);
+                    if(count>0)p.line(PlanText.name(item),Integer.toString(count),PAPER);
+                }
+            }
+    }
+
+    private static void personal(CommandPanel p,Campaign.Contribution contribution) {
+        p.key(get("outcome.personal"));
+        p.line(get("outcome.captures"),Integer.toString(contribution.captures()),SEA);
+        var service=contribution.service();
+        if(service==null)return;
+        p.line(get("outcome.aid"),service.bandages()+" / "+service.revivals(),PAPER);
+        p.line(get("outcome.hospital"),service.admissions()+" / "+service.discharges(),PAPER);
+        p.line(get("outcome.loads"),service.loads()+" / "+service.boxes(),PAPER);
+        p.line(get("outcome.reports"),service.returned()+" / "+service.marks(),PAPER);
+    }
+
+    private static void position(CommandPanel p,Campaign.Objective point) {
+        String name=get(point.magnet()?"outcome.magnet":"outcome.flag",point.x(),point.z());
+        String owner=switch(point.owner()) {
+            case "human" -> get("outcome.human");
+            case "mob" -> get("outcome.mob");
+            default -> get("outcome.none");
+        };
+        String state=point.disabled()?get("outcome.disabled"):owner;
+        if(!point.disabled() && point.progress()>0)state+=" · "+point.progress()+"/"+point.required();
+        if(!point.magnet() && point.owner().equals("human"))
+            state+=" · "+get(point.supplied()?"outcome.supply":"outcome.isolated");
+        p.line(name,state,point.owner().equals("human")?SEA:SOFT);
     }
 
     static void results(CommandPanel p) {

@@ -108,6 +108,18 @@ final class SawmillGame {
         }
     }
 
+    /** Intersect the actual depot itinerary with the gate plane, including any earlier delays. */
+    private static double gateForecast(Routing.Route route,double z) {
+        for(var segment:route.segments()) {
+            double from=segment.from().z(), to=segment.to().z();
+            if(from>z && to<=z) {
+                double fraction=(from-z)/(from-to);
+                return segment.endTick()-segment.ticks()+fraction*(segment.ticks()-segment.delay());
+            }
+        }
+        throw new IllegalStateException("The depot route misses the gate");
+    }
+
     private Run measure(String stage) {
         openVillage();
         var village = match.map.flags().get(4);
@@ -122,10 +134,9 @@ final class SawmillGame {
         var store = match.campaign.logistics().store(0);
         var mill = match.map.point("sawmill");
         var profile = TimberRoute.CART;
-        var route = match.campaign.navigation().routing().route(mill.offset(0,0,9),gate,profile);
-        test.assertTrue(route.status()==Routing.Status.READY,"No route to the gate");
         var full = match.campaign.navigation().routing().route(mill.offset(0,0,9),match.map.spawn(true),profile);
         test.assertTrue(full.status()==Routing.Status.READY,"No route to the depot");
+        double forecastGate=gateForecast(full,gate.z()+.5);
         for (int i=0;i<10000;i++) {
             tick(village.x(),village.z());
             var receipt = delivery();
@@ -144,8 +155,8 @@ final class SawmillGame {
                 for (int j=0;j<20;j++) tick(village.x(),village.z());
                 test.assertTrue(timber()==stock+80 && delivery().equals(receipt),"Duplicate delivery");
                 System.out.printf(Locale.ROOT,"LB-TIMBER %s trip=%d length=%.2f midX=%.2f gateTicks=%d "
-                        +"fullTicks=%d forecastRampGate=%.2f stock=%d->%d depot=%d,%d%n",stage,trip,
-                        distance,crossing,gateAt-loadedAt,unloadedAt-loadedAt,route.ticks(),stock,timber(),
+                        +"fullTicks=%d stock=%d->%d depot=%d,%d%n",stage,trip,
+                        distance,crossing,gateAt-loadedAt,unloadedAt-loadedAt,stock,timber(),
                         store.x(),store.z());
                 test.assertTrue(moving+planning==unloadedAt-loadedAt,"Unclassified delay");
                 test.assertTrue(Math.abs(moving-full.ticks())<=1,"Forecast mismatch "+moving+" / "+full.ticks());
@@ -190,9 +201,12 @@ final class SawmillGame {
                 // The arch is nine blocks wide. The wheel track and wheel rim must fit inside.
                 double offset = Math.abs(cart.x()-gate.x()-.5);
                 test.assertTrue(offset+CarriageFrame.TRACK+.10<=4.5,"Missed gate "+view.position());
-                System.out.printf(Locale.ROOT,"LB-TIMBER %s gate=%.3f,%.3f,%.3f%n",stage,
-                        cart.x(),view.position().y(),cart.z());
                 gateAt = match.time();
+                long elapsed=gateAt-loadedAt;
+                System.out.printf(Locale.ROOT,"LB-TIMBER %s gate=%.3f,%.3f,%.3f elapsed=%d moving=%d planning=%d forecastGate=%.3f%n",
+                        stage,cart.x(),view.position().y(),cart.z(),elapsed,moving,planning,forecastGate);
+                test.assertTrue(elapsed==moving+planning,"Unclassified delay at gate");
+                test.assertTrue(Math.abs(moving-forecastGate)<=1,"Gate forecast mismatch "+moving+" / "+forecastGate);
             }
             if (cart.z()<gate.z()+10 && !projected) {
                 project(cart);

@@ -35,7 +35,7 @@ final class CommandPanel {
     private Board.Mark object;
     private int returnScroll;
     private boolean details,settings,barracks,primaryVisible;
-    enum Fold { GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW }
+    enum Fold { GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW, OBJECTIVES, DEPOTS }
     private final java.util.Set<Fold> expanded=java.util.EnumSet.noneOf(Fold.class);
 
     boolean fold(Fold id,String title) {
@@ -1363,8 +1363,11 @@ final class CommandPanel {
     }
     private void results(boolean mill) {
         key(get("desk.label.outcome"));
-        label(board.headline(),SEA);label(board.detail(),PAPER);
-        wrap(board.advice(),GOLD);
+        if(!mill && board.outcome()!=null)CampaignMenu.outcome(this,board.outcome());
+        else {
+            label(board.headline(),SEA);label(board.detail(),PAPER);
+            wrap(board.advice(),GOLD);
+        }
         if(mill && board.leader()){
             key(get("desk.label.play_again"));
             for(int i=0;i<4;i++)cmd(i%2,2,get(SCENES[i]),"replay "+VARIANTS[i]);
