@@ -29,7 +29,7 @@ class FieldSignalsTest {
         assertNull(context(marks,Board.Workshop.EMPTY,false,Triage.Prompt.NONE,null));
         var wall=new Blueprint(Blueprint.Kind.WALL,101,99,0,1);
         var workshop=new Board.Workshop(List.of(new Planner.Plot(wall,4,50,100,true)),List.of(),
-                0,0,0,false,false,List.of(),List.of(),ru.lastbahmut.api.FieldActions.NONE,null,List.of());
+                0,0,0,false,false,List.of(),List.of(),ru.lastbahmut.api.FieldActions.NONE,null,List.of(),List.of());
         assertEquals(Context.DAMAGE,context(marks,workshop,false,Triage.Prompt.NONE,null));
     }
 
