@@ -388,7 +388,7 @@ public final class MatchServer {
         }
         if(logoutLobby(m,p) || p.serverLevel()!=level)return;
         m.s.works.labor(p,m,false);
-        if(m.s.paused)m.s.transport.suspend(p);
+        if(m.s.paused || Medics.awaitingBearer(m,Match.id(p)))m.s.transport.suspend(p);
         else m.s.transport.disconnect(p.serverLevel(),p,m);
         var member=m.s.team.get(Match.id(p));
         if (member!=null) {
@@ -564,7 +564,7 @@ public final class MatchServer {
         if(m.s.checkAttendance && m.campaign!=null) {
             m.s.checkAttendance=false;
             for(var id:m.s.team.keySet())if(players.stream().noneMatch(p->id.equals(Match.id(p)))) {
-                m.s.transport.cancelOnResume(m,id);
+                if(!Medics.awaitingBearer(m,id))m.s.transport.cancelOnResume(m,id);
                 if(m.campaign.disconnected(id))m.s.revision++;
             }
         }
