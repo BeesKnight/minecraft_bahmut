@@ -1225,15 +1225,16 @@ public final class WorldTests {
         var ready=m.s.works.workshop(rider,m);
         test.assertTrue(ready.guns().getFirst().staffed() && ru.lastbahmut.siege.FireSafety.near(ready.allies(),x,z,2),
                 "Missing crew or friendly fire warning");
-        rider.setPos(x+4.5,64,z+.5);
+        // A 6.2-block coach needs a full bay beside the gun. Six blocks is still in crew range.
+        rider.setPos(x+6.5,64,z+.5);
         readyRide(m,rider,"ride squad "+squad+" -1");
         var seats=Orders.execute(world,rider,m,"ride squad "+squad+" -1");
         test.assertTrue(TransportService.mounted(rider) && guards.stream().allMatch(m.s.transport::embarked)
-                && rider.distanceToSqr(x+.5,64,z+.5)<36 && !m.s.works.workshop(rider,m).guns().getFirst().staffed(),
+                && rider.distanceToSqr(x+.5,64,z+.5)<=36 && !m.s.works.workshop(rider,m).guns().getFirst().staffed(),
                 "Embarked crew counted at the cannon: "+seats+" "+rider.position());
         m.s.transport.disconnect(world,rider,m);
         for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
-        rider.setPos(x+4.5,64,z+.5);
+        rider.setPos(x+6.5,64,z+.5);
         m.campaign.skipPreparation();
         m.campaign.tick(here,java.util.List.of());
         m.s.intel.record(id,"observed","Дозор",406,332,m.time());
@@ -1242,7 +1243,7 @@ public final class WorldTests {
         test.assertTrue(order.startsWith("Огневая задача"),"Cannot schedule the deferred shot: "+order);
         readyRide(m,rider,"ride home");
         var trip=Orders.execute(world,rider,m,"ride home");
-        test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<36
+        test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<=36
                 && Orders.execute(world,rider,m,cmd).contains("Сначала высадитесь"),"Fire from a protected seat: "+trip);
         for(int i=0;i<25;i++) {
             for(long man:guards)m.campaign.seated(man,x+14.5,z+.5,-1);
