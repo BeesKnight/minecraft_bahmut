@@ -31,6 +31,9 @@ public final class TeamSignals {
                        Kind kind, long targetId, BattleMap.Point point, String sender, String helper,
                        Status status, long replyTo, long nextSignalTick) {}
 
+    public record Options(Map<Long,List<Status>> replies, List<Kind> kinds,
+                          List<Channel> channels, long nextSignalTick) {}
+
     private static final int COOLDOWN = 3 * Profile.SECOND;
     private static final int DURATION = 20 * Profile.SECOND;
     private static final int MAX_SIGNALS = 12;
@@ -83,17 +86,13 @@ public final class TeamSignals {
     private long issue(Campaign campaign, Campaign.Player actor, Kind kind, Channel channel,
                        BattleMap.Point point, long targetId, Status status) {
         if (actor == null || kind == null || channel == null || point == null
-                || !available(campaign, actor.id()) || !campaign.signalTarget(point)
-                || !actor.active() && kind != Kind.HELP
-                || !Double.isFinite(actor.x()) || !Double.isFinite(actor.z())
+                || !canIssue(campaign, actor, kind) || !campaign.signalTarget(point)
                 || Math.hypot(actor.x() - point.x(), actor.z() - point.z()) > 12) return 0;
-        var old = signals.get(actor.id());
-        if (old != null && old.status == Status.ACCEPTED) return 0;
         var signal = new Signal(sequence + 1, campaign.ticks(), campaign.operationWing(actor.id()),
                 channel, kind, targetId, point, actor.id(), "", status);
         if (!signal.validTarget()) return 0;
         // A succession of departures must not exhaust the live team's signal slots.
-        if (old == null && signals.size() >= MAX_SIGNALS) {
+        if (!signals.containsKey(actor.id()) && signals.size() >= MAX_SIGNALS) {
             var expiredSender = signals.values().stream().filter(s -> !s.open())
                     .map(Signal::sender).findFirst().orElse(null);
             if (expiredSender == null) return 0;
@@ -107,24 +106,53 @@ public final class TeamSignals {
 
     /** Assignments have one helper. A reply is always tied to the original signal, never the latest one. */
     public boolean reply(Campaign campaign, Campaign.Player actor, long id, Status reply) {
-        if (actor == null || reply == null || !campaign.signalLive()
-                || reply != Status.CANCELLED && !available(campaign, actor.id())) return false;
+        if (actor == null || reply == null) return false;
         var signal = signals.values().stream().filter(s -> s.id == id).findFirst().orElse(null);
-        if (signal == null || !signal.open() || signal.expires() <= campaign.ticks()
+        if (signal == null || !canReply(campaign, actor, signal, reply)) return false;
+        signals.put(signal.sender, signal.reply(reply, reply == Status.ACCEPTED ? actor.id() : signal.helper));
+        cooldowns.put(actor.id(), campaign.ticks() + COOLDOWN);
+        return true;
+    }
+
+    private boolean canIssue(Campaign campaign, Campaign.Player actor, Kind kind) {
+        if (!available(campaign, actor.id()) || !actor.active() && kind != Kind.HELP
+                || !Double.isFinite(actor.x()) || !Double.isFinite(actor.z())) return false;
+        var old = signals.get(actor.id());
+        if (old != null) return old.status != Status.ACCEPTED;
+        return signals.size() < MAX_SIGNALS || signals.values().stream().anyMatch(s -> !s.open());
+    }
+
+    private boolean canReply(Campaign campaign, Campaign.Player actor, Signal signal, Status reply) {
+        if (!campaign.signalLive() || reply != Status.CANCELLED && !available(campaign, actor.id())
+                || !signal.open() || signal.expires() <= campaign.ticks()
                 || signal.wing != campaign.operationWing(actor.id())) return false;
         boolean sender = actor.id().equals(signal.sender);
         boolean helper = actor.id().equals(signal.helper);
-        boolean allowed = switch (reply) {
+        return switch (reply) {
             case SENT -> false;
             case ACCEPTED -> actor.active() && campaign.canAssist(actor.id()) && !sender && signal.status == Status.SENT
                     && signals.values().stream().noneMatch(s -> s.status == Status.ACCEPTED && s.helper.equals(actor.id()));
             case COMPLETED -> actor.active() && campaign.canAssist(actor.id()) && helper && signal.status == Status.ACCEPTED;
             case CANCELLED -> sender || helper;
         };
-        if (!allowed) return false;
-        signals.put(signal.sender, signal.reply(reply, reply == Status.ACCEPTED ? actor.id() : signal.helper));
-        cooldowns.put(actor.id(), campaign.ticks() + COOLDOWN);
-        return true;
+    }
+
+    /** The platform also checks local targets and the radio link before offering a transmission. */
+    public Options options(Campaign campaign, Campaign.Player actor) {
+        if (actor == null || campaign.operationWing(actor.id()) == 0 || campaign.finished())
+            return new Options(Map.of(), List.of(), List.of(), 0);
+        var replies = new LinkedHashMap<Long,List<Status>>();
+        for (Signal signal : signals.values()) {
+            var allowed = new ArrayList<Status>();
+            for (Status reply : Status.values())
+                if (canReply(campaign, actor, signal, reply)) allowed.add(reply);
+            if (!allowed.isEmpty()) replies.put(signal.id, List.copyOf(allowed));
+        }
+        var kinds = new ArrayList<Kind>();
+        for (Kind kind : Kind.values())
+            if (kind != Kind.DONE && canIssue(campaign, actor, kind)) kinds.add(kind);
+        return new Options(Map.copyOf(replies), List.copyOf(kinds),
+                kinds.isEmpty() ? List.of() : List.of(Channel.values()), nextSignalTick(actor.id()));
     }
 
     public List<View> view(Campaign campaign, String recipient) {
