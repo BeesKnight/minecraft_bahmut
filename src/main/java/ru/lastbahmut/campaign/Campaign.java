@@ -227,6 +227,7 @@ public final class Campaign {
         map = BattleMap.load(profile.key);
         mapVersion = map.version();
         march = new March(map);
+        withdrawal.navigation(navigation());
         front = buildFront();
         depot = new Depot(profile, players, difficulty);
         traffic = new Convoys(players);
@@ -2180,6 +2181,7 @@ public final class Campaign {
             throw new IllegalArgumentException("Повреждена ведомость расчёта");
         if(plan!=null)logistics().preferredLane(plan.supplyLane());
         if (withdrawal==null) withdrawal=new Withdrawal();
+        withdrawal.navigation(navigation());
         withdrawal.validate(time,map,front,army,logistics());
         rescue.validateField(logistics());
         withdrawal.validatePatients(rescue);
