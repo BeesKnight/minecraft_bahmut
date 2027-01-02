@@ -25,7 +25,8 @@ final class WithdrawalScreen extends Screen {
     private record Area(int x,int y,int w,Runnable click){}
     private Panel state;
     private String previous="",notice="",confirm="";
-    private long noticeUntil,confirmUntil;
+    private long noticeUntil,confirmUntil,selection;
+    private int selectedItem;
     private int from,to=1,count=1,timeout=4,priority,guard,limit=20,mx,my;
     private boolean heavy,ford,mark;
     private float scale,ox,oy;
@@ -49,6 +50,7 @@ final class WithdrawalScreen extends Screen {
             var fresh=JSON.fromJson(board.withdrawal(),Panel.class);
             boolean newOrder=fresh.active() && (state==null || !state.active() || state.started()!=fresh.started());
             if(newOrder){
+                selection=0;
                 from=index(fresh,fresh.from());
                 to=index(fresh,fresh.to());
                 ford=fresh.ford();
@@ -172,10 +174,37 @@ final class WithdrawalScreen extends Screen {
             String name="№"+c.id()+" · "+c.phase()+" · "+(c.boxes()+2*c.passengers())+" мест";
             text(g,fit(name,226),380,y+7,PAPER);
             end(g,c.seconds()<0?"стоит":c.seconds()+" с",677,y+7,GOLD);
-            text(g,fit(c.manifest().isBlank()?"В очереди "+c.reserved()+" мест":c.manifest(),312),365,y+22,SOFT);
+            var transfer=state.transfers().stream().filter(t->t.wagon()==c.id()).findFirst().orElse(null);
+            String cargo=c.manifest().isBlank()?"В очереди "+c.reserved()+" мест":c.manifest();
+            if(transfer!=null)cargo=(transfer.ordered()?"В №":"Попутка №")+transfer.receiver()+" · "+transfer.boxes()
+                    +" ящ. · ≈ "+transfer.seconds()+" с · "+transfer.first();
+            if(transfer==null || transfer.ordered())text(g,fit(cargo,312),365,y+22,transfer==null?SOFT:GOLD);
             if(c.broken()){
-                button("Выслать мастера",365,y+38,152,SEA,()->send("repair "+c.id()));
-                button("Выслать буксир",523,y+38,152,GOLD,()->send("tow "+c.id()));
+                boolean command=!board.paused() && !board.field().casualty() && (board.leader()
+                        || minecraft.player!=null && minecraft.player.getGameProfile().getName().equals(board.field().deputy()));
+                boolean canHelp=command && state.wagons().stream().noneMatch(w->w.relief() && w.id()==100+c.id());
+                String repair="repair "+c.id(),tow="tow "+c.id();
+                boolean ordered=transfer!=null && transfer.ordered();
+                button("Мастер",365,y+38,82,SEA,!canHelp?null:ordered?
+                        ()->confirm(repair,"Отменить перегрузку и выслать мастера?"):()->send(repair));
+                button("Буксир",452,y+38,82,GOLD,!canHelp?null:ordered?
+                        ()->confirm(tow,"Отменить перегрузку и выслать буксир?"):()->send(tow));
+                if(transfer==null || ordered) {
+                    button(ordered?"Ждём №"+transfer.receiver():"Нет попутки",539,y+38,136,SEA,null);
+                } else {
+                    int choices=transfer.choices().size();
+                    int pick=selection==transfer.incident()?selectedItem%choices:0;
+                    var first=transfer.choices().get(pick);
+                    String summary="До "+transfer.boxes()+" ящ. · ≈ "+transfer.seconds()+" с";
+                    text(g,fit(summary,117),365,y+22,GOLD);
+                    String label=choices>1?"Сначала · "+Logistics.name(first)+"  ›":transfer.first();
+                    button(label,487,y+17,188,GOLD,command && choices>1?()->{
+                        selection=transfer.incident();
+                        selectedItem=(pick+1)%choices;
+                    }:null);
+                    button("Перегрузить в №"+transfer.receiver(),539,y+38,136,SEA,
+                            command?()->send(transfer.command(first)):null);
+                }
             } else {
                 text(g,(int)c.x()+" "+(int)c.z()+" · "+(c.ford()?"брод":"дорога"),365,y+44,SEA);
                 button("Отправить сейчас",523,y+38,152,GOLD,c.loading()?()->send("send "+c.id()):null);

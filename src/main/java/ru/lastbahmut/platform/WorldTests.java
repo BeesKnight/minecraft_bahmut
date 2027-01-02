@@ -417,6 +417,156 @@ public final class WorldTests {
         return player;
     }
 
+    private static void milling(GameTestHelper test) {
+        var world=test.getLevel();
+        var player=passenger(test,"Miller");
+        var id=Match.id(player);
+        var m=winterParty(player,passenger(test,"Assistant"));
+        var c=m.campaign;
+        c.skipPreparation();
+        // Hold both flags with the same player and clear the transport corridor for this exercise.
+        for(int index:new int[]{4,7}) {
+            var flag=m.map.flags().get(index);
+            var team=java.util.List.of(new Campaign.Player(id,flag.x(),flag.z(),true));
+            for(int i=0;i<1900;i++) {
+                if(i%20==0)for(var unit:c.units())if(!unit.human() && unit.z()<1400)c.killed(unit.id());
+                c.tick(team,java.util.List.of());
+            }
+        }
+        var stop=ru.lastbahmut.maps.Workstations.all(m.map).stream()
+                .filter(s->s.id().equals("mill")).findFirst().orElseThrow();
+        var at=new BlockPos(stop.x(),stop.y(),stop.z());
+        world.getChunkAt(at);
+        world.setBlock(at,MapBuilder.state(stop.tile()),2);
+        world.addNewPlayer(player);
+        Participants.enter(world,player,m,m.s.team.get(id));
+        player.setPos(stop.x()+2.5,64,stop.z()+.5);
+        var session=ru.lastbahmut.network.FacilityLink.start(player,m.s.campaignId,stop);
+        var recipe=ru.lastbahmut.economy.Depot.Recipe.MILL;
+        var grain=ru.lastbahmut.economy.Depot.Item.GRAIN;
+        test.assertTrue(c.ready("mill") && c.logistics().deposit(0,java.util.Map.of(grain,80)),
+                "Mill or stock unavailable");
+        String base="facility "+session.token()+" ";
+        String order=Orders.execute(world,player,m,base+"MILL 3 0 1 1");
+        var party=java.util.List.of(new Campaign.Player(id,player.getX(),player.getZ(),true));
+        c.tick(party,java.util.List.of());
+        test.assertTrue(c.logistics().progress(recipe).reserved(),"No mill shift from the workbench: "+order);
+        var choice=Facilities.ledger(m,player,stop,session.token()).entries().stream()
+                .filter(row->row.id().startsWith("millcart_")).findFirst().orElseThrow();
+        test.assertTrue(choice.lock().isEmpty(),"Dispatch locked: "+choice.lock());
+        int reserve=c.reserve();
+        player.setPos(stop.x()+9,64,stop.z()+.5);
+        Orders.execute(world,player,m,base+choice.id());
+        test.assertTrue(c.reserve()==reserve,"Left the mill and still hired a driver");
+        player.setPos(stop.x()+2.5,64,stop.z()+.5);
+        var hired=Orders.execute(world,player,m,base+choice.id());
+        Orders.execute(world,player,m,base+choice.id());
+        long wagon=c.logistics().progress(recipe).trip();
+        test.assertTrue(wagon>0 && c.reserve()==reserve-1,"No advance collection or repeated hire: "+hired);
+        m.restore(m.bytes());
+        test.assertTrue(m.campaign.logistics().progress(recipe).trip()==wagon && m.campaign.reserve()==reserve-1,
+                "No mill wagon after reload");
+        Participants.leave(player);
+        world.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        System.out.println("LB-MILL-CART PASS physical station, 80 grain, range, driver, reload and repeat");
+    }
+
+    private static void cargoTransfer(GameTestHelper test) {
+        var world=test.getLevel();
+        var captain=passenger(test,"Captain");
+        var deputy=passenger(test,"Deputy");
+        var other=passenger(test,"Private");
+        var m=winterParty(captain,deputy,other);
+        m.s.deputy=Match.id(deputy);
+        var c=m.campaign;
+        var party=java.util.List.of(new Campaign.Player(Match.id(captain),500,100,true));
+        c.skipPreparation();
+        for(int i=0;i<20;i++)c.tick(party,java.util.List.of());
+        int target=c.logistics().create(540,125,100);
+        var dispatch=Orders.execute(world,captain,m,"withdraw move 0 "+target+" 180 2 bridge 6 food");
+        test.assertTrue(c.withdrawal().active(),"No column: "+dispatch);
+        for(int i=0;i<1800 && c.withdrawal().wagons().getFirst().boxes()==0;i++)c.tick(party,java.util.List.of());
+        Orders.execute(world,captain,m,"withdraw send 1");
+        for(int i=0;i<120;i++)c.tick(party,java.util.List.of());
+        Orders.execute(world,captain,m,"withdraw send 2");
+        var first=c.withdrawal().wagons().getFirst();
+        c.withdrawal().impact(first.x(),first.z(),3,c.ticks(),m::note);
+        for(int i=0;i<20;i++)c.tick(party,java.util.List.of());
+        var offers=Match.JSON.fromJson(Views.forPlayer(deputy,m).withdrawal(),
+                ru.lastbahmut.evacuation.Withdrawal.Panel.class).transfers();
+        test.assertTrue(offers.size()==1,"No eligible passing wagon: "+offers);
+        String action="withdraw "+offers.getFirst().command();
+        var rejection=Orders.execute(world,other,m,action);
+        test.assertTrue(rejection.contains("ведущему"),"Private moved cargo: "+rejection);
+        var approval=Orders.execute(world,deputy,m,action);
+        test.assertTrue(approval.contains("заберёт") && !Orders.execute(world,captain,m,action).contains("заберёт")
+                && c.withdrawal().wagons().getFirst().boxes()==1,"Transfer repeated or instant: "+approval);
+        for(int i=0;i<20;i++)c.tick(party,java.util.List.of());
+        m.restore(m.bytes());
+        c=m.campaign;
+        test.assertTrue(!Orders.execute(world,deputy,m,action).contains("заберёт"),"Replayed after reload");
+        for(int i=0;i<130;i++)c.tick(party,java.util.List.of());
+        test.assertTrue(c.withdrawal().wagons().getFirst().boxes()==0 && c.withdrawal().wagons().getLast().boxes()==5,
+                "Cargo did not change wagons once");
+        for(int i=0;i<950;i++)c.tick(party,java.util.List.of());
+        test.assertTrue(c.logistics().store(target).goods().getOrDefault(ru.lastbahmut.economy.Depot.Item.FOOD,0)==150,
+                "Moved cargo missing or duplicated");
+        System.out.println("LB-TRANSFER PASS deputy, denied replay, physical handoff after reload, 150 rations received");
+    }
+
+    private static void tower(GameTestHelper test) {
+        var world=test.getLevel();
+        var foot=passenger(test,"Tower");
+        var id=Match.id(foot);
+        var m=new Match();
+        m.s.profile="normal";
+        m.map=BattleMap.load(m.s.profile);
+        m.s.mapVersion=m.map.version();
+        m.s.leader=id;
+        m.s.team.put(id,new Match.Member("Tower"));
+        m.s.team.put(UUID.randomUUID().toString(),new Match.Member("Rear"));
+        for(var member:m.s.team.values())member.number=++m.s.nextMember;
+        m.start();
+        var c=m.campaign;
+        var tower=m.map.point("mob2");
+        int x=tower.x(),z=tower.z();
+        var plan=ru.lastbahmut.maps.MapPlan.forMap(m.map);
+        for(int cx=(x-5)>>4;cx<=(x+5)>>4;cx++)for(int cz=(z-5)>>4;cz<=(z+5)>>4;cz++) {
+            world.getChunk(cx,cz);
+            for(var f:plan.chunk(cx,cz)) {
+                var state=MapBuilder.material(m.map,f);
+                for(int y=Math.max(63,f.y());y<Math.min(74,f.y()+f.dy());y++)
+                    for(int u=Math.max(x-5,f.x());u<Math.min(x+6,f.x()+f.dx());u++)
+                        for(int v=Math.max(z-5,f.z());v<Math.min(z+6,f.z()+f.dz());v++)
+                            world.setBlock(new BlockPos(u,y,v),state,2);
+            }
+        }
+        world.addNewPlayer(foot);
+        Participants.enter(world,foot,m,m.s.team.get(id));
+        c.skipPreparation();
+        for(var u:c.units())if(!u.human())c.killed(u.id());
+        c.magnetAccess((point,px,pz,player,unit)->m.actors.inChamber(world,c,point,px,pz,player,unit));
+        Runnable tick=()->c.tick(java.util.List.of(new Campaign.Player(id,foot.getX(),foot.getZ(),true)),java.util.List.of());
+        for(var at:new double[][]{{3.5,64.5,-1.7},{1.5,70,0.5},{.5,64,-3.5}}) {
+            foot.setPos(x+at[0],at[1],z+at[2]);
+            tick.run();
+            var view=Views.forPlayer(foot,m).field().capture();
+            test.assertTrue(view!=null && view.magnet() && view.progress()==0 && view.action().contains("нижнем"),
+                    "Tower progress from outside the room: "+view);
+        }
+        foot.setPos(x+.5,64,z-1.5);
+        for(int i=1;i<=599;i++)tick.run();
+        var view=Views.forPlayer(foot,m).field().capture();
+        test.assertTrue(view!=null && view.title().contains("Башня") && view.action().contains("Удерживайте")
+                && view.progress()==599 && view.total()==600,"Wrong lodestone capture status: "+view);
+        tick.run();
+        test.assertTrue(c.objectives().stream().anyMatch(o->o.id().equals("mob2") && o.disabled()) && !c.finished(),
+                "Tower did not fall after 30 seconds or ended the match alone");
+        Participants.leave(foot);
+        world.removePlayerImmediately(foot,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        System.out.println("LB-TOWER PASS generated stairs, roof and door excluded, 600 ticks inside the tower");
+    }
+
     private static void rally(GameTestHelper test) {
         var world=test.getLevel();
         var directory=world.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
@@ -761,6 +911,9 @@ public final class WorldTests {
                             world.setBlock(new BlockPos(x,y,z),state,2);
             }
         truce(test);
+        tower(test);
+        cargoTransfer(test);
+        milling(test);
         rally(test);
         hamlet(test);
         hospitalGate(test);

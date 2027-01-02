@@ -377,6 +377,8 @@ public final class Depot {
     }
 
     public boolean waiting(Recipe type) { return jobs.get(type).waiting != 0; }
+    boolean milling() { return jobs.get(Recipe.MILL).reserved; }
+    boolean millStaffed() { return jobs.get(Recipe.MILL).team>0; }
     public void load(Recipe type) {
         if (!waiting(type)) throw new IllegalStateException("Партия уже погружена");
         jobs.get(type).waiting = 0;

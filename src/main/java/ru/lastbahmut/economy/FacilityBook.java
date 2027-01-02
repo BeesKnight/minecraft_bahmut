@@ -32,7 +32,7 @@ public final class FacilityBook {
     private static String output(Depot.Shift shift) {
         var d=shift.detail();
         if(d.trip()!=0)return "Обоз №"+d.trip()+(d.loaded()?" → склад №"+d.destination():" за грузом")+
-                (d.eta()==0?" · разгрузка":" · ~"+ProductionPlan.time(d.eta()));
+                (d.eta()==0?(d.loaded()?" · разгрузка":d.reserved()?" · ждёт помол":" · погрузка"):" · ~"+ProductionPlan.time(d.eta()));
         if(d.waiting()>0)return "К вывозу "+d.waiting()+" → склад №"+d.destination();
         if(d.lost()>0)return "Доставлено в тыл "+d.rear()+" парт. · потери "+d.lost();
         if(d.rear()>0)return "В тыл доставлено "+(long)d.rear()*shift.recipe().quantity+" · после приёмки "+d.lastStock();
@@ -82,12 +82,46 @@ public final class FacilityBook {
             rows.add(new Facility.Entry(r.name(),title(r.product),shift.workers()+"/"+r.team,
                     local?"Назначить смену":"Перевести смену сюда",
                     lock,lines,batch));
+            if(r==Recipe.MILL && map.id().equals("long"))rows.add(millCart(c,manages));
             if(shortage!=null && (r==Recipe.WORKSHOP || shortage.next()!=r))rows.add(shortage(shortage,manages));
         }
         rows.sort(java.util.Comparator.comparingInt(e->e.id().equals(Recipe.WORKSHOP.name())?0:
                 e.id().startsWith("supply_MATERIAL_")?1:2));
         return rows;
     }
+
+    private static Facility.Entry millCart(Campaign c,boolean manages) {
+        var l=c.logistics();
+        var d=l.progress(Recipe.MILL);
+        var access=ProductionPlan.access(c,"mill");
+        String lock=!manages?"Нужны полномочия интенданта":
+                c.paused() || c.finished()?"Приказы приостановлены":
+                !access.isEmpty()?access:
+                d.trip()>0?"Обоз №"+d.trip()+" уже назначен":
+                d.waiting()==0 && (!d.reserved() || d.workers()==0)?"Сначала запустите помол":
+                !l.open(d.destination())?"Склад закрыт":c.reserve()==0?"Нужен возница из резерва":"";
+        String status=d.trip()>0?"Обоз №"+d.trip()+" · "+(d.loaded()?"везёт муку":d.eta()==0?"ждёт помол":"идёт за мукой"):
+                d.waiting()>0?"У мельницы "+d.waiting()+" ед. муки":
+                d.reserved() && d.workers()>0?"До конца помола "+ProductionPlan.time(d.left()):"Помол не идёт";
+        return new Facility.Entry(l.traffic().millOrder(d.made(),d.destination()),"Вывоз муки","1 чел.",
+                "Подать повозку из тыла",lock,List.of(
+                status+" → склад №"+d.destination(),
+                "Возница поедет заранее и дождётся муки.",
+                "При потере мельницы врагу достанется",
+                "вся готовая мука до погрузки.",
+                "В тыл доставлено "+(long)d.rear()*Recipe.MILL.quantity+" · потери "+d.lost()+" парт.",
+                "Пекарня · 80 муки + 8 угля → 80 пайков"),null);
+    }
+
+    public static String dispatchMill(Campaign c,String site,boolean manages,String id) {
+        if(!"mill".equals(site) || !c.logistics().map().id().equals("long"))return "Нужна мельница";
+        var choice=millCart(c,manages);
+        if(!choice.id().equals(id))return "Партия или рейс изменились";
+        if(!choice.lock().isEmpty())return choice.lock();
+        long trip=c.logistics().traffic().millCart();
+        return trip==0?"Проверьте смену и резерв":"Обоз №"+trip+" выехал за мукой · прикройте дорогу";
+    }
+
     public static String order(Campaign c,BattleMap map,String site,boolean manages,String name,
                                int workers,int dest,int count,int priority) {
         if(!manages || c.paused() || c.finished() || !map.points().containsKey(site) || !c.ready(site))

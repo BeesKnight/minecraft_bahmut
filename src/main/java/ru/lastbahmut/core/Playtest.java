@@ -17,7 +17,7 @@ public final class Playtest {
             "card","work","arrows","lift","join","drop","request","confirm","go","help","hold","back","done","follow","assault","retreat","patrol",
             "cover","cancel","send","mark","clear","signal","undo","yes","no","on","off","unmark","dig","manual","mark-FIRST","mark-GRAIN","mark-TOOLS","mark-SECOND","FIRST","SECOND","GRAIN","TOOLS");
     private static final Set<String> WORKS=Set.of("mark","unmark","dig","load","cancel","join","crew","priority");
-    private static final Set<String> MOVES=Set.of("move","base","rush","cancel","priority","route","send","tow","repair");
+    private static final Set<String> MOVES=Set.of("move","base","rush","cancel","priority","route","send","tow","repair","transfer");
     private static final Set<String> SUPPLY=Set.of("refit","once","regular","lead","pause","resume","recall",
             "redirect","auto","bridge","ford","urgent","cancel","add","issue","production","create","batch","policy");
     public enum Activity { FIELD, MENU, PLANNING, RIDE, AID, INACTIVE }
@@ -67,6 +67,12 @@ public final class Playtest {
 
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String action,String reply) {
+        if(action.equals("withdraw") && reply.matches("Попутка №[0-9]+ заберёт до [0-9]+ ящ[.] у №[0-9]+"))
+            return "accepted reason=-";
+        if(action.equals("facility") && reply.matches("Обоз №[0-9]+ выехал за мукой · прикройте дорогу"))
+            return "accepted reason=-";
+        if(starts(reply,"Встреча недоступна.","Партия или рейс изменились","Действие больше недоступно"))
+            return "denied reason=stale";
         if(action.equals("dispatch") && reply.startsWith("Передано лично · штаб №"))return "accepted reason=-";
         if(action.equals("rescue") && reply.startsWith("Санитарная повозка "))return "accepted reason=-";
         if(action.equals("disband") && (reply.matches("Отряд №[0-9]+ идёт к казарме и распустится по прибытии")
@@ -122,13 +128,14 @@ public final class Playtest {
         String arg=p[1],next=p.length>2?p[2]:"";
         String id=number(next)?"/"+next:"";
         switch(p[0]) {
-            case "facility": return option(next,ru.lastbahmut.economy.Depot.Recipe.values());
+            case "facility": return next.matches("millcart_[0-9]+_[0-9]+_[0-9]+")?"millcart":
+                    option(next,ru.lastbahmut.economy.Depot.Recipe.values());
             case "kit": return ROLES.contains(arg)?arg:"-";
             case "plan","build": return option(arg,ru.lastbahmut.engineering.Blueprint.Kind.values());
             case "works": return WORKS.contains(arg)?arg+(arg.equals("mark") || arg.equals("unmark")?"":id):"-";
             case "withdraw":
                 if(!MOVES.contains(arg))return "-";
-                if((arg.equals("move") || arg.equals("base")) && !id.isEmpty() && p.length>3 && number(p[3]))
+                if((arg.equals("move") || arg.equals("base") || arg.equals("transfer")) && !id.isEmpty() && p.length>3 && number(p[3]))
                     return arg+id+"/"+p[3];
                 return arg+id;
             case "route","request","store":

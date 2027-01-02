@@ -109,6 +109,8 @@ public final class Convoys {
 
         int loadingTicks() { return !refit?40:smith!=0?200:300; }
         String label() {
+            if(type==Recipe.MILL && !loaded)return returning?"Возница без муки":
+                    leg==path.size()?"У мельницы · ждёт муку":"За мукой";
             if (refit) {
                 if(aborted)return "Возница возвращается";
                 String credit=smith!=0?" · кузнец Илья":"";
@@ -130,7 +132,7 @@ public final class Convoys {
         }
     }
 
-    private long next = 1, arrivals, lost, enemyLost;
+    private long next = 1, arrivals, lost, enemyLost, lastMillCart;
     private int weapons, energy, provisions, ordnance;
     private int bridgeKits;
     private final FirstDelivery firstDelivery = new FirstDelivery();
@@ -189,7 +191,9 @@ public final class Convoys {
     int incoming(int target,Item item) {
         int n=0;
         for (var t:trips.values()) if (t.destination==target && t.human) {
-            if (t.route==Route.COLLECTION && t.type.product==item && (!t.returning || t.loaded)) n+=t.type.quantity;
+            // Until milling finishes, the same future load already occupies its reserved warehouse slots.
+            if (t.route==Route.COLLECTION && t.type.product==item && (!t.returning || t.loaded)
+                    && !(t.type==Recipe.MILL && !t.returning && network!=null && network.depot().milling())) n+=t.type.quantity;
             if (t.route==Route.REINFORCEMENTS && t.manifest!=null) n+=t.manifest.getOrDefault(item,0);
             if (t.returning && t.loaded) {
                 if (t.route==Route.RECOVERY) n+=t.cargo.goods.getOrDefault(item,0);
@@ -532,19 +536,34 @@ public final class Convoys {
                 && t.squad==squad && t.quantity>0);
     }
 
+    String millOrder(int made,int destination) { return "millcart_"+made+"_"+destination+"_"+lastMillCart; }
+
+    long millCart() {
+        var depot=network.depot();
+        if(!network.map().id().equals("long") || collecting(Recipe.MILL)
+                || !depot.waiting(Recipe.MILL) && !(depot.milling() && depot.millStaffed()))return 0;
+        return pickup(network.map(),depot,Recipe.MILL);
+    }
+
+    private long pickup(BattleMap map,Depot depot,Recipe type) {
+        if(!depot.driver())return 0;
+        var t = new Trip(next++,Route.COLLECTION,map.spawn(true),true);
+        t.type = type;
+        t.destination=depot.recipient(type);
+        t.loaded = false;
+        String site = depot.location(type);
+        if(site.equals("coal") && !map.points().containsKey(site))site="mine";
+        t.travel(map,map.point(site),open);
+        trips.put(t.id,t);
+        if(type==Recipe.MILL)lastMillCart=t.id;
+        return t.id;
+    }
+
     public void dispatch(BattleMap map, Depot depot, Army army, Predicate<String> available) {
         for (Recipe type : depot.production()) {
             if (!depot.waiting(type) || !available.test(depot.location(type))) continue;
             if (collecting(type)) continue;
-            if (!depot.driver()) break;
-            var t = new Trip(next++,Route.COLLECTION,map.spawn(true),true);
-            t.type = type;
-            t.destination=depot.recipient(type);
-            t.loaded = false;
-            String site = depot.location(type);
-            if(site.equals("coal") && !map.points().containsKey(site))site="mine";
-            t.travel(map,map.point(site),open);
-            trips.put(t.id,t);
+            if (pickup(map,depot,type)==0) break;
         }
 
         for (var s : army.squads()) {
@@ -612,6 +631,14 @@ public final class Convoys {
 
     public void tick(long time, BattleMap map, Depot depot, Army army, int players, Predicate<String> available,
                      Consumer<String> message) {
+        // A supply cut suspends production. Only an actual change of hands costs the uncollected flour.
+        boolean lostMill=front!=null && network!=null && map.id().equals("long")
+                && network.sector("mill").owner()==Front.MOB;
+        if(lostMill && depot.waiting(Recipe.MILL)) {
+            depot.load(Recipe.MILL);
+            depot.intercepted(Recipe.MILL);
+            message.accept("Мельница потеряна · враг забрал "+Recipe.MILL.quantity+" ед. муки до погрузки");
+        }
         if (network!=null) network.freight().tick(time,network,army,online==null?List.of():online,navigation,message);
         if (trips.isEmpty()) return;
         if (network==null) logistics(map,depot);
@@ -623,6 +650,12 @@ public final class Convoys {
                     danger += f.human == t.human ? -1 : 1;
                 t.pressure = danger > 0 ? t.pressure + 1 : 0;
                 if (t.pressure >= 3) { destroy(t.id, depot,message); continue; }
+            }
+            if(t.type==Recipe.MILL && !t.returning && map.id().equals("long")
+                    && (lostMill || !depot.waiting(t.type) && !depot.millStaffed())) {
+                t.returning=true;
+                home(t,map);
+                message.accept("Обоз №"+t.id+" возвращается без муки · "+(lostMill?"мельница потеряна":"смена снята"));
             }
             if (t.route==Route.RECOVERY && !t.returning) {
                 var w=debris.get(t.origin);
@@ -691,6 +724,7 @@ public final class Convoys {
                 }
                 case COLLECTION -> {
                     if (!t.returning) {
+                        if(t.type==Recipe.MILL && depot.milling() && available.test("mill"))continue;
                         if (available.test(depot.location(t.type)) && depot.waiting(t.type)) {
                             if(map.id().equals("long"))firstDelivery.loaded(depot,t.type,t.id);
                             depot.load(t.type);
@@ -748,6 +782,7 @@ public final class Convoys {
     }
 
     public void validate(BattleMap map, Depot depot, boolean intact) {
+        if(lastMillCart<0 || lastMillCart>=next)throw new IllegalArgumentException("Неверный номер рейса за мукой");
         for(Recipe type:Recipe.values()) {
             String site=depot.location(type);
             if(!site.equals(type.site) && !Logistics.produces(map,site,type))
@@ -828,8 +863,11 @@ public final class Convoys {
                 if (!(c.x >= 0 && c.x < map.width() && c.z >= 0 && c.z < map.length()))
                     throw new IllegalArgumentException("Повреждён маршрут " + t.id);
             if(t.route==Route.COLLECTION) {
+                if(t.type==Recipe.MILL && t.id>lastMillCart)
+                    throw new IllegalArgumentException("Потерян номер рейса за мукой");
+                boolean pendingMill=t.type==Recipe.MILL && map.id().equals("long") && depot.milling() && t.id==lastMillCart;
                 if(t.loaded && t.returning)loads.merge(t.type,1,Integer::sum);
-                else if(!t.returning && (t.loaded || !depot.waiting(t.type) || !pickups.add(t.type)))
+                else if(!t.returning && (t.loaded || !depot.waiting(t.type) && !pendingMill || !pickups.add(t.type)))
                     throw new IllegalArgumentException("Лишний рейс за партией "+t.type);
             }
             if (t.hasDriver()) count++;

@@ -1,6 +1,7 @@
 package ru.lastbahmut.front;
 
 import ru.lastbahmut.maps.Grid;
+import ru.lastbahmut.maps.MagnetRoom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -183,14 +184,16 @@ public final class Front {
         present(x,z,human,assault,null,0);
     }
 
+    /** Reuse the authoritative floor and sight check for the attacker's objective and HUD. */
+    public boolean inRoom(Point point,double x,double z,String player,long fighter) {
+        return point.magnet && MagnetRoom.of(point.id).contains(x-point.x,z-point.z)
+                && (access==null || access.inside(point,x,z,player,fighter));
+    }
+
     public void present(double x,double z,boolean human,boolean assault,String player,long fighter) {
         if(!Double.isFinite(x) || !Double.isFinite(z))return;
         for (Point p : flags) p.count(x, z, human, assault);
-        for (Point p : magnets) {
-            // The entrance and stairs start at the outer wall, four blocks from the centre.
-            if(p.disabled || Math.abs(x-p.x-.5)>=3.5 || Math.abs(z-p.z-.5)>=3.5)continue;
-            if(access==null || access.inside(p,x,z,player,fighter))p.count(x,z,human,assault);
-        }
+        for(Point p:magnets)if(!p.disabled && inRoom(p,x,z,player,fighter))p.count(x,z,human,assault);
     }
 
     public void advance(long now, Consumer<String> message) {

@@ -57,6 +57,232 @@ class WithdrawalTest {
     }
     private Withdrawal.Wagon first(){return order.wagons().getFirst();}
 
+    private Withdrawal.Panel panel() {
+        return new Gson().fromJson(order.display(stock,time,rescue),Withdrawal.Panel.class);
+    }
+    private Withdrawal.Wagon wagon(int id) {
+        return order.wagons().stream().filter(c->c.id()==id).findFirst().orElseThrow();
+    }
+    // Cart 1 has a kit and an iron crate. It leaves 80 ticks early. Cart 2 has four iron crates.
+    private void separated(int limit) {
+        assertTrue(stock.deposit(1,Map.of(Item.REPAIR,1,Item.IRON,224)));
+        cmd("move 1 0 180 2 bridge "+limit+" repair");
+        run(360);
+        cmd("send 1");
+        run(80);
+        assertEquals(2,wagon(1).boxes());
+        assertEquals(4,wagon(2).boxes());
+        assertEquals(24,Math.hypot(wagon(1).x()-wagon(2).x(),wagon(1).z()-wagon(2).z()),.001);
+    }
+    private void hit(int cart) {
+        var c=wagon(cart);
+        order.impact(c.x(),c.z(),.5,time,events::add);
+    }
+
+    @Test void pickupUsesRealRoadAndOneFreeSlotAndReloadsAtTheLastTickOfHandling() {
+        int staff=depot.reserve(),kits=quantity(0,Item.REPAIR),iron=quantity(0,Item.IRON);
+        separated(5);
+        hit(1);
+        var offer=panel().transfers().getFirst();
+        assertEquals(order.breakdowns(stock).getFirst().transfer(),offer);
+        assertEquals(1,offer.wagon());
+        assertEquals(2,offer.receiver());
+        assertEquals(1,offer.boxes());
+        assertTrue(offer.first().startsWith(Logistics.name(Item.REPAIR)));
+        assertFalse(offer.ordered());
+        assertEquals(6,offer.seconds());
+        assertFalse(cmd("transfer 1 2 1 1 repair").contains("заберёт"));
+        assertFalse(cmd("transfer 1 1 "+offer.incident()+" "+offer.revision()+" repair").contains("заберёт"));
+        assertTrue(cmd(offer.command()).contains("заберёт"));
+        assertFalse(cmd(offer.command()).contains("заберёт"));
+        assertTrue(order.breakdowns(stock).isEmpty());
+        run(74);
+        var arrived=wagon(2);
+        assertTrue(Math.hypot(first().x()-arrived.x(),first().z()-arrived.z())<=2);
+        assertEquals(2,first().boxes());
+        assertEquals(4,arrived.boxes());
+        run(39);
+        restore();
+        assertEquals(arrived.x(),wagon(2).x());
+        assertEquals(arrived.z(),wagon(2).z());
+        assertEquals(2,first().boxes());
+        assertTrue(panel().transfers().getFirst().ordered());
+        assertFalse(cmd(offer.command()).contains("заберёт"));
+        run(1);
+        assertEquals(1,first().boxes());
+        assertEquals(5,wagon(2).boxes());
+        assertEquals(staff-4,depot.reserve());
+        assertEquals(kits,quantity(0,Item.REPAIR));
+        assertEquals(64,quantity(1,Item.IRON));
+        assertTrue(panel().transfers().isEmpty());
+        assertFalse(cmd(offer.command()).contains("заберёт"));
+        restore();
+        run(600);
+        assertEquals(kits+1,quantity(0,Item.REPAIR));
+        assertEquals(iron+128,quantity(0,Item.IRON));
+        assertTrue(first().broken());
+        run(2200);
+        restore();
+        assertFalse(order.active());
+        assertEquals(kits+1,quantity(0,Item.REPAIR));
+        assertEquals(iron+160,quantity(0,Item.IRON));
+        assertEquals(staff,depot.reserve());
+        assertEquals(1,events.stream().filter(s->s.startsWith("Штатная буксировка")).count());
+        assertTrue(order.report(time).get(1).contains("погрузка 6/8 · сдано 6"));
+    }
+
+    @Test void commanderChoosesWhichRealCrateTakesTheLastSlot() {
+        int kits=quantity(0,Item.REPAIR),iron=quantity(0,Item.IRON);
+        separated(5);
+        hit(1);
+        var offer=panel().transfers().getFirst();
+        assertEquals(List.of(Item.REPAIR,Item.IRON),offer.choices());
+        assertTrue(cmd(offer.command(Item.FOOD)).contains("нет в повозке"));
+        assertTrue(cmd(offer.command(Item.IRON)).contains("заберёт"));
+        restore();
+        assertTrue(panel().transfers().getFirst().first().startsWith(Logistics.name(Item.IRON)));
+        run(74+40+600);
+        assertEquals(kits,quantity(0,Item.REPAIR));
+        assertEquals(iron+160,quantity(0,Item.IRON));
+        assertEquals(1,first().boxes());
+        assertTrue(first().manifest().contains(Logistics.name(Item.REPAIR)));
+    }
+
+    @Test void fullCartCannotBeCommandeeredForPickup() {
+        separated(4);
+        hit(1);
+        assertTrue(panel().transfers().isEmpty());
+        assertFalse(cmd("transfer 1 2 "+order.breakdowns(stock).getFirst().incident()+" 1 repair").contains("заберёт"));
+        assertEquals(4,wagon(2).boxes());
+    }
+
+    @Test void nearbyCartThatAlreadyPassedCannotReceiveFreightFromBehind() {
+        separated(5);
+        hit(1);
+        var offer=panel().transfers().getFirst();
+        run(81);
+        assertTrue(Math.hypot(first().x()-wagon(2).x(),first().z()-wagon(2).z())<1);
+        assertTrue(panel().transfers().isEmpty());
+        assertFalse(cmd(offer.command()).contains("заберёт"));
+        var route=new EvacRoute(3,5);
+        route.path.add(new EvacRoute.Stop(30,5));
+        assertFalse(Double.isFinite(route.distanceTo(7,6)));
+        assertEquals(4,route.distanceTo(7,5));
+    }
+
+    @Test void rerouteAndRepairAbortPickupWithoutGivingAwayTheCargo() {
+        int staff=depot.reserve(),kits=quantity(0,Item.REPAIR);
+        separated(6);
+        hit(1);
+        var firstOffer=panel().transfers().getFirst();
+        assertTrue(cmd(firstOffer.command()).contains("заберёт"));
+        run(90);
+        cmd("route ford");
+        assertFalse(cmd(firstOffer.command()).contains("заберёт"));
+        var changed=panel().transfers().getFirst();
+        assertNotEquals(firstOffer.revision(),changed.revision());
+        assertFalse(changed.ordered());
+        assertTrue(cmd(changed.command()).contains("заберёт"));
+        run(39);
+        assertEquals(2,first().boxes());
+        cmd("repair 1");
+        restore();
+        assertTrue(panel().transfers().isEmpty());
+        run(80);
+        assertEquals(2,first().boxes());
+        assertEquals(4,wagon(2).boxes());
+        assertEquals(kits-1,quantity(0,Item.REPAIR));
+        run(2200);
+        assertEquals(kits,quantity(0,Item.REPAIR));
+        assertEquals(staff,depot.reserve());
+    }
+
+    @Test void lostCartLeavesOnlyItsUntransferredLoadInOneWreck() {
+        int staff=depot.reserve(),kits=quantity(0,Item.REPAIR),iron=quantity(0,Item.IRON);
+        separated(6);
+        hit(1);
+        var offer=panel().transfers().getFirst();
+        assertEquals(2,offer.boxes());
+        cmd(offer.command());
+        run(74+40+39);
+        assertEquals(1,first().boxes());
+        assertEquals(5,wagon(2).boxes());
+        hit(1);
+        restore();
+        run(1);
+        assertEquals(1,traffic.wrecks().size());
+        assertTrue(panel().transfers().isEmpty());
+        run(800);
+        restore();
+        assertEquals(kits+1,quantity(0,Item.REPAIR));
+        assertEquals(iron+128,quantity(0,Item.IRON));
+        assertEquals(staff,depot.reserve());
+        assertTrue(order.report(time).get(1).contains("разбито 1"));
+    }
+
+    @Test void pickupLeavesTheStretcherAtTheBreakdownUntilATowActuallyArrives() {
+        var unit=army.form("commander",2,278,106,true);
+        army.kill(unit.members.getFirst(),0,events::add);
+        run(110);
+        int staff=depot.reserve();
+        assertTrue(stock.deposit(1,Map.of(Item.IRON,384)));
+        cmd("move 1 0 180 2 bridge 8 iron");
+        run(440);
+        cmd("send 1");
+        run(40);
+        cmd("send 2");
+        assertEquals(1,first().passengers());
+        hit(1);
+        var patient=rescue.patients().getFirst();
+        var offer=panel().transfers().getFirst();
+        assertEquals(1,offer.boxes());
+        cmd(offer.command());
+        run(100);
+        restore();
+        assertEquals(0,first().boxes());
+        assertEquals(6,wagon(2).boxes());
+        assertEquals(1,first().passengers());
+        assertEquals(0,wagon(2).passengers());
+        assertEquals(5,order.staff());
+        var waiting=rescue.patients().getFirst();
+        assertEquals(101,waiting.cart());
+        assertEquals(patient.deadline(),waiting.deadline());
+        assertEquals(patient.x(),waiting.x());
+        assertEquals(patient.z(),waiting.z());
+        cmd("tow 1");
+        run(2400);
+        restore();
+        assertFalse(order.active());
+        assertEquals(1,rescue.saved());
+        assertEquals(staff+1,depot.reserve());
+    }
+
+    @Test void noMedicalDetourForFreightAndNoDuplicateStretchers() {
+        var unit=army.form("commander",2,278,106,true);
+        army.kill(unit.members.getFirst(),0,events::add);
+        run(110);
+        int staff=depot.reserve();
+        assertTrue(stock.deposit(1,Map.of(Item.IRON,160)));
+        cmd("move 1 0 180 2 bridge 6 iron");
+        run(360);
+        cmd("send 2");
+        run(40);
+        cmd("send 1");
+        assertEquals(1,first().passengers());
+        hit(2);
+        assertTrue(panel().transfers().isEmpty());
+        restore();
+        assertEquals(1,rescue.patients().size());
+        assertEquals(101,rescue.patients().getFirst().cart());
+        cmd("tow 2");
+        run(1600);
+        restore();
+        assertFalse(order.active());
+        assertEquals(1,rescue.saved());
+        assertEquals(staff+1,depot.reserve()); // one treated veteran returns in addition to the crew
+        assertTrue(order.recovery().contains("Передано в госпиталь 1"));
+    }
+
     @Test void reserveThenLoadThenCancelOnlyUnfinishedCrates(){
         assertTrue(stock.deposit(1,Map.of(Item.IRON,66)));
         int staff=depot.reserve(),before=quantity(0,Item.IRON);

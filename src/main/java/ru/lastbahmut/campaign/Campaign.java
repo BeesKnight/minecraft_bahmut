@@ -343,7 +343,33 @@ public final class Campaign {
         return plan.duty(id,0) || withdrew || senior;
     }
 
-    public record Capture(int x,int z,int radius,String title,String action,int progress,int total,boolean blocked) {}
+    public record Capture(int x,int z,int radius,String title,String action,int progress,int total,boolean blocked) {
+        /** Lodestones use the boundaries of a room instead of the field flag's circular perimeter. */
+        public boolean magnet() { return radius==0; }
+    }
+
+    public Capture captureNear(String player,double x,double z) {
+        if(!accepting() || !inside(x,z))return null;
+        Front.Point nearest=null;
+        double range=14;
+        if(time>=battleAt)for(var point:front.magnets()) {
+            if(point.disabled() || point.owner()==HUMAN && !point.contested() && !point.disputed())continue;
+            double distance=Math.hypot(point.x+.5-x,point.z+.5-z);
+            if(distance<range) {
+                nearest=point;
+                range=distance;
+            }
+        }
+        if(nearest==null)return captureNear(x,z);
+        var room=ru.lastbahmut.maps.MagnetRoom.of(nearest.id);
+        boolean inside=front.inRoom(nearest,x,z,player,0);
+        boolean home=nearest.owner()==HUMAN;
+        String action=!inside?(range>6?room.approach:"К узлу на нижнем этаже"):
+                nearest.disputed()?"Вытесните врага из комнаты":
+                home?"Не покидайте узел":"Удерживайте узел";
+        return new Capture(nearest.x,nearest.z,0,(home?"Оборона ":"Магнетит ")+room.title,
+                action,nearest.progress(),Front.MAGNET,inside && nearest.disputed());
+    }
 
     public boolean securing(double x,double z) {
         if(!accepting() || time<battleAt || !inside(x,z))return false;
@@ -483,6 +509,8 @@ public final class Campaign {
     public String hamletSmith() { return rescue.smithStatus(army,ready("hospital"),map.point("hospital"),logistics()); }
     public Withdrawal withdrawal() { return withdrawal; }
     public String withdraw(String player,String[] a) {
+        if(a.length>1 && a[1].equals("transfer") && (player==null || !headquarters(player)))
+            return "Перегрузку назначает ведущий или заместитель";
         return accepting() ? withdrawal.execute(player,a,time,map,front,army,depot,logistics(),rescue,this::message)
             : "Кампания приостановлена";
     }

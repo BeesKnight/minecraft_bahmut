@@ -588,6 +588,7 @@ final class CommandPanel {
                         ()->OrderWheel.toggleOnly=!OrderWheel.toggleOnly);
                 tile(0,1,"Круг и подсказка · "+FrontClient.textScale+"%",DEFAULT,
                         ()->FrontClient.textScale=FrontClient.textScale==130?100:FrontClient.textScale+15);
+                subtitleControls();
                 tile(0,1,"Подсказки у объектов · "+(FrontClient.showHints?"вкл":"выкл"),DEFAULT,
                         ()->FrontClient.showHints=!FrontClient.showHints);
                 FieldBindings.list(this);
@@ -1053,6 +1054,12 @@ final class CommandPanel {
         }
     }
 
+    private void subtitleControls() {
+        tile(0,1,"Полевые субтитры · "+FieldSubtitles.setting()+"  ›",DEFAULT,FieldSubtitles::cycle);
+        FieldSubtitles.preview(g,x,y,w-6);
+        y+=20;
+    }
+
     private void radio(){
         wrap(RadioKey.keyName()+(ru.lastbahmut.voice.RadioSwitch.available()
                 ?" · удерживайте до подтверждения частоты. Потом нажмите кнопку речи Simple Voice Chat."
@@ -1061,6 +1068,7 @@ final class CommandPanel {
         cmd(0,2,"Помощь","signal help");cmd(1,2,"Иду","signal go");
         cmd(0,2,"Держу","signal hold");cmd(1,2,"Отхожу","signal back");
         FieldBindings.warning(this);
+        subtitleControls();
         key("Частота");
         for(int i=0;i<CHANS.length;i++){
             String channel=CHANS[i];

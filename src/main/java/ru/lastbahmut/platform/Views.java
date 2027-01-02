@@ -122,9 +122,10 @@ final class Views {
                 if (!s.stalled && !s.stopped && !c.finished() && o.progress()>0) advice = "Захват "+o.x()+" "+o.z()+" · "+o.progress()*100/o.required()+"%";
                 int color = switch (o.owner()) {case "human" -> Mark.ALLY; case "mob" -> 0xffed7159; default -> 0xffdad4b3;};
                 String lane=switch(Grid.lane(o.x(),m.map.width())) { case 0 -> "Запад"; case 1 -> "Центр"; default -> "Восток"; };
-                String name=(o.magnet()?"Магнетит "+(o.id().endsWith("0")?"I":o.id().endsWith("1")?"II":"III"):lane+" "+(Grid.sector(o.z(),m.map.length())+1))+" · "+
+                String name=(o.magnet()?"Магнетит "+ru.lastbahmut.maps.MagnetRoom.of(o.id()).title:lane+" "+(Grid.sector(o.z(),m.map.length())+1))+" · "+
                         (o.owner().equals("human")?"наш":o.owner().equals("mob")?"вражеский":"свободен");
                 if(o.progress()>0) name+=" · "+o.progress()*100/o.required()+"%";
+                if(o.magnet()) name+=" · "+ru.lastbahmut.maps.MagnetRoom.of(o.id()).approach;
                 if(!o.magnet() && o.owner().equals("human") && !o.supplied()) name+=" · изолирован";
                 marks.add(new Mark(o.x(),o.z(),name,color,o.magnet()?"magnet":"flag"));
             }
@@ -248,7 +249,7 @@ final class Views {
                         enabled && m.campaign.canOpenFront(id),firstShift,
                         member && m.campaign!=null?m.campaign.logistics().firstDeliveries(m.campaign::ready):List.of(),solo,
                         enabled?m.campaign.directions(id):List.of(),
-                        enabled?m.campaign.captureNear(p.getX(),p.getZ()):null,transport,
+                        enabled?m.campaign.captureNear(id,p.getX(),p.getZ()):null,transport,
                         enabled && s.profile.equals("long")?SoloFront.industry(m.campaign):"",
                         care,operation,h,
                         member && m.campaign!=null && m.campaign.respite(),

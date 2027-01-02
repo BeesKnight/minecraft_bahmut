@@ -6,6 +6,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FrontTest {
+    @Test void theTowerStairsNeitherCaptureNorContestButTheRoomCountsForAllThreeSimultaneousAttacks() {
+        var front=setup(true);
+        var tower=front.magnets().get(5);
+        for(int tick=1;tick<=600;tick++) {
+            front.present(tower.x+3.5,tower.z-1.5,true,true);
+            front.advance(tick,s->{});
+        }
+        assertEquals(0,tower.progress());
+        for(int tick=601;tick<=1200;tick++) {
+            front.present(tower.x+3.5,tower.z-1.5,false,false);
+            for(var p:front.magnets())if(p.owner()==Front.MOB)front.present(p.x+.5,p.z+1.5,true,true);
+            front.advance(tick,s->{});
+            if(tick<1200)assertEquals(Front.NEUTRAL,front.winner());
+        }
+        assertEquals(3,front.lost(Front.MOB));
+        assertEquals(Front.HUMAN,front.winner());
+    }
+
+
     @Test void onlyAnAccessibleRoomCountsAndOnlyAnInsideDefenderCanContest() {
         var front=new Front(true,330);
         front.addMagnet(false,0,200,500);

@@ -188,6 +188,29 @@ public final class SmokeClient {
                         .is(net.minecraft.world.level.biome.Biomes.SNOWY_PLAINS))
                     throw new IllegalStateException("Wrong terrain in the temperate campaign");
                 System.out.println("LB-STREAM PASS temperate citadel");
+                visit(mc,273.5,70,1170.5,-8,22);
+                step(142);return;
+            }
+            case 142 -> {
+                var hud=board.field().capture();
+                if(hud==null || !hud.magnet() || !hud.title().contains("Башня") || !hud.action().contains("нижнем")) {
+                    if(ticks>wait+80)throw new IllegalStateException("Missing tower entry hint: "+hud);
+                    return;
+                }
+                if(hud.progress()!=0)throw new IllegalStateException("Tower progress on roof: "+hud);
+                shot(mc,"roof");
+                visit(mc,272.5,64,1168.5,0,31);
+                step(143);return;
+            }
+            case 143 -> {
+                var hud=board.field().capture();
+                if(hud==null || !hud.magnet() || hud.total()!=600 ||
+                        !(hud.action().contains("Удерживайте") || hud.action().contains("Вытесните"))) {
+                    if(ticks>wait+80)throw new IllegalStateException("Missing tower capture HUD: "+hud);
+                    return;
+                }
+                shot(mc,"chamber");
+                System.out.println("LB-CHAMBER PASS entry hint on roof and live 30 second objective in tower");
                 step(8);return;
             }
             case 60 -> {
@@ -925,6 +948,69 @@ public final class SmokeClient {
                 verifyGuard();
                 if(board.revision()!=wheelVersion)throw new IllegalStateException("Sent order after disband");
                 System.out.println("LB-QUEUE PASS 20 switches, sky, Esc, mobile order, signal and disband preserved three steps for "+guard);
+                // Only the entry is staged. Ascend the flight and cross to the curtain by walking.
+                visit(mc,275.5,64,33.5,180,-14);
+                step(135);return;
+            }
+            case 135 -> {
+                if(mc.player.getZ()>34 || !mc.player.onGround() || mc.player.getY()!=64) {
+                    if(ticks>wait+120)throw new IllegalStateException("No tower landing: "+mc.player.position());
+                    return;
+                }
+                shot(mc,"stairwell");
+                mc.options.keyUp.setDown(true);
+                step(136);return;
+            }
+            case 136 -> {
+                if(mc.player.getY()<70) {
+                    if(ticks>wait+100)throw new IllegalStateException("No ascent to the platform: "+mc.player.position());
+                    return;
+                }
+                mc.options.keyUp.setDown(false);
+                step(137);return;
+            }
+            case 137 -> {
+                mc.player.setYRot(90);
+                mc.player.setXRot(17);
+                mc.options.keyUp.setDown(true);
+                step(138);
+                wait=ticks+1;return;
+            }
+            case 138 -> {
+                if(mc.player.getX()>273.5) {
+                    if(ticks>wait+80)throw new IllegalStateException("No turn at tower head: "+mc.player.position());
+                    return;
+                }
+                mc.options.keyUp.setDown(false);
+                mc.player.setYRot(180);
+                step(139);return;
+            }
+            case 139 -> {
+                if(mc.player.getY()!=70)throw new IllegalStateException("Not on the tower platform: "+mc.player.position());
+                shot(mc,"gallery");
+                mc.options.keyUp.setDown(true);
+                step(140);return;
+            }
+            case 140 -> {
+                if(mc.player.getZ()>19) {
+                    if(ticks>wait+120)throw new IllegalStateException("No way to the curtain: "+mc.player.position());
+                    return;
+                }
+                mc.options.keyUp.setDown(false);
+                if(mc.player.getY()!=71)throw new IllegalStateException("Missed the gallery: "+mc.player.position());
+                shot(mc,"walkway");
+                System.out.println("LB-TOWER PASS walk from tower floor via stairs to curtain "+mc.player.position());
+                for(int i=0;i<3;i++)FieldSubtitles.cycle();
+                ru.lastbahmut.platform.SmokeServer.caption(mc.getSingleplayerServer(),mc.player.getUUID());
+                step(141);return;
+            }
+            case 141 -> {
+                var caption=FieldSubtitles.current(mc);
+                if(caption==null || !caption.text().equals(ru.lastbahmut.api.FieldCue.BLOCK.caption)
+                        || !FieldSubtitles.setting().equals("175%"))
+                    throw new IllegalStateException("Missing server subtitle: "+caption+" scale "+FieldSubtitles.setting());
+                shot(mc,"subtitle");
+                System.out.println("LB-SUBTITLE PASS server overlay at "+FieldSubtitles.setting()+" "+caption.text());
                 Link.command(board.revision(),"skip");
                 step(91);return;
             }

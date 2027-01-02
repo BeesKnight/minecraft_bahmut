@@ -269,8 +269,11 @@ final class LogisticsScreen extends Screen {
                     " / в тылу "+inStock,270,y,d.reserved() || inStock>=cost.getValue()?SOFT:RED);
             y+=13;
         }
+        boolean mill=recipe==Recipe.MILL && "long".equals(board.profile());
+        if(mill)text(g,fit("В тыл доставлено "+(long)d.rear()*recipe.quantity+" муки · потеряно партий "+d.lost(),395),270,y,SOFT);
         String shipment=d.trip()>0?"Обоз №"+d.trip()+(d.loaded()?" везёт в №"+d.destination():" за грузом")+
-                " · ~"+ProductionPlan.time(d.eta()):"Выпущено партий "+d.made()+" · в тылу "+d.rear()+" · к вывозу "+job.waiting()+" ед.";
+                (mill && !d.loaded() && d.eta()==0?" · ждёт помол":" · ~"+ProductionPlan.time(d.eta())):
+                "Выпущено партий "+d.made()+" · в тылу "+d.rear()+" · к вывозу "+job.waiting()+" ед.";
         text(g,fit(shipment,395),270,174,GOLD);
         number(270,198,193,"Рабочих",""+workers,n->workers=Math.clamp(workers+n,0,recipe.team));
         number(470,198,196,"Получатель",label(recipient),n->recipient=cycle(recipient,n,false));
@@ -279,7 +282,8 @@ final class LogisticsScreen extends Screen {
         button(270,289,396,workers>0?"Назначить смену · партия за "+ProductionPlan.time(Math.ceilDiv(recipe.team*d.seconds(),workers)):
                 "Снять смену",true,view.manager() && (workers!=0 || job.workers()!=0)?
             ()->send("store production "+recipe+" "+workers+" "+recipient+" "+batches+" "+jobPriority):null);
-        hint("Партия пополнит выбранный склад. После заказа штат вернётся.");
+        hint(mill?"На мельнице или по телеграфу → Вывоз муки → Подать повозку":
+                "Партия пополнит выбранный склад. После заказа штат вернётся.");
     }
 
     private void focus(int x,int z,String title) {
