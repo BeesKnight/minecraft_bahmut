@@ -87,6 +87,7 @@ public final class Clearance {
     private final Map<Integer,Job> jobs=new LinkedHashMap<>();
     private final Map<String,Integer> labour=new LinkedHashMap<>();
     private final Map<String,Integer> pending=new LinkedHashMap<>();
+    private final Map<String,Integer> credited=new LinkedHashMap<>();
     private final Map<String,Integer> requests=new LinkedHashMap<>();
     private int sequence;
     private long revision;
@@ -134,9 +135,26 @@ public final class Clearance {
             if(!catalog.containsKey(key) || !complete(catalog.get(key)) || !jobs.containsKey(id))
                 throw new IllegalStateException("clearance.invalid_pending");
         });
+        credited.forEach((key,id)->{
+            var debris=catalog.get(key);
+            if(debris==null || !complete(debris) || pending.containsKey(key) || id==null || id<1 || id>sequence)
+                throw new IllegalStateException("clearance.invalid_credit");
+        });
+        for(var key:labour.keySet()) {
+            if(complete(catalog.get(key)) && !pending.containsKey(key) && !credited.containsKey(key))
+                throw new IllegalStateException("clearance.missing_credit");
+        }
     }
 
     public long revision() { return revision; }
+
+    /** A deposit belongs to the order that finished the object, even after cancellation. */
+    public Yield credited(int order) {
+        var result=new Yield(0,0,0);
+        for(var payment:credited.entrySet())if(payment.getValue()==order)
+            result=result.plus(catalog.get(payment.getKey()).kind().materials);
+        return result;
+    }
 
     /** Only surviving blocks. A partially dismantled object retains its original ID. */
     public List<Debris> remaining() {
@@ -341,6 +359,7 @@ public final class Clearance {
             String id=payments.next();
             if(site.credit(campaign+"/"+id,catalog.get(id).kind().materials)) {
                 int order=pending.get(id);
+                credited.put(id,order);
                 payments.remove();
                 if(jobs.get(order).objects.isEmpty() && !pending.containsValue(order))jobs.remove(order);
                 revision++;

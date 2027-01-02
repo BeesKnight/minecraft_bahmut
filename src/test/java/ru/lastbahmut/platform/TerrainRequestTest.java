@@ -10,6 +10,20 @@ import java.util.Locale;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TerrainRequestTest {
+    @Test void roadReservationTracksOnlyUnfinishedSections() {
+        var terrain=new TerrainWorks();
+        RoadNetwork.Ground flat=(x,z)->new RoadNetwork.Terrain(64,RoadNetwork.Surface.GROUND);
+        var line=List.of(new RoadNetwork.Node(100,50),new RoadNetwork.Node(115,50));
+        var order=terrain.roads.order(0,line,flat,n->true);
+        int id=order.id();
+        assertEquals(order.quote().cost(),terrain.roadReserved(id));
+        terrain.roads.advance(id,Integer.MAX_VALUE,flat,(section,stage)->true);
+        int rest=order.quote().cost()-order.quote().sections().getFirst().cost();
+        assertEquals(rest,terrain.roadReserved(id));
+        assertEquals(rest,terrain.roads.cancel(id,(section,stage)->true));
+        assertEquals(0,terrain.roadReserved(id));
+    }
+
     @Test void inputHasNoClientCostAndIsBoundedByMapAndOrderType() {
         var map=BattleMap.load("long");
         for (String line : List.of("road order 0 1 500 460 580 460","road repair 2 3 530 460",

@@ -518,9 +518,11 @@ public final class WorldTests {
         for(int i=0;i<1800 && c.withdrawal().wagons().getFirst().boxes()==0;i++)c.tick(party,java.util.List.of());
         Orders.execute(world,captain,m,"withdraw send 1");
         for(int i=0;i<120;i++)c.tick(party,java.util.List.of());
-        Orders.execute(world,captain,m,"withdraw send 2");
         var first=c.withdrawal().wagons().getFirst();
         c.withdrawal().impact(first.x(),first.z(),3,c.ticks(),m::note);
+        for(int i=0;i<800 && c.withdrawal().wagons().getLast().boxes()!=4;i++)c.tick(party,java.util.List.of());
+        test.assertTrue(c.withdrawal().wagons().getLast().boxes()==4,"Second wagon did not load");
+        Orders.execute(world,captain,m,"withdraw send 2");
         for(int i=0;i<20;i++)c.tick(party,java.util.List.of());
         var offers=Match.JSON.fromJson(Views.forPlayer(deputy,m).withdrawal(),
                 ru.lastbahmut.evacuation.Withdrawal.Panel.class).transfers();
@@ -535,10 +537,10 @@ public final class WorldTests {
         m.restore(m.bytes());
         c=m.campaign;
         test.assertTrue(!Orders.execute(world,deputy,m,action).contains("заберёт"),"Replayed after reload");
-        for(int i=0;i<130;i++)c.tick(party,java.util.List.of());
+        for(int i=0;i<600 && c.withdrawal().wagons().getFirst().boxes()!=0;i++)c.tick(party,java.util.List.of());
         test.assertTrue(c.withdrawal().wagons().getFirst().boxes()==0 && c.withdrawal().wagons().getLast().boxes()==5,
                 "Cargo did not change wagons once");
-        for(int i=0;i<950;i++)c.tick(party,java.util.List.of());
+        for(int i=0;i<1500 && c.withdrawal().wagons().size()>1;i++)c.tick(party,java.util.List.of());
         test.assertTrue(c.logistics().store(target).goods().getOrDefault(ru.lastbahmut.economy.Depot.Item.FOOD,0)==150,
                 "Moved cargo missing or duplicated");
         System.out.println("LB-TRANSFER PASS deputy, denied replay, physical handoff after reload, 150 rations received");

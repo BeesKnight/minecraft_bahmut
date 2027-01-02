@@ -22,6 +22,8 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.arrival.scene.ConvoyRoute;
+import ru.lastbahmut.arrival.contract.Contract;
 import ru.lastbahmut.arrival.station.StationPlan;
 import ru.lastbahmut.arrival.station.StationPlan.Cell;
 import ru.lastbahmut.arrival.station.StationYard;
@@ -83,6 +85,30 @@ public final class ArrivalStationGameTest {
         System.out.println("LB-STATION-RAY PASS " + StationPlan.POINTS.size());
         verifyInventory(helper);
         helper.succeed();
+    }
+
+    @GameTest(template = "stand", timeoutTicks = 2400)
+    public static void holdApproach(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(BlockPos.ZERO);
+        // Keep this section away from the test template's own forced chunks.
+        var point = new ConvoyRoute.Point(origin.getX() + 1024.5, 64, origin.getZ() + .5);
+        var source = level.getChunkSource();
+        int cx = ((int)Math.floor(point.x())) >> 4;
+        int cz = ((int)Math.floor(point.z())) >> 4;
+        helper.onEachTick(new Runnable() {
+            private int readyTicks;
+
+            @Override public void run() {
+                if (readyTicks < Contract.COUNTDOWN) {
+                    if (ArrivalScene.ready(level, point, 1)) readyTicks++;
+                    else helper.assertTrue(readyTicks == 0, "A loaded approach expired during the bell");
+                } else if (source.getChunkNow(cx, cz) == null) {
+                    System.out.println("LB-STATION-TICKETS PASS " + readyTicks);
+                    helper.succeed();
+                }
+            }
+        });
     }
 
     private static void verifyInventory(GameTestHelper helper) {

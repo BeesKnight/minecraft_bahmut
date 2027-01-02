@@ -196,7 +196,7 @@ final class Views {
                 if (ally!=p && unit!=null && unit.down==0 && unit.respawn==0)
                     marks.add(new Mark(ally.getBlockX(),ally.getBlockZ(),unit.name,0xff65e3cf,"friend",false,unit.role().equals("medic")));
             }
-            for(var who:s.team.values())if(who.signalUntil>m.time() && who!=me)
+            for(var who:s.team.values())if(m.campaign==null && who.signalUntil>m.time() && who!=me)
                 marks.add(new Mark(who.signalX,who.signalZ,who.name+" · "+who.signal,0xffffc96b,"pin"));
             Medics.marks(m,marks);
             marks.add(new Mark(p.getBlockX(),p.getBlockZ(),"Вы",0xffffffff,"player"));
@@ -296,7 +296,18 @@ final class Views {
                 member && m.campaign!=null && Classes.near(p,m),desk,
                 member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
                 offers,boardingOffers(p,offers),Map.copyOf(orders),outcome,
-                WorkOffers.current(m,p),WorkOffers.kinds(m,p));
+                WorkOffers.current(m,p),WorkOffers.kinds(m,p),rear(m,p,enabled),
+                FieldSignals.visible(m,p),FieldSignals.options(m,p));
+    }
+
+    private static Board.Rear rear(Match m,ServerPlayer p,boolean enabled) {
+        if(!enabled)return null;
+        var planner=m.campaign.logistics().planner();
+        boolean canManage=Quartermaster.canManage(m,p) && !m.s.paused && !m.s.stalled
+                && p.isAlive() && !p.isSpectator() && !p.isPassenger() && !m.s.transport.aboard(p);
+        var archers=m.campaign.units().stream().filter(u->u.human() && u.role().equals("archer"))
+                .map(ru.lastbahmut.campaign.Campaign.Unit::squad).distinct().sorted().toList();
+        return new Board.Rear(planner.mode(),planner.quotes(m.campaign),canManage,m.s.works.batteries(),archers);
     }
     private static Map<UUID,UUID> boardingOffers(ServerPlayer p,List<ru.lastbahmut.api.FieldExchange.Offer> offers) {
         if(offers.isEmpty())return Map.of();

@@ -140,6 +140,7 @@ final class Orders {
             }
             return translated("lobby.stalled","Нет сил для продолжения · /lb recover или /lb close");
         }
+        if (action.equals("pause") && !lead) return translated("lobby.pause_denied","Только ведущий может управлять паузой.");
         if (action.equals("pause") && lead && m.active()) {
             boolean pause=switch(line) {
                 case "pause" -> !s.paused;
@@ -249,6 +250,7 @@ final class Orders {
             return translated("lobby.sent","Передано в эфир.");
         }
         if (!m.active() || s.paused) return translated("lobby.inactive","Операция не идёт.");
+        if (action.equals("signal") && m.campaign!=null) return FieldSignals.issue(m,player,line,a);
         if (action.equals("offer")) {
             if (a.length!=2 || me.needsRestore || player.isUsingItem() || player.isSpectator()
                     || player.serverLevel()!=level || !player.isAlive() || m.campaign==null || s.stalled)
