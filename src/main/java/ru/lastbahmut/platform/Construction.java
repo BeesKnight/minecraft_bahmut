@@ -58,7 +58,8 @@ final class Construction {
         if(applied<0 || applied>sequence(b).steps().size() || undo.size()>2*applied)return false;
         for(var key:undo.keySet()) {
             var p=BlockPos.of(key);
-            if(!b.covers(p.getX(),p.getZ()) || p.getY()<61 || p.getY()>68)return false;
+            int y=b.feet(p.getX(),p.getZ());
+            if(!b.covers(p.getX(),p.getZ()) || p.getY()<y-3 || p.getY()>Math.max(y,b.feet())+4)return false;
         }
         return true;
     }
@@ -81,15 +82,16 @@ final class Construction {
         if(site.plan.kind().cut()) {
             for(var other:all)if(other!=site && other.complete && other.health>0 && other.plan.kind().cut()
                     && other.plan.covers(cell.x(),cell.z())) {
-                if(site.complete && site.health==0 || cell.y()<62)return;
-                if(cell.y()==63) {
+                int y=site.plan.feet(cell.x(),cell.z());
+                if(site.complete && site.health==0 || cell.y()<y-2)return;
+                if(cell.y()==y-1) {
                     var lip=pos.above();
                     var old=level.getBlockState(lip);
                     var part=FieldBlocks.part(old);
                     if(part==Material.BAG || part==Material.BAGS_LOW || old.is(Blocks.PACKED_MUD))
                         change(level,lip,Blocks.AIR.defaultBlockState(),partial);
                 }
-                if(cell.y()>=64)return;
+                if(cell.y()>=y)return;
                 state=Blocks.AIR.defaultBlockState();
                 break;
             }

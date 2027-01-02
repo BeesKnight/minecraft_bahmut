@@ -5,22 +5,58 @@ public final class Engagement {
     public static final int DRAW=10, RELOAD=30, OPENING=50;
     private static final double COS_75=.25881904510252074;
 
-    private int aim=-1,previous=-1;
-    private long release,ready,openUntil,hitAt;
+    public enum Draw { WAIT, AIM, FIRE }
+
+    private long aim=-1,previous=-1;
+    private long release,ready,openUntil,hitAt,lastStrike=-20;
     private double aimX,aimZ,fromX,fromZ;
 
     public boolean aiming() { return aim!=-1; }
-    public boolean aimingAt(int id) { return aiming() && aim==id; }
+    public boolean aimingAt(long id) { return aiming() && aim==id; }
     public boolean canAim(long tick) { return tick>=ready; }
     public boolean canBlock(long tick) { return tick>=openUntil; }
 
     public void breakGuard(long tick) { openUntil=tick+OPENING; }
     public void lower() { aim=-1; }
 
-    public void start(int id,long tick,double x,double z) {
+    public void start(long id,long tick,double x,double z) {
         aim=id;release=tick+DRAW;aimX=x;aimZ=z;
     }
-    public boolean due(int id,long tick) { return aimingAt(id) && tick>=release; }
+    public boolean due(long id,long tick) { return aimingAt(id) && tick>=release; }
+
+    /** A change of target costs a fresh draw. A completed draw consumes its attack window once. */
+    public Draw draw(long tick,long id,double x,double z) {
+        if(!aimingAt(id))lower();
+        if(!canAim(tick))return Draw.WAIT;
+        if(!aiming()) {
+            start(id,tick,x,z);
+            return Draw.AIM;
+        }
+        if(!due(id,tick))return Draw.WAIT;
+        shoot(tick);
+        return Draw.FIRE;
+    }
+
+    public static double reachSquared(String role) { return role.equals("ravager")?10:5; }
+
+    public static float melee(String role) {
+        return switch(role) {
+            case "ravager" -> 7;
+            case "heavy", "vindicator" -> 5;
+            case "gunner", "witch", "sapper" -> 2;
+            default -> 3;
+        };
+    }
+
+    public boolean strike(long tick,long id) {
+        if(tick-lastStrike<20 || (tick/10+id)%2!=0)return false;
+        lastStrike=tick;
+        return true;
+    }
+
+    public boolean brace(long tick,long id) {
+        return lastStrike!=tick && canBlock(tick) && (tick/10+id)%3!=0;
+    }
 
     /** Predict a fraction of the last half-second of motion. A sharp turn still dodges the shot. */
     public double leadX(double x,double distance) { return predict(x-aimX,distance); }
@@ -30,7 +66,7 @@ public final class Engagement {
     }
 
     public void shoot(long tick) { lower();ready=tick+RELOAD; }
-    public boolean hit(int source,long tick,double dx,double dz) {
+    public boolean hit(long source,long tick,double dx,double dz) {
         previous=source;hitAt=tick;fromX=dx;fromZ=dz;
         if(!aiming())return false;
         lower();
@@ -38,12 +74,20 @@ public final class Engagement {
         return true;
     }
 
-    public boolean flank(int source,long tick,double dx,double dz) {
-        if(previous<0 || previous==source || tick<hitAt || tick-hitAt>50)return false;
+    public boolean flank(long source,long tick,double dx,double dz) {
+        if(previous==-1 || previous==source || tick<hitAt || tick-hitAt>50)return false;
         double scale=(dx*dx+dz*dz)*(fromX*fromX+fromZ*fromZ);
         return scale>1e-6 && dx*fromX+dz*fromZ<=COS_75*Math.sqrt(scale);
     }
-    public float damage(float amount,int source,long tick,double dx,double dz) {
+    public float damage(float amount,long source,long tick,double dx,double dz) {
         return flank(source,tick,dx,dz)?amount+Math.min(2,amount*.35f):amount;
+    }
+
+    void validate(long tick) {
+        if(aim==0 || previous==0 || release<0 || release>tick+DRAW || ready<0 || ready>tick+RELOAD
+                || openUntil<0 || openUntil>tick+OPENING || hitAt<0 || hitAt>tick
+                || lastStrike < -20 || lastStrike>tick || !Double.isFinite(aimX) || !Double.isFinite(aimZ)
+                || !Double.isFinite(fromX) || !Double.isFinite(fromZ))
+            throw new IllegalArgumentException("Повреждено состояние боя");
     }
 }

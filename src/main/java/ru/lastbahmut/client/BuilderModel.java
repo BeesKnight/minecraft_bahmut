@@ -31,11 +31,29 @@ final class BuilderModel {
     private final Piece upperArm=new Piece(), forearm=new Piece(), glove=new Piece();
     private final Piece rightThigh=new Piece(), leftThigh=new Piece(), shin=new Piece(), boot=new Piece();
 
-    BuilderModel(int index) {
+    BuilderModel(int index) { this(index,false); }
+
+    BuilderModel(int index,boolean distant) {
         int coat=UNIFORMS[index], wool=12+coat, band=22+coat, piping=19+coat;
         int skin=38+index, hair=44+index;
         boolean kepi=index==1 || index==4;
         head.box(0,-3.82f,0,7.36f,7.64f,7.25f,50+index,32+index,80+index);
+        if (distant) {
+            // One or two broad faces per joint. Keep the same face and coat tiles, hat silhouette,
+            // grip and ground contact as the full model; trim, whiskers and straps disappear first.
+            head.box(0,-7.58f,kepi?.34f:-.35f,kepi?8.23f:9.33f,3.15f,8.79f,16+coat);
+            head.box(0,-6.02f,-4.63f,7.18f,.43f,2.22f,PEAK);
+            jacket.box(0,-5.82f,0,8.36f,11.44f,5.08f,wool,56+coat,59+coat);
+            belt.box(0,-.17f,0,8.86f,2.1f,5.57f,STRAP);
+            upperArm.box(0,1.88f,0,3.52f,6.45f,4.22f,wool,62+coat,wool);
+            forearm.box(0,2.02f,0,3.28f,5.2f,3.62f,wool);
+            glove.box(0,0,0,3.31f,3.06f,3.47f,GLOVE,76,GLOVE);
+            for (var thigh : List.of(leftThigh,rightThigh))
+                thigh.box(0,2.34f,0,3.92f,6.20f,4.15f,9+coat,65+coat,9+coat);
+            shin.box(0,2.1f,0,3.72f,5.4f,3.98f,BOOT,75,BOOT);
+            boot.box(0,.88f,-.60f,4,2.74f,5.72f,BOOT);
+            return;
+        }
         head.box(0,-2.62f,-3.77f,1.14f,.92f,.61f,skin);
         head.box(0,-5.45f,3.67f,7.5f,3.4f,.42f,hair);
         for (int s : new int[]{-1,1}) {
@@ -120,7 +138,7 @@ final class BuilderModel {
     void draw(Frame pose,Draw renderer) {
         renderer.part(pose.belt(),belt);
         renderer.part(pose.jacket(),jacket);
-        renderer.part(new Matrix4f(pose.jacket()).translate(0,-6.32f,0).rotateZ(-.58f),sling);
+        if (!sling.isEmpty()) renderer.part(new Matrix4f(pose.jacket()).translate(0,-6.32f,0).rotateZ(-.58f),sling);
         renderer.part(pose.head(),head);
         drawArm(pose.leftArm(),renderer);
         drawArm(pose.rightArm(),renderer);

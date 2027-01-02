@@ -32,7 +32,6 @@ public final class EnemyCommand {
     public boolean commands(long id) { return id > 0 && general == id; }
     public boolean officer(long id) { return officers.contains(id); }
     public List<Long> gunners() { return List.copyOf(crew); }
-    public int temperament(long seed) { return Math.floorMod(seed + general,3)-1; }
     public String report(long time) {
         String state = active() ? "Генерал №" + general : succeedsAt == 0 ? "Последний приказ"
             : "Преемство через " + Math.ceilDiv(succeedsAt-time,20) + " с";

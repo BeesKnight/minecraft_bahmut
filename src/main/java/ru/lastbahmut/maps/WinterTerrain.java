@@ -2,8 +2,6 @@ package ru.lastbahmut.maps;
 
 import java.util.Random;
 
-import ru.lastbahmut.maps.MapPlan.Tile;
-
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
 /** Winter dressing of the five-kilometre front. All solid terrain uses the same
@@ -27,24 +25,37 @@ final class WinterTerrain {
     }
 
     void ground() {
-        // Exactly one cuboid per chunk. Keep y=64 clear even under blizzard conditions.
-        plan.box(SNOW_BLOCK,0,63,0,map.width()-1,63,map.length()-1);
-        // Access tracks are drawn below major roads, bridge, platforms and floors.
+        // A clear strip for the first earthworks, including both shoulders.
+        var start=map.point("hollowWest");
+        var finish=map.point("hollowEast");
+        plan.reserveRoute(start.x()-3,start.z()-5,finish.x()+3,finish.z()+5);
         for (var site : map.sites()) {
-            int advance = switch(site.kind()) {
-                case "mill","hospital","quarry" -> 11;
-                case "house","store","smith","bunker","tent","ruin" -> 9;
-                case "farm","battery" -> 0;
-                case "tower" -> 6;
-                default -> -1;
-            };
-            if (advance<0) continue;
+            int end=map.approach(site);
+            if(end<0)continue;
             int x=site.at().x(),z=site.at().z();
-            int end=z+(site.rotation()==2?-advance:advance);
-            if(Math.abs(end-map.point("bridge").z())<=map.riverRadius()+2) continue;
-            int lane=x<(west+centre)/2?west:x>(east+centre)/2?east:centre;
             track(x,z,x,end);
-            track(x,end,lane,end);
+            track(x,end,map.lane(x),end);
+        }
+        for(var id:java.util.List.of("hollowBypass","timberLink","switchbacks")) {
+            var path=map.route(id);
+            for(int i=1;i<path.size();i++) {
+                var a=path.get(i-1);
+                var b=path.get(i);
+                track(a.x(),a.z(),b.x(),b.z(),map.rules().roadRadius());
+            }
+        }
+        var a=map.point("passKnee");
+        var b=map.point("passBend");
+        plan.reserveRoute(a.x()-2,a.z(),b.x()+2,b.z());
+        plan.cover(COARSE_DIRT,a.x()-1,a.z()+4,b.x()+1,b.z()-4);
+        // The narrow notch on the summit admits one pedestrian. Wheeled traffic
+        // has a wider, graded alternative around the eastern face.
+        var saddle=map.point("passSaddle");
+        for(int side:new int[]{-1,1})for(int step=-3;step<=3;step++) {
+            int x=saddle.x()+side,z=saddle.z()+step,y=map.feet(x,z);
+            int peak=y+2+(3-Math.abs(step))/2;
+            plan.box(COBBLED_DEEPSLATE,x,y,z,x,peak-1,z);
+            plan.set(SNOW_BLOCK,x,peak,z);
         }
         // A village lane and two offset city streets with open, buildable courtyards.
         track(395,506,395,750);
@@ -58,12 +69,29 @@ final class WinterTerrain {
     }
 
     private void track(int x,int z,int endX,int endZ) {
-        int a=Math.min(x,endX)-1,b=Math.max(x,endX)+1;
-        int c=Math.min(z,endZ)-1,d=Math.max(z,endZ)+1;
+        track(x,z,endX,endZ,1);
+    }
+
+    private void track(int x,int z,int endX,int endZ,int r) {
+        if(x!=endX && z!=endZ) {
+            // A 45-degree timber road avoids a second square corner on the laden climb.
+            int dx=Integer.signum(endX-x),dz=Integer.signum(endZ-z);
+            for(;x!=endX;x+=dx,z+=dz) {
+                plan.reserve(x,z,r+1);
+                plan.cover(PACKED_MUD,x-r,z-r,x+r,z+r);
+                int xx=x+rng.nextInt(-r,r+1),zz=z+rng.nextInt(-r,r+1);
+                plan.set(rng.nextBoolean()?COARSE_DIRT:ANDESITE,xx,plan.feet(xx,zz)-1,zz);
+            }
+            return;
+        }
+        int a=Math.min(x,endX)-r,b=Math.max(x,endX)+r;
+        int c=Math.min(z,endZ)-r,d=Math.max(z,endZ)+r;
         plan.reserveRoute(a-1,c-1,b+1,d+1);
-        plan.box(PACKED_MUD,a,63,c,b,63,d);
-        for (int i=0;i<((b-a)+(d-c))/2;i++)
-            plan.set(rng.nextBoolean()?COARSE_DIRT:ANDESITE,rng.nextInt(a,b+1),63,rng.nextInt(c,d+1));
+        plan.cover(PACKED_MUD,a,c,b,d);
+        for (int i=0;i<((b-a)+(d-c))/2;i++) {
+            int xx=rng.nextInt(a,b+1),zz=rng.nextInt(c,d+1);
+            plan.set(rng.nextBoolean()?COARSE_DIRT:ANDESITE,xx,plan.feet(xx,zz)-1,zz);
+        }
     }
 
     void populate() {
@@ -71,28 +99,11 @@ final class WinterTerrain {
         var gun=map.point("enemyBunker").offset(10,0,0);
         plan.reserve(gun.x(),gun.z(),8);
         trails.landmarks();
-        streets();
-        CityCourtyard.build(plan);
+        WinterBuildings.build(plan,map,rng);
         milestones();
-        // Escarpments frame the pass. Peaks come in staggered groups, leaving lateral
-        // tracks and an open approach to the observation towers on both sides.
-        for(int sign : new int[]{-1,1}) {
-            for(int z=3450;z<=3980;z+=34) {
-                int x=centre+sign*(52+rng.nextInt(26));
-                ridge(x,z,16,12+rng.nextInt(9));
-                ridge(x+sign*41,z+7,14,9+rng.nextInt(8));
-                ridge(x+sign*86,z+20,19,10+rng.nextInt(9));
-            }
-            flank(sign);
-        }
-        for(int i=0;i<705;i++) {
-            int z=rng.nextInt(22,map.length()-22);
-            int r=rng.nextInt(6,14);
-            ridge(rng.nextInt(26,map.width()-26),z,r,z>=3470 && z<3980 ? r+3 : rng.nextInt(2,5));
-        }
         for(int i=0;i<map.terrain().fieldCount();i++) {
             int x=rng.nextInt(22,map.width()-22),z=rng.nextInt(24,map.length()-24);
-            if (!plan.free(x,z,12)) continue;
+            if (!plan.free(x,z,12) || !plan.level(x,z,12)) continue;
             plan.reserve(x,z,12);
             for (int row=-9;row<=9;row+=3) {
                 int start=x-10+rng.nextInt(6),end=x+10-rng.nextInt(5);
@@ -197,7 +208,9 @@ final class WinterTerrain {
             }
         }
         // Worn verges stay flush with the road and do not consume a buildable footprint.
+        int cut=map.point("hollowWest").z();
         for(int z=map.spawn(true).z();z<map.spawn(false).z();z++) for(int sign:new int[]{-1,1}) {
+            if(Math.abs(z-cut)<=5)continue;
             int x=centre+sign*4;
             if ((z+sign*3)%17<6 && plan.tileAt(x,63,z)==SNOW_BLOCK && plan.tileAt(x,64,z)==AIR)
                 plan.set(z%3==0?PODZOL:COARSE_DIRT,x,63,z);
@@ -207,31 +220,12 @@ final class WinterTerrain {
     private void battlefield() {
         // Separate seed keeps added dressing independent of the layout of pine groves.
         var battle=new Random(31*map.seed());
-        for (String id:new String[]{"ruin","mill","coal","stronghold","outworks","city","cityForge",
-                "passEast","gunWest","gunEast","lineEast","foundry"}) {
-            var p=map.point(id);
-            for (int attempt=0,placed=0;attempt<36 && placed<7;attempt++) {
-                int x=p.x()+battle.nextInt(-47,48),z=p.z()+battle.nextInt(-46,47);
-                if (!plan.free(x,z,4)) continue;
-                plan.reserve(x,z,4);
-                if(placed++==0) wreck(x,z);
-                else {
-                    plan.box(COARSE_DIRT,x-3,63,z-1,x+3,63,z+1);
-                    plan.box(PODZOL,x-1,63,z-2,x+1,63,z+2);
-                    plan.box(COBBLED_DEEPSLATE,x-1,63,z,x+1,63,z);
-                    plan.set(COAL_BLOCK,x,63,z);
-                    plan.set(BASALT_X,x+2,64,z+1);
-                    plan.set(DEEPSLATE_SLAB,x-1,64,z-2);
-                    plan.set(MUD_SLAB,x-2,64,z);
-                }
-            }
-        }
         // A timber signal mast on alternating flanks gives distant infantry a bearing.
         for(int n=0;n<map.sectors();n++) {
             for(int j=0;j<20;j++) {
                 int x=(n%2==0?west+83:east-83)+battle.nextInt(-45,46);
                 int z=depth*n+battle.nextInt(50,depth-50);
-                if(!plan.free(x,z,5)) continue;
+                if(!plan.free(x,z,5) || !plan.level(x,z,5)) continue;
                 plan.reserve(x,z,5);
                 plan.box(SPRUCE_LOG,x,64,z,x,78,z);
                 plan.box(STRIPPED_BEAM_X,x-3,74,z,x+3,74,z);
@@ -250,72 +244,6 @@ final class WinterTerrain {
         }
     }
 
-    private void wreck(int x,int z) {
-        plan.box(COARSE_DIRT,x-3,63,z-2,x+2,63,z+2);
-        plan.box(BASALT_Z,x-1,64,z-2,x-1,64,z+2);
-        plan.box(SPRUCE_BEAM_X,x-2,64,z,x+2,64,z);
-        plan.box(DARK_OAK_PLANKS,x-1,65,z-2,x+1,65,z+1);
-        plan.box(STRIPPED_BEAM_Z,x-1,66,z-2,x-1,66,z+1);
-        plan.box(SPRUCE_BEAM_Z,x+1,64,z+2,x+1,64,z+4);
-        plan.box(HAY_BLOCK,x-3,64,z-2,x-2,64,z-1);
-        plan.set(WHITE_CARPET,x-3,65,z-2);
-        plan.set(IRON_BLOCK,x+2,65,z);
-        plan.set(POLISHED_BLACKSTONE_SLAB,x+2,66,z);
-        plan.set(DEEPSLATE_BRICKS,x+2,65,z-1);
-        plan.set(DEEPSLATE_BRICKS,x+2,65,z+1);
-        plan.set(COBWEB,x,66,z-2);
-    }
-
-    private void flank(int sign) {
-        int river=map.point("bridge").z();
-        int a=sign<0 ? 1:map.width()-53, b=a+51;
-        plan.reserveRoute(a,1,b,map.length()-2);
-        // The channel is left completely flat right up to the arena perimeter.
-        for(int z=2;z<map.length()-2;z++) {
-            double taper=Math.clamp((Math.abs(z-river)-map.riverRadius()-6)/24.,0,1);
-            if(taper<=0) continue;
-            double fold=z*.063+sign*3.2;
-            int height=(int)((6.3+4*Math.sin(fold)+2.4*Math.sin(fold*.63)+1.4*Math.sin(fold*3))*taper);
-            if(height<=0) continue;
-            int centre=a+22+(int)(9*Math.sin(fold*.58)+5*Math.sin(fold*2.35));
-            int width=7+(int)(5*Math.cos(fold*.81)+2*Math.sin(fold*2.1));
-            int r=Math.clamp(width+height/2,4,Math.min(centre-a,b-centre));
-            for(int y=0;y<height;y++) {
-                int span=(int)(r*Math.sqrt(1.-(double)y/height));
-                int lean=(r-span)*sign/2;
-                int x=centre+lean;
-                boolean rock=y>=2 && y<height-2 && Math.sin(fold*1.6+y*.17)>.05;
-                Tile type=rock ? y%5==1?COBBLED_DEEPSLATE:ANDESITE : SNOW_BLOCK;
-                plan.box(type,x-span,64+y,z,x+span,64+y,z);
-            }
-        }
-    }
-
-    private void ridge(int x,int z,int radius,int height) {
-        if(!plan.free(x,z,radius)) return;
-        plan.reserve(x,z,radius);
-        // Distort one horizontal profile per row. Nested spans always have support.
-        double phase=(x+z*.37);
-        double length=.70+.24*Math.cos(phase);
-        for(int j=-radius;j<=radius;j++) {
-            double v=(double)j/radius;
-            double width=.78+.15*Math.sin(phase+v*5)+.07*Math.cos(phase*.57-v*9);
-            double crest=1.-v*v/(length*length)+.08*Math.sin(phase+v*6);
-            int levels=Math.min((int)Math.ceil(height*crest),height);
-            if(levels<=0) continue;
-            int bias=(int)(radius*.22*Math.sin(v*4+phase));
-            for(int y=0;y<levels;y++) {
-                double f=Math.sqrt(crest-(double)y/height);
-                int span=(int)(radius*width*f);
-                int lean=(int)((radius-span)*.27*Math.cos(phase));
-                int left=x+Math.max(-radius,bias+lean-span),right=x+Math.min(radius,bias+lean+span);
-                boolean rock=height>=6 && y<levels-2 && Math.cos(phase+v*5+y*.3)>.12;
-                Tile layer=rock ? y%4==0 ? COBBLED_DEEPSLATE : ANDESITE : SNOW_BLOCK;
-                plan.box(layer,left,64+y,z+j,right,64+y,z+j);
-            }
-        }
-    }
-
     private void forest() {
         int remaining=map.terrain().trees();
         // Small irregular stands, larger on the flanks, with clear ground in between.
@@ -325,7 +253,7 @@ final class WinterTerrain {
             for(int i=0;i<count && remaining>0;i++) {
                 int x=centreX+rng.nextInt(-24,25);
                 int z=centreZ+rng.nextInt(-28,29);
-                if (!plan.free(x,z,3)) continue;
+                if (!plan.free(x,z,3) || !plan.level(x,z,3)) continue;
                 plan.reserve(x,z,3);
                 remaining--;
                 if ((z>950 && z<1425 || z>4150 && z<4380) && rng.nextInt(3)!=0) {
@@ -356,78 +284,5 @@ final class WinterTerrain {
         plan.box(SPRUCE_LOG,x,64,z,x,top-1,z);
         plan.box(SPRUCE_LEAVES,x,top,z,x,top+1,z);
         plan.set(SNOW_BLOCK,x,top+2,z);
-    }
-
-    private void streets() {
-        // Bombed tenements flank the city square. They are shells with multiple exits
-        // and no duplicate workstations, store inventories or simulated occupants.
-        for(int x : new int[]{364,392,433,461,528,558,598,628}) {
-            for(int z : new int[]{3033,3064,3112,3148,3193,3235,3273,3307,3334}) {
-                if(rng.nextInt(4)==0) continue;
-                if(!plan.free(x,z,8)) continue;
-                plan.reserve(x,z,8);
-                tenement(x,z);
-            }
-        }
-        for (int x : new int[]{349,379,413,456,535,594,643,690}) for(int z : new int[]{529,577,622,669,716}) {
-            if(rng.nextInt(3)==0) continue;
-            if(!plan.free(x,z,7)) continue;
-            plan.reserve(x,z,7);
-            shed(x,z);
-        }
-    }
-
-    private void tenement(int x,int z) {
-        int h=rng.nextInt(6,12);
-        Tile plaster=rng.nextBoolean()?TERRACOTTA:WHITE_TERRACOTTA;
-        plan.box(ANDESITE,x-6,63,z-5,x+6,63,z+5);
-        for (int s : new int[]{-1,1}) {
-            int wall=x+6*s;
-            plan.box(BRICKS,wall,64,z-5,wall,63+h,z+5);
-            plan.box(CRACKED_STONE_BRICKS,wall,64,z-5,wall,65,z+5);
-            plan.box(STRIPPED_BEAM_Z,wall,68,z-5,wall,68,z+5);
-            plan.box(AIR,wall,64,z-1,wall,66,z+1);
-            for (int i : new int[]{-3,3}) {
-                plan.box(GLASS,wall,65,z+i,wall,66,z+i+1);
-                plan.box(AIR,wall,69,z+i,wall,70,z+i+1);
-            }
-            plan.box(SNOW_BLOCK,wall,64+h,z-5,wall,64+h,z+5);
-            for(int j=2;j<=5;j++) {
-                int peak=rng.nextInt(1,h+1);
-                plan.box(plaster,x+s*j,64,z-5,x+s*j,63+peak,z-5);
-                plan.set(WHITE_CARPET,x+s*j,64+peak,z-5);
-            }
-            plan.box(BRICKS,x+s*5,64,z+5,x+s*5,67,z+5);
-            plan.box(TUFF_BRICKS,x+s*4-1,64,z+5,x+s*4+1,64,z+5);
-        }
-        plan.box(BRICKS,x-5,64,z-4,x-5,67+h,z-4);
-        plan.box(CHISELED_TUFF,x-5,68+h,z-4,x-5,68+h,z-4);
-        plan.box(SPRUCE_BEAM_X,x-5,68,z+5,x+5,68,z+5);
-        plan.box(SPRUCE_PLANKS,x-5,68,z-4,x-2,68,z+5);
-        plan.box(WHITE_CARPET,x-4,69,z-3,x-3,69,z+4);
-        plan.box(LADDER_EAST,x-4,64,z-4,x-4,68,z-4);
-        plan.set(COBWEB,x+5,67,z+5);
-        plan.set(BASALT,x+4,64,z-2);
-        plan.set(COAL_BLOCK,x+4,64,z-3);
-    }
-
-    private void shed(int x,int z) {
-        plan.box(SPRUCE_PLANKS,x-5,63,z-4,x+5,63,z+4);
-        for(int s : new int[]{-1,1}) {
-            plan.box(SPRUCE_PLANKS,x+s*5,64,z-4,x+s*5,67,z+4);
-            plan.box(GLASS,x+s*5,65,z-1,x+s*5,66,z+1);
-            for(int f : new int[]{-1,1})
-                plan.box(SPRUCE_LOG,x+s*5,64,z+f*4,x+s*5,68,z+f*4);
-            for(int j=0;j<3;j++) {
-                int edge=z+s*(5-j*2);
-                plan.box(DARK_OAK_PLANKS,x-6,68+j,edge,x+6,68+j,edge);
-                plan.box(SNOW_BLOCK,x-6,69+j,edge,x+6,69+j,edge);
-                plan.box(SPRUCE_BEAM_X,x-6,69+j,edge-s,x+6,69+j,edge-s);
-            }
-            plan.box(STRIPPED_BEAM_X,x-5,67,z+s*4,x+5,67,z+s*4);
-            plan.set(HANGING_LIGHT,x,66,z+s*4);
-        }
-        plan.box(HAY_BLOCK,x-4,64,z-3,x-3,65,z+2);
-        plan.box(STRIPPED_BEAM_Z,x+3,64,z-2,x+4,64,z+3);
     }
 }

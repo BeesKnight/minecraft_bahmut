@@ -5,7 +5,8 @@ import java.util.List;
 /** Shared between terrain generation and the route preview. The path crosses the truce line. */
 public final class FarmTrail {
     private FarmTrail() {}
-    public static final String NAME="Еловая тропа";
+    public static final String NAME_KEY="lastbahmut.01.trail.farm";
+    public static final String NAME=TerrainText.ru(NAME_KEY);
     public record Point(int x,int z) {}
     public static final List<Point> WALK=List.of(new Point(450,419),new Point(415,458),new Point(380,496),
             new Point(342,554),new Point(342,603),new Point(310,603));

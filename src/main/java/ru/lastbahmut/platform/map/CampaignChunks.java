@@ -2,6 +2,7 @@ package ru.lastbahmut.platform.map;
 
 import com.mojang.serialization.Codec;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
@@ -11,7 +12,10 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.attachment.AttachmentType;
@@ -21,6 +25,7 @@ import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import ru.lastbahmut.LastBahmut;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.platform.Battlefield;
 import ru.lastbahmut.platform.MatchServer;
 
 /** Builds the original terrain once per visited chunk. Its stamp is saved together with its blocks. */
@@ -36,10 +41,12 @@ public final class CampaignChunks {
 
     private final BattleMap map;
     private final MapPlan plan;
+    private final int stamp;
 
-    private CampaignChunks(BattleMap map) {
+    CampaignChunks(BattleMap map) {
         this.map=map;
         plan=MapPlan.forMap(map);
+        stamp=java.util.Objects.hash(map.id(),map.version(),map.seed(),MapBuilder.STREAMED);
     }
 
     public static void register(IEventBus mod,IEventBus events) {
@@ -50,7 +57,8 @@ public final class CampaignChunks {
 
     public static void bind(ServerLevel level,BattleMap map) {
         if(map==null || map.sectors()==0 || !level.dimension().equals(MatchServer.FRONT))return;
-        if(!ACTIVE.containsKey(level))ACTIVE.put(level,new CampaignChunks(map));
+        var current=ACTIVE.get(level);
+        if(current==null || current.map!=map)ACTIVE.put(level,new CampaignChunks(map));
     }
 
     private static void load(ChunkEvent.Load event) {
@@ -63,32 +71,46 @@ public final class CampaignChunks {
         if(field!=null)field.paint(level,chunk);
     }
 
-    // ChunkEvent.Load precedes FULL. Write only to this chunk's sections, never ask the level
-    // for blocks or neighbours. Queue light work after the final state of every column is known.
-    private void paint(ServerLevel level,LevelChunk chunk) {
-        var at=chunk.getPos();
-        if(at.x<0 || at.z<0 || at.getMinBlockX()>=map.width() || at.getMinBlockZ()>=map.length()
-                || chunk.hasData(STAMP) && chunk.getData(STAMP)==map.version())return;
-        var fills=plan.chunk(at.x,at.z);
-        if(fills.isEmpty())return;
-        if(map.id().equals("long")) {
-            var snowy=level.registryAccess().registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.SNOWY_PLAINS);
-            chunk.fillBiomesFromNoise((x,y,z,sampler)->snowy,level.getChunkSource().randomState().sampler());
-        }
-        int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
-        for(var f:fills) {
-            low=Math.min(low,f.y());
-            high=Math.max(high,f.y()+f.dy());
-        }
-        // Overlapping writes are common inside buildings. Never create a temporary block entity.
-        var states=new net.minecraft.world.level.block.state.BlockState[(high-low)*256];
-        for(var f:fills) {
-            var material=MapBuilder.material(map,f);
-            for(int y=f.y();y<f.y()+f.dy();y++)for(int z=f.z();z<f.z()+f.dz();z++) {
-                int index=(y-low)*256+(z&15)*16+(f.x()&15);
-                java.util.Arrays.fill(states,index,index+f.dx(),material);
+    /** BiomeManager samples a neighbouring quart near chunk edges. A first visit can be
+     * the only FULL chunk in the area, surrounded by vanilla plains waiting for lighting.
+     * getChunkForLighting is a nonblocking lookup of existing, post-FEATURES terrain.
+     * Never request a ticket here, write neighbouring blocks or stamp a protochunk. */
+    private static void winterBiomes(ServerLevel level,LevelChunk chunk,boolean fresh) {
+        var source=level.getChunkSource();
+        var snowy=level.registryAccess().registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.SNOWY_PLAINS);
+        var sampler=source.randomState().sampler();
+        if(fresh)chunk.fillBiomesFromNoise((x,y,z,s)->snowy,sampler);
+        if(!level.dimension().equals(MatchServer.FRONT))return;
+        var pos=chunk.getPos();
+        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++) {
+            if(dx==0 && dz==0)continue;
+            int cx=pos.x+dx,cz=pos.z+dz;
+            if(source.getChunkForLighting(cx,cz) instanceof ProtoChunk neighbour
+                    && !(neighbour instanceof ImposterProtoChunk)
+                    && !neighbour.getNoiseBiome(cx<<2,0,cz<<2).is(Biomes.SNOWY_PLAINS)) {
+                neighbour.fillBiomesFromNoise((x,y,z,s)->snowy,sampler);
+                neighbour.setUnsaved(true);
             }
         }
+    }
+
+    // ChunkEvent.Load precedes FULL. Queue light work after each column's final state is known.
+    void paint(ServerLevel level,LevelChunk chunk) {
+        var at=chunk.getPos();
+        if(at.x<0 || at.z<0 || at.getMinBlockX()>=map.width() || at.getMinBlockZ()>=map.length())return;
+        boolean fresh=!chunk.hasData(STAMP) || chunk.getData(STAMP)!=stamp;
+        if(map.id().equals("long"))winterBiomes(level,chunk,fresh);
+        var edits=Battlefield.projection(level,at);
+        if(!fresh && edits.isEmpty())return;
+        var fills=fresh?plan.chunk(at.x,at.z):List.<MapPlan.Fill>of();
+        // A remote work order may have finished before the first visit. Merge its edits last,
+        // before any block entities are created, even when the initial terrain is already stamped.
+        var overlay=edits.isEmpty()?List.<ChunkRaster.Edit<BlockState>>of():edits.entrySet().stream().map(e->new ChunkRaster.Edit<>(e.getKey().getX(),
+                e.getKey().getY(),e.getKey().getZ(),e.getValue())).toList();
+        var raster=ChunkRaster.compose(at.x,at.z,chunk.getMinBuildHeight(),chunk.getMaxBuildHeight(),
+                fills,overlay,f->MapBuilder.material(map,f),BlockState[]::new);
+        var states=raster.states();
+        int low=raster.low();
         var light=level.getChunkSource().getLightEngine();
         var pos=new BlockPos.MutableBlockPos();
         boolean relief=false;
@@ -102,7 +124,7 @@ public final class CampaignChunks {
             if(old==next)continue;
             if(empty!=section.hasOnlyAir())light.updateSectionStatus(SectionPos.of(at,y>>4),!empty);
             // Replacing grass with the same opaque snow surface needs no height or light work.
-            if(y==63 && next.is(net.minecraft.world.level.block.Blocks.SNOW_BLOCK)
+            if(next.is(net.minecraft.world.level.block.Blocks.SNOW_BLOCK)
                     && old.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK))continue;
             relief=true;
             pos.set(at.getMinBlockX()+x,y,at.getMinBlockZ()+z);
@@ -117,7 +139,8 @@ public final class CampaignChunks {
             Heightmap.primeHeightmaps(chunk,SURFACE);
             chunk.initializeLightSources();
         }
-        chunk.setData(STAMP,map.version());
+        chunk.setData(STAMP,stamp);
         chunk.setUnsaved(true);
+        if(!edits.isEmpty())Battlefield.projected(level,at);
     }
 }

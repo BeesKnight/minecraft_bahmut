@@ -7,6 +7,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.material.FogType;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import ru.lastbahmut.api.Board;
@@ -21,7 +22,7 @@ final class FrontWeather {
     private static long nextBell;
     private static net.minecraft.client.multiplayer.ClientLevel world;
     static void update(Minecraft mc,Board board) {
-        if(mc.level!=world || board==null || board.ticks()+160<nextBell)reset();
+        if(mc.level!=world || board!=null && board.ticks()+160<nextBell)reset();
         if(mc.level==null || mc.player==null || board==null || !board.member() || !board.profile().equals("long")
                 || !mc.level.dimension().equals(MatchServer.FRONT)) {
             if(world!=null)world.setRainLevel(0);
@@ -34,18 +35,26 @@ final class FrontWeather {
         gust=forecast.gust();
         if(gust<=0 || board.paused())return;
         var p=mc.player;
-        if(gust>=.4f && board.phase().equals("ACTIVE") && !p.isSpectator() && p.isAlive() && board.ticks()>=nextBell) {
+        if(!FrontClient.arriving() && gust>=.4f && board.phase().equals("ACTIVE") && !p.isSpectator() && p.isAlive() && board.ticks()>=nextBell) {
+            var hanging=new BlockPos.MutableBlockPos();
             var lamp=WinterBeacons.nearest(p.getX(),p.getZ(),
                     slot->board.marks().stream().anyMatch(mark->mark.friendlyFlag()
                             && Grid.slot(mark.x(),mark.z(),board.width(),board.length())==slot),
                     (x,z)->{
-                        var pos=new BlockPos(x,WinterBeacons.HEIGHT,z);
-                        return world.hasChunkAt(pos) && world.getBlockState(pos).is(Blocks.LANTERN);
+                        hanging.set(x,p.getBlockY(),z);
+                        if(!world.hasChunkAt(hanging))return false;
+                        // Verify the visible road lamp, including its height on sloping terrain.
+                        for(int dy=-8;dy<=12;dy++) {
+                            hanging.setY(p.getBlockY()+dy);
+                            var block=world.getBlockState(hanging);
+                            if(block.is(Blocks.LANTERN) && block.getValue(LanternBlock.HANGING))return true;
+                        }
+                        return false;
                     });
             nextBell=board.ticks()+(lamp==null?10:160);
             if(lamp!=null) {
                 FieldSubtitles.bell(lamp.x()+.5,lamp.z()+.5);
-                world.playLocalSound(lamp.x()+.5,lamp.y()+.5,lamp.z()+.5,
+                world.playLocalSound(lamp.x()+.5,hanging.getY()+.5,lamp.z()+.5,
                         SoundEvents.BELL_BLOCK,SoundSource.BLOCKS,.58f,1.35f,false);
             }
         }
@@ -53,7 +62,8 @@ final class FrontWeather {
         for(int i=0;i<5*gust;i++) {
             double x=p.getX()+r.nextDouble()*20-10,z=p.getZ()+r.nextDouble()*20-10;
             double y=p.getY()+r.nextDouble()*6;
-            if(world.canSeeSky(BlockPos.containing(x,y,z)))
+            var pos=BlockPos.containing(x,y,z);
+            if(world.hasChunkAt(pos) && world.canSeeSky(pos))
                 world.addParticle(ParticleTypes.SNOWFLAKE,x,y,z,.35*gust,-.055,.08*gust);
         }
     }

@@ -8,6 +8,7 @@ import ru.lastbahmut.api.Board;
 import ru.lastbahmut.network.Link;
 import static ru.lastbahmut.client.FieldAlerts.*;
 import static ru.lastbahmut.client.FrontClient.alerts;
+import static ru.lastbahmut.client.ui.Texts.get;
 
 /** Keep the mark and the revision shown on key-down, even if a newer report appears. */
 final class FieldReport {
@@ -25,7 +26,7 @@ final class FieldReport {
                 || board.profile().equals("mill") || board.field().casualty())return false;
         var offer=Offer.report(board.field().mail(),board.revision());
         if(offer.command().isEmpty() || offer.hint().isEmpty())return false;
-        String label="После выхода · "+FrontClient.SPOT.getTranslatedKeyMessage().getString()+" · "+offer.hint();
+        String label=get("use.report.after",FieldBindings.keyName(FrontClient.SPOT),offer.hint());
         if(Ink.len(label)>width)return false;
         Ink.text(g,label,12,y,Ink.GOLD);
         alerts.display(offer);
@@ -36,7 +37,7 @@ final class FieldReport {
     static void tick(Minecraft mc,Board board,KeyMapping key) {
         boolean click=false;
         while(key.consumeClick())click=true;
-        if(!board.phase().equals("ACTIVE") || board.paused() || !mc.isWindowActive()
+        if(!board.member() || !board.phase().equals("ACTIVE") || board.paused() || !mc.isWindowActive()
                 || mc.screen!=null || mc.getOverlay()!=null || mc.level==null || mc.player==null
                 || !mc.player.isAlive() || mc.player.isSpectator() || board.field().casualty()
                 || (click || pressed!=null) && FieldBindings.blocked(key)
@@ -70,8 +71,7 @@ final class FieldReport {
                 boolean same=offer.equals(Offer.report(view.field().mail(),view.revision()));
                 if(alerts.take(offer,same && !mc.options.hideGui?start:null,now))
                     Link.command(offer.revision(),offer.command());
-            } else if(post.hint().isEmpty() && view.field().mail().hint().isEmpty())Link.command(board.revision(),"spot");
-            else alerts.request(Key.REPORT,now);
+            } else alerts.request(Key.REPORT,now);
         }
     }
 }

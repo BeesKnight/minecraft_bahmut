@@ -2,6 +2,8 @@ package ru.lastbahmut.platform;
 
 import ru.lastbahmut.core.Playtest;
 import ru.lastbahmut.core.Requests;
+import ru.lastbahmut.api.FieldExchange.Outcome;
+import ru.lastbahmut.api.FieldExchange.Reply;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.Commands;
@@ -84,18 +86,9 @@ public final class MatchServer {
                 event.setCanceled(true);
                 return;
             }
+            // A vanilla entity click carries no campaign revision, offer or request ID.
+            // Suppress vanilla mounting. The explicit field action uses the normal input path.
             event.setCanceled(true);
-            if(event.getEntity() instanceof ServerPlayer p && p.serverLevel().dimension().equals(FRONT)
-                    && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
-                var target=event.getTarget();
-                if(target.getTags().contains("lb.hamlet")) {
-                    run(p,"menu",null);
-                    return;
-                }
-                var tag=target.getPersistentData();
-                long vehicle=tag.contains("lbRide")?tag.getLong("lbRide"):tag.getLong("lbConvoy");
-                if(vehicle!=0 && !target.getTags().contains(Actors.ENEMY))run(p,"ride board "+vehicle,null);
-            }
         });
         bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
             if (!event.getLevel().dimension().equals(FRONT))return;
@@ -121,14 +114,23 @@ public final class MatchServer {
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
                                     "wing 1","wing 2","wingpriority 1","wingpriority 2","report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
-                                    "help","solo next","solo escort","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
+                                    "help","solo next","solo escort","yard haul","yard disable","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
                                     "plan ","works crew ","works load ","fire status","fire cancel","fire clear","fire "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
                         }).executes(ctx -> run(ctx.getSource().getPlayerOrException(),
                                 StringArgumentType.getString(ctx,"приказ"),null))));
     }
+    private static Reply result(Match m,Link.Action action,Outcome outcome,String key,String arg) {
+        if(action==null)return null;
+        return new Reply(UUID.fromString(action.id()),m.s.campaignId,m.s.revision,outcome,
+                key.isEmpty()?"":"lastbahmut.06."+key,arg.isEmpty()?List.of():List.of("lastbahmut.06."+arg));
+    }
+
     public static void input(ServerPlayer p, Link.Action action) {
+        try {
+            if(!UUID.fromString(action.id()).toString().equals(action.id()))return;
+        } catch(IllegalArgumentException invalid) { return; }
         if(action.command().equals("labor") || action.command().equals("release")) {
             if(p.serverLevel().dimension().equals(FRONT)){
                 var match=Match.of(p.serverLevel());
@@ -153,7 +155,8 @@ public final class MatchServer {
                 var level=p.serverLevel().getServer().getLevel(FRONT);
                 if(level==null)return;
                 var m=Match.of(level);
-                Link.send(p,Views.forPlayer(p,m),false,message("action.busy"));
+                Link.respond(p,Views.forPlayer(p,m),message("action.busy"),
+                        result(m,action,Outcome.BUSY,"action.busy",""));
                 var member=m.s.team.get(Match.id(p));
                 if(Playtest.ENABLED && member!=null)
                     Playtest.log(Playtest.action(new Playtest.Participant(member.number,member.role(),m.s.profile),
@@ -179,7 +182,8 @@ public final class MatchServer {
             return 1;
         }
         if (action!=null && !m.s.campaignId.equals(action.campaignId())) {
-            Link.send(p,Views.forPlayer(p,m),false,message("action.campaign_changed"));
+            Link.respond(p,Views.forPlayer(p,m),message("action.campaign_changed"),
+                    result(m,action,Outcome.STALE,"action.campaign_changed",""));
             return 0;
         }
         if (line.equals("help")) {
@@ -204,14 +208,17 @@ public final class MatchServer {
         if (line.length()>160 || line.isBlank()) return 0;
         long start = System.nanoTime();
         Component notice;
+        Reply response;
         String reply="";
         Playtest.Refusal refusal=null;
         boolean replayed=false, welcome=false;
         try {
             UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
             replayed=Playtest.ENABLED && m.s.requests.seen(p.getUUID(),id);
-            // A teammate's independent lobby selection cannot invalidate my explicit choice.
-            boolean personal = m.s.phase==Match.Phase.LOBBY &&
+            // A personal refusal consumes only this player's matching offer. Never relax
+            // the revision check for the confirmation, even when it follows the same preview.
+            boolean personal = line.startsWith("withdraw dismiss ") || line.startsWith("yard cancel ")
+                    || m.s.phase==Match.Phase.LOBBY &&
                     (line.equals("join") || line.startsWith("kit ") || line.equals("ready yes") || line.equals("ready no"));
             long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
@@ -222,6 +229,7 @@ public final class MatchServer {
                 if(who!=null && (outcome.startsWith("Приказ получен") || outcome.startsWith("Приказ принят")
                         || outcome.startsWith("Этап добавлен"))) {
                     who.orders++;
+                    m.event(who,ru.lastbahmut.api.Board.Kind.ORDER_ACCEPTED,"lastbahmut.06.event.order");
                     m.returns.action(m,who,ru.lastbahmut.core.ReturnWatch.Action.ORDER);
                 }
                 m.s.revision++;
@@ -244,15 +252,26 @@ public final class MatchServer {
                         : receipt.argumentKey().isEmpty() ? message(receipt.key())
                         : message(receipt.key(),message(receipt.argumentKey()));
             };
+            response=switch(receipt.status()) {
+                case STALE -> result(m,action,Outcome.STALE,"action.stale","");
+                case CHANGED -> result(m,action,Outcome.CHANGED,"action.changed","");
+                case REPLY -> result(m,action,switch(receipt.key()) {
+                    case "offer.boarded" -> Outcome.APPLIED;
+                    case "offer.refused" -> Outcome.REFUSED;
+                    case "offer.expired" -> Outcome.EXPIRED;
+                    default -> Outcome.REPLY;
+                },receipt.key(),receipt.argumentKey());
+            };
             if(action==null || !m.active())tell(p,notice);
             if(action!=null && !m.active())p.displayClientMessage(notice,true);
         } catch (IllegalArgumentException ex) {
             refusal=Playtest.Refusal.ARGUMENTS;
+            response=result(m,action,Outcome.INVALID,"action.invalid","");
             notice=message("action.invalid");
             tell(p,notice);
         }
         var updated=Views.forPlayer(p,m);
-        Link.send(p,updated,false,notice);
+        Link.respond(p,updated,notice,response);
         if(!replayed && welcome)welcome(p,updated);
         if(line.startsWith("interact card "))Facilities.refresh(p,m);
         long elapsed=System.nanoTime()-start;
@@ -394,6 +413,8 @@ public final class MatchServer {
                 Link.send(p,Views.forPlayer(p,m),false);
                 Facilities.refresh(p,m);
             }
+            // The first window must follow the board that binds the campaign on the client.
+            if(now%20==0)SurveyFeed.update(m,p);
         }
     }
 
@@ -483,6 +504,8 @@ public final class MatchServer {
             m.s.works.tick(level,m);
             for(var p:players)Classes.draw(p,m);
             c.commanders(m.s.leader,m.s.deputy);
+            if(c.spoils().gun()==ru.lastbahmut.economy.Trophies.Gun.DISMANTLING)
+                c.spoils().gunCrew(id->players.stream().anyMatch(p->Match.id(p).equals(id) && Orders.yardEngineer(m,p)));
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator() && !m.s.transport.aboard(p))).toList(),m.s.transport.presence(m));
             m.returns.tick(m,players);

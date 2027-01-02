@@ -121,6 +121,27 @@ class OperationPlanTest {
         assertThrows(IllegalArgumentException.class,()->Campaign.load(data.toString()));
     }
 
+    @Test void arrivalBriefUsesOnlyVacantTasksAndCurrentApproaches() {
+        var c=party();
+        assertNull(c.arrivalBrief("late"));
+        assertTrue(c.openFront("lead",2));
+        assertTrue(c.duty("engineer",2));
+        c.roster(List.of("lead","engineer","scout","late"));
+        var brief=c.arrivalBrief("late");
+        assertEquals(1,brief.wing());
+        assertEquals(c.operation("late").target(),brief.target());
+        assertEquals(List.of(1,3),brief.vacancies());
+        assertEquals(c.directions("late"),brief.routes());
+        assertThrows(UnsupportedOperationException.class,()->brief.vacancies().clear());
+        c.roster(TEAM);
+        assertNull(c.arrivalBrief("late"));
+        c.roster(List.of("lead","scout"));
+        c=Campaign.load(c.save());
+        c.roster(TEAM);
+        assertEquals(2,c.operation("engineer").duty());
+        assertEquals(0,c.operation("engineer").readyCount());
+    }
+
     @Test void passengerGroupAndObjectiveRemainOwnedAfterJoiningDuringTheRide() {
         var c=Campaign.start("long",1,1,7);
         c.solo("lead");

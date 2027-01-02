@@ -87,6 +87,20 @@ class FireSafetyTest {
         assertFalse(FireSafety.gunners(GUN,units,taken,List.of(2L,3L)));
     }
 
+    @Test void mapUsesTheSameFreshEvidenceAndAgeAsTheGun() {
+        var patrol=new Campaign.Report(250,200,40,90,"Конница",true);
+        var spot=new Dispatch.Spot("scout","Пушка",254,205,10,140,12);
+        var words=new Dispatch.Spot("other","Со слов",250,200,41,90,42);
+        var reports=List.of(patrol,new Campaign.Report(249,202,45,91,"Слух",false));
+        var fixes=FireSafety.evidence(List.of(spot,words),reports,47);
+        assertEquals(2,fixes.size());
+        assertEquals(40,FireSafety.latest(fixes,250,200).seen());
+        assertEquals(10,FireSafety.latest(fixes,256,200).seen());
+        assertNull(FireSafety.latest(fixes,244,200));
+        var expired=FireSafety.evidence(List.of(spot,words),reports,90);
+        assertEquals(10,FireSafety.latest(expired,250,200).seen());
+    }
+
     @Test void anUnpublishedSightOrHearsayCannotConfirmSomeoneElsesMission() {
         var mail=new Dispatch();
         var spot=mail.record("scout","wagon:8","Обоз",250,200,0);

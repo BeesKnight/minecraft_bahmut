@@ -18,6 +18,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import ru.lastbahmut.LastBahmut;
+import ru.lastbahmut.client.uniform.Insignia;
 
 /** Regiment equipment attached to a single animated vanilla bone. */
 @EventBusSubscriber(modid=LastBahmut.ID,value=Dist.CLIENT)
@@ -94,17 +95,20 @@ public final class FieldHarness {
                                      float swing,float amount,float partial,float age,float yaw,float pitch) {
             var label=actor.getCustomName();
             if (label==null || !root.visible || !body.visible || actor.isInvisible()) return;
-            String tag=label.getStyle().getInsertion();
+            var tag=Insignia.read(label.getStyle().getInsertion());
             if (tag==null) return;
             int wool,trim;
-            switch (tag) {
-                case "lb.uniform.guard" -> { wool=0xff24456a; trim=0xff38a8dd; }
-                case "lb.uniform.line" -> { wool=0xff792c32; trim=0xffde4435; }
-                case "lb.uniform.officer" -> { wool=0xff522c2b; trim=0xffda3a32; }
-                case "lb.uniform.general" -> { wool=0xff64252d; trim=BRASS; }
+            switch (tag.rank()) {
+                case GUARD -> { wool=0xff24456a; trim=0xff38a8dd; }
+                case LINE -> { wool=0xff792c32; trim=0xffde4435; }
+                case OFFICER -> { wool=0xff522c2b; trim=0xffda3a32; }
+                case GENERAL -> { wool=0xff64252d; trim=BRASS; }
                 default -> { return; }
             }
-            int count=Minecraft.getInstance().getEntityRenderDispatcher().distanceToSqr(actor)<40*40?pieces.length:2;
+            // The same band follows the animated body even at distance. Keep all faces,
+            // limbs and the witch's potion hand free of human head or arm attachments.
+            if (tag.sergeant()) trim=BRASS;
+            int count=Minecraft.getInstance().getEntityRenderDispatcher().distanceToSqr(actor)<40*40?pieces.length:3;
             int overlay=LivingEntityRenderer.getOverlayCoords(actor,0);
             var out=buffers.getBuffer(UniformLayers.CLOTH);
             pose.pushPose();

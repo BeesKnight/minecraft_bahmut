@@ -11,6 +11,7 @@ import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
 import ru.lastbahmut.simulation.March;
+import ru.lastbahmut.simulation.Navigation;
 
 /** Orders belong to the squad, including when the sergeant is dead or the player disconnects. */
 public final class CommandPlan {
@@ -28,6 +29,86 @@ public final class CommandPlan {
     }
     public record Stage(long batch,String action,int x,int z,Gate gate) {}
     public record Post(long fighter,String role,int x,int z) {}
+    public enum Progress { ACCEPTED, ADVANCING, BLOCKED, COMPLETE }
+    public record Status(long squad,long revision,Progress progress,String reasonKey,
+                         double x,double y,double z,int arrived,int total) {}
+    private record Cover(int x,int y,int z) {}
+    private final Map<Long,Cover> cover = new LinkedHashMap<>();
+
+    void clearCover() { cover.clear(); }
+    void takeCover(Fighter f) {
+        var spot = cover.get(f.id);
+        if (spot == null) return;
+        f.targetX = spot.x + .5;
+        f.targetY = spot.y;
+        f.targetZ = spot.z + .5;
+    }
+
+    private static boolean sheltered(Navigation nav,Cover spot) {
+        double x = spot.x + .5, z = spot.z + .5;
+        if (!nav.canProject("infantry", x, spot.y, z)) return false;
+        for (int[] direction : SIDES) {
+            double u = x + direction[0], v = z + direction[1];
+            if (!nav.visible(x, spot.y + 1, z, u, spot.y + 1, v)) return true;
+        }
+        return false;
+    }
+    private static final int[][] SIDES = {{1,0},{-1,0},{0,1},{0,-1}};
+
+    /** Reserve distinct cells on the selected layer before changing any order in the batch. */
+    private static Map<Long,Cover> positions(Army army,List<Squad> selected,Navigation nav,int x,int z) {
+        if (nav == null) return Map.of();
+        int y = (int)nav.floor(x+.5,z+.5);
+        if (y == 0) return Map.of();
+        var occupied = new java.util.HashSet<Cover>();
+        for (Squad s : army.squads()) if (s.plan != null && !selected.contains(s))
+            occupied.addAll(s.plan.cover.values());
+        var result = new LinkedHashMap<Long,Cover>();
+        for (var s : selected) for (long id : s.members) {
+            Cover best = null;
+            double distance = Double.POSITIVE_INFINITY;
+            for (int dz=-6; dz<=6; dz++) for (int dx=-6; dx<=6; dx++) {
+                var cell = new Cover(x+dx,y,z+dz);
+                double d = dx*dx + dz*dz;
+                if (d >= distance || occupied.contains(cell) || !sheltered(nav, cell)) continue;
+                best = cell;
+                distance = d;
+            }
+            if (best == null) return Map.of();
+            result.put(id, best);
+            occupied.add(best);
+        }
+        return result;
+    }
+
+    public static Status status(Army army,Squad squad,Navigation nav,long time) {
+        int present = 0;
+        Fighter blocked = null;
+        String reason = "";
+        var plan = squad.plan;
+        for (long id : squad.members) {
+            var f = army.fighter(id);
+            if (plan != null && plan.assigned && f.distance2(f.targetX,f.targetZ) <= 2.25
+                    && (f.targetY == 0 || Math.abs(f.targetY-f.y) < 1)
+                    && f.shelterUntil <= time && army.medicTarget(id) == null) present++;
+            if (blocked != null) continue;
+            var spot = plan == null ? null : plan.cover.get(id);
+            if (spot != null && !sheltered(nav, spot)) reason = "lastbahmut.04.order.shelter";
+            else reason = nav.haltKey(f);
+            if (!reason.isEmpty()) blocked = f;
+        }
+        int total = squad.members.size();
+        if (squad.leader == 0) {
+            blocked = army.lead(squad);
+            reason = "lastbahmut.04.order.leader";
+        }
+        Progress progress = blocked != null ? Progress.BLOCKED : plan == null || !plan.assigned
+                ? Progress.ACCEPTED : present == total ? Progress.COMPLETE : Progress.ADVANCING;
+        double x = blocked == null ? squad.x : blocked.x;
+        double z = blocked == null ? squad.z : blocked.z;
+        double y = blocked == null ? nav.floor(x,z) : blocked.y;
+        return new Status(squad.id,squad.revision(),progress,reason,x,y,z,present,total);
+    }
     public record View(Formation formation,boolean narrow,int radius,List<Stage> queue,
                        String waiting,boolean released,List<Post> posts,int bandages,boolean engineer,
                        String owner,String controller,boolean delegated,boolean temporary,boolean demobilizing,
@@ -72,6 +153,10 @@ public final class CommandPlan {
     /** Validate the entire selection before editing it. Empty, mixed-owner and duplicate lists fail atomically. */
     public static String apply(Army army,String player,String selection,String op,int x,int z,
                                BattleMap map,long time,boolean preparation,Predicate<Squad> assaultAllowed) {
+        return apply(army,player,selection,op,x,z,map,time,preparation,assaultAllowed,null);
+    }
+    public static String apply(Army army,String player,String selection,String op,int x,int z,
+                               BattleMap map,long time,boolean preparation,Predicate<Squad> assaultAllowed,Navigation nav) {
         if (selection==null || selection.length()>128 || op==null || op.length()>32
                 || player==null || player.isBlank() || player.startsWith("@")) return "Нет доступных отрядов";
         if (x<0 || z<0 || x>=map.width() || z>=map.length()) return "Цель за пределами карты";
@@ -97,7 +182,10 @@ public final class CommandPlan {
             Formation form;
             try { form=Formation.valueOf(op.substring(5)); }
             catch(IllegalArgumentException ex) { return "Неизвестный строй"; }
-            for (Squad s:selected) s.plan().formation=form;
+            for (Squad s:selected) {
+                s.plan().formation=form;
+                s.changed();
+            }
             return form.label+" • отрядов "+selected.size();
         }
         if (op.equals("tight") || op.equals("normal") || op.equals("wide")) {
@@ -106,6 +194,7 @@ public final class CommandPlan {
                 CommandPlan p=s.plan();
                 p.customRadius=true;
                 p.radius=radius;
+                s.changed();
             }
             return "Предел преследования • "+radius+" бл.";
         }
@@ -129,6 +218,7 @@ public final class CommandPlan {
                         p.released=false;
                     }
                 }
+                s.changed();
                 changed++;
             }
             if (op.equals("signal")) return changed==0?"Сигнала никто не ждёт":"Сигнал принят • отрядов "+changed;
@@ -148,15 +238,25 @@ public final class CommandPlan {
         if (preparation && (action.equals("assault") || z>=Grid.depth(map.length()))) return "Идёт подготовка";
         if (selected.isEmpty()) return "Гарнизоны остаются на позициях";
         for (Squad s:selected) {
+            if (s.leader==0) return "Ждём нового сержанта отряда №"+s.id;
             if (append && s.demobilizing) return "Сначала отмените роспуск отряда №"+s.id;
             if (append && s.plan!=null && s.plan.queue.size()>=LIMIT) return "У отряда №"+s.id+" уже "+LIMIT+" этапов";
             if (!append && action.equals("assault") && !assaultAllowed.test(s)) return "Отряд №"+s.id+" ещё собирается после отхода";
         }
+        var locations = action.equals("shelter") ? positions(army,selected,nav,x,z) : Map.<Long,Cover>of();
+        if (action.equals("shelter") && locations.isEmpty()) return "Нет свободного укрытия";
+        if (action.equals("gather") && nav != null && nav.nearestFree(x,z) == null)
+            return "Нет места для сбора";
         long batch=append?army.stage():0;
         for (Squad s:selected) {
             CommandPlan p=s.plan();
-            if (append) p.queue.add(new Stage(batch,action,x,z,gate));
-            else s.issue(action,x,z,army.lead(s));
+            if (append) {
+                p.queue.add(new Stage(batch,action,x,z,gate));
+                s.changed();
+            } else {
+                s.issue(action,x,z,army.lead(s));
+                for (long id : s.members) if (locations.containsKey(id)) p.cover.put(id, locations.get(id));
+            }
         }
         return (append?"Этап добавлен":"Приказ принят")+" • отрядов "+selected.size();
     }
@@ -217,7 +317,11 @@ public final class CommandPlan {
             double distance=f.distance2(squad.x,squad.z);
             // A long column can have its rear well outside the capture circle. Compare to the assigned
             // slot as well, but never trust a stale waypoint from another order on the first tick.
-            if (distance<=16 || (distance<22*22 && f.distance2(f.targetX,f.targetZ)<=2.25
+            if (squad.action.equals("gather") || squad.action.equals("shelter")) {
+                if (!squad.plan.assigned || f.distance2(f.targetX,f.targetZ)>2.25
+                        || f.targetY!=0 && Math.abs(f.targetY-f.y)>=1 || army.medicTarget(id)!=null) return false;
+                count++;
+            } else if (distance<=16 || (distance<22*22 && f.distance2(f.targetX,f.targetZ)<=2.25
                     && f.shelterUntil<=time && squad.plan.assigned && !squad.plan.narrow)) count++;
             else if (everyone || id==squad.leader) return false;
         }
@@ -249,6 +353,10 @@ public final class CommandPlan {
     }
     public static void update(Army army,long time,boolean preparation,int boundary,Predicate<Squad> assaultAllowed,
                               Consumer<String> message) {
+        update(army,time,preparation,boundary,assaultAllowed,message,null);
+    }
+    public static void update(Army army,long time,boolean preparation,int boundary,Predicate<Squad> assaultAllowed,
+                              Consumer<String> message,Navigation nav) {
         if(time%5!=0) return;
         List<Squad> active=null;
         for (Squad s:army.squads()) if (s.plan!=null && !s.plan.queue.isEmpty()) {
@@ -269,9 +377,16 @@ public final class CommandPlan {
         }
         for (Squad s:depart) {
             CommandPlan p=s.plan;
+            Stage next = p.queue.getFirst();
+            Map<Long,Cover> locations = Map.of();
+            if (next.action.equals("shelter")) {
+                locations = positions(army,List.of(s),nav,next.x,next.z);
+                if (locations.isEmpty()) continue;
+            }
             Stage step=p.queue.removeFirst();
             p.reset();
             s.advance(step.action,step.x,step.z,army.lead(s));
+            p.cover.putAll(locations);
             message.accept("Отряд №"+s.id+" • новый этап "+step.x+", "+step.z);
         }
     }
@@ -291,7 +406,7 @@ public final class CommandPlan {
     public static void aid(Army army,long time,March march) {
         if (time%100!=0) return;
         for (Fighter medic:army.fighters()) {
-            if (medic.dressings==0 || !stationed(medic,time)) continue;
+            if (medic.dressings==0 || !stationed(medic,time) || army.medicTarget(medic.id)!=null) continue;
             Fighter patient=null;
             for (long id:army.squad(medic.squad).members) {
                 Fighter f=army.fighter(id);
@@ -322,6 +437,11 @@ public final class CommandPlan {
                 || queue==null || queue.size()>LIMIT || reached< -1 || quietUntil<0
                 || queue.isEmpty() && reached!=-1 || released && (queue.isEmpty() || queue.getFirst().gate!=Gate.SIGNAL))
             throw new IllegalArgumentException("Повреждён план отряда");
+        if (!cover.isEmpty() && !s.action.equals("shelter"))
+            throw new IllegalArgumentException("Укрытие без приказа");
+        for (var spot : cover.values()) if (spot == null || spot.x<0 || spot.x>=width || spot.z<0 || spot.z>=length
+                || spot.y < -64 || spot.y >= 320)
+            throw new IllegalArgumentException("Повреждено укрытие");
         long last=0;
         for (var stage:queue) {
             if (stage==null || !Army.ORDERS.contains(stage.action) || stage.gate==null || stage.x<0 || stage.x>=width

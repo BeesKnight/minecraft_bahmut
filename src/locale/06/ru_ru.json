@@ -1,4 +1,8 @@
 {
+  "lastbahmut.06.offer.refused": "Посадка сейчас недоступна.",
+  "lastbahmut.06.offer.expired": "Выберите рейс заново.",
+  "lastbahmut.06.offer.boarded": "Место занято. Вы в повозке.",
+  "lastbahmut.06.event.order": "Приказ принят.",
   "lastbahmut.06.radio.release_voice": "Рация · Отпустите кнопку речи",
   "lastbahmut.06.radio.ended": "Рация · Эфир завершён",
   "lastbahmut.06.radio.release_key": "Рация · Отпустите %s",

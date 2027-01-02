@@ -39,20 +39,38 @@ public final class March {
     }
 
     public boolean visible(double x,double z,double tx,double tz) {
-        return clearAir(x,z,tx,tz) && navigation.visible(x,z,tx,tz);
+        double y=navigation.floor(x,z),ty=navigation.floor(tx,tz);
+        return y>0 && ty>0 && visible(x,y+1.5,z,tx,ty+1.5,tz);
+    }
+
+    /** Explicit ray endpoints in world coordinates, e.g. eyes on a gallery and a target in a trench. */
+    public boolean visible(double x,double y,double z,double tx,double ty,double tz) {
+        return clearAir(x,y,z,tx,ty,tz) && navigation.visible(x,y,z,tx,ty,tz);
     }
 
     /** For a ray already clipped to the first solid surface. Smoke and snow still limit sight. */
     public boolean clearAir(double x,double z,double tx,double tz) {
-        if(sky!=null) {
-            double dx=tx-x,dz=tz-z,range=sight(96);
-            if(dx*dx+dz*dz>range*range)return false;
+        return clearAir(x,navigation.floor(x,z)+1.5,z,tx,navigation.floor(tx,tz)+1.5,tz);
+    }
+    public boolean clearAir(double x,double y,double z,double tx,double ty,double tz) {
+        double dx=tx-x,dy=ty-y,dz=tz-z;
+        double distance2=dx*dx+dy*dy+dz*dz;
+        int range=sight(96);
+        if(!Double.isFinite(distance2) || sky!=null && distance2>range*range)return false;
+        if(distance2<=9)return true;
+        var clouds=navigation.clouds();
+        if(clouds!=null) {
+            // Closest point on the finite ray to each cloud, including both endpoints.
+            for(var c:clouds) {
+                double u=c.x()-x,v=c.y()-y,w=c.z()-z;
+                double t=Math.clamp((u*dx+v*dy+w*dz)/distance2,0,1);
+                u-=t*dx;v-=t*dy;w-=t*dz;
+                if(u*u+v*v+w*w<=64)return false;
+            }
+        } else if(smoke!=null) {
+            int steps=(int)Math.ceil(Math.sqrt(distance2)/2);
+            for(int i=0;i<=steps;i++)if(smoke.test(x+dx*i/steps,z+dz*i/steps))return false;
         }
-        if (smoke == null) return true;
-        double d = Math.hypot(tx-x,tz-z);
-        if (d <= 3) return true;
-        int n = (int)Math.ceil(d/2);
-        for (int i=0;i<=n;i++) if (smoke.test(x+(tx-x)*i/n,z+(tz-z)*i/n)) return false;
         return true;
     }
 
@@ -119,13 +137,15 @@ public final class March {
                 f.targetZ = Math.clamp(f.targetZ, 1, length - 1);
                 if(controlled) navigation.observe(f);
                 if (f.local) continue; // the platform alone moves an active entity
-                if (f.distance2(f.targetX,f.targetZ)==0) continue;
+                double ty=navigation.target(f);
+                if (f.distance2(f.targetX,f.targetZ)==0 && (ty==0 || navigation.feet(f)==ty))continue;
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;
                 if(solo!=null && s.action.equals("follow"))pace*=solo.pace(s.id,f.x,f.z);
                 double speed = pace * (f.human && hungry ? .7 : 1) * movement(f.x,f.z);
-                var next=navigation.step(f.id,f.x,f.z,f.targetX,f.targetZ,speed,f.role);
+                var next=navigation.step(f.id,f.x,navigation.feet(f),f.z,f.targetX,ty,f.targetZ,speed,f.role);
                 f.x=next.x();
                 f.z=next.z();
+                navigation.moved(f,next.y());
             }
             if (controlled && s.leader!=0) s.plan.assigned=true;
         }
@@ -144,10 +164,14 @@ public final class March {
             int radius=shoot ? (terrain==null ? 24 : terrain.sight(24)) : 4;
             double range = radius*radius;
             Fighter target = null;
+            double y=terrain==null?0:terrain.navigation.feet(f);
             for (Fighter other : army.fighters()) {
                 if (other.local || other.human == f.human || Math.abs(other.z - f.z) > 24) continue;
                 double d = f.distance2(other.x, other.z);
-                if (d < range && (terrain == null || terrain.visible(f.x,f.z,other.x,other.z))) {
+                if(d>=range)continue;
+                double ty=terrain==null?0:terrain.navigation.feet(other);
+                d+=(ty-y)*(ty-y);
+                if (d < range && (terrain == null || y>0 && ty>0 && terrain.visible(f.x,y+1.5,f.z,other.x,ty+1.5,other.z))) {
                     range = d;
                     target = other;
                 }

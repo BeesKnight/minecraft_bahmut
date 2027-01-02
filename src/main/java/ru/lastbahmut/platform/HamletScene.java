@@ -25,7 +25,18 @@ final class HamletScene {
         var member=m.s.team.get(Match.id(p));
         return member!=null && member.respawn==0 && member.down==0 && p.isAlive() && !p.isSpectator()
                 && !m.s.transport.aboard(p)
-                && p.distanceToSqr(450.5,64,419.5)<=144;
+                && farmVisible(m,p);
+    }
+
+    private static boolean farmVisible(Match m,ServerPlayer p) {
+        double x=450.5,z=419.5;
+        int feet=m.map.feet(450,419);
+        if(p.distanceToSqr(x,feet,z)>144 || !loaded(p.serverLevel(),x,z))return false;
+        var hit=p.serverLevel().clip(new net.minecraft.world.level.ClipContext(p.getEyePosition(),
+                new net.minecraft.world.phys.Vec3(x,feet+1.25,z),
+                net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                net.minecraft.world.level.ClipContext.Fluid.NONE,p));
+        return hit.getType()==net.minecraft.world.phys.HitResult.Type.MISS;
     }
     Hamlet.View view(Match m,ServerPlayer p) {
         return available(m) && m.s.team.containsKey(Match.id(p))
@@ -38,7 +49,7 @@ final class HamletScene {
         var member=m.s.team.get(Match.id(player));
         if(!available(m) || args.length!=3 || m.s.paused || m.campaign.paused() || member==null
                 || member.down>0 || member.respawn>0 || player.isSpectator() || !player.isAlive()
-                || player.serverLevel()!=level || m.s.transport.aboard(player))return "Обоз сейчас недоступен";
+                || member.needsRestore || player.isUsingItem() || player.serverLevel()!=level || m.s.transport.aboard(player))return "Обоз сейчас недоступен";
         return event.command(Integer.parseInt(args[1]),args[2],nearby(m,player),route(level,m));
     }
 
@@ -57,7 +68,12 @@ final class HamletScene {
 
     void tick(ServerLevel level,Match m) {
         if(!available(m) || m.s.paused || m.campaign.paused() || m.campaign.finished())return;
-        if(!event.finished())event.tick(m.time(),route(level,m),m::note);
+        if(!event.finished()) {
+            int prior = event.delivered();
+            event.tick(m.time(),route(level,m),m::note);
+            int received = event.delivered() & ~prior;
+            if (received != 0) m.s.chronicle.evacuation(m.time(), received, 1);
+        }
         if((m.time()&1)==0)project(level,level.players(),m.campaign.preparationLeft()>0);
     }
 

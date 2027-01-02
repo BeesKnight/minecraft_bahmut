@@ -12,14 +12,15 @@ class FieldInterfaceTest {
         return new Option(action,action,"",available,500,130,500,z,"");
     }
 
-    @Test void allCampaignPagesRemainReachableFromThreeSectionsOrTheGlobalJournal() {
+    @Test void allCampaignPagesRemainReachableFromFourSections() {
         for(boolean winter:List.of(true,false)) {
             var pages=new ArrayList<Integer>();
             for(var group:DeskSection.values())for(int page:group.pages(winter)){
                 assertSame(group,DeskSection.of(page));
                 pages.add(page);
             }
-            pages.add(DeskSection.JOURNAL);
+            assertEquals(4,DeskSection.values().length);
+            assertSame(DeskSection.SUMMARY,DeskSection.of(DeskSection.JOURNAL));
             assertEquals(winter?List.of(0,1,2,3,4,5,6,7,8,9):List.of(0,1,2,3,4,5,6,9),
                     pages.stream().sorted().toList());
         }

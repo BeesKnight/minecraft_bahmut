@@ -7,7 +7,13 @@ public record Board(String phase, String profile, String variant, int difficulty
                     boolean leader, boolean member, boolean ready, String kit, int players, int readyCount,
                     long ticks, String headline, String detail, String advice, List<String> rows,
                     int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
-                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk) {
+                    List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk,
+                    boolean broadcasting,List<Event> events,java.util.Map<java.util.UUID,Long> visibleSquads,
+                    List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers) {
+    public enum Kind { SUPPLY_ARRIVED, OFFENSIVE_STARTED, REPORT_SENT, PLAN_ACCEPTED, ORDER_ACCEPTED, BLOCKED, ARRIVED }
+    public record Event(long id,long tick,Kind kind,String key,List<String> args) {
+        public Event { args=List.copyOf(args); }
+    }
     public record Desk(boolean here, boolean command, boolean manager, int x, int z, long until, int troops, int wounded,
                        int deliveries, int reserve, int food, int material, int shells, int mail, int orders) {
         public static final Desk NONE=new Desk(false,false,false,0,0,0,0,0,0,0,0,0,0,0,0);
@@ -37,11 +43,13 @@ public record Board(String phase, String profile, String variant, int difficulty
                        List<ru.lastbahmut.intelligence.Dispatch.Call> contacts,List<ru.lastbahmut.intelligence.Dispatch.Call> requests,int handDesk) {
         public static final Post EMPTY=new Post("",false,List.of(),List.of(),0,0,"",false,false,List.of(),List.of(),0);
     }
-    public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed) {}
+    public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed,
+                      boolean canFire,long mission,int remaining,boolean canCancel,int supply,int refill) {}
     public record Workshop(List<ru.lastbahmut.engineering.Planner.Plot> plots, List<Storage> stores,
                            int crew, int reserve, int control, boolean canPlan, boolean preparation,List<String> battery,
-                           List<Gun> guns,FieldActions nearby,ru.lastbahmut.engineering.Planner.Stake stake,List<Integer> allies) {
-        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE,null,List.of());
+                           List<Gun> guns,FieldActions nearby,ru.lastbahmut.engineering.Planner.Stake stake,List<Integer> allies,
+                           List<ru.lastbahmut.siege.FireSafety.Fix> evidence) {
+        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE,null,List.of(),List.of());
     }
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
                            Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
@@ -55,7 +63,7 @@ public record Board(String phase, String profile, String variant, int difficulty
                            ru.lastbahmut.evacuation.Hamlet.View hamlet,boolean respite,List<String> briefing,int number,
                            boolean casualty,String recommendation,boolean stalled,List<Relief> relief,
                            ru.lastbahmut.campaign.Campaign.MillRepair millRepair,boolean canManage,
-                           List<String> council,String trophy) {}
+                           List<String> council,String trophy,ru.lastbahmut.campaign.Campaign.Yard yard) {}
     public record Relief(String source,int workers,String command) {}
     public record Operation(ru.lastbahmut.solo.WinterGoals.Route target,String summary,List<String> duties,
                             List<String> owners,int duty,boolean ready,int readyCount,int total,int countdown,

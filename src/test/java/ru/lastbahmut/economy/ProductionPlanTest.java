@@ -17,14 +17,26 @@ class ProductionPlanTest {
     private final BattleMap map=BattleMap.load("long");
     private Campaign c=Campaign.start("long",1,1,7);
 
-    private void run(int ticks,int post) {
+    private void run(int ticks,int post) { run(ticks,post,0); }
+
+    // Route searches share a real-time budget. Count planning separately, keep the same movement
+    // limit on both legs and never let NO_PATH, a missing vehicle or an endless search pass.
+    private void run(int ticks,int post,long shipment) {
+        int planning=0;
         var at=post<0?map.spawn(true):map.flags().get(post);
         var crew=List.of(new Campaign.Player(HERO,at.x()+.5,at.z()+.5,true));
-        for(int t=0;t<ticks;t++) {
+        for(int t=0;t<ticks+planning;t++) {
             // Model a player defending the capture circle. Opening patrols are separate from army operations.
             if(post>=0 && t%20==0)for(var f:c.units())
                 if(!f.human() && Math.hypot(f.x()-at.x(),f.z()-at.z())<24)c.killed(f.id());
             c.tick(crew,List.of());
+            if(shipment!=0) {
+                var route=c.logistics().timberRoute(shipment);
+                if(route==null) continue;
+                assertNotEquals(ru.lastbahmut.maps.routing.Routing.Status.NO_PATH,route.status());
+                if(route.status()==ru.lastbahmut.maps.routing.Routing.Status.CALCULATING)
+                    assertTrue(++planning<=600,"Timber wagon exceeded 30 seconds of route planning");
+            }
         }
     }
 
@@ -93,7 +105,7 @@ class ProductionPlanTest {
         assertEquals(reserve-1,c.reserve());
         assertEquals(80,c.logistics().incoming(0,TIMBER));
         assertFalse(ProductionPlan.shortage(c,MATERIAL).lock().isEmpty());
-        run(2300,4);
+        run(2300,4,outgoing.trip());
         c=Campaign.load(c.save());
         assertTrue(wood().loaded());
         assertEquals(outgoing.trip(),wood().trip());
@@ -106,7 +118,7 @@ class ProductionPlanTest {
         assertEquals(0,wood().waiting());
         assertEquals(0,wood().rear());
         assertEquals(woodStart,timber());
-        run(2300,4);
+        run(2300,4,outgoing.trip());
         assertEquals(woodStart+80,timber());
         assertEquals(1,wood().rear());
         assertEquals(timber(),wood().lastStock());

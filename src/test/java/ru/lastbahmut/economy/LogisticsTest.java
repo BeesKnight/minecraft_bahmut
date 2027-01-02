@@ -367,6 +367,8 @@ class LogisticsTest {
         assertFalse(network.takeNear(s.x(),s.z(),Item.SHELLS,1,24));
         assertTrue(network.deposit(1,Map.of(Item.SHELLS,6)));
         assertTrue(network.reserve(1,Map.of(Item.SHELLS,3)));
+        assertEquals(3,network.accessibleBatch(s.x(),s.z(),Item.SHELLS,24));
+        assertEquals(0,network.accessibleBatch(s.x(),s.z()+25,Item.SHELLS,24));
         assertFalse(network.takeNear(s.x(),s.z(),Item.SHELLS,4,24));
         assertTrue(network.takeNear(s.x(),s.z(),Item.SHELLS,3,24));
         assertEquals(3,stock(1,Item.SHELLS));

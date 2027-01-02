@@ -1,11 +1,13 @@
 package ru.lastbahmut.engineering;
 
+import static ru.lastbahmut.maps.TerrainText.ru;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.routing.Routing;
 import ru.lastbahmut.simulation.Navigation;
 
 /** One shuttle per brigade. The ledger contains portions of already paid orders, never stock. */
@@ -20,14 +22,21 @@ public final class ConstructionWagon {
     public ru.lastbahmut.transport.PassengerTrip.Vehicle passengerVehicle(){
         if(!running())return null;
         boolean pickup=phase==Phase.PICKUP;
-        return new ru.lastbahmut.transport.PassengerTrip.Vehicle(-serial,"Строительная повозка",status(),x,z,
+        return new ru.lastbahmut.transport.PassengerTrip.Vehicle(-serial,ru("lastbahmut.01.crew.wagon"),status(),x,z,
                 pickup?bayX:dropX,pickup?bayZ:dropZ,yaw,load(),.49);
     }
-    private double x,z,bayX,bayZ,dropX,dropZ;
+    private double x,y,z,bayX,bayZ,dropX,dropZ;
     private float yaw;
     private boolean placed;
     private transient int stalled;
     private transient boolean paused;
+    private transient double ticksLeft;
+
+    public double y(){return y;}
+    public double ticksLeft(){return ticksLeft;}
+    private String estimate(){
+        return ticksLeft>0 && Double.isFinite(ticksLeft)?ru("lastbahmut.01.crew.estimate", (int)Math.ceil(ticksLeft/20)):"≈ …";
+    }
 
     public double x(){return x;}
     public double z(){return z;}
@@ -47,33 +56,48 @@ public final class ConstructionWagon {
         return true;
     }
 
+    private record Bay(int x,int z,int minX,int maxX,int minZ,int maxZ) {
+        static Bay of(WorkOrder job,Function<WorkOrder,Blueprint> plans) {
+            if(job.road!=null) {
+                int x=job.road.x(),z=job.road.z();
+                return new Bay(x,z,x-2,x+2,z-2,z+2);
+            }
+            var plan=plans.apply(job);
+            return new Bay(plan.x(),plan.z(),plan.minX(),plan.maxX(),plan.minZ(),plan.maxZ());
+        }
+    }
+
     public static boolean needed(WorkOrder job,Blueprint site) {
+        if(job.delivery==null)return false;
+        return neededAt(job,Bay.of(job,ignored->site));
+    }
+    private static boolean neededAt(WorkOrder job,Bay site) {
         var d=job.delivery;
         return d!=null && !d.picked() && job.paid &&
                 (job.unloaded>0 || Math.hypot(d.x()-site.x(),d.z()-site.z())>48);
     }
 
     public String status() {
-        if(paused)return "Повозка · ждём безопасного подхода";
-        if(stalled>=40)return "Повозка · путь перекрыт";
+        if(paused)return ru("lastbahmut.01.crew.safe");
+        if(stalled>=40)return ru("lastbahmut.01.crew.blocked");
         return switch(phase) {
-            case IDLE -> "Повозка свободна";
-            case PICKUP -> "К складу · "+distance(bayX,bayZ)+" м";
-            case LOADING -> "Погрузка · склад №"+depot;
-            case OUTBOUND -> "Груз "+load()+"/"+CAPACITY+" · ≈ "+(int)Math.ceil(distance(dropX,dropZ)/9.8)+" с";
-            case UNLOADING -> "Разгрузка · "+load()+" ед.";
+            case IDLE -> ru("lastbahmut.01.crew.idle");
+            case PICKUP -> ru("lastbahmut.01.crew.pickup", distance(bayX,bayZ));
+            case LOADING -> ru("lastbahmut.01.crew.loading", depot);
+            case OUTBOUND -> ru("lastbahmut.01.crew.outbound", load(),CAPACITY,estimate());
+            case UNLOADING -> ru("lastbahmut.01.crew.unloading", load());
         };
     }
     public String deliveryStatus() {
         if(!paused && stalled<40 && phase==Phase.OUTBOUND)
-            return "Повозка ≈ "+(int)Math.ceil(distance(dropX,dropZ)/9.8)+" с";
+            return ru("lastbahmut.01.crew.eta", estimate());
         return status();
     }
     private int distance(double tx,double tz) {return (int)Math.ceil(Math.hypot(tx-x,tz-z));}
     public String progress(WorkOrder job) {
-        if(!running())return "Нет подъезда к складу или стройке";
+        if(!running())return ru("lastbahmut.01.crew.no_road");
         if(cargo.containsKey(job.id) || job.id==anchor)return status();
-        return "Ждём повозку · "+job.unloaded+"/"+(job.cost+job.steel);
+        return ru("lastbahmut.01.crew.wait", job.unloaded,job.cost+job.steel);
     }
     public void cancel(int id) {
         cargo.remove(id);
@@ -88,12 +112,15 @@ public final class ConstructionWagon {
     }
 
     /** Pick an open service bay outside the footprint, on the side facing the source. */
-    private boolean destination(Navigation nav,Blueprint site) {
+    private boolean destination(Navigation nav,Bay site) {
         double best=Double.POSITIVE_INFINITY;
+        double previousX=dropX,previousZ=dropZ;
         for(int edge=0;edge<4;edge++)for(int margin=5;margin<=10;margin++) {
             double u=(edge==0?site.minX()-margin:edge==1?site.maxX()+margin:site.x())+.5;
             double v=(edge==2?site.minZ()-margin:edge==3?site.maxZ()+margin:site.z())+.5;
-            double score=Math.hypot(bayX-u,bayZ-v)+2*margin;
+            // Try another side after a confirmed obstruction, never while a route is still being calculated.
+            double penalty=stalled>=60 && Math.hypot(u-previousX,v-previousZ)<6?100:0;
+            double score=Math.hypot(bayX-u,bayZ-v)+2*margin+penalty;
             if(score<best && nav.cartFits(u,v)) {
                 best=score;dropX=u;dropZ=v;
             }
@@ -102,12 +129,15 @@ public final class ConstructionWagon {
     }
     private boolean move(Navigation nav,double tx,double tz) {
         var next=nav.cartStep(ROUTE_ID,x,z,tx,tz,.49);
+        ticksLeft=nav.cartTicks(ROUTE_ID);
+        y=next.y();
         double dx=next.x()-x,dz=next.z()-z;
         if(Math.hypot(dx,dz)>.0001) {
             yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
             x=next.x();z=next.z();stalled=0;
-        } else stalled++;
-        return Math.hypot(tx-x,tz-z)<.7;
+        } else if(nav.routing().status(ROUTE_ID)==Routing.Status.NO_PATH)stalled++;
+        else stalled=0;
+        return next.arrived() && Math.hypot(tx-x,tz-z)<.05;
     }
 
     /** Called with the priority-sorted queue. A cancelled site never transfers its share to another. */
@@ -116,13 +146,13 @@ public final class ConstructionWagon {
         if(!hasCrew || jobs.isEmpty()){park();return;}
         if(!running()) {
             for(var job:jobs) {
-                if(job.delivery==null || !needed(job,site.apply(job)) || !supplied.test(job) || !safe.test(job))continue;
+                if(job.delivery==null || !neededAt(job,Bay.of(job,site)) || !supplied.test(job) || !safe.test(job))continue;
                 var pickup=nav.cartBay(job.delivery.x(),job.delivery.z());
                 if(pickup==null)continue;
                 bayX=pickup.x();bayZ=pickup.z();
-                if(!destination(nav,site.apply(job)))continue;
+                if(!destination(nav,Bay.of(job,site)))continue;
                 // A finished wall may have occupied the idle wagon's previous parking spot.
-                if(!placed || !nav.cartFits(x,z)){x=bayX;z=bayZ;placed=true;}
+                if(!placed || !nav.cartFits(x,z)){x=bayX;y=pickup.y();z=bayZ;placed=true;}
                 serial++;
                 anchor=job.id;depot=job.delivery.depot();
                 phase=Phase.PICKUP;
@@ -142,11 +172,11 @@ public final class ConstructionWagon {
             }
             case LOADING -> {
                 if(--timer>0)return;
-                var target=site.apply(first);
+                var target=Bay.of(first,site);
                 int room=CAPACITY;
                 for(var j:jobs) {
-                    if(j.delivery==null || j.delivery.depot()!=depot || !needed(j,site.apply(j)))continue;
-                    var b=site.apply(j);
+                    if(j.delivery==null || j.delivery.depot()!=depot || !neededAt(j,Bay.of(j,site)))continue;
+                    var b=Bay.of(j,site);
                     if(Math.hypot(b.x()-target.x(),b.z()-target.z())>48 || !safe.test(j))continue;
                     int amount=Math.min(room,j.cost+j.steel-j.unloaded);
                     cargo.put(j.id,amount);
@@ -156,10 +186,11 @@ public final class ConstructionWagon {
                 if(cargo.isEmpty()){park();return;}
                 anchor=cargo.keySet().iterator().next();
                 phase=Phase.OUTBOUND;
+                ticksLeft=0;
             }
             case OUTBOUND -> {
                 if(move(nav,dropX,dropZ)){phase=Phase.UNLOADING;timer=16;}
-                else if(stalled==60)destination(nav,site.apply(first));
+                else if(stalled>0 && stalled%60==0)destination(nav,Bay.of(first,site));
             }
             case UNLOADING -> {
                 if(jobs.stream().anyMatch(j->cargo.containsKey(j.id) && !safe.test(j))) {
@@ -170,8 +201,7 @@ public final class ConstructionWagon {
                 for(var j:jobs) {
                     var amount=cargo.get(j.id);
                     if(amount==null || j.delivery==null || !safe.test(j))continue;
-                    j.unloaded+=amount;
-                    if(j.unloaded==j.cost+j.steel) {j.delivery=null;j.status="Материалы доставлены";}
+                    j.unload(amount,x,z);
                 }
                 park();
             }
@@ -182,20 +212,20 @@ public final class ConstructionWagon {
     public void validate(BattleMap map,List<WorkOrder> jobs,int count) {
         boolean loaded=phase==Phase.OUTBOUND || phase==Phase.UNLOADING;
         if(phase==null || cargo==null || cargo.size()>CAPACITY || riders<0 || riders>=(1<<count)
-                || timer<0 || timer>50 || placed && !inside(map,x,z) || !Float.isFinite(yaw)
+                || timer<0 || timer>50 || placed && (!inside(map,x,z) || !Double.isFinite(y)) || !Float.isFinite(yaw)
                 || running() && (!placed || !inside(map,bayX,bayZ) || !inside(map,dropX,dropZ)
                     || count==0 || jobs.stream().noneMatch(j->j.id==anchor && j.delivery!=null
                         && j.paid && !j.delivery.picked() && j.delivery.depot()==depot))
                 || (!running() && (anchor!=0 || riders!=0))
                 || (loaded ? !cargo.containsKey(anchor) : !cargo.isEmpty()))
-            throw new IllegalStateException("Неверное состояние строительной повозки");
+            throw new IllegalStateException(ru("lastbahmut.01.crew.invalid_wagon"));
         int used=0;
         for(var item:cargo.entrySet()) {
             var job=jobs.stream().filter(j->j.id==item.getKey()).findFirst().orElseThrow();
             int amount=item.getValue();
             if(job.delivery==null || job.delivery.picked() || job.delivery.depot()!=depot
                     || amount<=0 || amount>CAPACITY || amount>job.cost+job.steel-job.unloaded || (used+=amount)>CAPACITY)
-                throw new IllegalStateException("Неверная партия стройматериалов");
+                throw new IllegalStateException(ru("lastbahmut.01.crew.invalid_cargo"));
         }
     }
     private static boolean inside(BattleMap map,double x,double z) {

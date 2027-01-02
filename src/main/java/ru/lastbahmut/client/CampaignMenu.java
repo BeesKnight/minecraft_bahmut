@@ -1,5 +1,7 @@
 package ru.lastbahmut.client;
 
+import static ru.lastbahmut.client.ui.Texts.get;
+
 import net.minecraft.client.Minecraft;
 import ru.lastbahmut.api.Board;
 import static ru.lastbahmut.client.FrontClient.board;
@@ -8,68 +10,102 @@ import static ru.lastbahmut.client.Ink.*;
 final class CampaignMenu {
     static String role(String kit) {
         return switch(kit) {
-            case "sniper" -> "Натяните лук на 1,75 с, чтобы нанести на 35% больше урона. Снимите стрелка с крыши. Без снайпера подавите его огнём отряда.";
-            case "archer" -> "Быстрая перезарядка II. Из переулка прикройте перегрузку обоза. Вместо арбалета подойдёт отряд лучников.";
-            case "knight" -> "Щит изнашивается вдвое медленнее. Закройте носильщиков на мосту. Без рыцаря поставьте отряд в стену щитов.";
-            case "viking" -> "При здоровье ниже 35% ближний урон растёт на 35% на 5 с. Перерыв 30 с. Пробейте проход топором или отправьте отряд в штурм.";
-            case "sapper" -> FrontClient.useKey()+" с зарядом по воротам или бункеру. Откройте боковой вход. Без сапёра используйте осадное орудие.";
-            case "engineer" -> "Отремонтируйте мост или осмотрите трофеи у флага. Если инженера нет, направьте обоз через брод.";
-            case "officer" -> "Командуйте пятью отрядами. Оставьте резерв до сигнала. В других классах разделите отряды между друзьями.";
-            case "medic" -> FrontClient.AID.getTranslatedKeyMessage().getString()+
-                    " · Перевяжите раненого, затем поднимите его за 1 мёд. Без медика любой может перевязать и взять носилки.";
-            case "scout" -> "Осмотрите переправу в трубу. "+FrontClient.SPOT.getTranslatedKeyMessage().getString()
-                    +" · отправить свежую метку. Без разведчика передайте товарищам словесную отметку.";
-            default -> "Выберите класс для первой операции.";
+            case "sniper" -> get("desk.label.draw_for_1_75_s_to_deal_35_more_damage_p");
+            case "archer" -> get("desk.label.quick_charge_ii_cover_the_convoy_from_an");
+            case "knight" -> get("desk.label.shields_last_twice_as_long_shield_the_be");
+            case "viking" -> get("desk.label.below_35_health_melee_damage_rises_by_35");
+            case "sapper" -> FrontClient.useKey()+get("desk.label.with_a_charge_on_gates_or_bunkers_open_a");
+            case "engineer" -> get("desk.label.repair_a_bridge_or_inspect_trophies_at_a");
+            case "officer" -> get("desk.label.command_five_squads_hold_a_reserve_until");
+            case "medic" -> FieldBindings.keyName(FrontClient.AID)+
+                    get("desk.label.bandage_then_revive_for_1_honey_anyone_c");
+            case "scout" -> get("desk.label.inspect_the_crossing_with_a_spyglass")+FieldBindings.keyName(FrontClient.SPOT)
+                    +get("desk.label.send_a_new_mark_without_a_scout_pass_a_v");
+            default -> get("desk.label.choose_a_class_for_the_first_operation");
         };
     }
 
+    static boolean yard(CommandPanel p) {
+        var yard=board.field().yard();
+        if(yard==null)return false;
+        p.key(get("desk.yard.title"));
+        p.wrap(yard.detail(),GOLD);
+        if(yard.offer()>0) {
+            // The server owns the choice and its deadline. Keep Cancel first in the panel's Tab order.
+            p.wrap(yard.hauling()?get("desk.yard.haul_cost",1,20,50):get("desk.yard.disable_cost",12,8),SOFT);
+            p.wrap(get("desk.yard.exclusive",10),GOLD);
+            p.cmd(0,1,get("desk.label.cancel_2"),"yard cancel "+yard.offer());
+            var snapshot=board;
+            p.tile(0,1,get(yard.hauling()?"desk.yard.confirm_haul":"desk.yard.confirm_disable"),
+                    CommandPanel.DANGER,()->{
+                        if(board==null || !snapshot.campaignId().equals(board.campaignId())
+                                || snapshot.revision()!=board.revision() || !yard.equals(board.field().yard())) {
+                            p.screen.feedback(get("desk.label.conditions_changed_select_the_action_aga"));
+                            return;
+                        }
+                        p.send("yard confirm "+yard.offer());
+                    });
+            return true;
+        }
+        if(yard.haul())p.cmd(0,1,get("desk.yard.haul",1),"yard haul");
+        if(yard.disable())p.cmd(0,1,get("desk.yard.disable",12),"yard disable");
+        if(yard.papers())p.cmd(0,1,get("desk.yard.papers"),"documents");
+        return false;
+    }
+
     static void supply(CommandPanel p) {
-        p.key("Управление тылом");
-        p.tile(0,2,"Склады и рейсы",CommandPanel.PRIMARY,
+        p.wrap(board.detail(),PAPER);
+        p.tile(0,2,get("desk.label.depots_and_trips"),CommandPanel.PRIMARY,
                 ()->Minecraft.getInstance().setScreen(new LogisticsScreen(p.screen)));
-        p.tile(1,2,"Отход базы",CommandPanel.DEFAULT,
+        p.tile(1,2,get("desk.label.base_withdrawal_2"),CommandPanel.DEFAULT,
                 ()->Minecraft.getInstance().setScreen(new WithdrawalScreen(p.screen)));
-        p.key("Арсенал");
+        if(p.fold(CommandPanel.Fold.GEAR,get("desk.label.armoury")))gear(p);
+        if(!board.kit().equals("engineer") && board.profile().equals("long") &&
+                p.fold(CommandPanel.Fold.CREW,get("desk.label.duty_crew"))) {
+            p.wrap(get("desk.label.1_reservist_stay_nearby_bridge_60_s_and"),SOFT);
+            p.cmd(0,2,get("desk.label.bridge"),"repair");
+            p.cmd(1,2,get("desk.label.crater"),"fire clear");
+        }
+        if(p.fold(CommandPanel.Fold.TROPHIES,get("desk.label.trophies_at_flag")))trophies(p);
+    }
+
+    private static void gear(CommandPanel p) {
         p.wrap(board.arsenal(),SOFT);
         if(board.canExchange()) {
             for(int i=0;i<Board.KITS.size();i++) {
                 String kit=Board.KITS.get(i);
-                p.tile(i%3,3,Board.ROLES.get(i),board.kit().equals(kit)?CommandPanel.ACTIVE:CommandPanel.DEFAULT,
+                p.tile(i%3,3,get("desk.role."+kit),board.kit().equals(kit)?CommandPanel.ACTIVE:CommandPanel.DEFAULT,
                         ()->p.send("kit "+kit));
             }
         } else {
             var at=p.screen.map.chart.map.point("barracks");
-            p.wrap("Смена класса в казарме · "+at.x()+" / "+at.z(),SOFT);
+            p.wrap(get("desk.label.change_class_at_the_barracks")+at.x()+" / "+at.z(),SOFT);
         }
         p.wrap(role(board.kit()),GOLD);
-        if(!board.kit().equals("engineer") && board.profile().equals("long")) {
-            p.key("Дежурная бригада");
-            p.wrap("1 человек из резерва. Будьте рядом. Мост · 60 с и 8 материалов. Воронка · 30 с и 1 материал.",SOFT);
-            p.cmd(0,2,"Мост","repair");
-            p.cmd(1,2,"Воронка","fire clear");
-        }
-        p.key("Трофеи у флага");
+    }
+
+    private static void trophies(CommandPanel p) {
         p.wrap(board.field().trophy(),GOLD);
-        p.cmd(0,2,"Осмотреть","inspect");p.cmd(1,2,"Вывезти","salvage");
-        p.cmd(0,1,"Передать путевые листы","documents");
-        if(board.kit().equals("officer"))p.cmd(0,1,"Отметить ящик для списания","condemn");
+        p.cmd(0,2,get("desk.label.inspect"),"inspect");
+        p.cmd(1,2,get("desk.yard.crate"),"salvage");
+        if(board.field().yard()==null)p.cmd(0,1,get("desk.label.hand_in_waybills"),"documents");
+        if(board.kit().equals("officer"))p.cmd(0,1,get("desk.label.mark_crate_for_disposal"),"condemn");
         if(board.kit().equals("engineer")) {
-            p.cmd(0,1,"Списать · удерживать "+FrontClient.useKey(),"discard");
-            p.cmd(0,1,"Занять вражескую батарею","claim");
+            p.cmd(0,1,get("desk.label.discard_hold")+FrontClient.useKey(),"discard");
+            p.cmd(0,1,get("desk.label.capture_enemy_battery"),"claim");
         }
     }
 
     static void radio(CommandPanel p) {
         if(board.profile().equals("mill"))return;
-        p.key("Станция");
         p.wrap(board.station(),SOFT);
-        p.cmd(0,3,"Приём","station listen");
-        p.cmd(1,3,"Передача","station talk");
-        p.cmd(2,3,"Выкл.","station off");
+        p.cmd(0,3,get("desk.label.listen"),"station listen");
+        p.cmd(1,3,get("desk.label.transmit"),"station talk");
+        p.cmd(2,3,get("desk.label.off"),"station off");
     }
 
     static void results(CommandPanel p) {
-        p.wrap("Возврат в лобби через минуту после финала.",SOFT);
-        if(board.leader())p.primary("Вернуться в лобби","replay campaign");
+        p.wrap(get("desk.label.return_to_the_lobby_one_minute_after_the"),SOFT);
+        if(board.leader())p.primary(get("desk.label.back_to_lobby"),"replay campaign");
     }
 }

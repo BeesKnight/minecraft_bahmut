@@ -98,8 +98,11 @@ final class WinterTerrainTest {
         var map=BattleMap.load("long");
         var plan=new MapPlan(map);
         WinterTrails.walk((x,z)-> {
-            for(int y=64;y<=66;y++) assertEquals(AIR,plan.tileAt(x,y,z),()->"Trail at "+x+","+z);
-            assertNotEquals(AIR,plan.tileAt(x,63,z));
+            int feet=map.feet(x,z);
+            for(int y=feet;y<=feet+2;y++) assertEquals(AIR,plan.tileAt(x,y,z),()->"Trail at "+x+","+z);
+            assertNotEquals(AIR,plan.tileAt(x,feet-1,z));
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)
+                assertTrue(Math.abs(map.feet(x+dx,z+dz)-feet)<=1,()->"Trail step at "+x+","+z);
         });
         for(int z=1201;z<=2191;z++) for(int x=791;x<=793;x++) {
             assertNotEquals(AIR,plan.tileAt(x,63,z));

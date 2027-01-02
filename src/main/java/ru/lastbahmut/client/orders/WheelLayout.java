@@ -1,0 +1,63 @@
+package ru.lastbahmut.client.orders;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Shared drawing and picking geometry. Logical coordinates are relative to the ring. */
+public record WheelLayout(float x,float y,float scale) {
+    public static final int R=108, HUB=44, CENTER=-1, GAP=-2, RIM=-3, OUT=-4;
+    public static final int SIDE=116, CARD=144;
+    public static final int CONFIRM_Y=4, CANCEL_Y=31, BUTTON=22;
+    public static final int SECTORS=6;
+    private static final double STEP=2*Math.PI/SECTORS;
+
+    public static WheelLayout fit(int width,int height,int percent) {
+        // Leave the crosshair in the transparent hub, the danger banner above and vanilla vitals below.
+        float scale=Math.min(1.2f*percent/100,Math.min(width/(2f*(SIDE+CARD+6)),(height-86)/(2f*(R+1))));
+        float center=height*.5f;
+        float offset=Math.max(0,scale*(R+1)+62-center);
+        return new WheelLayout(width*.5f,center-offset,scale);
+    }
+
+    public double localX(double screen){return (screen-x)/scale;}
+    public double localY(double screen){return (screen-y)/scale;}
+    public static boolean button(double x,double y,int top) {
+        return x>=SIDE && x<SIDE+CARD && y>=top && y<top+BUTTON;
+    }
+
+    /** First arrow selects Follow from the hub. Further arrows rotate from the last visible selection. */
+    public static int next(int current,boolean left) {
+        return current<0?0:Math.floorMod(current+(left?-1:1),SECTORS);
+    }
+    public static int labelX(int i) {return (int)Math.round(Math.sin(i*STEP)*77);}
+    public static int labelY(int i) {return -(int)Math.round(Math.cos(i*STEP)*77);}
+
+    /** An overshoot is a miss even for a held gesture. Never project the mouse onto a sector. */
+    public static int part(double x,double y) {
+        double r=Math.hypot(x,y);
+        if(!Double.isFinite(r) || r>R)return OUT;
+        if(r>R-2 || Math.abs(r-HUB)<1)return RIM;
+        if(r<HUB)return CENTER;
+        double a=Math.atan2(x,-y)/STEP;
+        int n=(int)Math.round(a);
+        if((.5-Math.abs(a-n))*STEP*r<1.6)return GAP;
+        return Math.floorMod(n,SECTORS);
+    }
+
+    public record Run(int x,int y,int width,int part) {}
+    public static final List<Run> SHAPE=shape();
+    private static List<Run> shape() {
+        var runs=new ArrayList<Run>();
+        for(int y=-R;y<=R;y++) {
+            int from=-R,prev=OUT;
+            for(int x=-R;x<=R+1;x++){
+                int next=part(x,y);
+                if(next==prev)continue;
+                if(prev!=OUT && prev!=CENTER)runs.add(new Run(from,y,x-from,prev));
+                prev=next;
+                from=x;
+            }
+        }
+        return List.copyOf(runs);
+    }
+}

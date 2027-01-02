@@ -2,6 +2,7 @@ package ru.lastbahmut.solo;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -20,7 +21,7 @@ final class Objectives {
         MUSTER("Соберите охранение у казармы"), FORGE("Запустите смену в кузнице"),
         ESCORT("Ведите обоз"), RESCUE("Перевяжите раненого · H"),
         DEFEND("Отбейте знамя"), PUSH("Удержите круг у знамени"), CROSS("Перейдите реку"),
-        ASSAULT("Отключите магнетит");
+        ASSAULT("Отключите магнетит"), YARD("Удержите внешний двор");
         final String text;
         Duty(String text) { this.text=text; }
     }
@@ -42,6 +43,42 @@ final class Objectives {
 
     Target current() { return target; }
     int completed() { return paid.size(); }
+    private String pushKey() {
+        if (!winter) return "push";
+        return switch ((int)target.id) {
+            case 3, 4, 5, 7, 8, 9, 10, 13, 14, 16, 19, 22, 23, 25, 28, 29 -> "winter." + target.id;
+            default -> switch ((int)target.id % 3) {
+                case 0 -> "winter.west";
+                case 1 -> "winter.center";
+                default -> "winter.east";
+            };
+        };
+    }
+
+    String key() {
+        String suffix = switch (target.task) {
+            case PUSH -> pushKey();
+            case ASSAULT -> "assault." + ru.lastbahmut.maps.MagnetRoom.of("mob" + target.id % 3)
+                    .name().toLowerCase(java.util.Locale.ROOT);
+            default -> target.task.name().toLowerCase(java.util.Locale.ROOT);
+        };
+        return "lastbahmut.04.solo." + suffix;
+    }
+
+    List<String> args() {
+        return switch (target.task) {
+            case MUSTER, DEFEND -> List.of(Integer.toString(step / 2));
+            case ESCORT -> List.of(Integer.toString((int)distance));
+            case ASSAULT -> List.of(Integer.toString(step));
+            case PUSH -> switch (pushKey()) {
+                case "push", "winter.west", "winter.center", "winter.east" ->
+                        List.of(Long.toString(1 + target.id / 3), Integer.toString(step));
+                default -> List.of(Integer.toString(step));
+            };
+            default -> List.of();
+        };
+    }
+
     String caption() {
         if(target==null)return "";
         var text=target.task.text;
@@ -207,6 +244,10 @@ final class Objectives {
                 if(x!=target.x)target=null;
                 else if(p.z()>bridge.z()+map.riverRadius() && d<=16)finish(c,log);
             }
+            case YARD -> {
+                var opening = c.openingBattle();
+                if (opening == null || !opening.active()) target = null;
+            }
             case DEFEND -> {
                 var flag=front.flag((int)target.id);
                 if(flag.owner()!=Front.HUMAN || d>320)target=null;
@@ -258,6 +299,12 @@ final class Objectives {
             default->false;
         })target=null;
         if(target!=null)check(c,army,map,front,p,team,now,log);
+        var yard = WinterGoals.opening(c.openingBattle(), front);
+        if (yard != null) {
+            var defend = new Target(Duty.YARD, yard.index(), yard.x(), yard.z());
+            if (target == null && available(defend, now)) begin(defend, now, log);
+            return notice;
+        }
         if(now%40==1 && c.preparationLeft()==0 && (target==null || !chosen && (target.task==Duty.PUSH || target.task==Duty.CROSS)))
             begin(alert(c,front,p,now),now,log);
         if(target==null)begin(select(c,map,front,p,team,now),now,log);
@@ -277,7 +324,7 @@ final class Objectives {
         if(target==null)return;
         if(target.task==null || target.id<0 || target.x<0 || target.z<0 || target.x>=map.width() || target.z>=map.length()
                 || switch(target.task) {
-                    case DEFEND,PUSH -> target.id>=map.flags().size();
+                    case DEFEND,PUSH,YARD -> target.id>=map.flags().size();
                     case ASSAULT -> target.id>=6;
                     case RESCUE,ESCORT -> target.id==0;
                     default -> target.id!=0;

@@ -8,18 +8,24 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.IllagerModel;
+import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
+import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -28,6 +34,9 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterRenderBuffersEvent;
 import ru.lastbahmut.LastBahmut;
+import ru.lastbahmut.client.uniform.Insignia;
+import ru.lastbahmut.client.uniform.KitShape;
+import ru.lastbahmut.platform.MatchServer;
 
 /** Dress only marked soldiers in the campaign and at the mill. Vanilla owns the pose, held items, armour and hurt animation. */
 @EventBusSubscriber(modid=LastBahmut.ID,value=Dist.CLIENT)
@@ -39,6 +48,80 @@ public final class UniformLayers {
         for (var type : List.of(EntityType.VINDICATOR,EntityType.PILLAGER,EntityType.ZOMBIE,
                 EntityType.HUSK,EntityType.SKELETON)) {
             if (event.getRenderer(type) instanceof LivingEntityRenderer<?,?> renderer) dress(renderer);
+        }
+    }
+
+    /** Called once per AddLayers by the client integrator. Only the local kit is currently in Board. */
+    public static void dressPlayers(EntityRenderersEvent.AddLayers event) {
+        dressPlayers(event,id->{
+            var me=Minecraft.getInstance().player;
+            var board=FrontClient.board;
+            if (me==null || !me.getUUID().equals(id) || board==null || !board.member()
+                    || !"ACTIVE".equals(board.phase()) || !me.level().dimension().equals(MatchServer.FRONT)) return null;
+            return board.kit();
+        });
+    }
+
+    /** The multiplayer resolver returns a server-assigned kit id or null for non-participants. */
+    public static void dressPlayers(EntityRenderersEvent.AddLayers event,Function<UUID,String> kits) {
+        for (var skin:event.getSkins()) {
+            if (event.getSkin(skin) instanceof PlayerRenderer player)
+                player.addLayer(new PlayerLayer(player,kits));
+        }
+    }
+
+    private static final class Equipment {
+        final Trim hat=new Trim(),trim=new Trim(),chest=new Trim(),pack=new Trim();
+
+        Equipment(KitShape shape) {
+            for (var box:shape.bake()) {
+                var part=switch (box.part()) {
+                    case HAT -> hat;
+                    case TRIM -> trim;
+                    case CHEST -> chest;
+                    case PACK -> pack;
+                };
+                part.box(box.color(),box.x(),box.y(),box.z(),box.w(),box.h(),box.d());
+            }
+        }
+    }
+
+    private static final class PlayerLayer extends RenderLayer<AbstractClientPlayer,PlayerModel<AbstractClientPlayer>> {
+        private static final Equipment[] KITS=new Equipment[KitShape.values().length];
+        static {
+            for (var shape:KitShape.values()) KITS[shape.ordinal()]=new Equipment(shape);
+        }
+        private final Function<UUID,String> kits;
+
+        PlayerLayer(PlayerRenderer renderer,Function<UUID,String> kits) {
+            super(renderer);
+            this.kits=kits;
+        }
+
+        @Override public void render(PoseStack pose,MultiBufferSource buffers,int light,AbstractClientPlayer player,
+                                     float swing,float amount,float partial,float age,float yaw,float pitch) {
+            if (player.isInvisible() || player.isSpectator() || player.isSleeping()) return;
+            var shape=KitShape.forKit(kits.apply(player.getUUID()));
+            if (shape==null) return;
+            var kit=KITS[shape.ordinal()];
+            boolean near=Minecraft.getInstance().getEntityRenderDispatcher().distanceToSqr(player)<32*32;
+            var model=getParentModel();
+            int overlay=LivingEntityRenderer.getOverlayCoords(player,0);
+            var out=buffers.getBuffer(CLOTH);
+            if (model.head.visible && !player.getItemBySlot(EquipmentSlot.HEAD).isEmpty()) {
+                pose.pushPose();
+                model.head.translateAndRotate(pose);
+                kit.hat.draw(pose,out,light,overlay);
+                if (near) kit.trim.draw(pose,out,light,overlay);
+                pose.popPose();
+            }
+            if (!near || !model.body.visible || player.getItemBySlot(EquipmentSlot.CHEST).isEmpty()) return;
+            pose.pushPose();
+            model.body.translateAndRotate(pose);
+            kit.chest.draw(pose,out,light,overlay);
+            if (!player.isPassenger() && !player.isSwimming() && !player.isFallFlying())
+                kit.pack.draw(pose,out,light,overlay);
+            pose.popPose();
         }
     }
 
@@ -116,7 +199,12 @@ public final class UniformLayers {
             cap.cloth(u,20,-4,crown,-4,8,3,8,margin,.12f,margin);
             if (rank==2) cap.box(IVORY,-5.24f,crown-3.85f,-3.92f,1.9f,4.27f,1.9f);
             else if (rank==1) cap.box(GOLD,-4.12f-margin,crown+.3f,-4.12f-margin,8.24f+2*margin,.72f,8.24f+2*margin);
-            else cap.box(BLACK,-4.13f,crown+2.72f,-6.8f,8.26f,.48f,2.38f);
+            else if (guard) cap.box(BLACK,-4.13f,crown+2.72f,-6.8f,8.26f,.48f,2.38f);
+            else {
+                // A tall field cap against the guard's broad peaked cap, also readable in fog.
+                float half=4+margin;
+                cap.box(EDGE,-half+.23f,crown-1.11f,-half+.23f,2*half-.46f,1.08f,2*half-.46f);
+            }
             coat.cloth(u,0,-4,0,-2,8,12,4,illager?.68f:.14f,illager?.62f:.14f,illager?1.67f:.16f);
             if (rank>0) return;
             if (!illager && !skeleton) leg.cloth(u,48,-2,0,-2,4,12,4,.09f,.055f,.1f);
@@ -207,7 +295,42 @@ public final class UniformLayers {
         }
     }
 
+    /** Extra detail only on a server-identified soldier at close range. The nose, eyes
+     * and hands stay vanilla. Skin geometry is never applied to undead or beasts. */
+    private static final class Details {
+        private static final int[] HAIR={0xff38261d,0xff985137,0xff85766a,0xffbd8a4e,0xff332d2b,0xffcbb598};
+        private static final int[] ROLLS={0xff958054,0xff59664d,0xff71756a,0xff805a43,0xff7c857d,0xff665040};
+        private static final Details[] STYLES=new Details[Insignia.VARIANTS];
+        static {
+            for (int i=0;i<STYLES.length;i++) STYLES[i]=new Details(i);
+        }
+        final Trim face=new Trim(),pack=new Trim();
+
+        Details(int variant) {
+            for (int sign:new int[]{-1,1}) {
+                float width=1.1f+.34f*(variant%3);
+                face.box(HAIR[variant],sign*(1.12f+width*.5f)-width*.5f,-1.62f,-4.33f,width,.69f,.42f);
+                if (variant%2==1)
+                    face.box(HAIR[variant],sign*3.79f-.43f,-3.14f,-4.12f,.86f,2.63f,1.42f);
+            }
+            // Rolled blanket on the back of the tunic, well above the waist and saddle.
+            pack.box(ROLLS[variant],-3.77f,2,3.54f,7.54f,2.46f,2.05f);
+            for (float x:new float[]{-2.66f,1.94f})
+                pack.box(LEATHER,x,1.92f,3.59f,.72f,2.62f,2.09f);
+        }
+    }
+
+    private static Trim stripes(boolean illager) {
+        var trim=new Trim();
+        float half=illager?4.65f:5.24f, crown=illager?-11.12f:-9.46f;
+        trim.box(GOLD,-half,crown+.3f,-half,2*half,.43f,2*half);
+        trim.box(IVORY,-half,crown+1.01f,-half,2*half,.43f,2*half);
+        trim.box(GOLD,-.63f,crown-1.82f,-half-.15f,1.26f,2.02f,.76f);
+        return trim;
+    }
+
     private static final class Layer<T extends LivingEntity,M extends EntityModel<T>> extends RenderLayer<T,M> {
+        private static final Trim STRIPES=stripes(true), STRIPES_ARMOUR=stripes(false);
         private static final Uniform GUARD=new Uniform(true,true,false,0);
         private static final Uniform GUARD_HUSK=new Uniform(true,false,false,0);
         private static final Uniform LINE=new Uniform(false,true,false,0);
@@ -228,20 +351,18 @@ public final class UniformLayers {
                                      float swing,float amount,float partial,float age,float yaw,float pitch) {
             var label=soldier.getCustomName();
             if (label==null || soldier.isInvisible()) return;
-            String badge=label.getStyle().getInsertion();
+            var badge=Insignia.read(label.getStyle().getInsertion());
             if (badge==null || soldier.isBaby()) return;
             boolean illager=getParentModel() instanceof IllagerModel<?>;
             boolean near=Minecraft.getInstance().getEntityRenderDispatcher().distanceToSqr(soldier)<32*32;
-            Uniform kit=switch(badge) {
-                case "lb.uniform.guard" -> illager?GUARD:GUARD_HUSK;
-                case "lb.uniform.line" -> illager?LINE:soldier.getType()==EntityType.SKELETON?SKELETON:ZOMBIE;
-                case "lb.uniform.officer" -> near ? (illager?OFFICER:OFFICER_ARMOUR)
+            Uniform kit=switch(badge.rank()) {
+                case GUARD -> illager?GUARD:GUARD_HUSK;
+                case LINE -> illager?LINE:soldier.getType()==EntityType.SKELETON?SKELETON:ZOMBIE;
+                case OFFICER -> near ? (illager?OFFICER:OFFICER_ARMOUR)
                         : (illager?FAR_OFFICER:FAR_OFFICER_ARMOUR);
-                case "lb.uniform.general" -> near ? (illager?GENERAL:GENERAL_ARMOUR)
+                case GENERAL -> near ? (illager?GENERAL:GENERAL_ARMOUR)
                         : (illager?FAR_GENERAL:FAR_GENERAL_ARMOUR);
-                default -> null;
             };
-            if (kit==null) return;
             var out=buffers.getBuffer(CLOTH);
             int overlay=LivingEntityRenderer.getOverlayCoords(soldier,0);
             pose.pushPose();
@@ -273,6 +394,10 @@ public final class UniformLayers {
                     }
                 } else return;
                 part(head,pose,kit.cap,out,light,overlay,kit.ceremonial && !illager?1.55f:0);
+                if (badge.sergeant() && !kit.ceremonial)
+                    part(head,pose,illager?STRIPES:STRIPES_ARMOUR,out,light,overlay,0);
+                Details detail=near && illager && badge.variant()>=0?Details.STYLES[badge.variant()]:null;
+                if (detail!=null) part(head,pose,detail.face,out,light,overlay,0);
                 if (near && !folded) {
                     part(armL,pose,kit.left,out,light,overlay,0);
                     part(armR,pose,kit.right,out,light,overlay,0);
@@ -280,6 +405,8 @@ public final class UniformLayers {
                 if (body.visible) {
                     body.translateAndRotate(pose);
                     kit.coat.draw(pose,out,light,overlay);
+                    if (detail!=null && !kit.ceremonial && !soldier.isPassenger())
+                        detail.pack.draw(pose,out,light,overlay);
                     if (!kit.ceremonial) return;
                     pose.translate(0,4.95/16,0);
                     pose.mulPose(Axis.ZP.rotationDegrees(34));

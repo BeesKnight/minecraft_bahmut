@@ -43,6 +43,7 @@ public final class Hamlet {
     public boolean finished(){return phase==Phase.LOST || phase==Phase.DONE;}
     public boolean staffed(){return phase==Phase.LOADING || phase==Phase.OUT || phase==Phase.BACK;}
     public int waiting(){return ALL & ~(aboard|delivered|lost);}
+    public int delivered(){return delivered;}
     public int passengers(){return Integer.bitCount(aboard&PEOPLE);}
     public int boxes(){return Integer.bitCount(aboard&~PEOPLE);}
     private boolean full(){return Integer.bitCount(aboard|marked)*2>=CAPACITY;}

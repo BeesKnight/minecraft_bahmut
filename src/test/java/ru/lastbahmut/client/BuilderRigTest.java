@@ -72,4 +72,33 @@ final class BuilderRigTest {
             }
         }
     }
+
+    @Test void allSixRidersStayInTheirSeatEnvelopeInBothMeshes() {
+        // Placement in ConstructionCrew is two seats across (0.88) and three rows deep (0.82).
+        for (int i=0;i<6;i++) {
+            var assignment=BuilderRig.assignment("lastbahmut:builder:"+i+":ride:0");
+            assertEquals(BuilderRig.Phase.ride,assignment.phase());
+            var near=new BuilderModel(i);
+            var far=new BuilderModel(i,true);
+            float[] extent={0,0,0};
+            int[] counts=new int[2];
+            for (int tick=0;tick<90;tick++) {
+                var pose=BuilderRig.sample(assignment,tick,.5f,false);
+                for (var model : new BuilderModel[]{near,far}) model.draw(pose,(m,boxes)->{
+                    counts[model==near?0:1]+=boxes.size();
+                    for (var b:boxes) for (int corner=0;corner<8;corner++) {
+                        var p=m.transformPosition(new Vector3f((corner&1)==0?b.x0():b.x1(),
+                                (corner&2)==0?b.y0():b.y1(),(corner&4)==0?b.z0():b.z1()));
+                        extent[0]=Math.max(Math.abs(p.x),extent[0]);
+                        extent[1]=Math.min(p.z,extent[1]);
+                        extent[2]=Math.max(p.z,extent[2]);
+                        assertTrue(p.y<=.001f);
+                    }
+                });
+            }
+            assertTrue(extent[0]*2<.88*16);
+            assertTrue(extent[2]-extent[1]<.82*16);
+            assertTrue(counts[1]>0 && counts[1]*4<counts[0]);
+        }
+    }
 }

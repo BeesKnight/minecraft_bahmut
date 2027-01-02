@@ -110,6 +110,69 @@ class RescueTest {
         assertEquals(stock,depot.get(Depot.Item.MATERIAL));
     }
 
+    @Test void staleDressingCannotCompleteOrCancelASecondAttemptByTheSameMedic() {
+        long id=casualties(1,0,240,200)[0];
+        assertTrue(rescue.aid(id,"doctor",true,0));
+        var old=rescue.dressings().getFirst();
+        assertFalse(rescue.continueAid(old,false,1));
+        assertTrue(rescue.aid(id,"doctor",true,1));
+        var json=new Gson();
+        rescue=json.fromJson(json.toJson(rescue),Rescue.class);
+        assertFalse(rescue.continueAid(old,false,2));
+        assertFalse(rescue.continueAid(old,true,61));
+        var current=rescue.dressings().getFirst();
+        assertTrue(rescue.continueAid(current,true,61));
+        assertFalse(rescue.continueAid(current,true,61));
+        assertEquals(Rescue.Phase.STABLE,rescue.patients().getFirst().phase());
+    }
+
+    @Test void medicApproachesOnlyOnePatientAndPaysFromPersonalKitOnCompletion() {
+        var ids=casualties(2,0,240,200);
+        var squad=army.form("officer",6,260,200,true);
+        var medic=army.fighter(squad.members.get(1));
+        medic.x=248;
+        medic.y=map.feet(248,200);
+        var navigation=new ru.lastbahmut.simulation.Navigation(map);
+        army.bind(navigation);
+        rescue.navigation(navigation);
+        rescue.visibility((x,y,z,tx,ty,tz)->true);
+        int stock=depot.get(Depot.Item.MATERIAL);
+        step(5);
+        assertEquals(ids[0],rescue.medicTarget(medic.id).id());
+        assertTrue(rescue.careStatus(ids[0],time).approaching());
+        assertEquals(0,rescue.careStatus(ids[1],time).helper());
+        assertEquals(3,medic.dressings);
+        medic.x=240;
+        step(1);
+        assertFalse(rescue.careStatus(ids[0],time).approaching());
+        step(59);
+        assertEquals(3,medic.dressings);
+        step(1);
+        assertEquals(2,medic.dressings);
+        assertEquals(stock,depot.get(Depot.Item.MATERIAL));
+        assertNull(rescue.medicTarget(medic.id));
+        assertEquals(Rescue.Phase.STABLE,rescue.patients().stream()
+                .filter(p->p.id()==ids[0]).findFirst().orElseThrow().phase());
+    }
+
+    @Test void hospitalQueueKeepsUrgencyAndDeductsOnlyOneBedAfterReload() {
+        var ids=casualties(2,0,228,114);
+        for(var id:ids)rescue.queueHamlet(id,time,false);
+        rescue.playerBeds(Set.of("hospital/0","hospital/1","hospital/2","hospital/3","hospital/4","hospital/5"));
+        step(1);
+        assertEquals(1,rescue.careStatus(ids[0],time).queuePosition());
+        assertEquals(2,rescue.careStatus(ids[1],time).queuePosition());
+        var gson=new Gson();
+        rescue=gson.fromJson(gson.toJson(rescue),Rescue.class);
+        rescue.validate(map,army,time);
+        rescue.playerBeds(Set.of("hospital/0","hospital/1","hospital/2","hospital/3","hospital/4"));
+        int before=depot.get(Depot.Item.MATERIAL);
+        step(30);
+        assertEquals(1,rescue.careStatus(ids[1],time).queuePosition());
+        assertEquals(before-2,depot.get(Depot.Item.MATERIAL));
+        assertEquals(1,rescue.patients().stream().filter(p->p.phase()==Rescue.Phase.IN_BED).count());
+    }
+
     @Test void rescueTeamTreatsAnIsolatedSoldierBeforeCarrying() {
         dispatch(casualties(1,0,248,134)[0]);
         step(320);

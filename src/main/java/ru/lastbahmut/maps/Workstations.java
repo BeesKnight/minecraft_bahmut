@@ -3,18 +3,26 @@ package ru.lastbahmut.maps;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 
 /** Furniture is addressed in local building coordinates, just like Structures. */
 public final class Workstations {
-    public record Stop(String id,String kind,String label,int x,int y,int z,MapPlan.Tile tile) {}
+    public record Stop(String id,String kind,String label,int x,int y,int z,MapPlan.Tile tile) {
+        public String labelKey() { return titleKey(id); }
+    }
     private record Pos(int x,int y,int z) {}
-    private static final Map<String,Map<Pos,Stop>> CACHE=new ConcurrentHashMap<>();
+    private static final Map<String,Map<Pos,Stop>> PROFILES=new ConcurrentHashMap<>();
+    // Coordinates may change across seeds or editions with the same profile ID.
+    private static final Map<BattleMap,Map<Pos,Stop>> CACHE=new WeakHashMap<>();
     private Workstations() {}
 
     public static Stop at(BattleMap map,int x,int y,int z) {
-        return CACHE.computeIfAbsent(map.id(),key->index(map)).get(new Pos(x,y,z));
+        synchronized(CACHE) {
+            return CACHE.computeIfAbsent(map,Workstations::index).get(new Pos(x,y,z));
+        }
     }
     private static Map<Pos,Stop> index(BattleMap map) {
         var result=new java.util.HashMap<Pos,Stop>();
@@ -23,64 +31,30 @@ public final class Workstations {
     }
     public static String hint(String profile,int x,int y,int z) {
         var station=at(profile,x,y,z);
-        return station==null?"":"ПКМ · "+station.label();
+        return station==null?"":TerrainText.ru("lastbahmut.01.site.hint",station.label());
     }
     public static Stop at(String profile,int x,int y,int z) {
         if(!"long".equals(profile) && !"blitz".equals(profile) && !"normal".equals(profile))return null;
-        return CACHE.computeIfAbsent(profile,key->index(BattleMap.load(key))).get(new Pos(x,y,z));
+        return PROFILES.computeIfAbsent(profile,key->index(BattleMap.load(key))).get(new Pos(x,y,z));
     }
-    public static String title(String id) {
-        return switch(id) {
-            case "workshop" -> "Полковая кузница";
-            case "ironworks" -> "Железоделательный завод";
-            case "cityForge" -> "Городская кузница";
-            case "foundry" -> "Литейный двор";
-            case "siege" -> "Осадная мастерская";
-            case "farm" -> "Зерновая ферма";
-            case "farmEast" -> "Восточная ферма";
-            case "mill" -> "Мельница";
-            case "bakery" -> "Пекарня";
-            case "sawmill" -> "Лесопилка";
-            case "largeSawmill" -> "Большая лесопилка";
-            case "quarry" -> "Каменоломня";
-            case "mine" -> "Рудник";
-            case "passMine" -> "Рудник перевала";
-            case "coal" -> "Угольная шахта";
-            case "barracks" -> "Казарма";
-            case "enemyBarracks" -> "Казарма цитадели";
-            case "village" -> "Сельская управа";
-            case "bunker" -> "Бункер гарнизона";
-            case "enemyBunker" -> "Бункер цитадели";
-            case "stronghold" -> "Опорный пункт";
-            case "outworks" -> "Передовое укрепление";
-            case "lineWest" -> "Западный редут";
-            case "lineEast" -> "Восточный редут";
-            case "gunWest" -> "Западная батарея";
-            case "gunEast" -> "Восточная батарея";
-            case "hospital" -> "Полковой госпиталь";
-            case "fieldHospital" -> "Полевой госпиталь";
-            case "cityHospital" -> "Городской госпиталь";
-            case "fort" -> "Выдача в крепости";
-            case "store" -> "Районный склад";
-            case "cityStore" -> "Городской склад";
-            case "enemyStore" -> "Склад цитадели";
-            case "crossingTower" -> "Южный пост моста";
-            case "crossingTower2" -> "Северный пост моста";
-            case "passWest" -> "Западная дозорная";
-            case "passEast" -> "Восточная дозорная";
-            case "necropolis" -> "Некрополь";
-            case "citadel" -> "Цитадель";
-            case "arsenal" -> "Арсенал";
-            case "camp" -> "Походный лагерь";
-            case "city" -> "Городские руины";
-            case "ruin" -> "Развалины";
-            default -> "Полевой пост";
+    public static String titleKey(String id) {
+        String name=switch(id) {
+            case "workshop","ironworks","cityForge","foundry","siege","farm","farmEast",
+                    "mill","bakery","sawmill","largeSawmill","quarry","mine","passMine",
+                    "coal","barracks","enemyBarracks","village","bunker","enemyBunker","stronghold",
+                    "outworks","lineWest","lineEast","gunWest","gunEast","hospital","fieldHospital",
+                    "cityHospital","fort","store","cityStore","enemyStore","crossingTower","crossingTower2",
+                    "passWest","passEast","necropolis","citadel","arsenal","camp","city",
+                    "ruin","hamlet","post" -> id.toLowerCase(Locale.ROOT);
+            default -> "post";
         };
+        return "lastbahmut.01.site."+name;
     }
 
+    public static String title(String id) { return TerrainText.ru(titleKey(id)); }
+
     private static void place(List<Stop> out,BattleMap.Site site,MapPlan.Tile tile,int dx,int dy,int dz) {
-        for(int i=0;i<site.rotation();i++) { int t=dx;dx=-dz;dz=t; }
-        var p=site.at().offset(dx,dy,dz);
+        var p=SiteAccess.world(site,dx,dy,dz);
         out.add(new Stop(site.id(),site.kind(),title(site.id()),p.x(),p.y(),p.z(),tile.rotated(site.rotation())));
     }
 

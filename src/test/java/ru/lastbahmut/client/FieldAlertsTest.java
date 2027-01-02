@@ -112,4 +112,22 @@ class FieldAlertsTest {
         assertNull(alerts.shown());
         assertFalse(alerts.take(report,report,130));
     }
+
+    @Test void redrawingPendingAidCannotSpendTwiceAndRapidCarryDoesNotDropThePatient() {
+        var aid=Offer.care(Key.AID,CARE,10);
+        alerts.display(aid);
+        assertTrue(alerts.take(aid,aid,10));
+        alerts.display(aid);
+        assertFalse(alerts.take(aid,aid,600));
+        var lift=Offer.care(Key.CARRY,CARE,11);
+        alerts.display(lift);
+        assertTrue(alerts.take(lift,lift,700));
+        var release=new Offer(Key.CARRY,12,"carry drop n2","Отпустить");
+        alerts.display(release);
+        assertFalse(alerts.take(release,release,720));
+        assertTrue(alerts.take(release,release,1200));
+        alerts.clear();
+        alerts.display(aid);
+        assertTrue(alerts.take(aid,aid,1300));
+    }
 }

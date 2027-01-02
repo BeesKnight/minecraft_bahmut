@@ -37,6 +37,8 @@ public final class Logistics {
     private boolean bonus;
     private long newsAt=-1;
     private final Freight freight=new Freight();
+    private final RearPlanner planner=new RearPlanner();
+    public RearPlanner planner() { return planner; }
     private transient ru.lastbahmut.campaign.Chronicle chronicle;
     public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     ru.lastbahmut.campaign.Chronicle chronicle(){return chronicle;}
@@ -86,6 +88,7 @@ public final class Logistics {
     public List<FirstDelivery.View> firstDeliveries(Predicate<String> ready) {
         return traffic.firstDeliveries(depot,map,ready);
     }
+    public ru.lastbahmut.core.TimberRoute.View timberRoute(long id) { return traffic.timber(id); }
     public Depot.Progress progress(Recipe type) { return depot.progress(type); }
     Front.Point sector(String site) {
         var at=map.point(site);
@@ -294,6 +297,12 @@ public final class Logistics {
         return true;
     }
     /** One nearby stock must cover the entire bill. An interrupted supply line does not empty a bunker. */
+    public int accessibleBatch(int x,int z,Item item,int radius) {
+        int max=0;
+        for(var s:sites.values())if(open(s.id) && Math.hypot(s.x-x,s.z-z)<=radius)
+            max=Math.max(max,amount(s.id,item));
+        return max;
+    }
     public boolean takeNear(int x,int z,Item item,int amount,int radius) {
         if (item==null || amount<=0 || radius<0) return false;
         int id=source(x,z,item,amount,radius,false);
@@ -427,6 +436,7 @@ public final class Logistics {
     Set<Integer> ids() { return sites.keySet(); }
 
     void validate() {
+        planner.validate();
         if (sites.size()>576 || nextStore<3 || nextStore>64 || !sites.containsKey(0)
                 || officer==null || officer.length()>64 || shipment==null)
             throw new IllegalArgumentException("Повреждён реестр складов");

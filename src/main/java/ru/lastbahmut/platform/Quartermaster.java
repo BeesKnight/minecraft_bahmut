@@ -20,6 +20,7 @@ import ru.lastbahmut.economy.Logistics.Mode;
 import ru.lastbahmut.economy.Logistics.Path;
 import ru.lastbahmut.economy.SupplyView;
 import ru.lastbahmut.economy.ProductionPlan;
+import ru.lastbahmut.economy.RearPlanner;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.intelligence.PostOffice;
 import ru.lastbahmut.logistics.Transport;
@@ -90,7 +91,8 @@ final class Quartermaster {
         return Match.JSON.toJson(new SupplyView(canManage(m,p),m.lead(p),officer(m),
             m.s.team.values().stream().map(t->t.name).toList(),stores,l.orders(),l.trips(),l.shifts(c::ready),
             l.players(),l.shipment(),l.nextSupplies(),l.bonus(),c.reserve(),l.vehicleAt(p.getX(),p.getZ()),
-            ProductionPlan.CHAIN.stream().map(recipe->ProductionPlan.inspect(c,recipe)).toList(),l.policy()));
+            ProductionPlan.CHAIN.stream().map(recipe->ProductionPlan.inspect(c,recipe)).toList(),l.policy(),
+            l.planner().mode(),l.planner().quotes(c)));
     }
 
     static String execute(ServerLevel level,ServerPlayer p,Match m,String[] a) {
@@ -154,6 +156,24 @@ final class Quartermaster {
                 String notice="Нормы снабжения · "+l.policy().title;
                 m.note(notice);
                 return notice;
+            }
+            if(a[0].equals("request") && a.length>=3) {
+                var planner=l.planner();
+                if(a[1].equals("mode") && a.length==3) {
+                    planner.mode(RearPlanner.Mode.valueOf(upper(a[2])));
+                    return "Режим интенданта изменён.";
+                }
+                if(a[1].equals("drop") && a.length==3)
+                    return planner.drop(RearPlanner.Goal.valueOf(upper(a[2])))?"Цель снята.":"Цель уже снята.";
+                if(a[1].equals("goal") && (a.length==5 || a.length==6)) {
+                    var goal=RearPlanner.Goal.valueOf(upper(a[2]));
+                    long squad=a.length==6?Long.parseLong(a[3]):0;
+                    var request=new RearPlanner.Request(goal,squad,num(a[a.length-2]),num(a[a.length-1]));
+                    return planner.request(m.campaign,request)?"Цель принята.":"Проверьте цель, отряд и ограничения.";
+                }
+                if(a[1].equals("approve") && a.length==5)
+                    return planner.approve(m.campaign,RearPlanner.Goal.valueOf(upper(a[2])),Long.parseLong(a[3]),num(a[4]))
+                            ?"Партия оплачена.":"Обновите смету.";
             }
             if (a[0].equals("request") && a.length==3)
                 return l.manage(num(a[2]),a[1])?"Заявка обновлена.":"Номер заявки или действие не найдено.";
