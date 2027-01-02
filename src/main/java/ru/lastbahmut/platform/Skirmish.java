@@ -157,6 +157,7 @@ final class Skirmish {
         }
         var state=m.actors.fight.of(who);
         var dir=bearing(who,src);
+        state.recordDamage(m.time(),event.getOriginalDamage());
         if(state.hit(identity((LivingEntity)src.getEntity()),m.time(),dir.x,dir.z)) {
             who.stopUsingItem();
             if(src.getEntity() instanceof ServerPlayer p)cue(p,SoundEvents.ITEM_BREAK,FieldCue.INTERRUPT);

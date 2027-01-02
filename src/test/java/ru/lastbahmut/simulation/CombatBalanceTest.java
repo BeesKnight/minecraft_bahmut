@@ -118,6 +118,36 @@ class CombatBalanceTest {
         assertEquals(0,shield.service);
     }
 
+    @Test void aFriendlyLineStopsArrowsWithoutGivingBackAmmunition() {
+        for(var owner:List.of("a",Army.ENEMY))for(boolean friendly:List.of(false,true)) {
+            var army=new Army();
+            var bow=fighter(army,owner,"archer",250.5,160.5);
+            var cover=fighter(army,owner,"infantry",250.5,164.5);
+            var foe=fighter(army,bow.human?Army.ENEMY:"a","infantry",250.5,170.5);
+            for(int t:List.of(10,20))RemoteCombat.exchange(army,t,false,s->{},field,Set.of(),friendly);
+            assertEquals(23,bow.arrows);
+            assertEquals(1,bow.service);
+            assertEquals(20,foe.health);
+            assertEquals(friendly && bow.human?20-RemoteCombat.armor(cover,4):20,cover.health,.001);
+        }
+    }
+
+    @Test void aClearLineToTheSideOrOnAnotherLevelDoesNotStopTheArrow() {
+        for(boolean upper:List.of(false,true)) {
+            var army=new Army();
+            var bow=fighter(army,"a","archer",250.5,160.5);
+            var cover=fighter(army,"a","infantry",upper?250.5:252.5,164.5);
+            var foe=fighter(army,Army.ENEMY,"infantry",250.5,170.5);
+            army.bind(field.navigation());
+            if(upper)cover.y=69;
+            pulse(army,10);
+            pulse(army,20);
+            assertEquals(23,bow.arrows);
+            assertTrue(foe.health<20);
+            assertEquals(20,cover.health);
+        }
+    }
+
     @Test void aWoundPushesTheDefenderBackWithoutTeleportationOrAChangeOfOrders() {
         var army=new Army();
         var defender=fighter(army,"a","infantry",250.5,160.5);
@@ -132,6 +162,32 @@ class CombatBalanceTest {
         assertTrue(defender.z<160.5);
         assertEquals("hold",post.action);
         assertEquals(160.5,post.z);
+    }
+
+    @Test void simultaneousBlowsRespectTheHurtWindowAndTheStrongerBlowAddsItsExcess() {
+        var army=new Army();
+        var defender=fighter(army,"a","infantry",250.5,160.5);
+        fighter(army,Army.ENEMY,"infantry",250.5,162.5);
+        fighter(army,Army.ENEMY,"infantry",250.5,162.5);
+        fighter(army,Army.ENEMY,"vindicator",250.5,162.5);
+        pulse(army,20);
+        assertEquals(20-RemoteCombat.armor(defender,3)-RemoteCombat.armor(defender,2),defender.health,.001);
+        pulse(army,40);
+        assertEquals(20-2*(RemoteCombat.armor(defender,3)+RemoteCombat.armor(defender,2)),defender.health,.001);
+    }
+
+    @Test void aGuardClosesToMeleeRangeButDoesNotFollowEnemiesBeyondThePost() {
+        var army=new Army();
+        var guard=fighter(army,"a","infantry",250.5,160.5);
+        var enemy=fighter(army,Army.ENEMY,"infantry",250.5,163.5);
+        var post=army.squad(guard.squad);
+        post.issue("hold",250.5,160.5,guard);
+        RemoteCombat.tick(army,2,false,s->{},field,Set.of(),false,id->4,id->true);
+        assertTrue(guard.engagement.standing(2));
+        assertEquals(enemy.z,guard.engagement.moveZ());
+        enemy.z=165.5;
+        RemoteCombat.tick(army,12,false,s->{},field,Set.of(),false,id->4,id->true);
+        assertFalse(guard.engagement.standing(13));
     }
 
     private Army line(long seed) {
