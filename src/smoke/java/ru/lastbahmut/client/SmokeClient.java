@@ -1164,7 +1164,7 @@ public final class SmokeClient {
             }
             case 141 -> {
                 var caption=FieldSubtitles.current(mc);
-                if(caption==null || !caption.text().equals(ru.lastbahmut.api.FieldCue.BLOCK.caption)
+                if(caption==null || !caption.text().equals(net.minecraft.network.chat.Component.translatable(ru.lastbahmut.api.FieldCue.BLOCK.key).getString())
                         || !FieldSubtitles.setting().equals("175%"))
                     throw new IllegalStateException("Missing server subtitle: "+caption+" scale "+FieldSubtitles.setting());
                 shot(mc,"subtitle");

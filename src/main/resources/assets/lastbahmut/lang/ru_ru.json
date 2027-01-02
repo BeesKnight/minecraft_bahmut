@@ -12,6 +12,7 @@
   "dimension.lastbahmut.front": "Последний Бахмут",
   "lastbahmut.subtitle.hit": "+ Попадание",
   "lastbahmut.subtitle.shield": "◈ Щит противника",
+  "lastbahmut.subtitle.armor": "Броня смягчила удар",
   "lastbahmut.subtitle.block": "◈ Блок",
   "lastbahmut.subtitle.break": "◈ Щит сбит · 2,5 с на удар",
   "lastbahmut.subtitle.interrupt": "× Выстрел сорван",
