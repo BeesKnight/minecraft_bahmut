@@ -84,18 +84,9 @@ public final class MatchServer {
                 event.setCanceled(true);
                 return;
             }
+            // A vanilla entity click carries no campaign revision, offer or request ID.
+            // Suppress vanilla mounting. The explicit field action uses the normal input path.
             event.setCanceled(true);
-            if(event.getEntity() instanceof ServerPlayer p && p.serverLevel().dimension().equals(FRONT)
-                    && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
-                var target=event.getTarget();
-                if(target.getTags().contains("lb.hamlet")) {
-                    run(p,"menu",null);
-                    return;
-                }
-                var tag=target.getPersistentData();
-                long vehicle=tag.contains("lbRide")?tag.getLong("lbRide"):tag.getLong("lbConvoy");
-                if(vehicle!=0 && !target.getTags().contains(Actors.ENEMY))run(p,"ride board "+vehicle,null);
-            }
         });
         bus.addListener((PlayerInteractEvent.RightClickBlock event) -> {
             if (!event.getLevel().dimension().equals(FRONT))return;

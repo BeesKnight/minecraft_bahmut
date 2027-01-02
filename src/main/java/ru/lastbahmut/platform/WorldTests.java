@@ -907,6 +907,17 @@ public final class WorldTests {
                     "Opening staff remained after the signal");
         Orders.execute(world,chief,m,"hamlet 0 FIRST");
         test.assertTrue(m.s.hamlet.view(m,chief).aboard()==0,"Loaded from headquarters");
+        var wall=new net.minecraft.core.BlockPos(452,65,419);
+        var original=world.getBlockState(wall);
+        loader.setPos(454.5,64,419.5);
+        try {
+            world.setBlockAndUpdate(wall,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            Orders.execute(world,loader,m,"hamlet 0 GRAIN");
+            test.assertTrue(m.s.hamlet.view(m,loader).aboard()==0,"Loaded through a wall");
+        } finally {
+            world.setBlockAndUpdate(wall,original);
+            loader.setPos(450.5,64,419.5);
+        }
         Orders.execute(world,loader,m,"hamlet 0 GRAIN");
         Orders.execute(world,loader,m,"hamlet 0 GRAIN");
         var board=Views.forPlayer(chief,m);
