@@ -96,6 +96,7 @@ public final class Clearance {
     private transient String campaign;
     private transient Map<String,Debris> catalog;
     private transient List<Change> removed;
+    private transient Map<Integer,Change> tops;
     private final transient Map<Integer,Change> targets=new LinkedHashMap<>();
 
     /** Rebuild only from the same authoritative map plan, never from nearby vanilla blocks. */
@@ -108,6 +109,7 @@ public final class Clearance {
         for(var d:MapPlan.forMap(map).debris())
             if(catalog.put(d.id(),d)!=null)throw new IllegalStateException("clearance.duplicate_debris");
         removed=null;
+        tops=null;
         if(sequence<0 || revision<sequence || revision==Long.MAX_VALUE
                 || requests.size()>256 || requests.values().stream().anyMatch(id->id==null || id<1 || id>sequence))
             throw new IllegalStateException("clearance.invalid_ledger");
@@ -159,6 +161,18 @@ public final class Clearance {
     /** Only surviving blocks. A partially dismantled object retains its original ID. */
     public List<Debris> remaining() {
         return catalog.values().stream().filter(d -> !complete(d)).map(this::remaining).toList();
+    }
+
+    /** Server survey target. A low obstacle can have no walkable floor but still
+     * have a visible top. The caller must apply its visibility and current terrain checks. */
+    public Change topAt(int x,int z) {
+        if(map==null || x<0 || z<0 || x>=map.width() || z>=map.length())return null;
+        if(tops==null) {
+            tops=new LinkedHashMap<>();
+            for(var d:remaining())for(var c:d.blocks())
+                tops.putIfAbsent(c.z()*map.width()+c.x(),c);
+        }
+        return tops.get(z*map.width()+x);
     }
 
     private boolean complete(Debris d) { return spent(d)==d.kind().ticks; }
@@ -342,6 +356,7 @@ public final class Clearance {
                     continue;
                 }
                 removed=null;
+                tops=null;
                 revision++;
             }
             labour.put(d.id(),next);

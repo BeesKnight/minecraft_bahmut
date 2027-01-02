@@ -63,15 +63,55 @@ public record Debris(String id, int sector, Point at, Kind kind, List<Change> bl
         boolean test(int x,int z,int radius);
     }
 
+    @FunctionalInterface
+    public interface Tiles {
+        Tile at(int x,int y,int z);
+    }
+
+    /** Test the remaining object, including its footing. Destroyed ground, a changed
+     * upper block or a new wall cannot be turned into salvage by clearing the base. */
+    public boolean intact(Tiles tiles) {
+        var next=blocks.getFirst();
+        if(tiles.at(next.x(),next.y()+1,next.z())!=AIR)return false;
+        for(var c:blocks) {
+            if(tiles.at(c.x(),c.y(),c.z())!=c.tile())return false;
+            if(c.y()==at.y() && !soil(tiles.at(c.x(),c.y()-1,c.z())))return false;
+        }
+        return true;
+    }
+
+    private static boolean soil(Tile tile) {
+        return switch(tile) {
+            case SNOW_BLOCK,DIRT,COARSE_DIRT,PODZOL,GRAVEL,CLAY -> true;
+            default -> false;
+        };
+    }
+
+    /** A reservation alone cannot prove ownership. Landmark debris uses an already
+     * reserved corridor, but still must have empty space and natural support. */
+    private boolean fits(Tiles tiles) {
+        for(var c:blocks) {
+            if(tiles.at(c.x(),c.y(),c.z())!=AIR)return false;
+            if(c.y()==at.y() && !soil(tiles.at(c.x(),c.y()-1,c.z())))return false;
+        }
+        for(var c:scars())if(!soil(tiles.at(c.x(),c.y(),c.z())))return false;
+        return true;
+    }
+
     /** Called once during map planning, before trees and scenery. No chunk access. */
-    public static List<Debris> generate(BattleMap map,Free free) {
+    public static List<Debris> generate(BattleMap map,Free free,Tiles tiles) {
         if(map.sectors()==0)return List.of();
         var result=new ArrayList<Debris>();
         if(map.id().equals("long")) {
             var log=map.point("hollowLog");
             var fence=map.point("hollowFence");
-            result.add(create(map,log.x(),log.z(),Kind.LOG));
-            result.add(create(map,fence.x(),fence.z(),Kind.FENCE));
+            var trunk=create(map,log.x(),log.z(),Kind.LOG,false);
+            var barrier=create(map,fence.x(),fence.z(),Kind.FENCE,false);
+            if(!trunk.fits(tiles) || !barrier.fits(tiles)
+                    || Math.abs(log.x()-fence.x())<=6 && Math.abs(log.z()-fence.z())<=6)
+                throw new IllegalArgumentException("clearance.hollow_conflict");
+            result.add(trunk);
+            result.add(barrier);
         }
         for(String name:List.of("ruin","mill","coal","stronghold","outworks","city","cityForge",
                 "passEast","gunWest","gunEast","lineEast","foundry")) {
@@ -81,13 +121,18 @@ public record Debris(String id, int sector, Point at, Kind kind, List<Change> bl
             for(int attempt=0,placed=0;attempt<48 && placed<7;attempt++) {
                 int x=p.x()+random.nextInt(-47,48),z=p.z()+random.nextInt(-46,47);
                 if(!free.test(x,z,4) || !level(map,x,z) || overlaps(result,x,z))continue;
-                Kind kind=switch(placed++) {
+                Kind kind=switch(placed) {
                     case 0 -> Kind.SCRAP;
                     case 1 -> Kind.FENCE;
                     case 2 -> Kind.LOG;
                     default -> Kind.RUBBLE;
                 };
-                result.add(create(map,x,z,kind));
+                // Orientation depends only on the anchor, independent of chunk visitation order.
+                boolean across=((map.seed() ^ x ^ (z>>1)) & 1)!=0;
+                var object=create(map,x,z,kind,across);
+                if(!object.fits(tiles))continue;
+                result.add(object);
+                placed++;
             }
         }
         return List.copyOf(result);
@@ -105,32 +150,38 @@ public record Debris(String id, int sector, Point at, Kind kind, List<Change> bl
         return true;
     }
 
-    private static Debris create(BattleMap map,int x,int z,Kind kind) {
+    private static Debris create(BattleMap map,int x,int z,Kind kind,boolean across) {
         int y=map.feet(x,z);
         var cells=new ArrayList<Change>();
         switch(kind) {
             case LOG -> {
-                for(int dz=-3;dz<=3;dz++)cells.add(new Change(x,y,z+dz,SPRUCE_BEAM_Z));
-                cells.add(new Change(x,y+1,z-1,STRIPPED_BEAM_Z));
+                // A torn branch and a split, pale end distinguish these trunks from a live grove.
+                for(int dz=-3;dz<=3;dz++)cells.add(new Change(x,y,z+dz,dz==3?STRIPPED_BEAM_Z:SPRUCE_BEAM_Z));
+                cells.add(new Change(x,y+1,z-1,SPRUCE_BEAM_Z));
                 cells.add(new Change(x,y+1,z,STRIPPED_BEAM_Z));
-                cells.add(new Change(x+1,y,z+1,SPRUCE_BEAM_X));
+                cells.add(new Change(x+1,y,z+1,STRIPPED_BEAM_X));
             }
             case FENCE -> {
                 for(int dz=-2;dz<=2;dz++)
-                    cells.add(new Change(x,y,z+dz,Math.abs(dz)==2?STRIPPED_SPRUCE_LOG:STRIPPED_BEAM_Z));
+                    cells.add(new Change(x,y,z+dz,Math.abs(dz)==2?DARK_OAK_LOG:STRIPPED_BEAM_Z));
                 cells.add(new Change(x,y+1,z+2,SPRUCE_LOG));
                 cells.add(new Change(x-1,y,z-1,SPRUCE_SLAB));
             }
             case SCRAP -> {
-                // Inert iron and burned timbers. This is never a recoverable convoy chassis.
+                // A fixed wheel hub and charred axle. Avoid oxidising metals and
+                // connecting grilles, whose vanilla state can change after a neighbour update.
                 for(int dz=-2;dz<=2;dz++)cells.add(new Change(x-1,y,z+dz,BASALT_Z));
                 for(int dx=0;dx<=2;dx++)cells.add(new Change(x+dx,y,z,SPRUCE_BEAM_X));
                 for(int dz=-2;dz<=1;dz++)cells.add(new Change(x-1,y+1,z+dz,DARK_OAK_PLANKS));
                 cells.add(new Change(x-1,y+2,z-1,STRIPPED_BEAM_Z));
                 cells.add(new Change(x+2,y+1,z,IRON_BLOCK));
                 cells.add(new Change(x+2,y+2,z,POLISHED_BLACKSTONE_SLAB));
-                cells.add(new Change(x+1,y,z+1,WEATHERED_COPPER));
+                cells.add(new Change(x+1,y,z+1,POLISHED_DEEPSLATE));
                 cells.add(new Change(x+1,y,z+2,SPRUCE_BEAM_Z));
+                cells.add(new Change(x+1,y+1,z+1,POLISHED_TUFF));
+                cells.add(new Change(x+1,y+1,z+2,DARK_OAK_SLAB));
+                cells.add(new Change(x-2,y,z-1,IRON_BLOCK));
+                cells.add(new Change(x-2,y+1,z-1,POLISHED_BLACKSTONE_SLAB));
             }
             case RUBBLE -> {
                 cells.add(new Change(x-1,y,z-2,DEEPSLATE_SLAB));
@@ -139,10 +190,30 @@ public record Debris(String id, int sector, Point at, Kind kind, List<Change> bl
                 cells.add(new Change(x+1,y,z,COBBLED_DEEPSLATE));
                 cells.add(new Change(x+1,y+1,z,DEEPSLATE_SLAB));
                 cells.add(new Change(x+2,y,z+1,BASALT_X));
+                // Short stepped return of a wall, with a snapped lintel and loose masonry.
+                cells.add(new Change(x,y+1,z,MOSSY_STONE_BRICKS));
+                cells.add(new Change(x,y+2,z,BRICK_SLAB));
+                cells.add(new Change(x,y,z+1,BRICKS));
+                cells.add(new Change(x,y+1,z+1,CRACKED_STONE_BRICKS));
+                cells.add(new Change(x,y,z+2,BRICK_SLAB));
+                cells.add(new Change(x-1,y,z+2,BASALT_X));
             }
         }
+        if(across)cells.replaceAll(c->new Change(x+z-c.z(),c.y(),z+c.x()-x,turned(c.tile())));
         cells.sort(Comparator.comparingInt(Change::y).reversed());
-        String id=map.id()+"/"+map.version()+"/"+map.seed()+"/"+kind+"/"+x+"/"+z;
+        String id=map.id()+"/"+map.version()+"/"+map.seed()+"/"+kind.name()+"/"+x+"/"+z;
         return new Debris(id,Grid.sector(z,map.length()),new Point(x,y,z),kind,cells);
+    }
+
+    private static Tile turned(Tile tile) {
+        return switch(tile) {
+            case SPRUCE_BEAM_Z -> SPRUCE_BEAM_X;
+            case SPRUCE_BEAM_X -> SPRUCE_BEAM_Z;
+            case STRIPPED_BEAM_Z -> STRIPPED_BEAM_X;
+            case STRIPPED_BEAM_X -> STRIPPED_BEAM_Z;
+            case BASALT_X -> BASALT_Z;
+            case BASALT_Z -> BASALT_X;
+            default -> tile;
+        };
     }
 }

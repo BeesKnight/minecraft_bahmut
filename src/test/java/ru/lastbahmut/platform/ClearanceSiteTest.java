@@ -1,6 +1,7 @@
 package ru.lastbahmut.platform;
 
 import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.economy.Depot.Item;
@@ -30,6 +31,24 @@ final class ClearanceSiteTest {
             }
             assertNull(ClearanceSite.stand(d,nav,(x,z)->false));
         }
+    }
+
+    @Test void adjacentBlastPreservesTheRegisteredObjectAndAnyMissingSupportStopsSalvage() {
+        var map=BattleMap.load("long");
+        var nav=new Navigation(map);
+        var p=map.point("hollowLog");
+        var log=MapPlan.forMap(map).debris().stream().filter(d->d.at().equals(p)).findFirst().orElseThrow();
+        var cut=TerrainCraters.shape(map,p.x()-1,p.z(),3,c->nav.tileAt(c.x(),c.y(),c.z())==c.tile());
+        assertFalse(cut.isEmpty());
+        nav.changes("craters",cut.stream()
+                .map(c->new MapPlan.Change(c.x(),c.y(),c.z(),MapPlan.Tile.AIR)).toList());
+        assertTrue(log.intact(nav::tileAt));
+        nav.changes("craters",List.of(new MapPlan.Change(p.x(),p.y()-1,p.z(),MapPlan.Tile.AIR)));
+        assertFalse(log.intact(nav::tileAt));
+        nav.changes("craters",List.of(new MapPlan.Change(p.x(),p.y()+1,p.z(),MapPlan.Tile.IRON_BLOCK)));
+        assertFalse(log.intact(nav::tileAt));
+        nav.changes("craters",List.of());
+        assertTrue(log.intact(nav::tileAt));
     }
 
     @Test void actualCampaignLedgerPersistsAllThreeResources() {

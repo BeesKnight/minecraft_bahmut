@@ -121,6 +121,7 @@ public final class Atlas {
                 if (tile[i] == BASALT && i > 0 && i < n - 1
                         && tile[i - 1] == COARSE_DIRT && tile[i + 1] == COARSE_DIRT) ash[i] = 0;
                 if (top[i] > 63) cast(i);
+                if (top[i] < 63) bankShadow(i,x,z);
             }
             distance(road);
             distance(wood);
@@ -229,6 +230,21 @@ public final class Atlas {
                 if (top[j] + y > top[i] + 1) continue;
                 int shade = 110 - y * 2;
                 shadow[j] = (byte) Math.max(shadow[j], shade);
+            }
+        }
+
+        // Below the datum the silhouette of a cut is defined by the bank above it.
+        // Consult only immutable elevations. No observation or dynamic world layer
+        // is sampled across a player's visibility boundary.
+        private void bankShadow(int i,int x,int z) {
+            for(int step=1;step<=6;step++) {
+                int u=x-(step*5+6)/10,v=z-(step*7+4)/10;
+                if(u<0 || v<0)break;
+                int lip=map.feet(u,v)-1;
+                if(lip>=top[i]+step) {
+                    shadow[i]=(byte)Math.max(shadow[i],94-step*7);
+                    return;
+                }
             }
         }
 
@@ -350,11 +366,27 @@ public final class Atlas {
         private int water(int x, int z, boolean ice) {
             float ripple = noise(x * .37f, z * 2.8f, 4);
             int margin = map.riverRadius() - Math.abs(z - river);
+            // An oxbow may curve towards either bank. Measure its shallows against the
+            // actual outline at this level instead of extrapolating the main channel.
+            if(margin<0 && ice)margin=iceMargin(x,z);
             float depth = margin / 6f + .27f * noise(x, z, 15) + ripple * .08f;
             int c = mix(ice ? 0xb0d5d0 : 0x77beb2, ice ? 0x397d97 : 0x225f76, depth);
             if (margin == 0) c = mix(c, 0xe9f3d9, .25f + ripple * .18f);
             float glint = noise(x * .27f, z * 3f, 3);
             return tone(c, (int) (ripple * 10 + Math.max(0, glint - .67f) * 154));
+        }
+
+        private int iceMargin(int x,int z) {
+            int i=z*w+x;
+            for(int r=1;r<=6;r++) {
+                if(x<r || z<r || x+r>=w || z+r>=h)return r-1;
+                for(int sign=-1;sign<=1;sign+=2) {
+                    int dx=i+r*sign,dz=i+w*r*sign;
+                    if(tile[dx]!=PACKED_ICE || tile[dz]!=PACKED_ICE ||
+                            top[dx]!=top[i] || top[dz]!=top[i])return r-1;
+                }
+            }
+            return 6;
         }
 
         private int feature(int i, int x, int z, Tile t) {

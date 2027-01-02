@@ -33,6 +33,101 @@ final class Fortress extends SiteTemplate {
             tower(40*sx,34*sz,false);
             tower(9*sx,34*sz,true);
         }
+        // Both approaches face local +Z, including the rotated citadel.
+        if(site.id().equals("fort") || site.id().equals("citadel")) {
+            for(int s:SIDES) {
+                casemate(s);
+                if(site.id().equals("citadel")) watchSpire(9*s);
+                else signalGantry(9*s);
+            }
+        }
+    }
+
+    /** A breach in the gate tower now leads to a covered flank. The outside
+     * masonry remains intact until the siege code cuts it. Row 32 stays clear
+     * below the gallery all the way from the tower to the far opening. */
+    private void casemate(int s) {
+        box(AIR,12*s,0,32,12*s,2,33);
+        box(STRIPPED_BEAM_Z,12*s,3,32,12*s,3,33);
+        box(STRIPPED_BEAM_X,12*s,-1,32,31*s,-1,32);
+        box(POLISHED_ANDESITE,13*s,-1,30,31*s,-1,31);
+        box(wall,13*s,0,30,31*s,4,30);
+        box(COBBLED_DEEPSLATE,13*s,0,30,31*s,0,30);
+        box(STRIPPED_BEAM_X,13*s,5,30,31*s,5,30);
+        box(SPRUCE_PLANKS,13*s,6,30,31*s,6,30);
+        for(int i:new int[]{13,17,21,25,27,31}) {
+            box(TUFF_BRICKS,i*s,0,30,i*s,4,30);
+            p(accent,i*s,2,30);
+            box(STRIPPED_BEAM_Z,i*s,5,30,i*s,5,33);
+        }
+        // Two exits to the courtyard. The outer one is adjacent to the
+        // rampart stairs. A standing rifle can fire through a low port.
+        for(int i:new int[]{18,28}) {
+            box(AIR,i*s,0,30,(i+2)*s,2,30);
+            box(bunting,i*s,3,30,(i+2)*s,3,30);
+            p(WHITE_WOOL,(i+1)*s,3,30);
+            p(SEA_LANTERN,(i+1)*s,-1,30);
+        }
+        for(int i:new int[]{15,23}) {
+            p(AIR,i*s,1,30);
+            p(POLISHED_TUFF,i*s,0,30);
+            p(STRIPPED_BEAM_X,i*s,2,30);
+            p(IRON_BLOCK,i*s,4,30);
+        }
+        // Storage is recessed between the original posts, away from the passage.
+        for(int i:new int[]{17,21,29}) {
+            p(SPRUCE_PLANKS,i*s,0,33);
+            p(BARREL_X,(i+1)*s,0,33);
+            p(IRON_GRILLE_X,i*s,1,33);
+            p(lamp,(i+1)*s,1,33);
+        }
+        // The shaft opens onto the inner edge. Both upper patrol lanes
+        // (rows 32 and 33) remain continuous and there is a railing behind it.
+        box(STRIPPED_SPRUCE_LOG,26*s,0,30,26*s,6,30);
+        box(LADDER_SOUTH,26*s,0,31,26*s,6,31);
+        box(AIR,26*s,7,31,26*s,8,31);
+        box(WOOD_RAIL_X,25*s,7,30,27*s,7,30);
+        p(WEATHERED_COPPER,26*s,6,32);
+        p(WEATHERED_COPPER,26*s,-1,32);
+        p(pendant,27*s,4,31);
+    }
+
+    /** Open timber signal frames distinguish the human fort from the stone citadel.
+     * Their footings sit on the inner tower wall, clear of the roof ladder. */
+    private void signalGantry(int x) {
+        for(int side:SIDES) {
+            box(STRIPPED_SPRUCE_LOG,x+side*2,12,31,x+side*2,17,31);
+            p(IRON_BLOCK,x+side*2,15,31);
+            p(side<0?CORBEL_WEST:CORBEL_EAST,x+side,16,31);
+            p(RED_TERRACOTTA,x+side*2,16,31);
+        }
+        box(STRIPPED_BEAM_X,x-3,17,31,x+3,17,31);
+        box(SPRUCE_SLAB,x-3,18,31,x+3,18,31);
+        box(CHAIN,x,15,31,x,16,31);
+        p(HANGING_LIGHT,x,14,31);
+        for(int side:SIDES) {
+            p(HANGING_LIGHT,x+3*side,16,31);
+            box(BLUE_WOOL,x+2*side,14,30,x+2*side,16,30);
+            p(WHITE_WOOL,x+2*side,15,30);
+        }
+    }
+
+    /** Copper-capped paired lookouts with a red vertical stripe visible from the yard. */
+    private void watchSpire(int x) {
+        box(DEEPSLATE_BRICKS,x-2,12,31,x+2,14,31);
+        box(POLISHED_DEEPSLATE,x-1,15,31,x+1,18,31);
+        box(RED_TERRACOTTA,x,14,30,x,18,30);
+        p(SEA_LANTERN,x,16,30);
+        for(int side:SIDES) {
+            box(CHISELED_DEEPSLATE,x+side*2,15,31,x+side*2,16,31);
+            p(side<0?SLATE_STAIRS_EAST:SLATE_STAIRS_WEST,x+side*2,17,31);
+            box(STRIPPED_BEAM_Z,x+side,18,30,x+side,18,32);
+            p(HANGING_SOUL,x+side,17,30);
+        }
+        box(WEATHERED_COPPER,x-1,19,30,x+1,19,32);
+        box(WEATHERED_COPPER,x,20,31,x,21,31);
+        p(IRON_BARS,x,22,31);
+        p(SOUL_LANTERN,x,23,31);
     }
 
     /** Two protected cells between a continuous waist-high sill and the inner railing. */
@@ -209,8 +304,10 @@ final class Fortress extends SiteTemplate {
         p(SHROOMLIGHT,x,roof-1,z);
         box(SPRUCE_BEAM_X,x-2,5,z,x+2,5,z);
         p(pendant,x,4,z);
-        p(BARREL,x+2,0,z-2);
-        p(BARREL_Z,x+2,1,z-2);
+        // The right-hand tower's side doorway needs the full two-block approach.
+        int rack=gate && sz>0 && sx>0 && !site.id().equals("arsenal") ? z : z-2;
+        p(BARREL,x+2,0,rack);
+        p(BARREL_Z,x+2,1,rack);
         p(CARTOGRAPHY_TABLE,x+2,0,z+1);
         // Climb outside the two walking lanes. Both floors have a landing beside the shaft.
         int ladder=z+2*sz;

@@ -13,6 +13,7 @@ public final class Relief {
     public record Pad(int left,int north,int right,int south) {}
     private final int width,length;
     private final byte[] levels;
+    private final BitSet frozenBed=new BitSet();
 
     public Relief(int width,int length,long seed,boolean winter,List<Form> forms,List<Pad> pads,BitSet paths) {
         this.width=width;
@@ -20,12 +21,13 @@ public final class Relief {
         levels=new byte[width*length];
         if(winter) {
             var random=new Random(seed ^ 0x7d13e3a9L);
-            // Chains of outcrops along the border, with a folded saddle around the pass.
+            // Eroded spines trace the edge of the front. Preserve the seed sequence for
+            // the interior, including the two original overlooks at the fortress.
             for(int sign:new int[]{-1,1}) {
                 for(int z=20;z<length;z+=19) {
                     int x=28+random.nextInt(-8,9);
-                    dome(sign<0?x:width-1-x,z,random.nextInt(9,18),random.nextInt(16,26),
-                            random.nextInt(5,14));
+                    fold(new Form("ridge",sign<0?x:width-1-x,z,random.nextInt(9,18),
+                            random.nextInt(16,26),random.nextInt(5,14)),seed);
                 }
                 for(int z=3460;z<3980;z+=31) for(int band=0;band<3;band++) {
                     int distance=52+band*41+random.nextInt(23);
@@ -43,6 +45,12 @@ public final class Relief {
                 throw new IllegalArgumentException("Invalid relief in terrain.json: "+f);
             switch(f.shape) {
                 case "dome" -> dome(f.x,f.z,f.rx,f.rz,f.rise);
+                case "ridge", "shelf", "oxbow" -> {
+                    if(f.shape.equals("oxbow") && (!winter || f.rise>=0) ||
+                            f.shape.equals("shelf") && (f.rise<2 || f.rise%2!=0))
+                        throw new IllegalArgumentException("Invalid section in terrain.json: "+f);
+                    fold(f,seed);
+                }
                 case "cut" -> cut(f);
                 case "bench" -> bench(f);
                 default -> throw new IllegalArgumentException("Unknown relief in terrain.json: "+f.shape);
@@ -87,6 +95,51 @@ public final class Relief {
                 levels[index]=(byte)(rise<0?Math.min(step,levels[index]):Math.max(step,levels[index]));
             }
         }
+    }
+
+    /** Cross sections follow a bending spine along the longer axis. The spine
+     * crosses the named observation point even when the shoulders vary with seed.
+     * Positive folds form crests, negative ones cut dry stream beds. Spoil tips
+     * have a gradual back slope and a steep face cut into two-block benches. */
+    private void fold(Form f,long seed) {
+        boolean longitudinal=f.rz>=f.rx;
+        int span=Math.max(f.rz,f.rx),radius=Math.min(f.rz,f.rx);
+        boolean ice=f.shape.equals("oxbow"),shelf=f.shape.equals("shelf");
+        int wind=((seed ^ f.x*31L ^ f.z*13L)&1)==0?1:-1;
+        double frequency=3.0+Math.floorMod(seed+f.x*13L+f.z,11)*.13;
+        for(int along=1-span;along<span;along++) {
+            double t=along/(double)span;
+            double taper=1-t*t;
+            double bend=ice ? .81*t*t : .23*StrictMath.sin(t*frequency)+.09*StrictMath.sin(9*t);
+            for(int across=1-radius;across<radius;across++) {
+                int x=f.x+(longitudinal?across:along);
+                int z=f.z+(longitudinal?along:across);
+                if(x<=0 || x>=width-1 || z<=0 || z>=length-1)continue;
+                double lateral=wind*across/(double)radius-bend;
+                double profile;
+                if(ice) {
+                    // A level frozen channel. Both ends narrow to dry, snow-covered bars.
+                    profile=Math.min(1,2.4*taper-4.8*Math.abs(lateral));
+                } else {
+                    double shoulder=lateral<0 ? .78 : .51;
+                    profile=taper-Math.abs(lateral)/shoulder;
+                }
+                if(profile<=0)continue;
+                int height=(int)Math.round(f.rise*profile);
+                if(shelf && lateral>=0)height-=height%2;
+                if(height==0)continue;
+                int i=z*width+x;
+                levels[i]=(byte)(height>0?Math.max(levels[i],height):Math.min(levels[i],height));
+                if(ice && height==f.rise)frozenBed.set(i);
+            }
+        }
+    }
+
+    /** The river itself is generated separately. Terracing can lift part of a
+     * former channel above the frost line, in which case that bank stays dry. */
+    public boolean frozenBed(int x,int z) {
+        int i=z*width+x;
+        return levels[i]<=-2 && frozenBed.get(i);
     }
 
     /** A straight trough with a level bed for wheels and long run-outs at both ends. */

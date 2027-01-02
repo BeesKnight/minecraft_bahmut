@@ -113,7 +113,7 @@ public final class BattleMap {
         boolean winter = id.equals("long");
         int[] dimensions = expected == 0 ? new int[]{288,480}
                 : winter ? new int[]{1000,5000} : new int[]{500,expected*200};
-        if (manifest.schema != 1 || manifest.version != (winter ? 3 : expected==0 ? 1 : 2) || !("lastbahmut:" + id).equals(manifest.id)
+        if (manifest.schema != 1 || manifest.version != (winter ? 4 : expected==0 ? 1 : 2) || !("lastbahmut:" + id).equals(manifest.id)
                 || !(expected == 0 ? "test" : "campaign").equals(manifest.kind)
                 || !java.util.Arrays.equals(manifest.origin, new int[]{0,64,0})
                 || !java.util.Arrays.equals(manifest.sizeXZ,dimensions))
@@ -278,6 +278,8 @@ public final class BattleMap {
                 Math.abs(x-bridge.x)>bridgeRadius() && Math.abs(x-fordX)>rules.roadRadius)return 63;
         return relief==null?Relief.DATUM:relief.feet(x,z);
     }
+
+    boolean frozenBed(int x,int z) { return relief!=null && relief.frozenBed(x,z); }
 
     /** Terrain markers do not reserve a building footprint. */
     public boolean landmark(String id) { return landmarks.contains(id); }

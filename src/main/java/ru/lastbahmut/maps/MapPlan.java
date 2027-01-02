@@ -132,7 +132,7 @@ public final class MapPlan {
             reserve(p.x(),p.z(),site.radius());
             new Structures(this,site).build();
         }
-        debris=List.copyOf(Debris.generate(map,this::free));
+        debris=List.copyOf(Debris.generate(map,this::free,this::tileAt));
         for(var d:debris) {
             reserve(d.at().x(),d.at().z(),4);
             for(var c:d.scars())set(c.tile(),c.x(),c.y(),c.z());
@@ -300,27 +300,36 @@ public final class MapPlan {
      * already contains soil up to Y=63, so only cuts, fills and snow require writes. */
     private void ground() {
         int w=map.width(),h=map.length();
-        if(winter())box(SNOW_BLOCK,0,63,0,w-1,63,h-1);
         var used=new BitSet(w*h);
         int river=map.point("bridge").z(),r=map.riverRadius();
+        if(winter()) {
+            // The channel is cleared by river(). Keep both edge foundations intact.
+            box(SNOW_BLOCK,0,63,0,w-1,63,river-r-1);
+            box(SNOW_BLOCK,0,63,river+r+1,w-1,63,h-1);
+            for(int x:new int[]{0,w-1})box(SNOW_BLOCK,x,63,river-r,x,63,river+r);
+        }
         for(int z=1;z<h-1;z++) {
             if(Math.abs(z-river)<=r)continue;
             for(int x=1;x<w-1;x++) {
                 int y=feet(x,z);
                 if(y==64 || used.get(z*w+x))continue;
+                boolean frozen=y<64 && map.frozenBed(x,z);
                 int right=x,bottom=z;
-                while(right+1<w-1 && !used.get(z*w+right+1) && feet(right+1,z)==y)right++;
+                while(right+1<w-1 && !used.get(z*w+right+1) && feet(right+1,z)==y
+                        && (y>=64 || map.frozenBed(right+1,z)==frozen))right++;
                 next:while(bottom+1<h-1 && Math.abs(bottom+1-river)>r) {
-                    for(int i=x;i<=right;i++)if(used.get((bottom+1)*w+i) || feet(i,bottom+1)!=y)break next;
+                    for(int i=x;i<=right;i++)if(used.get((bottom+1)*w+i) || feet(i,bottom+1)!=y
+                            || y<64 && map.frozenBed(i,bottom+1)!=frozen)break next;
                     bottom++;
                     used.set(bottom*w+x,bottom*w+right+1);
                 }
                 if(y<64) {
                     box(AIR,x,y,z,right,63,bottom);
-                    box(winter()?SNOW_BLOCK:DIRT,x,y-1,z,right,y-1,bottom);
+                    box(frozen?PACKED_ICE:winter()?SNOW_BLOCK:DIRT,x,y-1,z,right,y-1,bottom);
                 } else {
-                    if(y>=70)box(ANDESITE,x,64,z,right,y-3,bottom);
-                    box(winter()?SNOW_BLOCK:DIRT,x,y>=70?y-2:64,z,right,y-1,bottom);
+                    // A single snow cap exposes rock at the vertical quarry benches.
+                    if(y>=70)box(y>=76?COBBLED_DEEPSLATE:ANDESITE,x,64,z,right,y-2,bottom);
+                    box(winter()?SNOW_BLOCK:DIRT,x,y>=70?y-1:64,z,right,y-1,bottom);
                 }
                 x=right;
             }

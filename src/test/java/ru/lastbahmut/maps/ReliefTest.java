@@ -85,6 +85,44 @@ final class ReliefTest {
         assertTrue(differences>100);
     }
 
+    @Test void winterFourHasDryFoldsQuarryBenchesAndFrozenBackwaters() {
+        var map=BattleMap.load("long");
+        assertEquals(4,map.version());
+        var plan=MapPlan.forMap(map);
+        for(String name:List.of("millRace","cityCut","citadelFold")) {
+            var p=map.point(name);
+            assertTrue(p.y()<=60,name);
+            assertEquals(SNOW_BLOCK,plan.tileAt(p.x(),p.y()-1,p.z()),name);
+        }
+        for(String name:List.of("coalSteps","ironSpur","siegeRise")) {
+            var p=map.point(name);
+            assertTrue(p.y()>=71,name);
+            assertEquals(SNOW_BLOCK,plan.tileAt(p.x(),p.y()-1,p.z()),name);
+            assertEquals(ANDESITE,plan.tileAt(p.x(),p.y()-2,p.z()),name);
+        }
+        var tip=map.point("coalSteps");
+        int a=map.feet(tip.x()-1,tip.z()),b=map.feet(tip.x()+1,tip.z());
+        assertEquals(tip.y()-2,Math.min(a,b),"Two-block working face");
+        assertEquals(tip.y()-1,Math.max(a,b),"Walkable side of the tip");
+        for(String name:List.of("westOxbow","eastOxbow")) {
+            var p=map.point(name);
+            assertEquals(61,p.y());
+            assertEquals(PACKED_ICE,plan.tileAt(p.x(),p.y()-1,p.z()));
+            assertFalse(plan.road(p.x(),p.z()));
+            assertTrue(Math.abs(p.z()-map.point("bridge").z())>map.riverRadius());
+        }
+    }
+
+    @Test void allThreeArterialRoadsAndCrossingsRetainTheirFloors() {
+        var map=BattleMap.load("long");
+        int centre=map.spawn(true).x(),west=map.point("westA").x();
+        for(int x:new int[]{west,centre,map.width()-west})
+            for(int z=map.spawn(true).z();z<=map.spawn(false).z();z++) {
+                if(x>centre && Math.abs(z-map.point("bridge").z())<=map.riverRadius())continue;
+                for(int side=-2;side<=2;side++)assertEquals(64,map.feet(x+side,z));
+            }
+    }
+
     @Test void firstLinkIsCutIntoTheTerrainWithAUsableRoadAroundIt() {
         var map=BattleMap.load("long");
         var plan=MapPlan.forMap(map);
