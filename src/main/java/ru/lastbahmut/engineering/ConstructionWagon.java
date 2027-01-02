@@ -22,7 +22,7 @@ public final class ConstructionWagon {
     public ru.lastbahmut.transport.PassengerTrip.Vehicle passengerVehicle(){
         if(!running())return null;
         boolean pickup=phase==Phase.PICKUP;
-        return new ru.lastbahmut.transport.PassengerTrip.Vehicle(-serial,ru("lastbahmut.01.crew.wagon"),status(),x,z,
+        return new ru.lastbahmut.transport.PassengerTrip.Vehicle(-serial,ru("lastbahmut.01.crew.wagon"),status(),x,y,z,
                 pickup?bayX:dropX,pickup?bayZ:dropZ,yaw,load(),.49);
     }
     private double x,y,z,bayX,bayZ,dropX,dropZ;

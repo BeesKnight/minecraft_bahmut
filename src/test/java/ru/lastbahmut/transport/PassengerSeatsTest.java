@@ -41,7 +41,7 @@ final class PassengerSeatsTest {
     }
 
     @Test void fourPlayersOneDispatchAndIndependentExitAfterReload() {
-        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"A","",500.5,100.5,500.5,200.5,0,0,.83),
+        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"A","",500.5,64,100.5,500.5,200.5,0,0,.83),
                 List.of(731L),-99);
         var riders=List.of(FIRST,SECOND,UUID.randomUUID(),UUID.randomUUID());
         for(int i=0;i<4;i++)assertTrue(trip.seats().reserve(riders.get(i),null,i));
@@ -60,7 +60,7 @@ final class PassengerSeatsTest {
     }
 
     @Test void aFullEscortCannotLoseSoldiersWhenAnotherPassengerRequestsASeat() {
-        var trip = PassengerTrip.board(new PassengerTrip.Vehicle(0,"A","",500.5,100.5,500.5,200.5,0,0,.83),
+        var trip = PassengerTrip.board(new PassengerTrip.Vehicle(0,"A","",500.5,64,100.5,500.5,200.5,0,0,.83),
                 List.of(1L,2L,3L,4L,5L,6L),-99);
         assertEquals(1,trip.freeSeats());
         assertTrue(trip.seats().reserve(FIRST,null,0));

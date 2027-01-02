@@ -37,11 +37,11 @@ final class PassWeatherTest {
     }
 
     @Test void aFreightSeatKeepsTheDriversActualPositionAndSchedule() {
-        var vehicle=new PassengerTrip.Vehicle(99,"Обоз","",X,3700.5,X,3850.5,0,3,.6);
+        var vehicle=new PassengerTrip.Vehicle(99,"Обоз","",X,64,3700.5,X,3850.5,0,3,.6);
         var ride=PassengerTrip.board(vehicle,List.of(),-5);
         assertEquals(ride.seconds(CLEAR),ride.seconds(STORM));
         assertFalse(ride.slowed(STORM));
-        var live=new PassengerTrip.Vehicle(99,"Обоз","",X,3701.1,X,3850.5,0,3,.6);
+        var live=new PassengerTrip.Vehicle(99,"Обоз","",X,64,3701.1,X,3850.5,0,3,.6);
         assertEquals(Result.MOVING,ride.advance(MAP,new Navigation(MAP),true,live,(x,z)->true,(x,z)->true,STORM));
         assertEquals(live.z(),ride.z());
     }

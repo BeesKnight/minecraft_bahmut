@@ -32,7 +32,7 @@ class TripBriefingTest {
         for(int i=0;i<60;i++)c.tick(online,List.of());
         assertEquals(3,c.logistics().trips().size());
         assertEquals(1,c.passengerVehicles().size());
-        var works=new PassengerTrip.Vehicle(-2,"Строители","За материалами",500,100,540,125,0,3,.49);
+        var works=new PassengerTrip.Vehicle(-2,"Строители","За материалами",500,64,100,540,125,0,3,.49);
         var freight=c.passengerVehicles().getFirst();
         var rides=Map.of("b",PassengerTrip.board(freight,List.of(),-1),"c",PassengerTrip.board(works,List.of(),-2));
         assertTrue(c.logistics().control(freight.id(),"pause",-1));
@@ -97,7 +97,7 @@ class TripBriefingTest {
 
     @Test void aSharedCoachHasOneLineAndListsEveryRiderAcrossReload() {
         var campaign=party();
-        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"Север","",500.5,100.5,500.5,410.5,0,0,.83),
+        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"Север","",500.5,64,100.5,500.5,410.5,0,0,.83),
                 List.of(1L),-15);
         var first=java.util.UUID.randomUUID();
         var second=java.util.UUID.randomUUID();

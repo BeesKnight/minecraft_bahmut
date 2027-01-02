@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TripTextTest {
     @Test void sharedRouteUsesEachReadersLanguageAfterReload() {
         var trip = PassengerTrip.board(new PassengerTrip.Vehicle(0,"К цели · Деревня","",
-                500.5, 100.5, 500.5, 695.5, 0, 0, .83), List.of(), -8_000_000L);
+                500.5,64, 100.5, 500.5, 695.5, 0, 0, .83), List.of(), -8_000_000L);
         trip.service("ride front 4");
         var json = new Gson();
         var copy = json.fromJson(json.toJson(trip), PassengerTrip.class);
