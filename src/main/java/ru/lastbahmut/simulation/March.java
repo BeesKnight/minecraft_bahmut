@@ -17,7 +17,13 @@ public final class March {
     private Winter.Forecast sky;
 
     public void weather(long ticks) {
-        if(winter)sky=Winter.at(ticks);
+        weather(ticks,Winter.Mode.DYNAMIC);
+    }
+
+    public void weather(long ticks,Winter.Mode mode) {
+        if(!winter)return;
+        navigation.weather(mode);
+        sky=Winter.at(ticks,mode);
     }
 
     public int sight(int clearRange) { return sky==null ? clearRange : sky.sight(clearRange); }
@@ -76,8 +82,8 @@ public final class March {
 
     public March(BattleMap map) {
         winter=map.id().equals("long");
-        weather(0);
         navigation=new Navigation(map);
+        weather(0);
         drill=new Drill(navigation);
         garrison=new Garrison(navigation,map);
         tactics=new Tactics(map,navigation);

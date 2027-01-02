@@ -12,8 +12,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import ru.lastbahmut.LastBahmut;
@@ -96,7 +100,9 @@ public final class ArmyCombatTest {
                     c.tick(online,starts);
                 }
                 var distant=Campaign.load(c.save());
+                var hits=new Hits(match);
                 try {
+                    hits.bind();
                     match.actors.update(level,match,List.of(observer));
                     test.assertTrue(match.actors.presence().size()==ids.size(),"Missing live soldiers");
                     for(int t=1;t<=TICKS;t++) {
@@ -110,11 +116,16 @@ public final class ArmyCombatTest {
                                 e->e.getTags().contains(Actors.ACTOR) && e.isAlive())) {
                             level.tickNonPassenger(entity);
                         }
+                        if(seed==4100 && (t==10 || t==20 || t==40 || t==80 || t==160)) {
+                            log(c,ids,"live",t);
+                            log(distant,ids,"remote",t);
+                        }
                     }
                     initial+=ids.size();
                     projected+=match.actors.presence().stream().filter(p->ids.contains(p.id())).count();
                     remote+=distant.units().stream().filter(u->ids.contains(u.id())).count();
                 } finally {
+                    hits.close();
                     match.actors.clear();
                     level.getEntitiesOfClass(Entity.class,ARENA,e->e.getTags().contains(Actors.ACTOR)).forEach(Entity::discard);
                 }
@@ -126,5 +137,45 @@ public final class ArmyCombatTest {
                 TICKS,projected,initial,remote,initial);
         test.assertTrue(projected<initial && remote<initial,"No losses in one of the simulations");
         test.assertTrue(Math.abs(projected-remote)*10<=initial,"Mean survival differs by more than ten percentage points");
+    }
+
+    /** The disposable level is not the front. Bind the real combat callbacks just to this trial's mobs. */
+    private static final class Hits {
+        private final Match match;
+        private final java.util.function.Consumer<LivingDamageEvent.Pre> before;
+        private final java.util.function.Consumer<LivingDamageEvent.Post> after;
+        private final java.util.function.Consumer<LivingShieldBlockEvent> block;
+
+        Hits(Match match) {
+            this.match=match;
+            before=e->{if(ours(e.getEntity(),e.getSource().getEntity()))Skirmish.beforeInMatch(e,match);};
+            after=e->{if(ours(e.getEntity(),e.getSource().getEntity()))Skirmish.afterInMatch(e,match);};
+            block=e->{if(ours(e.getEntity(),e.getDamageSource().getEntity()))Skirmish.blockInMatch(e,match);};
+        }
+
+        private boolean ours(LivingEntity victim,Entity attacker) {
+            return victim.getTags().contains(Actors.ACTOR) && attacker instanceof LivingEntity mob
+                    && mob.getTags().contains(Actors.ACTOR) && match.campaign.engagement(Skirmish.identity(victim))!=null;
+        }
+
+        void bind() {
+            var bus=NeoForge.EVENT_BUS;
+            bus.addListener(LivingDamageEvent.Pre.class,before);
+            bus.addListener(LivingDamageEvent.Post.class,after);
+            bus.addListener(LivingShieldBlockEvent.class,block);
+        }
+
+        void close() {
+            var bus=NeoForge.EVENT_BUS;
+            bus.unregister(before);
+            bus.unregister(after);
+            bus.unregister(block);
+        }
+    }
+
+    private static void log(Campaign c,HashSet<Long> ids,String band,int t) {
+        var units=c.units().stream().filter(u->ids.contains(u.id())).map(u->String.format(java.util.Locale.ROOT,
+                "%d@%.1f,%.1f hp=%.1f shot=%s",u.id(),u.x(),u.z(),u.health(),c.engagement(u.id()).aiming())).toList();
+        System.out.println("LB-ARMY-COMBAT "+band+" "+t+" "+units);
     }
 }

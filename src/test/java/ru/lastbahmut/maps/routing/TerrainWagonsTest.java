@@ -2,10 +2,12 @@ package ru.lastbahmut.maps.routing;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ru.lastbahmut.campaign.Winter;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.simulation.Navigation;
+import ru.lastbahmut.simulation.March;
 import ru.lastbahmut.transport.PassengerRoad;
 import ru.lastbahmut.transport.PassengerTrip;
 import ru.lastbahmut.transport.PassengerTrip.Stop;
@@ -16,6 +18,30 @@ class TerrainWagonsTest {
     private final BattleMap map = BattleMap.load("long");
     private final Navigation nav = new Navigation(map);
     private final TerrainWagons roads = TerrainWagons.provider(nav);
+
+    @Test void fixedWeatherAppliesToSightAndWagonSpeedAndInvalidatesOnlyOnChange() {
+        var march=new March(map);
+        var provider=TerrainWagons.provider(march.navigation());
+        var start=new Stop(500.5,3640.5);
+        var profile=WagonRoute.COACH;
+        march.weather(0,Winter.Mode.CLEAR);
+        long clear=provider.revision();
+        double pace=provider.speed(start,0,0,profile);
+        assertTrue(pace>0);
+        assertEquals(96,march.sight(96));
+        march.weather(0,Winter.Mode.BLIZZARD);
+        long storm=provider.revision();
+        assertNotEquals(clear,storm);
+        assertEquals(12,march.sight(96));
+        assertEquals(pace/2,provider.speed(start,0,0,profile),1e-8);
+        march.weather(1,Winter.Mode.BLIZZARD);
+        assertEquals(storm,provider.revision());
+        march.weather(0);
+        assertEquals(pace,provider.speed(start,0,0,profile),1e-8);
+        var other=new March(BattleMap.load("blitz"));
+        other.weather(0,Winter.Mode.BLIZZARD);
+        assertEquals(96,other.sight(96));
+    }
 
     @Test void hospitalApproach() {
         var start = new Stop(500.5,100.5);

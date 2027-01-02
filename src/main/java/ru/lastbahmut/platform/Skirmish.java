@@ -73,7 +73,13 @@ final class Skirmish {
         if(event.getBlocked() && defender instanceof ServerPlayer p && p.level().dimension().equals(MatchServer.FRONT)
                 && Classes.active(p, Match.of(p.serverLevel()),"knight")!=null)
             event.setShieldDamage(event.shieldDamage()*.5f);
-        if(event.getBlocked() && match(defender,event.getDamageSource())!=null) {
+        var m=match(defender,event.getDamageSource());
+        if(m!=null)blockInMatch(event,m);
+    }
+
+    static void blockInMatch(LivingShieldBlockEvent event,Match m) {
+        var defender=event.getEntity();
+        if(event.getBlocked()) {
             var attacker=event.getDamageSource().getEntity();
             if(attacker instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,FieldCue.SHIELD);
             if(defender instanceof ServerPlayer p)cue(p,SoundEvents.SHIELD_BLOCK,FieldCue.BLOCK);
@@ -82,8 +88,6 @@ final class Skirmish {
                 || !(event.getDamageSource().getDirectEntity() instanceof LivingEntity attacker)
                 || !attacker.getMainHandItem().is(ItemTags.AXES)
                 || event.getOriginalBlockedDamage()<4)return;
-        var m=match(defender,event.getDamageSource());
-        if(m==null)return;
         // The shield absorbs this blow. The next one has an opening.
         m.actors.fight.of(defender).breakGuard(m.time());
         defender.stopUsingItem();
@@ -93,11 +97,14 @@ final class Skirmish {
     }
 
     static void before(LivingDamageEvent.Pre event) {
+        var m=match(event.getEntity(),event.getSource());
+        if(m!=null)beforeInMatch(event,m);
+    }
+
+    static void beforeInMatch(LivingDamageEvent.Pre event,Match m) {
         if(event.getNewDamage()<=0)return;
         var who=event.getEntity();
         var src=event.getSource();
-        var m=match(who,src);
-        if(m==null)return;
         var fight=m.actors.fight;
         var state=fight.of(who);
         var dir=bearing(who,src);
@@ -128,11 +135,14 @@ final class Skirmish {
     }
 
     static void after(LivingDamageEvent.Post event) {
+        var m=match(event.getEntity(),event.getSource());
+        if(m!=null)afterInMatch(event,m);
+    }
+
+    static void afterInMatch(LivingDamageEvent.Post event,Match m) {
         if(event.getNewDamage()<=0)return;
         var who=event.getEntity();
         var src=event.getSource();
-        var m=match(who,src);
-        if(m==null)return;
         if(who instanceof ServerPlayer player && event.getReduction(Reduction.ARMOR)>0)
             notice(player,FieldCue.ARMOR);
         if(who.getTags().contains(Actors.ENEMY) && src.getEntity() instanceof ServerPlayer attacker)

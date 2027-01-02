@@ -6,6 +6,7 @@
   "lastbahmut.04.care.bearer_lost": "Stretcher dropped. Carrier moved away.",
   "lastbahmut.04.care.headline.approaching": "Medic %s is on the way",
   "lastbahmut.04.care.headline.bleeding": "Until first aid",
+  "lastbahmut.04.care.headline.calculating": "%s · calculating route",
   "lastbahmut.04.care.headline.carrying": "Carried by %s",
   "lastbahmut.04.care.headline.dressing": "First aid · %s · %s s",
   "lastbahmut.04.care.headline.evacuation": "Until evacuation",

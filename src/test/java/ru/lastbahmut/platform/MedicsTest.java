@@ -9,10 +9,43 @@ import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.transport.PassengerTrip;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class MedicsTest {
+    @Test void recalculatingJourneyRetainsTheBearerUntilThePatientsOwnDeadline() {
+        var match=new Match();
+        var id=UUID.randomUUID();
+        var casualty=UUID.randomUUID();
+        var patient=new Match.Member("Patient");
+        match.s.team.put(id.toString(),new Match.Member("Bearer"));
+        match.s.team.put(casualty.toString(),patient);
+        patient.injury.care=new FieldCare();
+        patient.injury.care.stabilizeByMedic();
+        assertTrue(patient.injury.care.carry(id.toString()));
+        patient.down=17;
+        var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"Ambulance","",500.5,64,170.5,
+                462.5,182.5,0,0,PassengerTrip.SPEED),List.of(),-8_000_000L);
+        assertTrue(trip.seats().reserve(id,casualty,0));
+        var gson=new Gson();
+        var transport=gson.toJsonTree(match.s.transport).getAsJsonObject();
+        var ride=gson.toJsonTree(trip).getAsJsonObject();
+        ride.addProperty("calculating",true);
+        transport.getAsJsonObject("rides").add(Long.toString(trip.id()),ride);
+        transport.addProperty("serial",1);
+        match.s.transport=gson.fromJson(transport,TransportService.class);
+        assertEquals(-1,match.s.transport.rideSeconds(id.toString(),0));
+        assertTrue(Medics.awaitingBearer(match,id.toString()));
+        assertEquals(17,Medics.bearerDeadline(match,id.toString()));
+        assertFalse(Medics.awaitingBearer(match,casualty.toString()));
+        patient.down=1;
+        assertEquals(1,Medics.bearerDeadline(match,id.toString()));
+        patient.down=0;
+        assertFalse(Medics.awaitingBearer(match,id.toString()));
+        assertEquals(0,Medics.bearerDeadline(match,id.toString()));
+    }
+
     @Test void exhaustionCountsDisconnectedAndDepartedPlayersUntilTheyNeedAReplacement() {
         var roster=new Match.Roster(new java.util.HashMap<>(),new java.util.HashMap<>());
         var member=new Match.Member("Waiting");
@@ -52,7 +85,7 @@ class MedicsTest {
         patient.injury=gson.fromJson(gson.toJson(patient.injury),Medics.Injury.class);
         patient.injury.y=65.4;
         assertTrue(Medics.Injury.carrying(patient,team));
-        patient.injury.release("lead",null,null);
+        patient.injury.release("lead",null);
         assertFalse(Medics.Injury.carrying(patient,team));
         assertTrue(patient.injury.care.carry("lead"));
         patient.down=1;
@@ -83,12 +116,12 @@ class MedicsTest {
         var care=patient.injury.care=new FieldCare();
         assertTrue(care.begin("missing",true,false));
         for(int i=0;i<59;i++)patient.down=care.tick(patient.down,true).remaining();
-        patient.injury.release("missing",null,null);
+        patient.injury.release("missing",null);
         assertNull(care.helper());
         assertEquals(0,care.work());
         assertEquals(41,patient.down);
         assertTrue(care.begin("other",true,false));
-        patient.injury.release("missing",null,null);
+        patient.injury.release("missing",null);
         assertEquals("other",care.helper());
         assertEquals(60,care.work());
     }
@@ -135,7 +168,7 @@ class MedicsTest {
         patient.x=trip.bench().x();
         patient.y=65.4;
         patient.z=trip.bench().z();
-        patient.release("patient",null,null);
+        patient.release("patient",null);
         assertEquals("bearer",patient.care.lead());
         var gson=new Gson();
         String saved=gson.toJson(patient);
@@ -143,15 +176,15 @@ class MedicsTest {
         trip.validate(map);
         patient=gson.fromJson(saved,Medics.Injury.class);
         assertEquals("bearer",patient.care.lead());
-        patient.release("bearer",trip,nav);
+        patient.release("bearer",trip);
         assertNull(patient.care.lead());
         assertFalse(PassengerTrip.crossing(map,patient.x,patient.z));
         assertEquals(trip.safeX(),patient.x);
         assertEquals(trip.safeZ(),patient.z);
-        assertEquals(nav.floor(trip.safeX(),trip.safeZ()),patient.y);
+        assertEquals(trip.safeY(),patient.y);
         assertEquals(99,patient.care.tick(100,false).remaining());
         assertTrue(patient.care.carry("next"));
-        patient.release("bearer",null,null);
+        patient.release("bearer",null);
         assertEquals("next",patient.care.lead());
 
         var present=gson.fromJson(saved,Medics.Injury.class);
@@ -170,11 +203,11 @@ class MedicsTest {
         assertTrue(patient.care.carry("two"));
         patient.x=78;
         patient.z=90;
-        patient.release("two",null,null);
+        patient.release("two",null);
         assertEquals("one",patient.care.lead());
         assertNull(patient.care.partner());
         assertTrue(patient.care.carry("three"));
-        patient.release("one",null,null);
+        patient.release("one",null);
         assertNull(patient.care.lead());
         assertNull(patient.care.partner());
         assertEquals(78,patient.x);

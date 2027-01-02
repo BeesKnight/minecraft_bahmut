@@ -40,6 +40,33 @@ final class PassengerSeatsTest {
         seats.validate(0);
     }
 
+    @Test void absentBearerKeepsBothReservationsUntilTheActiveTickLimitAcrossReload() {
+        var seats=new PassengerSeats(0);
+        assertTrue(seats.reserve(FIRST,SECOND,0));
+        for(int tick=1;tick<1200;tick++)assertFalse(seats.bearerExpired(false,4800-tick));
+        var restored=JSON.fromJson(JSON.toJson(seats),PassengerSeats.class);
+        restored.validate(0);
+        assertTrue(restored.contains(FIRST));
+        assertTrue(restored.contains(SECOND));
+        assertTrue(restored.bearerExpired(false,3600));
+        assertTrue(restored.remove(FIRST));
+        assertFalse(restored.contains(SECOND));
+        restored.validate(0);
+    }
+
+    @Test void returningBearerResetsGraceAndTheShorterMedicalDeadlineWins() {
+        var seats=new PassengerSeats(0);
+        assertTrue(seats.reserve(FIRST,SECOND,0));
+        for(int tick=1;tick<1200;tick++)assertFalse(seats.bearerExpired(false,4800-tick));
+        assertFalse(seats.bearerExpired(true,3600));
+        assertFalse(seats.bearerExpired(false,2));
+        assertFalse(seats.bearerExpired(false,1));
+        assertTrue(seats.bearerExpired(false,0));
+        assertTrue(seats.remove(FIRST));
+        assertFalse(seats.bearerExpired(false,0));
+        seats.validate(0);
+    }
+
     @Test void fourPlayersOneDispatchAndIndependentExitAfterReload() {
         var trip=PassengerTrip.board(new PassengerTrip.Vehicle(0,"A","",500.5,64,100.5,500.5,200.5,0,0,.83),
                 List.of(731L),-99);

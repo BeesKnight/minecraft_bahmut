@@ -965,6 +965,7 @@ public final class Campaign {
     private void connectMedics() {
         army.bind(navigation());
         depot.staff(army);
+        depot.busyStorekeepers(settlement::busyStorekeepers);
         rescue.bind(army);
         army.medicalTargets(rescue::medicTarget);
         rescue.navigation(navigation());

@@ -68,7 +68,7 @@ public final class ProductionPlan {
         if(!l.open(0))return "Тыловой склад закрыт";
         if(!l.room(0,recipe.product,recipe.quantity,d.reserved()))return "Освободите место в тылу";
         if(!l.depot().canProduce(recipe))return "Месторождение истощено";
-        int free=l.depot().hireable()+l.depot().storekeepers();
+        int free=l.depot().availableWorkers();
         if(free<recipe.team)return "Нужны рабочие · резерв "+free+" / "+recipe.team;
         return d.reserved()?"":missing(recipe,l.depot());
     }

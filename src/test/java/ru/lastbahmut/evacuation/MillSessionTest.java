@@ -39,6 +39,12 @@ class MillSessionTest {
             assertEquals(view, session.view());
             assertEquals(mobs, view.mobs());
             assertTrue(view.finished());
+            var outcome = replay.outcome();
+            assertEquals(view.saved(), outcome.admitted().size());
+            assertEquals(view.died(), outcome.fatalities().size());
+            assertEquals(view.gunDelivered(), outcome.gunDelivered());
+            assertEquals(28, outcome.delivered().size() + outcome.left().size());
+            assertEquals(outcome, MillSession.load(replay.save()).outcome());
             assertEquals(row.get("saved").getAsInt(), view.saved());
             assertEquals(0, view.died());
             assertEquals(row.get("boxes").getAsInt(), view.boxesDelivered());

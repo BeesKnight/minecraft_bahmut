@@ -22,7 +22,6 @@ import ru.lastbahmut.medical.FieldCare;
 import ru.lastbahmut.medical.MedicalStation;
 import ru.lastbahmut.medical.Rescue;
 import ru.lastbahmut.medical.Triage;
-import ru.lastbahmut.simulation.Navigation;
 import ru.lastbahmut.transport.PassengerTrip;
 
 import java.util.Comparator;
@@ -70,12 +69,12 @@ final class Medics {
             return lead!=null && lead.down==0 && lead.respawn==0;
         }
 
-        void release(String id,PassengerTrip stranded,Navigation navigation) {
+        void release(String id,PassengerTrip stranded) {
             if(care==null || !care.occupied(id))return;
             if(stranded!=null && id.equals(care.lead())) {
                 x=stranded.safeX();
+                y=stranded.safeY();
                 z=stranded.safeZ();
-                y=navigation.floor(x,z);
             }
             care.release(id);
         }
@@ -99,6 +98,19 @@ final class Medics {
      * The same patient clock runs through handoffs, joining a wagon and reloading the match. */
     static boolean evacuating(Match match) {
         return roster(match).anyMatch(entry->Injury.carrying(entry.getValue(),match.s.team));
+    }
+
+    static boolean awaitingBearer(Match match,String id) {
+        return bearerDeadline(match,id)>0;
+    }
+
+    /** The transport owns its grace period. A casualty's clock can only shorten it. */
+    static int bearerDeadline(Match match,String id) {
+        if(!match.s.transport.reserved(UUID.fromString(id)))return 0;
+        return roster(match).filter(entry->Injury.carrying(entry.getValue(),match.s.team)
+                && id.equals(entry.getValue().injury.care.lead())
+                && match.s.transport.reserved(UUID.fromString(entry.getKey())))
+                .mapToInt(entry->entry.getValue().down).findFirst().orElse(0);
     }
 
     private static Injury injury(Match.Member member) {
@@ -296,7 +308,7 @@ final class Medics {
             return "Отказ отменён. Ждём помощь.";
         }
         if(!Triage.matches(args,offer.giveUpCommand()))return "Запросите отказ заново. "+offer.giveUpCost();
-        expire(level,match,me);
+        expire(level,match,me,me.injury.care.lead());
         return "Вы отказались от эвакуации. Ожидайте пополнения.";
     }
 
@@ -317,8 +329,7 @@ final class Medics {
     static void disconnect(Match match,String id,PassengerTrip stranded) {
         var member=match.s.team.get(id);
         if(member!=null && member.injury!=null)member.injury.confirmation=null;
-        var navigation=match.campaign==null?null:match.campaign.navigation();
-        roster(match).map(e->e.getValue().injury).filter(w->w!=null).forEach(w->w.release(id,stranded,navigation));
+        roster(match).map(e->e.getValue().injury).filter(w->w!=null).forEach(w->w.release(id,stranded));
         if(match.campaign!=null) {
             var rescue=match.campaign.rescue();
             for(var action:rescue.dressings())if(id.equals(action.player()))
@@ -332,7 +343,7 @@ final class Medics {
         if (care.lead() == null) return false;
         var lead = online(level, match, care.lead());
         if (lead==null) {
-            if(match.s.transport.rideSeconds(care.lead(),match.time())>=0)return true;
+            if(awaitingBearer(match,care.lead()))return true;
             match.s.transport.cancelOnResume(match,care.lead());
             return false;
         }
@@ -645,6 +656,7 @@ final class Medics {
         int item = ready ? slot(helper, revive ? Items.HONEY_BOTTLE : Items.PAPER) : -1;
         if(care.interruptRevive(member.down,item>=0))message(helper,"Подъём прерван. Мёд сохранён.");
         if (inTransit || !admit(level,match,member,player,beds)) {
+            String bearer=care.lead();
             var progress = care.tick(member.down, item >= 0);
             member.down = progress.remaining();
             switch (progress.event()) {
@@ -674,7 +686,7 @@ final class Medics {
                     return;
                 }
                 case DIED -> {
-                    expire(level, match, member);
+                    expire(level,match,member,bearer);
                     return;
                 }
                 case NONE -> {
@@ -709,7 +721,12 @@ final class Medics {
         member.injury = new Injury();
     }
 
-    private static void expire(ServerLevel level, Match match, Match.Member member) {
+    private static void expire(ServerLevel level,Match match,Match.Member member,String bearer) {
+        if(bearer!=null && match.s.transport.reserved(UUID.fromString(bearer))) {
+            var lead=online(level,match,bearer);
+            if(lead==null)match.s.transport.cancelOnResume(match,bearer);
+            else match.s.transport.release(level,lead,match);
+        }
         discard(level, member.injury);
         member.down = 0;
         member.injury.care = null;
@@ -770,6 +787,7 @@ final class Medics {
         int eta=match.s.transport.rideSeconds(person,match.time());
         if(eta==0)return Headline.of("unloading",helper.name);
         if(eta>0)return Headline.of("ride",helper.name,Integer.toString(eta));
+        if(match.s.transport.reserved(UUID.fromString(person)))return Headline.of("calculating",helper.name);
         var partner=care.partner()==null?null:match.s.team.get(care.partner());
         return partner==null?Headline.of("carrying",helper.name):Headline.of("pair",helper.name,partner.name);
     }
@@ -795,6 +813,7 @@ final class Medics {
         if(care.work()>0)return label+" · "+helper.name+" · "+Math.ceilDiv(care.work(),20)+" с";
         int eta=match.s.transport.rideSeconds(person,match.time());
         if(eta>=0)return label+" · "+helper.name+(eta==0?" · высадка":" · до остановки ≈ "+eta+" с");
+        if(match.s.transport.reserved(UUID.fromString(person)))return label+" · "+helper.name+" · расчёт пути";
         var partner=care.partner()==null?null:match.s.team.get(care.partner());
         return label+(partner==null?" · несёт "+helper.name:" · несут "+helper.name+" и "+partner.name);
     }

@@ -78,6 +78,30 @@ class MusterTest {
         assertEquals(Profile.LONG.preparation / Profile.SECOND,c.preparationLeft());
     }
 
+    @Test void signedRulesAndRoadPassabilityPersistAcrossTheFirstTick() {
+        var c = Campaign.reserveWinter(27,roster(1),2,4107,true);
+        assertFalse(c.settings("blizzard","invalid"));
+        assertTrue(c.settings("clear","manual"));
+        assertFalse(c.settings("snow","auto"));
+        assertTrue(c.land(27));
+        assertEquals(0,c.constructionWorkers());
+        assertTrue(c.hireWorkers(2));
+        assertEquals(2,c.constructionWorkers());
+        var link = c.supplyLinks().getFirst();
+        long revision = c.navigation().revision();
+        assertFalse(c.supplyLink(link.first(),link.second(),revision+1,false));
+        assertTrue(c.supplyLink(link.first(),link.second(),revision,false));
+        assertFalse(c.supplyLink(link.first(),link.second(),revision,false));
+        c.tick(List.of(new Campaign.Player("player1",496.5,113.5,true)),List.of());
+        var restored = Campaign.load(c.save());
+        assertEquals(c.supplyLinks(),restored.supplyLinks());
+        assertEquals(2,restored.constructionWorkers());
+        assertEquals(ru.lastbahmut.campaign.Winter.Weather.CLEAR,restored.weather().now());
+        assertEquals(96,restored.sightRange(96));
+        assertEquals(ru.lastbahmut.economy.RearPlanner.Mode.MANUAL,restored.logistics().planner().mode());
+        assertFalse(restored.settings("clear","manual"));
+    }
+
     @Test void expensiveOptionalShiftsAreCutBeforeFieldGroups() {
         var depot = new Depot(Profile.LONG,1,3);
         assertTrue(depot.enlist(35,false));

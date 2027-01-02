@@ -73,6 +73,7 @@ public final class Depot {
     private final Map<Long,Long> driverTrips=new java.util.LinkedHashMap<>();
     private final java.util.Set<Long> permanentDrivers=new java.util.LinkedHashSet<>();
     private transient Army staff;
+    private transient java.util.function.IntSupplier busyStorekeepers;
     private boolean openingPaid;
     private int protectedPeople, protectedBandages, protectedMaterials;
     private boolean winterStarted, winterActive;
@@ -105,6 +106,13 @@ public final class Depot {
     /** The emergency reserve remains available for casualties, even when automatic orders compete. */
     public int hireable() { return Math.max(0,reserve-protectedPeople); }
     public int storekeepers() { return storekeepers; }
+    public void busyStorekeepers(java.util.function.IntSupplier source) {
+        busyStorekeepers=java.util.Objects.requireNonNull(source);
+    }
+    int freeStorekeepers() {
+        return busyStorekeepers==null?storekeepers:Math.max(0,storekeepers-busyStorekeepers.getAsInt());
+    }
+    public int availableWorkers() { return hireable()+freeStorekeepers(); }
     public int availableDrivers() { return availableDrivers; }
     public int readyDrivers() { return availableDrivers+hireable(); }
     public int protectedStock(Item item) {
@@ -331,8 +339,8 @@ public final class Depot {
         Job job = jobs.get(type);
         if (number < 0 || number > type.team) return "Мест на предприятии: " + type.team;
         int change=number-job.team;
-        if (change > hireable()+storekeepers) return "Не хватает людей в резерве";
-        int moved=Math.min(Math.max(0,change),storekeepers);
+        if (change > availableWorkers()) return "Не хватает людей в резерве";
+        int moved=Math.min(Math.max(0,change),freeStorekeepers());
         storekeepers-=moved;
         reserve-=change-moved;
         job.team = number;
@@ -438,7 +446,7 @@ public final class Depot {
 
     boolean order(Recipe type,int workers,int recipient,int limit,int priority) {
         Job job=jobs.get(type);
-        if (workers<0 || workers>type.team || workers-job.team>hireable()+storekeepers || limit<0 || limit>999
+        if (workers<0 || workers>type.team || workers-job.team>availableWorkers() || limit<0 || limit>999
                 || priority<1 || priority>5 || (job.waiting!=0 || job.reserved) && recipient!=job.recipient) return false;
         assign(type.name(),workers);
         job.recipient=recipient;

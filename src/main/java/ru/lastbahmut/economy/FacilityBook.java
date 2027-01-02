@@ -129,7 +129,7 @@ public final class FacilityBook {
         var l=c.logistics();
         var recipe=Recipe.valueOf(name);
         if(!Logistics.produces(map,site,recipe))return "На месте нет такого производства";
-        if(workers-l.progress(recipe).workers()>l.depot().hireable()+l.depot().storekeepers())return "Не хватает людей в резерве";
+        if(workers-l.progress(recipe).workers()>l.depot().availableWorkers())return "Не хватает людей в резерве";
         if(!l.open(dest))return "Склад закрыт";
         if(!l.productionAt(site,recipe,workers,dest,count,priority))
             return "Проверьте резерв, склад и незавершённую партию";

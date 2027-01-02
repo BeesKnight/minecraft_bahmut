@@ -1,6 +1,7 @@
 package ru.lastbahmut.simulation;
 
 import ru.lastbahmut.maps.Grid;
+import ru.lastbahmut.campaign.Winter;
 import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.maps.TerrainText;
 import ru.lastbahmut.maps.routing.Routing;
@@ -103,6 +104,13 @@ public final class Navigation {
     public Routing routing() { return routing; }
     public BattleMap map() { return grid.map; }
     public int revision() { return grid.version(); }
+    private Winter.Mode weather=Winter.Mode.DYNAMIC;
+    void weather(Winter.Mode mode) {
+        if(weather==mode)return;
+        weather=java.util.Objects.requireNonNull(mode);
+        grid.invalidate();
+    }
+    public Winter.Mode weatherMode() { return weather; }
     /** Replace a complete source, e.g. roads, without discarding changes from other systems. */
     public void changes(String source,Collection<MapPlan.Change> cells) { grid.changes(source,cells); }
     public MapPlan.Tile tileAt(int x,int y,int z) { return grid.tileAt(x,y,z); }

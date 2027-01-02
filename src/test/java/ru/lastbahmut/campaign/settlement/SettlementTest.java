@@ -173,11 +173,13 @@ class SettlementTest {
         assertEquals(0, scene.town.unloading().getLast().work());
         assertEquals(4, scene.town.unloading().stream().mapToLong(Settlement.Unloading::worker)
                 .filter(id -> id > 0).distinct().count());
+        assertEquals(4, scene.town.busyStorekeepers());
         var stored = JSON.fromJson(JSON.toJson(scene.town), Settlement.class);
         stored.validate(scene.tick, MAP, scene.army);
         assertEquals(scene.town.unloading(), stored.unloading());
         scene.town = stored;
         scene.town.cancelUnloading(2);
+        assertEquals(3, scene.town.busyStorekeepers());
         assertFalse(scene.town.unload(5, 0, 3));
         scene.advance(60, true);
         assertTrue(scene.town.unload(1, 0, 3));
@@ -185,6 +187,7 @@ class SettlementTest {
         assertTrue(scene.town.unload(3, 0, 3));
         assertTrue(scene.town.unload(4, 0, 3));
         assertTrue(scene.town.unloading().isEmpty());
+        assertEquals(0, scene.town.busyStorekeepers());
     }
 
     @Test void aWoundedSmithIsTreatedDuringAlarmAndWalksToTheWorkshopOnlyAfterDischarge() {

@@ -92,6 +92,11 @@ public final class Settlement {
     public List<Repair> repairs() { return repairs.values().stream().map(Job::view).toList(); }
     public Hospital hospital() { return hospital; }
     public List<Unloading> unloading() { return List.copyOf(unloading.values()); }
+    public int busyStorekeepers() {
+        int occupied = 0;
+        for (var task : unloading.values()) if (task.worker() != 0) occupied++;
+        return occupied;
+    }
 
     /** A delivery remains on the cart while the warehouse crew works. */
     public boolean unload(long trip, int destination, int boxes) {
@@ -387,7 +392,13 @@ public final class Settlement {
             }
         int builders = depot.openingBuilders();
         var retired = new ArrayList<Long>();
+        var engaged = new HashSet<Long>();
+        for (var task : unloading.values()) {
+            if (task.worker() != 0) engaged.add(task.worker());
+        }
+        required.merge("store", -engaged.size(), Integer::sum);
         for (var person : people.values()) {
+            if (engaged.contains(person.id)) continue;
             if (person.duty.equals("driver")) {
                 if (!trips.containsKey(person.id)) retired.add(person.id);
                 continue;
