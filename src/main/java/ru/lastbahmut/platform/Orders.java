@@ -65,7 +65,7 @@ final class Orders {
             return new Receipt(Status.REPLY,"Готовим карту «" + Board.title(profile) + "». Прогресс виден в штабе.","lobby.create","map."+profile);
         }
         if (action.equals("leave")) {
-            if (me != null) {
+            if (!m.leaveLobby(key) && me != null) {
                 if(m.campaign!=null)m.campaign.forgetChoices(key);
                 s.transport.disconnect(level,player,m);
                 if (m.active() && Participants.enrolled(player)) Participants.stash(player,me);
@@ -108,6 +108,7 @@ final class Orders {
             me = old == null ? new Match.Member(player.getGameProfile().getName()) : old;
             if(me.number==0)me.number=++s.nextMember;
             s.team.put(key,me);
+            if(s.phase==Match.Phase.LOBBY && s.leader.isEmpty())s.leader=key;
             if(m.campaign!=null && m.campaign.solo()!=null &&
                     (s.team.size()>1 || !m.campaign.solo().owns(key)))m.campaign.solo(null);
             if(m.campaign!=null)m.campaign.roster(s.team.keySet());
@@ -215,6 +216,11 @@ final class Orders {
             m.mill = null;
             MapBuilder.setBridge(level,m.map,true);
             s.phase = Match.Phase.LOBBY;
+            // A disconnected fighter kept their life until the end of the last round,
+            // but must not occupy a place in the next departure.
+            for(var id:List.copyOf(s.team.keySet()))
+                if(level.players().stream().noneMatch(p->id.equals(Match.id(p))))m.leaveLobby(id);
+            if(!s.team.containsKey(s.leader))m.leaveLobby(s.leader);
             for (var p : level.players()) {
                 var member = s.team.get(Match.id(p));
                 if (member == null) continue;

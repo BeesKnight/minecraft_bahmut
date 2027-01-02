@@ -118,7 +118,7 @@ class QuickOrdersTest {
         assertEquals("command "+a.id+" hold 445 163",q.click("hold"));
     }
 
-    @Test void allSixSupportedOrdersUseTheFrozenPointAndRejectProtocolFragments() {
+    @Test void allSupportedOrdersUseTheFrozenPointAndRejectProtocolFragments() {
         for(String action:Army.ORDERS) {
             var q=open();
             q.choose(1);
@@ -179,5 +179,17 @@ class QuickOrdersTest {
         assertEquals("",q.confirm());
         assertEquals("",q.click("follow"));
         assertEquals(QuickOrders.Denial.CHOOSE,q.blocked("follow"));
+    }
+
+    @Test void shelterAndGatherFollowTheArmyRulesAndNeverChangeTheTarget() {
+        for(var action:List.of("shelter","gather")) {
+            var q=open();
+            q.choose(1);
+            String expected=Army.ORDERS.contains(action)?"command "+a.id+" "+action+" 445 163":"";
+            assertEquals(expected,q.click(action));
+            assertEquals("",q.click(action));
+            var missing=new QuickOrders(memory,"winter",7,ids,views(),null,100);
+            assertEquals("",missing.click(action));
+        }
     }
 }

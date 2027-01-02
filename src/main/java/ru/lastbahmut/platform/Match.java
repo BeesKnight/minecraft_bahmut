@@ -143,6 +143,21 @@ final class Match extends SavedData {
         return s.leader.equals(id(player)) || player.hasPermissions(2) ||
                 player.serverLevel().getServer().isSingleplayerOwner(player.getGameProfile());
     }
+    /** A lobby seat has not spent a life. Only fighters who leave during play can
+     * rejoin through departed without paying for a reinforcement. */
+    boolean leaveLobby(String id) {
+        if(s.phase!=Phase.LOBBY && s.phase!=Phase.BUILDING)return false;
+        var member=s.team.remove(id);
+        if(member==null && !id.equals(s.leader) && !id.equals(s.deputy))return false;
+        if(member!=null)member.ready=false;
+        if(id.equals(s.deputy))s.deputy="";
+        if(id.equals(s.leader)) {
+            s.leader=s.team.containsKey(s.deputy)?s.deputy:s.team.keySet().stream().findFirst().orElse("");
+            if(s.leader.equals(s.deputy))s.deputy="";
+        }
+        return true;
+    }
+
     boolean active() { return s.phase == Phase.ACTIVE; }
     long time() { return mill != null ? mill.view().tick() : campaign == null ? 0 : campaign.ticks(); }
     void event(Member recipient,ru.lastbahmut.api.Board.Kind kind,String key,String... args) {

@@ -9,7 +9,14 @@ public record Board(String phase, String profile, String variant, int difficulty
                     int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
                     List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk,
                     boolean broadcasting,List<Event> events,java.util.Map<java.util.UUID,Long> visibleSquads,
-                    List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers) {
+                    List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers,
+                    java.util.Map<Long,SquadOrder> squadOrders) {
+    public record SquadOrder(String name,int emblem,ru.lastbahmut.military.CommandPlan.Status status) {}
+    public java.util.Map<Long,Long> squadRevisions() {
+        var revisions=new java.util.HashMap<Long,Long>();
+        squadOrders.forEach((id,order)->revisions.put(id,order.status().revision()));
+        return java.util.Map.copyOf(revisions);
+    }
     public enum Kind { SUPPLY_ARRIVED, OFFENSIVE_STARTED, REPORT_SENT, PLAN_ACCEPTED, ORDER_ACCEPTED, BLOCKED, ARRIVED }
     public record Event(long id,long tick,Kind kind,String key,List<String> args) {
         public Event { args=List.copyOf(args); }
@@ -22,7 +29,12 @@ public record Board(String phase, String profile, String variant, int difficulty
         for(var mark:marks)if(mark.kind.equals("return"))return mark;
         return null;
     }
-    public record Mark(int x, int z, String label, int color, String kind, boolean published, boolean medic) {
+    public record Mark(int x, int z, String label, int color, String kind, boolean published, boolean medic,
+                       String labelKey,List<String> labelArgs) {
+        public Mark { labelArgs=List.copyOf(labelArgs); }
+        public Mark(int x,int z,String label,int color,String kind,boolean published,boolean medic) {
+            this(x,z,label,color,kind,published,medic,"",List.of());
+        }
         public Mark(int x,int z,String label,int color,String kind) {
             this(x,z,label,color,kind,false,false);
         }

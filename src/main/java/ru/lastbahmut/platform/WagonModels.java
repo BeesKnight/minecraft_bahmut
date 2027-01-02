@@ -186,13 +186,15 @@ final class WagonModels {
     void ambulances(ServerLevel level,List<Rescue.Wagon> wagons,List<ServerPlayer> players) {
         Set<String> seen=new HashSet<>();
         for(var wagon:wagons) {
-            double x=wagon.x()+.5,z=wagon.z()+.5;
+            double x=wagon.x(),z=wagon.z();
             double nearest=nearest(players,x,z);
             String id="medical-"+wagon.id();
             if(nearest>96*96 || !loaded(level,x,z) || !seen.add(id))continue;
             var cart=carts.computeIfAbsent(id,key->new Cart(wagon.id()==1));
             int passengers=Math.max(0,wagon.aboard()-(wagon.unloading()>0?1:0));
-            cart.update(level,campaign(level,x,z,wagon.yaw()),nearest,Kind.MEDICAL,
+            // Rescue supplies the axle position on the selected deck in world coordinates.
+            var frame=CarriageScene.frame(level,x,wagon.y(),z,wagon.yaw());
+            cart.update(level,frame,nearest,Kind.MEDICAL,
                     passengers,0,0,label("medical",wagon.id(),passengers),false);
         }
         retain(seen);

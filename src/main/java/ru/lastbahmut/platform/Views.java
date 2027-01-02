@@ -244,6 +244,12 @@ final class Views {
         List<ru.lastbahmut.api.FieldExchange.Offer> offers=member ? me.offers().publish(s.campaignId,s.revision,m.time(),
                         enabled && !s.paused && !s.stalled && !p.isUsingItem()?transport.options():List.of(),
                         (x,z)->(int)m.campaign.navigation().floor(x+.5,z+.5)) : List.of();
+        var orders=new LinkedHashMap<Long,Board.SquadOrder>();
+        if(member && m.active() && m.campaign!=null)for(long squad:squads) {
+            var status=m.campaign.commandStatus(squad,id);
+            if(status!=null)orders.put(squad,new Board.SquadOrder(
+                    m.campaign.squadName(squad),m.campaign.squadEmblem(squad),status));
+        }
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
@@ -275,7 +281,7 @@ final class Views {
                     (me.basicKit?" · запасной меч":""):"",
                 member && m.campaign!=null && Classes.near(p,m),desk,
                 member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
-                offers,boardingOffers(p,offers));
+                offers,boardingOffers(p,offers),Map.copyOf(orders));
     }
     private static Map<UUID,UUID> boardingOffers(ServerPlayer p,List<ru.lastbahmut.api.FieldExchange.Offer> offers) {
         if(offers.isEmpty())return Map.of();

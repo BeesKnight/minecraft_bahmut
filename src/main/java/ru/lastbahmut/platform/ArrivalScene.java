@@ -111,9 +111,15 @@ public final class ArrivalScene implements Convoy.World {
         if (convoy.done()) clear();
     }
 
-    private void place(ServerPlayer p, Point point, double rise) {
+    private void place(ServerPlayer p, Pose pose, int tick) {
         p.stopRiding();
-        p.teleportTo(front.level(), point.x(), point.y() + rise, point.z(), p.getYRot(), p.getXRot());
+        var point = pose.at();
+        // Start with a view down the road. Returning passengers keep their camera,
+        // including after a chunk wait or a seat repair during the journey.
+        boolean boarding = tick == Convoy.BOARD && p.level() != front.level();
+        float yaw = boarding ? pose.yaw() : p.getYRot();
+        float pitch = boarding ? 0 : p.getXRot();
+        p.teleportTo(front.level(), point.x(), point.y() + 1.3, point.z(), yaw, pitch);
         p.setDeltaMovement(Vec3.ZERO);
         p.fallDistance = 0;
     }
@@ -175,9 +181,10 @@ public final class ArrivalScene implements Convoy.World {
         for (var entry : present.entrySet()) {
             var p = entry.getValue();
             var seat = convoy.seats().get(entry.getKey());
-            var at = poses.get(seat.wagon()).at();
+            var pose = poses.get(seat.wagon());
+            var at = pose.at();
             if (p.level() != front.level() || p.distanceToSqr(at.x(), at.y(), at.z()) > 25) {
-                place(p, at, 1.3);
+                place(p, pose, tick);
                 waiting.remove(entry.getKey());
             }
             if (!carts.seat(p, key(seat.wagon()), seat.slot())) return false;
