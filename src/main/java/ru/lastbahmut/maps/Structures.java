@@ -321,6 +321,46 @@ final class Structures extends SiteTemplate {
             }
             p(color,0,4,4*front);
         }
+        markRoom(room,front,color);
+    }
+
+    /** The same number of light strips as the numeral on the map. All signs are
+     * inset or above the lintels. Keep the floor and the rays to the stone clear. */
+    private void markRoom(MagnetRoom room,int front,Tile color) {
+        switch(room) {
+            case ARSENAL -> {
+                // A single brass-framed light over the east entrance. A weapons
+                // rack is recessed in the opposite wall beneath the roof joists.
+                box(color,4,4,-2,4,4,2);
+                box(WEATHERED_COPPER,4,3,0,4,5,0);
+                p(SEA_LANTERN,4,4,0);
+                box(STRIPPED_BEAM_Z,-4,3,-2,-4,3,2);
+                for(int s:new int[]{-1,1}) {
+                    box(IRON_BLOCK,-4,1,2*s,-4,2,2*s);
+                    box(COPPER_GRATE,-4,1,s,-4,2,s);
+                    box(STRIPPED_BEAM_X,-3,4,s*2,3,4,s*2);
+                }
+            }
+            case COURT -> {
+                // The two lit piers frame the open passage in both directions.
+                for(int s:new int[]{-1,1})for(int end:new int[]{-3,3}) {
+                    box(color,4*s,3,end,4*s,5,end);
+                    p(SEA_LANTERN,4*s,4,end);
+                    p(TUFF_SLAB,4*s,6,end);
+                }
+            }
+            case TOWER -> {
+                box(color,-2,4,4*front,2,4,4*front);
+                for(int x:new int[]{-2,0,2}) {
+                    box(WEATHERED_COPPER,x,3,4*front,x,5,4*front);
+                    p(SEA_LANTERN,x,4,4*front);
+                }
+                // Visible from the desk, this inset marks the first stair without
+                // narrowing the turn for the opposite orientation of the tower.
+                box(WEATHERED_COPPER,4,1,3*front,4,3,3*front);
+                p(SEA_LANTERN,4,2,3*front);
+            }
+        }
     }
 
     private void towerApproach(int front) {
