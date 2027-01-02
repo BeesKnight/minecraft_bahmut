@@ -790,12 +790,15 @@ public final class WorldTests {
         Orders.execute(world,a,m,done);
         Orders.execute(world,b,m,Board.done(4,plan.duty(),plan.duties()));
         Orders.execute(world,b,m,done+" extra");
-        test.assertTrue(m.s.team.get(id).signal.isEmpty() && m.s.team.get(other).signal.isEmpty(),"Accepted stale duty");
+        test.assertTrue(Views.forPlayer(a,m).signals().isEmpty(),"Accepted stale duty");
         Orders.execute(world,b,m,done);
-        var again=Orders.execute(world,b,m,done);
-        test.assertTrue(again.startsWith("Дождитесь") && !m.campaign.operation(other).ready()
-                && Views.forPlayer(a,m).marks().stream().anyMatch(mark->mark.kind().equals("pin")
-                && mark.label().contains("Готово · Подготовить обоз")),"Duty report missing or changed readiness");
+        var again=Orders.issue(world,b,m,done);
+        var received=Views.forPlayer(a,m);
+        test.assertTrue(again.key().equals("signal.refused") && !m.campaign.operation(other).ready()
+                && received.signals().size()==1 && received.signals().getFirst().targetId()==plan.duty()
+                && received.signals().getFirst().sender().equals("TruceB")
+                && received.marks().stream().anyMatch(mark->mark.kind().equals("pin")
+                && mark.labelKey().equals("lastbahmut.04.signal.done")),"Duty report missing or changed readiness");
         System.out.println("LB-DUTY PASS assigned only + stale plan + ally marker + throttle");
         Orders.execute(world,a,m,"muster yes");
         Orders.execute(world,b,m,"muster yes");

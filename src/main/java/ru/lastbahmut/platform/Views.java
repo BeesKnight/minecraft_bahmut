@@ -264,6 +264,13 @@ final class Views {
                     outcome.rescued(),outcome.spentLives(),outcome.stores(),outcome.objectives(),
                     personal==null ? Map.of() : Map.of(id,personal));
         }
+        var signals = FieldSignals.visible(m,p);
+        for (var signal : signals) {
+            if (signal.status()==ru.lastbahmut.campaign.TeamSignals.Status.CANCELLED) continue;
+            var point = signal.point();
+            marks.add(new Mark(point.x(),point.z(),signal.sender(),0xffffc96b,"pin",false,false,
+                    signal.kind().key(),List.of()));
+        }
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
@@ -297,7 +304,7 @@ final class Views {
                 member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
                 offers,boardingOffers(p,offers),Map.copyOf(orders),outcome,
                 WorkOffers.current(m,p),WorkOffers.kinds(m,p),rear(m,p,enabled),
-                FieldSignals.visible(m,p),FieldSignals.options(m,p));
+                signals,FieldSignals.options(m,p));
     }
 
     private static Board.Rear rear(Match m,ServerPlayer p,boolean enabled) {
