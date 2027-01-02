@@ -1230,7 +1230,7 @@ public final class WorldTests {
         test.assertTrue(ready.guns().getFirst().staffed() && ru.lastbahmut.siege.FireSafety.near(ready.allies(),x,z,2),
                 "Missing crew or friendly fire warning");
         // This bay clears the rear overhang and puts the actual rider inside the six-block crew radius.
-        rider.setPos(x+3.5,64,z-5.5);
+        rider.setPos(x-5.5,64,z+.5);
         readyRide(m,rider,"ride squad "+squad+" -1");
         var seats=Orders.execute(world,rider,m,"ride squad "+squad+" -1");
         test.assertTrue(TransportService.mounted(rider) && guards.stream().allMatch(m.s.transport::embarked)
@@ -1245,7 +1245,7 @@ public final class WorldTests {
         String cmd="fire 406 332 smoke 1 1";
         String order=Orders.execute(world,rider,m,cmd);
         test.assertTrue(order.startsWith("Огневая задача"),"Cannot schedule the deferred shot: "+order);
-        rider.setPos(x+3.5,64,z-5.5);
+        rider.setPos(x+.5,64,z+6.5);
         readyRide(m,rider,"ride home");
         var trip=Orders.execute(world,rider,m,"ride home");
         test.assertTrue(TransportService.mounted(rider) && rider.distanceToSqr(x+.5,64,z+.5)<=36
