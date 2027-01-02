@@ -443,13 +443,13 @@ final class TransportService {
                 }
             }
             if (r.ambulance()) {
-                var patient=m.s.team.get(r.seats().patient().toString());
-                int remaining=patient==null ? 0 : patient.down;
+                String bearer=r.seats().riders().getFirst().toString();
+                int remaining=Medics.bearerDeadline(m,bearer);
                 boolean expired=r.seats().bearerExpired(projected,remaining);
                 if (!projected) {
                     // Neither the stretcher nor the coach moves without its bearer.
                     if (expired) {
-                        cancelOnResume(m,r.seats().riders().getFirst().toString());
+                        cancelOnResume(m,bearer);
                         m.checkpoint();
                     }
                     continue;
