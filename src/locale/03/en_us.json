@@ -4,6 +4,7 @@
   "lastbahmut.03.bind.controls": "Change bindings in Minecraft Controls.",
   "lastbahmut.03.bind.details": "Hold for details",
   "lastbahmut.03.bind.none": "Unbound",
+  "lastbahmut.03.care.countdown": "%s · %s",
   "lastbahmut.03.care.loss": "Loss of life · %s s",
   "lastbahmut.03.care.lossReserve": "1 from reserves",
   "lastbahmut.03.care.lossWait": "No reserves · you’ll have to wait",

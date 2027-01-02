@@ -4,6 +4,7 @@
   "lastbahmut.03.bind.controls": "Назначения меняются в настройках управления Minecraft.",
   "lastbahmut.03.bind.details": "Подробности при удержании",
   "lastbahmut.03.bind.none": "Не назначено",
+  "lastbahmut.03.care.countdown": "%s · %s",
   "lastbahmut.03.care.loss": "Потеря жизни · %s с",
   "lastbahmut.03.care.lossReserve": "1 из резерва",
   "lastbahmut.03.care.lossWait": "Резерв пуст · придётся ждать",
