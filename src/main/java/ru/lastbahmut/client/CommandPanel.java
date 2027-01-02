@@ -1232,7 +1232,7 @@ final class CommandPanel {
     private void medics(){
         var care=board.field().care();
         boolean casualty=board.field().casualty();
-        if(casualty)wrap(board.headline(),PAPER);
+        if(casualty)wrap(CareText.headline(board),PAPER);
         else {
             relief();
             key(get("desk.label.help_nearby_2"));

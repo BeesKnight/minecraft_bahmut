@@ -353,12 +353,12 @@ final class SoloHud {
 
     private static int wound(GuiGraphics g,Board board,int y,int max,int limit) {
         if(y+17>limit)return y;
-        String title=board.headline();
+        String title=CareText.headline(board);
         var lines=FONT.split(Component.literal(title),max-26);
         int room=(limit-y-6)/11;
         int headline=Math.min(room,lines.size());
         String note=status(board);
-        if(note.equals(title))note="";
+        if(note.equals(board.headline()) || note.equals(title))note="";
         String menu=get("hud.aid",FieldBindings.keyName(FrontClient.OPEN));
         String support=note.isBlank()?menu:note+"  ·  "+menu;
         var post=board.returnPoint();
