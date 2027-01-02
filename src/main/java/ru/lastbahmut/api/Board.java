@@ -12,7 +12,16 @@ public record Board(String phase, String profile, String variant, int difficulty
                     List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers,
                     java.util.Map<Long,SquadOrder> squadOrders,
                     ru.lastbahmut.campaign.Campaign.Outcome outcome,
-                    WorkOffer workOffer,List<WorkOffer.Kind> workKinds) {
+                    WorkOffer workOffer,List<WorkOffer.Kind> workKinds,Rear rear) {
+    public record Rear(ru.lastbahmut.economy.RearPlanner.Mode mode,
+                       List<ru.lastbahmut.economy.RearPlanner.Quote> quotes,boolean canManage,
+                       List<ru.lastbahmut.economy.RearPlanner.Battery> batteries,List<Long> archers) {
+        public Rear {
+            quotes=List.copyOf(quotes);
+            batteries=List.copyOf(batteries);
+            archers=List.copyOf(archers);
+        }
+    }
     public record SquadOrder(String name,int emblem,ru.lastbahmut.military.CommandPlan.Status status) {}
     public java.util.Map<Long,Long> squadRevisions() {
         var revisions=new java.util.HashMap<Long,Long>();
