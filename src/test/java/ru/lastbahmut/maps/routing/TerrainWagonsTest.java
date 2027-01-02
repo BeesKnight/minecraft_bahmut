@@ -17,6 +17,19 @@ class TerrainWagonsTest {
     private final Navigation nav = new Navigation(map);
     private final TerrainWagons roads = TerrainWagons.provider(nav);
 
+    @Test void hospitalApproach() {
+        var start = new Stop(500.5,100.5);
+        var road = new Stop(500.5,182.5);
+        var end = new Stop(462.5,182.5);
+        WagonRoute.Plan plan = null;
+        for (int i=0;i<64 && plan==null;i++) {
+            nav.advance();
+            plan = roads.plan(start,List.of(road,end),0,(a,b)->true);
+        }
+        assertNotNull(plan, "Medical approach failed with "+roads.status());
+        assertEquals(end,plan.path().getLast());
+    }
+
     @Test void batteryDepartureRequiresRoomForTheRearOfTheCoach() {
         var gun = new Blueprint(Blueprint.Kind.GUN,406,282,0,1).at(map);
         nav.works(List.of(gun));
