@@ -144,6 +144,8 @@ public final class FrontClient {
 
     public FrontClient(IEventBus modBus) {
         RadioKey.register(modBus);
+        modBus.addListener((net.neoforged.neoforge.client.event.EntityRenderersEvent.AddLayers event) ->
+                UniformLayers.dressPlayers(event));
         ru.lastbahmut.client.audio.FrontSoundPlayer.register(() -> board != null && board.member()
                 && !board.paused() && board.field() != null && board.field().transport().aboard());
         modBus.addListener((RegisterKeyMappingsEvent event) -> {
@@ -154,6 +156,7 @@ public final class FrontClient {
             event.register(SPOT);
             event.register(CARRY);
             event.register(ROAD);
+            event.register(DETAILS);
         });
         ru.lastbahmut.network.FacilityLink.receive=FacilityScreen::receive;
         NeoForge.EVENT_BUS.addListener(FrontWeather::fog);

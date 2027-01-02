@@ -9,7 +9,7 @@ public record Board(String phase, String profile, String variant, int difficulty
                     int width, int length, List<Mark> marks, List<Long> squads, String radio, boolean paused,
                     List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk,
                     boolean broadcasting,List<Event> events,java.util.Map<java.util.UUID,Long> visibleSquads,
-                    List<FieldExchange.Offer> offers) {
+                    List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers) {
     public enum Kind { SUPPLY_ARRIVED, OFFENSIVE_STARTED, REPORT_SENT, PLAN_ACCEPTED, ORDER_ACCEPTED, BLOCKED, ARRIVED }
     public record Event(long id,long tick,Kind kind,String key,List<String> args) {
         public Event { args=List.copyOf(args); }

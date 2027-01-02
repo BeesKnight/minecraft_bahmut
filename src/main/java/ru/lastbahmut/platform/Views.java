@@ -241,6 +241,9 @@ final class Views {
             detail=(me.down>0?"Если погибнете · ":"Сбор · ")+label;
         }
         var desk=CommandDesk.view(p,m,marks);
+        List<ru.lastbahmut.api.FieldExchange.Offer> offers=member ? me.offers().publish(s.campaignId,s.revision,m.time(),
+                        enabled && !s.paused && !s.stalled && !p.isUsingItem()?transport.options():List.of(),
+                        (x,z)->(int)m.campaign.navigation().floor(x+.5,z+.5)) : List.of();
         return new Board(s.phase.name(),s.profile,s.combat?"raid":s.variant,s.difficulty,s.revision,
                 lead,member,member&&me.ready,member?me.kit:"",s.team.size(),ready,m.time(),headline,detail,advice,
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
@@ -272,10 +275,27 @@ final class Views {
                     (me.basicKit?" · запасной меч":""):"",
                 member && m.campaign!=null && Classes.near(p,m),desk,
                 member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
-                member ? me.offers().publish(s.campaignId,s.revision,m.time(),
-                        enabled && !s.paused && !s.stalled && !p.isUsingItem()?transport.options():List.of(),
-                        (x,z)->(int)m.campaign.navigation().floor(x+.5,z+.5)) : List.of());
+                offers,boardingOffers(p,offers));
     }
+    private static Map<UUID,UUID> boardingOffers(ServerPlayer p,List<ru.lastbahmut.api.FieldExchange.Offer> offers) {
+        if(offers.isEmpty())return Map.of();
+        var targets=new HashMap<UUID,UUID>();
+        for(var e:p.serverLevel().getEntities(p,p.getBoundingBox().inflate(5),entity->
+                entity.getTags().contains(Actors.ACTOR) && !entity.getTags().contains(Actors.ENEMY)
+                        && entity.isAlive() && !entity.isInvisibleTo(p) && p.hasLineOfSight(entity))) {
+            var tag=e.getPersistentData();
+            boolean join=tag.contains("lbPassenger");
+            long vehicle=join?tag.getLong("lbPassenger"):tag.contains("lbRide")?tag.getLong("lbRide"):tag.getLong("lbConvoy");
+            if(vehicle==0)continue;
+            for(var offer:offers) if(offer.target()==vehicle && offer.action()==(join?
+                    ru.lastbahmut.api.FieldExchange.Action.JOIN:ru.lastbahmut.api.FieldExchange.Action.BOARD)) {
+                targets.put(e.getUUID(),offer.id());
+                break;
+            }
+        }
+        return Map.copyOf(targets);
+    }
+
     /** Reuse the recipient's board, including its fog-of-war and group assignment. */
     static String arrival(Board board) {
         if(!board.member() || !board.phase().equals("ACTIVE") || board.paused() || board.profile().equals("mill"))return "";

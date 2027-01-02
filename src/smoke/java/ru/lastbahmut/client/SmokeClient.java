@@ -1184,7 +1184,7 @@ public final class SmokeClient {
             case 115 -> {
                 if(board.returnPoint()==null || !board.returnPoint().label().startsWith("Крепость"))
                     throw new IllegalStateException("Home choice rejected");
-                refusal=((OperationsScreen)mc.screen).visibleControl("Отказаться от помощи…");
+                refusal=((OperationsScreen)mc.screen).visibleControl(net.minecraft.network.chat.Component.translatable("lastbahmut.03.desk.label.decline_help").getString());
                 if(refusal==null) {
                     if(ticks>wait+120)throw new IllegalStateException("No refusal control");
                     ((OperationsScreen)mc.screen).mouseScrolled(mc.screen.width-20,mc.screen.height/2.,0,-1);
@@ -1202,14 +1202,14 @@ public final class SmokeClient {
             case 120 -> {
                 if(!board.field().care().giveUpCommand().equals("giveup") || !mc.player.isSpectator())
                     throw new IllegalStateException("Repeat click at the same location did not cancel the refusal");
-                if(!press(mc,"Отказаться от помощи…"))return;
+                if(!press(mc,net.minecraft.network.chat.Component.translatable("lastbahmut.03.desk.label.decline_help").getString()))return;
                 step(116);return;
             }
             case 116 -> {
                 if(!board.field().care().giveUpCommand().equals("giveup confirm") || !mc.player.isSpectator())
                     throw new IllegalStateException("No warning before losing a life");
                 shot(mc,"confirm");
-                if(!press(mc,"Подтвердить потерю жизни"))return;
+                if(!press(mc,net.minecraft.network.chat.Component.translatable("lastbahmut.03.desk.label.confirm_loss_of_life").getString()))return;
                 step(117);return;
             }
             case 117 -> {
