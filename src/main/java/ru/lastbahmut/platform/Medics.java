@@ -195,12 +195,13 @@ final class Medics {
     static Triage.Prompt prompt(ServerLevel level,ServerPlayer player,Match match) {
         String id=Match.id(player);
         var me=match.s.team.get(id);
-        if(me==null || !match.active() || match.s.paused || level!=player.level())return Triage.Prompt.NONE;
+        if(me==null || !match.active() || level!=player.level())return Triage.Prompt.NONE;
         if(me.down>0 || me.respawn>0) {
             var wound=me.injury;
-            if(wound==null || me.down>0 && (wound.care==null || wound.care.phase()==FieldCare.Phase.IN_BED))
-                return Triage.Prompt.NONE;
             boolean empty=me.respawn>0 && match.campaign!=null && match.campaign.reserve()==0;
+            var headline=headline(match,me,empty);
+            if(match.s.paused || wound==null || me.down>0 && (wound.care==null || wound.care.phase()==FieldCare.Phase.IN_BED))
+                return new Triage.Prompt("","","","","","",null,me.down,me.respawn,headline.key,headline.args,empty);
             boolean call=wound.nextCall<=match.time() && (me.down>0 || empty);
             var cost=me.down>0?refusal(match,wound):null;
             boolean confirm=cost!=null && wound.prompted(cost,match.time());
@@ -210,9 +211,9 @@ final class Medics {
                     match.campaign==null?"":wound.returnHome?"carry front":"carry home",
                     match.campaign==null?"":wound.returnHome?"Вернуться у безопасного знамени":"Вернуться в крепости",
                     cost==null?"":confirm?"giveup confirm":"giveup",cost==null?"":cost.price(),
-                    cost,me.down,me.respawn);
+                    cost,me.down,me.respawn,headline.key,headline.args,empty);
         }
-        if(player.isSpectator() || match.s.transport.aboard(player))return Triage.Prompt.NONE;
+        if(match.s.paused || player.isSpectator() || match.s.transport.aboard(player))return Triage.Prompt.NONE;
         var current=assignment(match,id);
         if(current!=null) {
             if(id.equals(current.helper()))return Triage.Prompt.NONE;
@@ -735,6 +736,42 @@ final class Medics {
             var player = online(level, match, entry.getKey());
             if (player != null && member.injury != null) pin(level, player, member.injury);
         }
+    }
+
+    private record Headline(String key,List<String> args) {
+        static Headline of(String state,String... args) {
+            return new Headline("lastbahmut.04.care.headline."+state,List.of(args));
+        }
+    }
+
+    private static Headline headline(Match match,Match.Member member,boolean empty) {
+        var wound=member.injury;
+        if(member.respawn>0) {
+            if(empty)return Headline.of("reserve_empty");
+            if(match.campaign==null)return Headline.of("respawn");
+            return Headline.of(wound!=null && wound.returnHome?"respawn_home":"respawn_post");
+        }
+        if(wound==null || wound.care==null)return Headline.of("bleeding");
+        var care=wound.care;
+        if(care.phase()==FieldCare.Phase.IN_BED)return Headline.of("treatment");
+        if(care.phase()==FieldCare.Phase.STABLE && wound.waitingForSupplies)return Headline.of("supplies");
+        if(care.phase()==FieldCare.Phase.STABLE && wound.queuePosition>0)
+            return Headline.of("queue",Integer.toString(wound.queuePosition));
+        if(wound.npcMedic!=0 && match.campaign!=null) {
+            var medic=match.campaign.serviceRecord(wound.npcMedic);
+            if(medic!=null)return wound.npcWork==0?Headline.of("approaching",medic.name()):
+                    Headline.of("dressing",medic.name(),Integer.toString(Math.ceilDiv(60-wound.npcWork,20)));
+        }
+        String person=care.helper()!=null?care.helper():care.lead();
+        var helper=person==null?null:match.s.team.get(person);
+        if(helper==null)return Headline.of(care.phase()==FieldCare.Phase.BLEEDING?"bleeding":"evacuation");
+        if(care.work()>0)return Headline.of(care.phase()==FieldCare.Phase.BLEEDING?"dressing":"reviving",
+                helper.name,Integer.toString(Math.ceilDiv(care.work(),20)));
+        int eta=match.s.transport.rideSeconds(person,match.time());
+        if(eta==0)return Headline.of("unloading",helper.name);
+        if(eta>0)return Headline.of("ride",helper.name,Integer.toString(eta));
+        var partner=care.partner()==null?null:match.s.team.get(care.partner());
+        return partner==null?Headline.of("carrying",helper.name):Headline.of("pair",helper.name,partner.name);
     }
 
     static String status(Match match,Match.Member member) {

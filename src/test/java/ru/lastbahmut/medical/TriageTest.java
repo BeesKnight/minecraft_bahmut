@@ -17,6 +17,25 @@ class TriageTest {
         assertEquals(0,Triage.Prompt.NONE.downTicks());
         assertEquals(0,Triage.Prompt.NONE.respawnTicks());
     }
+
+    @Test void headlineKeepsNamesAndRemainingWorkSeparateFromTheCasualtyClock() {
+        var args=new java.util.ArrayList<>(List.of("Medic 1","2"));
+        var prompt=new Triage.Prompt("","","","","","",null,310,0,
+                "lastbahmut.04.care.headline.dressing",args,false);
+        args.clear();
+        var json=new com.google.gson.Gson();
+        var copy=json.fromJson(json.toJson(prompt),Triage.Prompt.class);
+        assertEquals(prompt,copy);
+        assertEquals(List.of("Medic 1","2"),copy.headlineArgs());
+        assertEquals(310,copy.downTicks());
+        assertFalse(copy.reserveEmpty());
+        var waiting=new Triage.Prompt("aid request","","","","","",null,0,20,
+                "lastbahmut.04.care.headline.reserve_empty",List.of(),true);
+        assertTrue(json.fromJson(json.toJson(waiting),Triage.Prompt.class).reserveEmpty());
+        assertTrue(Triage.Prompt.NONE.headlineKey().isEmpty());
+        assertTrue(Triage.Prompt.NONE.headlineArgs().isEmpty());
+    }
+
     private static final Triage.Target NPC=new Triage.Target("n6","№6",80,9,false,true,false,false,false);
     private static final Triage.Target PLAYER=new Triage.Target("p1","Илья",600,1,false,false,false,true,false);
 
