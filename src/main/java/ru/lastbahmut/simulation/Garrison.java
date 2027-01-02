@@ -14,6 +14,7 @@ import ru.lastbahmut.military.Army.Fighter;
 import ru.lastbahmut.military.Army.Squad;
 import ru.lastbahmut.military.CommandPlan.Post;
 import ru.lastbahmut.siege.FixedFort;
+import ru.lastbahmut.maps.TerrainText;
 
 /** Assign actual floor cells, in order of tactical need. A slot is shared by all squads at this work. */
 final class Garrison {
@@ -81,7 +82,7 @@ final class Garrison {
         for (var s:army.squads()) {
             if (!s.human || s.guard()) continue;
             for (long id:s.members) army.fighter(id).post=null;
-            if (!s.pinned()) continue;
+            if (!s.pinned() || s.action.equals("shelter")) continue;
             Fort b=fort(s);
             if (b==null) continue;
             s.plan();
@@ -112,7 +113,7 @@ final class Garrison {
                 if (best==null) {
                     // The rear corridor remains open to the next relief. Excess personnel screen the perimeter.
                     best=perimeter(b,taken);
-                    role="Внешний дозор";
+                    role=TerrainText.ru("lastbahmut.01.plan.patrol");
                 } else {
                     if (count>=12) role="Резерв";
                     else if (role.equals("Бойница") && !best.port) role="Стрелок";
@@ -123,6 +124,7 @@ final class Garrison {
                 if (best==null) continue;
                 taken.add(key(best.x,best.z));
                 f.post=new Post(f.id,role,best.x,best.z);
+                f.postY=(int)nav.floor(best.x+.5,best.z+.5);
                 f.dutyX=b.x;f.dutyZ=b.z;
             }
             filled.put(b,count);
@@ -161,7 +163,7 @@ final class Garrison {
             int x=b.u(side,front),z=b.v(side,front);
             if(!nav.free(x+.5,z+.5))continue;
             boolean port=false, door=false;
-            if (b.cut) port=nav.floor(x+.5,z+.5)==63;
+            if (b.cut) port=nav.floor(x+.5,z+.5)<map.feet(x,z);
             else if (b.wall || Math.abs(front)==last || Math.abs(side)==width) {
                 int dx=b.dx,dz=b.dz;
                 if(!b.wall && front==-last) { dx=-dx;dz=-dz; }

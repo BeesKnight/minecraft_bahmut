@@ -14,6 +14,7 @@ import ru.lastbahmut.economy.Logistics.Path;
 import ru.lastbahmut.logistics.Transport;
 import ru.lastbahmut.logistics.Transport.Surface;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.routing.Routing;
 import ru.lastbahmut.military.Army;
 import ru.lastbahmut.simulation.Navigation;
 
@@ -33,17 +34,19 @@ public final class Freight {
     public record OrderView(int id,Mode mode,int source,int target,Item item,int minimum,int goal,
                             int priority,int need,int incoming,String status,boolean paused,Path path) {}
     public record TripView(long id,int source,int target,Transport type,int boxes,int crew,String label,
-                           int x,int z,boolean paused) {}
+                           int x,int z,boolean paused,double y,int seconds,Routing.Status motion) {}
     private record Threat(int x,int z,long seen) {}
     private record Way(double x,double z) {}
     private record Plan(List<Way> way,double cost,boolean risk) {}
+    private record SearchKey(int source,int target,Routing.Profile profile) {}
+    private transient Map<SearchKey,Routing.Search> searches;
     private static final class Order {
         int id,source,target,minimum,goal,priority,guards,interval,remaining;
         Transport type;
         Mode mode;
         Item item,back;
         Path path;
-        boolean paused,active,delayed;
+        boolean paused,active,delayed,planning;
         String driver,status="Ожидает отправки";
         long next;
     }
@@ -57,6 +60,11 @@ public final class Freight {
         List<Way> route;
         String driver;
         boolean paused,returning,reroute,booked,crossedFord;
+        final Haul haul=new Haul();
+        double height(Navigation nav) {
+            if(haul.y()!=0)return haul.y();
+            return nav==null?64:nav.floor(x,z);
+        }
         int boxes() { return count==0?0:Math.ceilDiv(count,Logistics.units(item)); }
         String label() {
             String state=paused?"Стоп":booked?"Погрузка":!driver.isEmpty()?"За игроком":stuck>=60?"Нужен обход":
@@ -182,19 +190,21 @@ public final class Freight {
     }
     List<TripView> trips() {
         return vehicles.values().stream().map(t->new TripView(t.id,t.source,t.target,t.type,t.boxes(),t.crew,
-            t.label(),(int)t.x,(int)t.z,t.paused)).toList();
+            t.label(),(int)t.x,(int)t.z,t.paused,t.haul.y(),t.haul.eta(),t.haul.status())).toList();
     }
-    void passengers(List<ru.lastbahmut.transport.PassengerTrip.Vehicle> into) {
+    void passengers(List<ru.lastbahmut.transport.PassengerTrip.Vehicle> into,Navigation nav) {
         for(var t:vehicles.values())if(t.type.slots()>=20 && t.driver.isEmpty()) {
             var end=t.route.getLast();
             var next=t.route.get(t.leg);
             float yaw=(float)Math.toDegrees(Math.atan2(t.x-next.x,next.z-t.z));
+            if(t.haul.y()!=0)yaw=t.haul.yaw();
             into.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,Logistics.vehicle(t.type)+" №"+t.id,
                     t.label(),t.x,t.z,end.x,end.z,yaw,t.boxes(),20.0/t.type.ticksFor(20,Surface.DIRT,t.boxes())));
         }
     }
-    void views(List<Convoys.View> into) {
-        for (var t:vehicles.values()) into.add(new Convoys.View(t.id,true,t.x,t.z,t.boxes(),
+    void views(List<Convoys.View> into,Navigation nav) {
+        for (var t:vehicles.values()) into.add(new Convoys.View(t.id,true,t.x,
+            t.height(nav),t.z,t.boxes(),
             Logistics.vehicle(t.type)+" · "+t.label()));
     }
     void threat(int x,int z,long seen) {
@@ -254,6 +264,25 @@ public final class Freight {
         return preference==Path.BRIDGE || main.cost<=west.cost?main:west;
     }
 
+    /** A search may span several order cycles. Nothing is booked before the best origin is known. */
+    private Plan route(Navigation nav,Logistics l,int source,int target,Transport kind,int boxes) {
+        if(searches==null)searches=new LinkedHashMap<>();
+        var profile=Haul.profile(kind,boxes);
+        var key=new SearchKey(source,target,profile);
+        var start=l.point(source);
+        var end=l.point(target);
+        var from=new Routing.Position(start.x()+.5,nav.floor(start.x()+.5,start.z()+.5),start.z()+.5);
+        var to=new Routing.Position(end.x()+.5,nav.floor(end.x()+.5,end.z()+.5),end.z()+.5);
+        var search=searches.computeIfAbsent(key,k->nav.routing().search(from,to,0,profile,Routing.Conditions.OPEN));
+        if(searches.size()>64)searches.remove(searches.keySet().iterator().next());
+        var route=search.advance(4096,1_000_000L);
+        if(route.status()==Routing.Status.NO_PATH)return null;
+        if(route.status()==Routing.Status.CALCULATING)return new Plan(List.of(),Double.POSITIVE_INFINITY,false);
+        boolean risk=route.segments().stream().anyMatch(segment->threats.stream().anyMatch(t->
+                Math.hypot(segment.to().x()-t.x,segment.to().z()-t.z)<36));
+        return new Plan(List.of(new Way(to.x(),to.z())),route.ticks(),risk);
+    }
+
     private static Transport auto(int slots,double distance) {
         if (slots<=2 && distance<100) return Transport.PORTER;
         if (slots<=6 && distance<240) return Transport.PACK_ANIMAL;
@@ -265,8 +294,9 @@ public final class Freight {
             return "Склад №"+o.target+" · "+Logistics.name(o.item)+" · "+o.status;
         return "";
     }
-    private void send(Logistics l,Order o,long now) {
+    private void send(Logistics l,Order o,long now,Navigation nav) {
         o.delayed=true;
+        o.planning=false;
         if (vehicles.size()>=32) { o.status="Нет свободной техники"; return; }
         if (!l.supplied(o.target)) { o.status="Получатель отрезан"; return; }
         int need=need(l,o);
@@ -288,6 +318,7 @@ public final class Freight {
             if (id==o.target || o.source>=0 && o.source!=id || !l.supplied(id)) continue;
             int units=Logistics.units(o.item);
             int supply=l.amount(id,o.item);
+            if(id==0 && o.mode==Mode.REQUEST)supply=Math.max(0,supply-l.depot().protectedStock(o.item));
             if (o.source<0) for (var other:orders.values()) if (!other.paused && other.mode==Mode.REQUEST
                     && other.target==id && other.item==o.item) supply=Math.max(0,supply-minimum(other));
             if (supply==0) continue;
@@ -296,8 +327,16 @@ public final class Freight {
             int requested=Math.min(space,Math.min(need,supply));
             var type=o.type!=null?o.type:auto(Math.ceilDiv(requested,units),Math.hypot(p.x()-end.x(),p.z()-end.z()));
             if (o.type==null && requested<=20*units && parked(id)>0) type=Transport.WAGON;
-            var candidate=plan(l,p.x()+.5,p.z()+.5,o.target,o.path,type);
             int payload=Math.min(requested,units*type.slots());
+            var candidate=nav!=null && o.path==Path.AUTO
+                    ?route(nav,l,id,o.target,type,Math.ceilDiv(payload,units))
+                    :plan(l,p.x()+.5,p.z()+.5,o.target,o.path,type);
+            if(candidate!=null && candidate.way.isEmpty()) {
+                o.planning=true;
+                o.next=now+20;
+                o.status="Расчёт маршрута";
+                return;
+            }
             // Compare time per delivered unit. A nearly empty but closer cache should not
             // force two dispatches when one full wagon can service the request sooner.
             if (candidate==null || best!=null && candidate.cost*qty>=best.cost*payload) continue;
@@ -360,9 +399,13 @@ public final class Freight {
     private boolean move(Trip t,Logistics l,List<Player> online,Navigation nav) {
         if (t.wait>0) { t.wait--; return false; }
         if (t.reroute) {
-            Plan fresh=plan(l,t.x,t.z,t.target,t.path,t.type);
+            var end=l.point(t.target);
+            Plan fresh=nav!=null && t.path==Path.AUTO
+                    ?new Plan(List.of(new Way(end.x()+.5,end.z()+.5)),0,false)
+                    :plan(l,t.x,t.z,t.target,t.path,t.type);
             if (fresh==null) { t.stuck=60; return false; }
             t.route=fresh.way; t.leg=0; t.reroute=false;
+            t.haul.reset();
         }
         var goal=t.route.get(t.leg);
         boolean guided=!t.driver.isEmpty();
@@ -374,16 +417,21 @@ public final class Freight {
         }
         double dx=goal.x-t.x,dz=goal.z-t.z;
         double distance=Math.hypot(dx,dz);
-        var terrain=surface(l.map(),t.x,t.z);
-        double speed=20.0/t.type.ticksFor(20,terrain,t.boxes());
-        if (t.type==Transport.SLED && terrain!=Surface.DEEP_SNOW) speed*=.58;
-        if (distance>(guided?1.5:.3)) {
+        if (distance>(guided?1.5:nav==null?.3:0)) {
             double x=t.x,z=t.z;
             if (nav!=null) {
-                var step=nav.step(-1_000_000_000L-t.id,x,z,goal.x,goal.z,speed);
+                var step=t.haul.advance(nav,t.id,x,z,goal.x,goal.z,Haul.profile(t.type,t.boxes()),guided?1.5:0);
                 t.x=step.x(); t.z=step.z();
-                if (step.arrived() && !guided && Math.hypot(t.x-goal.x,t.z-goal.z)<4.5) distance=0;
+                if(t.haul.status()==ru.lastbahmut.maps.routing.Routing.Status.CALCULATING)return false;
+                if(t.haul.status()==ru.lastbahmut.maps.routing.Routing.Status.NO_PATH) {
+                    t.stuck=60;
+                    return false;
+                }
+                if(t.haul.status()==ru.lastbahmut.maps.routing.Routing.Status.ARRIVED)distance=0;
             } else {
+                var terrain=surface(l.map(),t.x,t.z);
+                double speed=20.0/t.type.ticksFor(20,terrain,t.boxes());
+                if (t.type==Transport.SLED && terrain!=Surface.DEEP_SNOW) speed*=.58;
                 double d=Math.min(1,speed/distance);
                 t.x+=dx*d; t.z+=dz*d;
             }
@@ -397,7 +445,7 @@ public final class Freight {
             t.stuck=0;
         }
         if (guided) return Math.hypot(t.x-t.route.getLast().x,t.z-t.route.getLast().z)<=3;
-        if (distance>.3) return false;
+        if (distance>(nav==null?.3:0)) return false;
         if (t.leg+1<t.route.size()) { t.leg++; t.wait=8; return false; }
         return true;
     }
@@ -425,6 +473,7 @@ public final class Freight {
             t.order=0; t.driver=""; t.reroute=true; t.wait=20;
             if (t.back!=null && l.open(old) && l.open(t.target) && old!=t.target) {
                 int n=Math.min(l.amount(old,t.back),Math.min(l.space(t.target,t.back),Logistics.units(t.back)*t.type.slots()));
+                if(old==0)n=Math.max(0,n-l.depot().protectedStock(t.back));
                 if (n>0 && l.withdraw(old,Map.of(t.back,n))) {
                     t.item=t.back; t.count=n; t.wait=20*t.boxes();
                 }
@@ -462,14 +511,14 @@ public final class Freight {
         if (now%300==0) threats.removeIf(p->now-p.seen>1200);
         if (orders.isEmpty() || now%20!=0) return;
         var pending=orders.values().stream().filter(o->!o.paused && o.next<=now &&
-            (o.mode!=Mode.REQUEST || now%300==0) && (o.mode!=Mode.ONCE || o.remaining>0))
+            (o.mode!=Mode.REQUEST || now%300==0 || o.planning) && (o.mode!=Mode.ONCE || o.remaining>0))
             .sorted(Comparator.comparingInt(this::priority)
                 .thenComparingInt(o->l.preferred(o.target)?0:1)
                 .thenComparingDouble(o->l.amount(o.target,o.item)/(double)minimum(o))
                 .thenComparingInt(o->o.id)).toList();
         for (var o:pending) {
             o.next=now+300;
-            send(l,o,now);
+            send(l,o,now,nav);
         }
     }
     int crew() { int count=0; for (var v:vehicles.values()) count+=v.crew; return count; }
@@ -486,6 +535,7 @@ public final class Freight {
                 throw new IllegalArgumentException("Повреждён маршрут");
         }
         for (var t:vehicles.values()) {
+            t.haul.validate();
             if (t.id<=0 || vehicles.get(t.id)!=t || !l.traffic().freeId(t.id) || !l.ids().contains(t.target)
                     || !l.ids().contains(t.source) || !l.ids().contains(t.home) || t.order!=0 && !orders.containsKey(t.order)
                     || t.type==null || t.type==Transport.TRAIN || t.item==null || t.path==null || t.guards<0 || t.guards>3

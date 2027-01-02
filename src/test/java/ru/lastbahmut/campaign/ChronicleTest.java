@@ -10,6 +10,25 @@ import ru.lastbahmut.maps.BattleMap;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChronicleTest {
+    @Test void boundedReplayFoldsOldChangesIntoItsFirstFrame() {
+        var log = new Chronicle();
+        var start = new Campaign.Objective("flag1", false, "human", 20, 40, 0, 1200, false, true);
+        var captured = new Campaign.Objective("flag1", false, "mob", 20, 40, 0, 1200, false, true);
+        var unit = new Campaign.Unit(2, true, "infantry", 1, 20, 40, 20, 20, 40);
+        log.snapshot(0, List.of(start), List.of(unit));
+        log.front(2, List.of(captured));
+        log.front(3, List.of(captured));
+        log.loss(4, 2, 1, true);
+        for (int tick = 5; tick < 2053; tick++) log.evacuation(tick, 1, 1);
+        var copy = new Gson().fromJson(new Gson().toJson(log), Chronicle.class);
+        copy.validate(2052);
+        assertEquals(log.replay(), copy.replay());
+        assertEquals(2048, copy.replay().changes().size());
+        assertEquals(3, copy.replay().firstSequence());
+        assertEquals("mob", copy.replay().initial().front().getFirst().owner());
+        assertTrue(copy.replay().initial().people().isEmpty());
+    }
+
     @Test void firstFlagHasRealCaptureTickAndSurvivesAChangeOfHands() {
         var battle=Campaign.start("long",1,1,7);
         var log=new Chronicle();

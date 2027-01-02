@@ -61,7 +61,9 @@ class SettlementTest {
         void advance(int count, boolean threat) {
             for (int i = 0; i < count; i++) {
                 navigation.advance();
-                town.tick(++tick, MAP, army, depot, rescue, stores, threat, damage, navigation, alarms::add);
+                town.tick(++tick, MAP, army, depot, rescue, stores, threat, damage, navigation,
+                        site -> true, alarms::add);
+                rescue.tick(tick, MAP, true, true, army, depot, stores, alarms::add);
             }
             town.validate(tick);
         }
@@ -133,5 +135,26 @@ class SettlementTest {
         assertEquals(roster, saved.settlement().staff());
         assertTrue(saved.land(9));
         assertEquals(roster, saved.settlement().staff());
+    }
+
+    @Test void aWoundedSmithIsTreatedDuringAlarmAndWalksToTheWorkshopOnlyAfterDischarge() {
+        var scene = new Scene();
+        var ward = MAP.point("hospital");
+        var group = scene.army.form(Army.GUARD, 1, ward.x(), ward.z(), false);
+        var smith = scene.army.lead(group);
+        scene.rescue.down(smith, 0, scene.alarms::add);
+        scene.army.kill(smith.id, 0, scene.alarms::add);
+        scene.rescue.queueHamlet(smith.id, 0, true);
+        scene.advance(200, true);
+        assertEquals(1, scene.town.hospital().occupied());
+        assertFalse(scene.town.smithAvailable(smith.id));
+        assertEquals(0, scene.repair().done());
+        scene.advance(1050, true);
+        assertEquals(1, scene.rescue.saved());
+        assertEquals(1, scene.town.staff().stream().filter(p -> p.id() == smith.id).count());
+        assertFalse(scene.town.smithAvailable(smith.id));
+        scene.advance(1500, false);
+        assertTrue(scene.town.smithAvailable(smith.id));
+        assertEquals(1, scene.rescue.saved());
     }
 }

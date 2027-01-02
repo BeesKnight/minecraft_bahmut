@@ -203,7 +203,9 @@ class ProductionPlanTest {
         assertEquals(0,firstWood(FirstDelivery.Phase.WAITING).trip());
         assertEquals(0,wood().lost());
         assertEquals(80,wood().waiting());
-        run(2700,4);
+        run(300,4);
+        assertTrue(wood().trip()>0);
+        run(2400,4,wood().trip());
         assertTrue(wood().loaded());
         var cart=firstWood(FirstDelivery.Phase.HAUL);
         assertNotEquals(empty,cart.trip());

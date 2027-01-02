@@ -68,6 +68,7 @@ final class HamletScene {
 
     void tick(ServerLevel level,Match m) {
         if(!available(m) || m.s.paused || m.campaign.paused() || m.campaign.finished())return;
+        event.ground(m.map.feet((int)event.x(), (int)event.z()));
         if(!event.finished()) {
             int prior = event.delivered();
             event.tick(m.time(),route(level,m),m::note);
@@ -81,7 +82,7 @@ final class HamletScene {
         double nearest=Double.MAX_VALUE;
         boolean atFarm=false,atGate=false,atDesk=false;
         for(var player:players) {
-            nearest=Math.min(nearest,player.distanceToSqr(event.x(),64,event.z()));
+            nearest=Math.min(nearest,player.distanceToSqr(event.x(),event.y(),event.z()));
             if(player.distanceToSqr(450,64,419)<=80*80)atFarm=true;
             if(preparing && player.distanceToSqr(496.5,64,128.5)<=64*64)atGate=true;
             if(preparing && player.distanceToSqr(CommandDesk.TABLE.getCenter())<=48*48)atDesk=true;

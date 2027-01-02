@@ -78,6 +78,43 @@ class TeamSignalsTest {
         assertEquals(CANCELLED,signals.view(c,"b").getFirst().status());
     }
 
+    @Test void theHelperMayWithdrawImmediatelyAndIncapacitationReleasesTheNextAssignment() {
+        var c = party();
+        var signals = c.teamSignals();
+        long first = signals.send(c,WOUNDED,HELP,FIELD,GATE,0);
+        assertTrue(signals.reply(c,MEDIC,first,ACCEPTED));
+        assertTrue(signals.reply(c,MEDIC,first,CANCELLED));
+        assertFalse(signals.reply(c,MEDIC,first,CANCELLED));
+        run(c,60);
+        long second = signals.send(c,WOUNDED,HELP,FIELD,GATE,0);
+        assertTrue(signals.reply(c,MEDIC,second,ACCEPTED));
+        c.tick(List.of(WOUNDED,new Campaign.Player("b",502,100,false),ENGINEER),List.of());
+        assertEquals(CANCELLED,signals.view(c,"a").getFirst().status());
+        assertFalse(signals.reply(c,MEDIC,second,COMPLETED));
+        assertEquals(c.save(),Campaign.load(c.save()).save());
+    }
+
+    @Test void aTaskReportRequiresItsCurrentVolunteerAndDoesNotReleaseTheDuty() {
+        var c = party();
+        var signals = c.teamSignals();
+        assertTrue(c.duty("c",2,500,100));
+        assertEquals(0,signals.send(c,ENGINEER,DONE,FIELD,GATE,2));
+        int target = c.operation("c").target().index();
+        assertEquals(0,signals.report(c,MEDIC,FIELD,GATE,target,2));
+        assertEquals(0,signals.report(c,ENGINEER,FIELD,GATE,target+1,2));
+        assertEquals(0,signals.report(c,ENGINEER,FIELD,GATE,target,1));
+        long id = signals.report(c,ENGINEER,FIELD,GATE,target,2);
+        assertTrue(id>0);
+        assertEquals(0,signals.report(c,ENGINEER,FIELD,GATE,target,2));
+        assertFalse(signals.reply(c,MEDIC,id,ACCEPTED));
+        c=Campaign.load(c.save());
+        var report=c.teamSignals().view(c,"b").getFirst();
+        assertEquals(2,c.operation("c").duty());
+        assertEquals(COMPLETED,report.status());
+        assertEquals("lastbahmut.04.signal.done",report.kind().key());
+        assertEquals(0,report.replyTo());
+    }
+
     @Test void unavailableActorsAndInvalidTargetsDoNotSpendTheCooldown() {
         var c = party();
         var signals = c.teamSignals();

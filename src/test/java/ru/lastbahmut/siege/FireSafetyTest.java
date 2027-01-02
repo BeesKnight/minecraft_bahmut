@@ -87,6 +87,19 @@ class FireSafetyTest {
         assertFalse(FireSafety.gunners(GUN,units,taken,List.of(2L,3L)));
     }
 
+    @Test void higherDeckCannotStaffTheGunAndAReplacementTargetChecksTheActualAltitude() {
+        var ground=new Campaign.Unit(1,true,"infantry",1,250,64,100,20,250,64,100);
+        var roof=new Campaign.Unit(2,true,"infantry",1,250,71,100,20,250,71,100);
+        assertFalse(FireSafety.crew(GUN,List.of(ground,roof),new HashSet<>(),id->false));
+        var order=new FireControl().schedule(new FireControl.Station(GUN,6,0,true,true),"p",250,200,70,
+                FireControl.Round.HE,1,0,0,true);
+        var below=new Campaign.Unit(2,true,"infantry",1,250,58,200,20,250,58,200);
+        var crossing=new Campaign.Unit(2,true,"infantry",1,250,69,200,20,250,69,200);
+        assertTrue(FireSafety.clear(order,List.of(below),List.of()));
+        assertFalse(FireSafety.clear(order,List.of(crossing),List.of()));
+        assertFalse(FireSafety.clear(order,List.of(),List.of(new Campaign.Convoy(1,true,250,200,1,""))));
+    }
+
     @Test void mapUsesTheSameFreshEvidenceAndAgeAsTheGun() {
         var patrol=new Campaign.Report(250,200,40,90,"Конница",true);
         var spot=new Dispatch.Spot("scout","Пушка",254,205,10,140,12);
