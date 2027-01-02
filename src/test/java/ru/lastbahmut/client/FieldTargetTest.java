@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FieldTargetTest {
     private static Board.Gun gun(int id,int x,int dx,int dz) {
-        return new Board.Gun(id,new Blueprint(Blueprint.Kind.GUN,x,80,dx,dz),4,0,true);
+        return new Board.Gun(id,new Blueprint(Blueprint.Kind.GUN,x,80,dx,dz),4,0,true,true,0,0,false,0,0);
     }
 
     @Test void bothGunShortcutsUseThePartUnderTheCrosshairInsteadOfTheFirstBattery() {

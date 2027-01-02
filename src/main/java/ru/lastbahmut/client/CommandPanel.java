@@ -757,6 +757,17 @@ final class CommandPanel {
                 var p=gun.plan();
                 tile(0,1,"Батарея №"+gun.id()+"   ·   "+p.x()+" / "+p.z()+"    ›",ACTIVE,draft::nextGun);
                 line(gun.staffed()?"Расчёт на месте":"Нужен расчёт","Снаряды "+gun.ammo()+" / 6",gun.staffed()?SEA:GOLD);
+                if(gun.mission()!=0) {
+                    label("Задача №"+gun.mission()+" · осталось "+gun.remaining()+" выстр.",GOLD);
+                    if(gun.canCancel())cmd(0,1,"Отменить задачу №"+gun.mission(),"fire cancel "+gun.mission());
+                }
+                if(gun.ammo()<6) {
+                    label("Доступно на одном складе до 24 м · "+gun.supply(),SOFT);
+                    if(gun.refill()>0)cmd(0,1,"Пополнить · до "+gun.refill()+" снар.",
+                            "repair gun "+gun.id()+" "+gun.refill());
+                    else wrap("Инженеру · подойдите к исправной пушке на 8 м. Для работы удерживайте "+
+                            FrontClient.useKey()+" с топором.",SOFT);
+                }
                 if(gun.ready()>board.ticks())label("Перезарядка · "+Board.time(gun.ready()-board.ticks()),GOLD);
             }
             for(var request:board.field().mail().requests()) {
@@ -772,32 +783,36 @@ final class CommandPanel {
             counter("Выстрелов",shots,()->shots=Math.max(1,shots-1),()->shots=Math.min(6,shots+1));
             counter("Задержка, с",delay,()->delay=Math.max(0,delay-5),()->delay=Math.min(300,delay+5));
             boolean point=screen.map.tx>=0;
-            String reason=gun==null?"Нет орудий":!point?"Укажите цель на карте":state.preparation()?"Идёт подготовка":
+            String reason=gun==null?"Нет орудий":gun.mission()!=0?"Занята задачей №"+gun.mission():!point?"Укажите цель на карте":state.preparation()?"Идёт подготовка":
                     board.field().transport().aboard()?"Сначала высадитесь":!gun.staffed()?"Нужен расчёт":
-                    shots>gun.ammo()?"Недостаточно снарядов":draft.range(gun,screen.map.tx,screen.map.tz);
+                    !gun.canFire()?"Подойдите к орудию":shots>gun.ammo()?"Недостаточно снарядов":draft.range(gun,screen.map.tx,screen.map.tz);
             if(gun!=null && !point)wrap("Выберите точку между красной и золотой дугами. Сектор ±60°.",GOLD);
             if(gun!=null && !gun.staffed())wrap("Встаньте в 6 блоках от орудия или подведите двух бойцов.",GOLD);
+            if(gun!=null && gun.staffed() && gun.mission()==0 && !gun.canFire())
+                wrap("На расстоянии командуют ведущий или офицер. Для личного наведения подойдите на 6 блоков.",GOLD);
             if(gun!=null && point)line("До цели",Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
                     gun.plan().z()-screen.map.tz))+" бл.",PAPER);
             if(reason.isEmpty()) {
                 int tx=screen.map.tx,tz=screen.map.tz;
                 var shell=ru.lastbahmut.engineering.Shell.fire(gun.plan(),tx,tz,board.ticks());
-                int radius=ru.lastbahmut.siege.FireControl.Round.parse(SHELLS[ammo]).radius;
+                var round=ru.lastbahmut.siege.FireControl.Round.parse(SHELLS[ammo]);
+                boolean smoke=round==ru.lastbahmut.siege.FireControl.Round.SMOKE;
+                int radius=smoke?ru.lastbahmut.siege.BattleDamage.SMOKE_RADIUS:round.radius;
                 boolean friends=ru.lastbahmut.siege.FireSafety.near(state.allies(),tx,tz,radius)
                         || board.marks().stream().anyMatch(m->switch(m.kind()) {
                     case "squad","friend","care","player","wagon" -> Math.hypot(m.x()-tx,m.z()-tz)<=radius+5;
                     default -> false;
                 });
-                label("Подлёт "+(shell.duration()/20.0)+" с · разброс 0 м · радиус "+radius+" м",SOFT);
-                board.field().mail().contacts().stream().filter(s->!s.label().startsWith("Со слов")
-                        && Math.abs(s.x()-tx)<=5 && Math.abs(s.z()-tz)<=5)
-                        .max(java.util.Comparator.comparingLong(s->s.seen()))
-                        .ifPresent(s->wrap("Донесение · "+s.label()+" · "+Board.time(board.ticks()-s.seen())+" назад",GOLD));
-                if(friends)wrap("В зоне огня могут быть свои. Проверьте цель.",RED);
+                wrap("Подлёт "+(shell.duration()/20.0)+" с · "+(smoke?"дым на "+
+                        ru.lastbahmut.siege.BattleDamage.SMOKE_TICKS/20+" с":"разброс 0 м")+" · радиус "+radius+" м",SOFT);
+                var fix=ru.lastbahmut.siege.FireSafety.latest(state.evidence(),tx,tz);
+                if(fix!=null)wrap("Донесение · "+fix.label()+" · "+Board.time(board.ticks()-fix.seen())+" назад",GOLD);
+                else wrap("Нет свежей метки. Нужен прямой обзор цели.",GOLD);
+                if(friends)wrap(smoke?"Дым может закрыть обзор своим.":"В зоне огня могут быть свои. Проверьте цель.",RED);
             }
             tile(0,1,reason.isEmpty()?"Огонь   ·   "+screen.target():reason,reason.isEmpty()?DANGER:LOCKED,
                     ()->send("fire "+screen.target()+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id()));
-            cmd(0,2,"Отмена огня","fire cancel");cmd(1,2,"Ремонт карты","fire clear");
+            cmd(0,1,"Ремонт воронки или бункера","fire clear");
             key("Огневые задачи");
             for(String s:state.battery())wrap(s,SOFT);
             wrap("Дальность 40–240 блоков. Дальняя цель требует свежих разведданных. Перезарядка 12 с.",SOFT);
@@ -887,6 +902,7 @@ final class CommandPanel {
     }
 
     private void supply(){
+        if(CampaignMenu.yard(this))return;
         relief();
         council();
         var mill=board.field().millRepair();

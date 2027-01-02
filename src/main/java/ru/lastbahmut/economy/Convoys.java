@@ -25,7 +25,7 @@ public final class Convoys {
 
     private static final class Trip {
         long id;
-        boolean human, loaded, returning, refit, aborted, evacuating;
+        boolean human, loaded, returning, refit, aborted, evacuating, gun;
         Route route;
         Recipe type;
         int site, loading;
@@ -366,12 +366,32 @@ public final class Convoys {
     }
 
     long collect(BattleMap map, int site, boolean human) {
+        return collect(map,site,human,false);
+    }
+
+    long collectGun(BattleMap map) {return collect(map,Trophies.YARD,true,true);}
+
+    private long collect(BattleMap map,int site,boolean human,boolean gun) {
         var t = new Trip(next++, Route.SALVAGE, map.spawn(human),human);
         t.site = site;
+        t.gun=gun;
         t.loaded = false;
-        t.travel(map,map.flags().get(site),open);
+        t.travel(map,gun?Trophies.gunBay(map):map.flags().get(site),open);
         trips.put(t.id,t);
         return t.id;
+    }
+
+    boolean gunShipment(long id) {
+        return id>0 && hasShipment(id,Trophies.YARD) && trips.get(id).gun;
+    }
+
+    void recallGun(BattleMap map,long id,Consumer<String> message) {
+        trophies.release(id);
+        if(!gunShipment(id))return;
+        var t=trips.get(id);
+        t.returning=true;
+        home(t,map);
+        message.accept("Доступ к западному орудию потерян · обоз возвращается без груза");
     }
 
     boolean hasShipment(long id, int site) {
@@ -461,13 +481,19 @@ public final class Convoys {
         weapons = Math.max(0, weapons - soldiers);
     }
 
+    private String label(Trip t) {
+        if(!t.gun)return t.label();
+        if(t.returning)return t.loaded?"Орудийный ствол · "+t.quantity+" материалов":"Возница без орудия";
+        return trophies.gunSeconds()>0?"Разборка орудия · "+trophies.gunSeconds()+" с":"За орудием · западная батарея";
+    }
+
     public List<ru.lastbahmut.transport.PassengerTrip.Vehicle> passengers() {
         var result=new ArrayList<ru.lastbahmut.transport.PassengerTrip.Vehicle>();
         for(var t:trips.values()) if(t.human && !t.aborted && t.leg<t.path.size()) {
             var end=t.path.getLast();
             var next=t.path.get(t.leg);
             float yaw=(float)Math.toDegrees(Math.atan2(t.x-next.x,next.z-t.z));
-            result.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,"Обоз №"+t.id,t.label(),
+            result.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,"Обоз №"+t.id,label(t),
                     t.x,t.z,end.x,end.z,yaw,t.boxes(),t.boxes()>20?.2:.3));
         }
         if(network!=null)network.freight().passengers(result);
@@ -476,7 +502,7 @@ public final class Convoys {
 
     public List<View> view() {
         var views = new ArrayList<View>(trips.size());
-        for (Trip t : trips.values()) views.add(new View(t.id,t.human,t.x,t.z,t.boxes(),t.label()));
+        for (Trip t : trips.values()) views.add(new View(t.id,t.human,t.x,t.z,t.boxes(),label(t)));
         if (network!=null) network.freight().views(views);
         return List.copyOf(views);
     }
@@ -651,6 +677,7 @@ public final class Convoys {
                 t.pressure = danger > 0 ? t.pressure + 1 : 0;
                 if (t.pressure >= 3) { destroy(t.id, depot,message); continue; }
             }
+            if(t.gun && !t.returning && !trophies.gunPickup(front,t.id))recallGun(map,t.id,message);
             if(t.type==Recipe.MILL && !t.returning && map.id().equals("long")
                     && (lostMill || !depot.waiting(t.type) && !depot.millStaffed())) {
                 t.returning=true;
@@ -700,12 +727,14 @@ public final class Convoys {
                 }
                 case SALVAGE -> {
                     if (!t.returning) {
-                        if (++t.loading < 40) continue;
+                        boolean ready=t.gun?trophies.dismantle(front,t.id):++t.loading>=40;
+                        if(!ready)continue;
                         t.crate = trophies.load(front,t.site,t.id,t.human);
                         t.loaded = t.crate != null;
                         t.quantity = t.loaded ? t.crate.quantity : 0;
                         t.returning = true;
                         home(t,map);
+                        if(t.gun && t.loaded)message.accept("Западное орудие разобрано · ствол в обозе №"+t.id);
                         if (t.human && !t.loaded) message.accept("Доступ к трофеям потерян, обоз возвращается");
                         continue;
                     }
@@ -870,6 +899,20 @@ public final class Convoys {
                 else if(!t.returning && (t.loaded || !depot.waiting(t.type) && !pendingMill || !pickups.add(t.type)))
                     throw new IllegalArgumentException("Лишний рейс за партией "+t.type);
             }
+            if(t.gun) {
+                if(!map.id().equals("long") || t.route!=Route.SALVAGE || !t.human || t.site!=Trophies.YARD
+                        || t.loading!=0 || t.loaded && trophies.gun()!=Trophies.Gun.HAULED)
+                    throw new IllegalArgumentException("Повреждён рейс за орудием");
+                if(!t.returning) {
+                    var bay=Trophies.gunBay(map);
+                    var end=t.path.getLast();
+                    boolean reached=t.leg==t.path.size();
+                    if(!trophies.gunPickup(front,t.id) || end.x!=bay.x() || end.z!=bay.z()
+                            || trophies.gunSeconds()>0 && !reached || reached && (t.x!=bay.x() || t.z!=bay.z()))
+                        throw new IllegalArgumentException("Неверная погрузка западного орудия");
+                }
+            } else if(t.route==Route.SALVAGE && t.site==Trophies.YARD && t.loaded && trophies.gunRemoved())
+                throw new IllegalArgumentException("Повторная выдача ящика осадного двора");
             if (t.hasDriver()) count++;
         }
         firstDelivery.validate(depot,map,next,(type,id)->{

@@ -258,9 +258,12 @@ final class Views {
                         member && s.phase==Match.Phase.LOBBY?ru.lastbahmut.campaign.KitChoice.suggest(s.team.entrySet()
                                 .stream().filter(e->!e.getKey().equals(id)).map(e->e.getValue().kit).toList()):"",
                         s.stalled,member?Quartermaster.relief(m,p):List.of(),
-                        enabled?m.campaign.millRepair():null,enabled && Quartermaster.canManage(m,p),council,trophy),
+                        enabled?m.campaign.millRepair():null,enabled && Quartermaster.canManage(m,p),council,trophy,
+                        enabled?m.campaign.yard(id,p.getX(),p.getZ(),Orders.yardEngineer(m,p)):null),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
-                member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
+                member && m.campaign!=null?m.campaign.withdrawalDisplay(
+                        id,enabled && !s.paused && !s.stalled && p.isAlive() && !p.isSpectator()
+                                && (lead || id.equals(s.deputy))):"",
                 s.campaignId,member ? Stations.status(m,p) : "",
                 member && m.campaign!=null ? "Комплекты "+m.campaign.kits()+" · стрелы "+m.campaign.arrows()+
                     (me.basicKit?" · запасной меч":""):"",

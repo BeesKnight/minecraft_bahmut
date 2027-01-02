@@ -144,7 +144,11 @@ public final class FrontClient {
             while (OPEN.consumeClick()) {
                 if(!mc.isWindowActive() || mc.screen!=null || mc.getOverlay()!=null || FieldBindings.blocked(OPEN))continue;
                 var target=board!=null && board.field().casualty()?null:FieldTarget.aimed(mc);
-                if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
+                if(target!=null && target.card().equals("yard")) {
+                    var screen=new OperationsScreen();
+                    screen.select(2);
+                    mc.setScreen(screen);
+                } else if(target!=null && !target.card().isEmpty())Link.command(target.revision(),target.card());
                 else if(!openGun(mc))Link.command(-1,"menu");
             }
             while (MAP.consumeClick()) if(mc.isWindowActive() && !FieldBindings.blocked(MAP))toggle();

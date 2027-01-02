@@ -56,8 +56,22 @@ public final class FireSafety {
 
     /** Only the caller's own observations, publications at their post, and delivered patrol reports. */
     public static boolean reported(List<Dispatch.Spot> visible,List<Campaign.Report> patrols,long now,int x,int z) {
-        return visible.stream().anyMatch(s->s.confirmed(now) && matches(x,z,s.x(),s.z()))
-                || patrols.stream().anyMatch(r->r.patrol() && r.seen()<=now && r.expires()>now && matches(x,z,r.x(),r.z()));
+        return latest(evidence(visible,patrols,now),x,z)!=null;
+    }
+
+    /** Fixed locations only. Never include a scout's identity, note or unpublished reports by others. */
+    public record Fix(int x,int z,long seen,String label) {}
+    public static List<Fix> evidence(List<Dispatch.Spot> visible,List<Campaign.Report> patrols,long now) {
+        var result=new LinkedHashSet<Fix>();
+        for(var s:visible)if(s.confirmed(now))result.add(new Fix(s.x(),s.z(),s.seen(),s.label()));
+        for(var r:patrols)if(r.patrol() && r.seen()<=now && r.expires()>now)
+            result.add(new Fix(r.x(),r.z(),r.seen(),"Дозор · "+r.label()));
+        return List.copyOf(result);
+    }
+
+    public static Fix latest(List<Fix> reports,int x,int z) {
+        return reports.stream().filter(s->matches(x,z,s.x(),s.z()))
+                .max(java.util.Comparator.comparingLong(Fix::seen)).orElse(null);
     }
 
     private static boolean matches(int x,int z,int seenX,int seenZ) {

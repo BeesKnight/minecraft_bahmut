@@ -1,7 +1,5 @@
 package ru.lastbahmut.client;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.IntConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -20,8 +18,7 @@ final class FacilityScreen extends Screen {
     private static final int BRASS=0xffd5a354,BRIGHT=0xffffd78b,WOOD=0xff765530,
         GREEN=0xff203b32,SHADE=0xff111e1b,LEAF=0xff335343,OXIDE=0xff57705c,
         SHEET=0xfff0dfb8,TAN=0xffe6d2a8,PRINT=0xff352e24,FAINT=0xff746344,RULE=0xffc5ac7d;
-    private record Button(int x,int y,int w,int h,Runnable doIt) {}
-    private final List<Button> controls=new ArrayList<>();
+    private final DeskFocus controls=new DeskFocus();
     private final Screen previous;
     private Facility view;
     private Entry selected;
@@ -53,6 +50,7 @@ final class FacilityScreen extends Screen {
     }
     @Override public void renderBackground(GuiGraphics g,int mx,int my,float delta) {}
     @Override protected void init() {
+        controls.reset();
         double physical=minecraft.getWindow().getGuiScale();
         double fit=Math.min((width-8d)/W,(height-8d)/H);
         scale=(float)Math.min(fit,Math.max(1,Math.floor(fit*physical))/physical);
@@ -73,9 +71,9 @@ final class FacilityScreen extends Screen {
         else choose(active);
         first=Math.clamp(first,0,Math.max(0,view.entries().size()-VISIBLE));
         pending=0;
-        // The current frame remains clickable between the snapshot and the next render.
-        // Invalidate only when the selection or available actions have actually changed.
-        if(active==null)controls.clear();
+        // A permission change may disable an action even when its row still exists.
+        if(active==null)controls.reset();
+        else controls.invalidate();
     }
     private void choose(Entry e) {
         selected=e;edited=false;
@@ -83,12 +81,9 @@ final class FacilityScreen extends Screen {
         if(b==null)return;
         crew=b.workers();dest=b.destination();batches=b.workers()==0 && b.orders()==0?1:b.orders();priority=b.priority();
     }
-    private boolean area(int x,int y,int w,int h,Runnable action) {
-        if(action!=null)controls.add(new Button(x,y,w,h,action));
-        return hit(mx,my,x,y,w,h);
-    }
     private void key(int x,int y,int w,int h,String label,boolean primary,Runnable action) {
-        boolean on=area(x,y,w,h,action) && action!=null;
+        controls.add(selected.id()+"/"+label,x,y,w,h,action);
+        boolean on=action!=null && hit(mx,my,x,y,w,h);
         int fill=action==null?SHADE:primary?(on?BRIGHT:BRASS):on?OXIDE:LEAF;
         panel(g,x,y,w,h,fill,on?BRIGHT:primary?WOOD:OXIDE);
         if(primary && action!=null)box(g,x+1,y+1,w-2,1,BRIGHT);
@@ -99,10 +94,11 @@ final class FacilityScreen extends Screen {
         int n=view.entries().size();
         text(g,selected.batch()!=null?"ПРОДУКЦИЯ":"ДЕЙСТВИЯ",20,64,BRIGHT);
         end(g,(first+1)+"–"+Math.min(n,first+VISIBLE)+" / "+n,189,64,SOFT);
-        for(int i=first;i<Math.min(n,first+VISIBLE);i++) {
+        for(int i=0;i<n;i++) {
             var e=view.entries().get(i);
             int y=79+(i-first)*24;
-            boolean hot=area(15,y,179,23,()->choose(e));
+            if(!controls.row(e.id(),i,first,VISIBLE,15,y,179,23,()->choose(e)))continue;
+            boolean hot=hit(mx,my,15,y,179,23);
             boolean current=selected==e;
             box(g,15,y,179,23,current?LEAF:hot?GREEN:SHADE);
             box(g,15,y,3,23,current?BRASS:hot?OXIDE:SHADE);
@@ -198,7 +194,7 @@ final class FacilityScreen extends Screen {
     }
 
     @Override public void render(GuiGraphics graphics,int x,int y,float delta) {
-        g=graphics;controls.clear();
+        g=graphics;controls.invalidate();
         mx=(int)(x/scale)-left;my=(int)(y/scale)-top;
         box(g,0,0,width,height,0x91070e0a);
         g.pose().pushPose();g.pose().scale(scale,scale,1);g.pose().translate(left,top,0);
@@ -219,20 +215,28 @@ final class FacilityScreen extends Screen {
         end(g,"Резерв  "+view.reserve(),467,31,PAPER);
         key(481,16,27,24,previous==null?"×":"←",false,this::onClose);
         list();ledger();
-        String hint=selected.batch()==null?"Esc  ·  Закрыть":"Shift +/−  ·  По 10 партий       Esc  ·  Закрыть";
-        if(previous!=null)hint="Штабной телеграф     Esc  ·  К карте";
+        SupplyInput.outline(g,controls);
+        String hint="Tab / Shift+Tab · выбрать    Enter / пробел · нажать    "+
+                (selected.batch()==null?"":"Shift +/− · по 10    ")+(previous==null?"Esc · закрыть":"Esc · к карте");
         text(g,fit(until>System.currentTimeMillis()?toast:hint,491),17,305,until>System.currentTimeMillis()?BRIGHT:SOFT);
         g.pose().popPose();
     }
+
+    @Override public boolean keyPressed(int key,int scan,int mods) {
+        return SupplyInput.key(this,controls,key,scan,mods,n->first=n) || super.keyPressed(key,scan,mods);
+    }
+
+    @Override public boolean keyReleased(int key,int scan,int mods) {
+        controls.release(SupplyInput.local(key));
+        return super.keyReleased(key,scan,mods);
+    }
+
     @Override public boolean mouseClicked(double x,double y,int button) {
-        if(button!=0)return false;
-        for(var b:controls)if(hit(x/scale-left,y/scale-top,b.x,b.y,b.w,b.h)) {
-            b.doIt.run();
-            return true;
-        }
-        return false;
+        return button==0 && SupplyInput.active(this) && controls.click(x/scale-left,y/scale-top);
     }
     @Override public boolean mouseScrolled(double x,double y,double horizontal,double vertical) {
+        if(!SupplyInput.active(this))return false;
+        controls.reset();
         first=Math.clamp(first-(int)Math.signum(vertical),0,Math.max(0,view.entries().size()-VISIBLE));
         return true;
     }

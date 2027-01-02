@@ -192,7 +192,9 @@ final class FieldWorks {
         }
         var batteries=siege.batteries(p,m,sites);
         return new Board.Workshop(plots(defenders),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
-                siege.report(m.time()),batteries.guns(),nearby(p,m),stake,batteries.allies());
+                siege.report(m.time()),batteries.guns(),nearby(p,m),stake,batteries.allies(),
+                batteries.guns().isEmpty()?List.of():ru.lastbahmut.siege.FireSafety.evidence(
+                        m.s.intel.visible(Match.id(p),m.time()),c.reports(),m.time()));
     }
     private String stock(ServerPlayer p,Match m,String[] args) {
         if(args.length!=4 || !designer(p,m))return "Пополнение склада доступно командиру или инженеру.";
@@ -277,7 +279,7 @@ final class FieldWorks {
                 case "plan" -> approve(level,player,m,args,false);
                 case "works" -> manage(level,player,m,args);
                 case "fire" -> siege.execute(level,player,m,args,sites);
-                case "repair" -> args.length==1 ? repair(player,m,kit) : "Встаньте рядом с местом ремонта.";
+                case "repair" -> args.length==1 ? repair(player,m,kit) : refill(player,m,kit,args);
                 default -> "Неизвестный приказ строителям.";
             };
         } catch (NumberFormatException e) {
@@ -574,6 +576,32 @@ final class FieldWorks {
         return null;
     }
 
+    int refill(ServerPlayer p,Match m,Site site,int supply) {
+        if(supply<=0 || site.plan.kind()!=Kind.GUN || !site.complete || site.health!=Kind.GUN.maxHealth
+                || site.distance(p)>64 || site.ammunition>=6 || m.campaign.withdrawal().closed(site.plan.x(),site.plan.z()))
+            return 0;
+        for(var job:jobs)if(job.site>=0 && sites.get(job.site)==site)return 0;
+        return Math.min(6-site.ammunition,supply);
+    }
+    private String refill(ServerPlayer p,Match m,String kit,String[] args) {
+        if(args.length!=4 || !args[1].equals("gun"))return "Укажите /lb repair gun номер количество";
+        if(!kit.equals("engineer") || p.isPassenger() || m.s.transport.aboard(p))return "Нужен инженер на земле.";
+        int key=Integer.parseInt(args[2]), amount=Integer.parseInt(args[3]);
+        for(int i=0;i<sites.size();i++) {
+            var site=sites.get(i);
+            if(site.key!=key)continue;
+            int supply=m.campaign.logistics().accessibleBatch(site.plan.x(),site.plan.z(),Item.SHELLS,24);
+            if(amount<=0 || refill(p,m,site,supply)!=amount)
+                return "Проверьте доступ, боекомплект и расстояние до орудия.";
+            var job=new WorkOrder(++nextOrder,i,REPAIR,3,amount,Match.id(p));
+            job.refill=amount;
+            jobs.add(job);
+            jobs.sort(WorkOrder.ORDER);
+            return "Пополнение батареи №"+key+" · до "+amount+" снар. Держите топор и ПКМ у орудия.";
+        }
+        return "Нет такой батареи.";
+    }
+
     private String repair(ServerPlayer p,Match m,String kit) {
         boolean engineer=kit.equals("engineer");
         var bridge=m.map.point("bridge");
@@ -704,7 +732,7 @@ final class FieldWorks {
             boolean needsEngineer=site==null || site.complete;
             if(!needsEngineer && site.progress==null)site.progress=new Construction();
             for (String id:job.workers) {
-                var p=level.getServer().getPlayerList().getPlayer(java.util.UUID.fromString(id));
+                if(!(level.getEntity(java.util.UUID.fromString(id)) instanceof ServerPlayer p))continue;
                 if (!available(level,p,m) || p.distanceToSqr(x+0.5,64,z+0.5)>(site==null?144:64)) continue;
                 if(!crew.working(id,now,job.id) || FieldUse.busy(p) || p.isShiftKeyDown()
                         || !p.getMainHandItem().is(digging?Items.IRON_SHOVEL:Items.IRON_AXE))continue;

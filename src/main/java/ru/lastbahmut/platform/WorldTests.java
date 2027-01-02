@@ -198,7 +198,14 @@ public final class WorldTests {
                 test.assertTrue(m.s.works.siege.summary().endsWith("полёте 1"),"No shell in flight");
                 m.s.works.clear();
                 m.restore(m.bytes());
+                var selected=m.s.works.workshop(player,m).guns().getFirst();
+                test.assertTrue(selected.mission()>0 && selected.canCancel() && !selected.canFire() &&
+                        selected.remaining()==1,"Lost mission on reload");
                 Orders.execute(level,player,m,"fire cancel");
+                Orders.execute(level,ally,m,"fire cancel "+selected.mission());
+                test.assertTrue(m.s.works.workshop(player,m).guns().getFirst().mission()==selected.mission(),
+                        "Cancelled without ID or with wrong authority");
+                Orders.execute(level,player,m,"fire cancel "+selected.mission());
             }
         }
         test.assertTrue(m.s.works.siege.smoke(109,203),"Restored shell did not land");
@@ -206,6 +213,29 @@ public final class WorldTests {
                 "Duplicate shot, or cancellation lost");
         m.s.works.clear();
         System.out.println("LB-BUILD PASS authorization + payment + crew + restore + flight + smoke + cancellation");
+        var first=new FieldWorks.Site(new Blueprint(Blueprint.Kind.GUN,109,153,0,1));
+        var second=new FieldWorks.Site(new Blueprint(Blueprint.Kind.GUN,121,153,0,1));
+        var pair=java.util.List.of(first,second);
+        first.key=16;
+        second.key=42;
+        var siege=new Siege();
+        var original=player.position();
+        for(var site:pair) {
+            site.complete=true;
+            site.health=site.plan.kind().maxHealth;
+            site.ammunition=6;
+            player.setPos(site.plan.x()+2,64,site.plan.z());
+            var reply=siege.execute(level,player,m,("fire 109 203 smoke 3 10 "+site.key).split(" "),pair);
+            test.assertTrue(reply.startsWith("Огневая задача"),"Two guns: "+reply);
+        }
+        var card=siege.batteries(player,m,pair).guns().getFirst();
+        test.assertTrue(card.id()==42 && card.remaining()==3 && card.mission()==2 && card.canCancel(),"Wrong selected card");
+        for(int i=0;i<2;i++)siege.execute(level,player,m,("fire cancel "+card.mission()).split(" "),pair);
+        var guns=siege.batteries(player,m,pair).guns();
+        test.assertTrue(guns.getFirst().mission()==0 && guns.getLast().mission()==1 && guns.getLast().remaining()==3,
+                "Cancellation moved between batteries");
+        player.setPos(original);
+        System.out.println("LB-SALVO PASS two batteries, mission ID, rights, repeat and remaining rounds");
     }
 
     private static void stakeControls(GameTestHelper test,Match m,FakePlayer player,FakePlayer other) {
@@ -512,6 +542,102 @@ public final class WorldTests {
         test.assertTrue(c.logistics().store(target).goods().getOrDefault(ru.lastbahmut.economy.Depot.Item.FOOD,0)==150,
                 "Moved cargo missing or duplicated");
         System.out.println("LB-TRANSFER PASS deputy, denied replay, physical handoff after reload, 150 rations received");
+        var actor=Match.id(deputy);
+        var base="withdraw base "+target+" 0 90 0";
+        if(c.withdrawal().active()) {
+            test.assertTrue(Orders.execute(world,deputy,m,base).contains("действующий приказ") &&
+                    c.withdrawal().preview(actor,c.ticks())==null,"Preview while tow in progress");
+            for(int i=0;i<3600 && c.withdrawal().active();i++)c.tick(party,java.util.List.of());
+        }
+        var text=Orders.execute(world,deputy,m,base);
+        var quote=c.withdrawal().preview(actor,c.ticks());
+        test.assertTrue(quote!=null && c.logistics().open(target) && c.withdrawal().preview(Match.id(captain),c.ticks())==null,
+                "Non-personal or instant closure: "+text);
+        Orders.execute(world,captain,m,"withdraw "+quote.confirm());
+        Orders.execute(world,deputy,m,"withdraw "+quote.dismiss());
+        Orders.execute(world,deputy,m,"withdraw "+quote.confirm());
+        test.assertTrue(c.logistics().open(target),"Wrong participant or withdrawn quote closed a base");
+        Orders.execute(world,deputy,m,base);
+        var stale=c.withdrawal().preview(actor,c.ticks());
+        c.disconnected(actor);
+        Orders.execute(world,deputy,m,"withdraw "+stale.confirm());
+        test.assertTrue(c.logistics().open(target),"Pre-disconnect quote was valid");
+        Orders.execute(world,deputy,m,base);
+        var last=c.withdrawal().preview(actor,c.ticks());
+        var close="withdraw "+last.confirm();
+        var result=Orders.execute(world,deputy,m,close);
+        test.assertTrue(!c.logistics().open(target) && Orders.execute(world,deputy,m,close).contains("Нет вашего"),
+                "No single-use departure: "+result);
+        System.out.println("LB-BASE PASS separate preview, authority, dismissal, disconnect, confirmation, replay");
+    }
+
+    private static void westernGun(GameTestHelper test) {
+        var world=test.getLevel();
+        var player=passenger(test,"Yard");
+        var id=Match.id(player);
+        var m=winterParty(player,passenger(test,"Reserve"));
+        var c=m.campaign;
+        var flag=m.map.flags().get(25);
+        var gun=m.map.point("gunWest");
+        var barrel=new BlockPos(gun.x(),66,gun.z());
+        var latch=barrel.offset(3,-1,0);
+        buildArea(world,m,390,405,4192,4208);
+        test.assertTrue(world.getBlockState(barrel).is(Blocks.IRON_BLOCK) && !world.getBlockState(latch).isAir()
+                && Recon.landmark(m,barrel)!=null,"Missing original western battery");
+        c.skipPreparation();
+        player.setPos(flag.x(),64,flag.z());
+        m.s.team.get(id).kit="engineer";
+        var post=java.util.List.of(new Campaign.Player(id,flag.x(),flag.z(),true));
+        for(int i=0;i<1700;i++) {
+            if(i%20==0)for(var unit:c.units())if(!unit.human() && Math.hypot(unit.x()-flag.x(),unit.z()-flag.z())<25)
+                c.killed(unit.id());
+            if(i==1400)Orders.execute(world,player,m,"inspect");
+            c.tick(post,java.util.List.of());
+        }
+        test.assertTrue(c.spoils().checked(25),"Yard not inspected");
+        player.setPos(gun.x()+5,64,gun.z());
+        var near=java.util.List.of(new Campaign.Player(id,player.getX(),player.getZ(),true));
+        c.tick(near,java.util.List.of());
+        m.s.team.get(id).kit="archer";
+        Orders.execute(world,player,m,"yard disable");
+        test.assertTrue(Views.forPlayer(player,m).field().yard().offer()==0,"Wrong class got an offer");
+        m.s.team.get(id).kit="engineer";
+        String answer=Orders.execute(world,player,m,"yard disable");
+        var proposal=Views.forPlayer(player,m).field().yard();
+        test.assertTrue(proposal.disable() && !proposal.haul() && proposal.offer()>0,"Yard controls: "+answer);
+        String confirm="yard confirm "+proposal.offer();
+        Orders.execute(world,player,m,confirm);
+        test.assertTrue(Orders.execute(world,player,m,confirm).contains("изменён"),"Confirmed twice");
+        for(int i=0;i<240;i++) {
+            if(i==118) {
+                m.restore(m.bytes());
+                c=m.campaign;
+            }
+            test.assertTrue(!c.yardGunRemoved(),"Gun gone early");
+            c.spoils().gunCrew(actor->actor.equals(id) && Orders.yardEngineer(m,player));
+            c.tick(near,java.util.List.of());
+        }
+        test.assertTrue(c.yardGunRemoved() && !c.enemyFireReady(),"Lost progress on gun");
+        m.restore(m.bytes());
+        m.s.terrain.bind(world);
+        try {
+            m.s.terrain.reconcile(world);
+            test.assertTrue(m.s.works.siege.projectYard(world,m),"Partial projection of gun");
+            test.assertTrue(world.getBlockState(barrel).isAir() && world.getBlockState(latch).isAir()
+                    && world.getBlockState(barrel.below(3)).is(Blocks.SPRUCE_PLANKS)
+                    && world.getBlockState(new BlockPos(395,64,4200)).is(Blocks.BROWN_CARPET),
+                    "Gun, adjacent chunk or platform diverged");
+            test.assertTrue(Recon.landmark(m,barrel)==null &&
+                    Recon.landmark(m,new BlockPos(612,66,4200))!=null,"Invalid battery spotting");
+            var snapshot=m.bytes();
+            Battlefield.detach(world);
+            world.setBlock(barrel,Blocks.IRON_BLOCK.defaultBlockState(),2);
+            m.restore(snapshot);
+            m.s.terrain.bind(world);
+            m.s.terrain.reconcile(world);
+            test.assertTrue(world.getBlockState(barrel).isAir(),"Reload resurrected the gun");
+        } finally { Battlefield.detach(world); }
+        System.out.println("LB-YARD PASS class, preview, duplicate, 240 ticks, two chunks, contacts and replay");
     }
 
     private static void tower(GameTestHelper test) {
@@ -596,7 +722,11 @@ public final class WorldTests {
         var actor=java.util.List.of(new Campaign.Player(id,250,50,false));
         c.tick(actor,java.util.List.of());
         // A six-player replacement load cannot unload at the small bunker.
-        var redirect=c.withdraw(id,new String[]{"withdraw","base","0","2","10","0"});
+        c.commanders(id,"");
+        c.withdraw(id,new String[]{"withdraw","base","0","2","10","0"});
+        var quote=c.withdrawal().preview(id,c.ticks());
+        test.assertTrue(quote!=null && c.logistics().open(0),"Preview closed the warehouse or was missing");
+        var redirect=c.withdraw(id,("withdraw "+quote.confirm()).split(" "));
         test.assertTrue(!c.logistics().open(0) && !c.withdrawal().active(),"No redirection: "+redirect);
         for(var unit:c.units())c.killed(unit.id());
         while(c.reserve()>0)test.assertTrue(c.respawn(),"No reserve spending before rally");
@@ -912,6 +1042,7 @@ public final class WorldTests {
             }
         truce(test);
         tower(test);
+        westernGun(test);
         cargoTransfer(test);
         milling(test);
         rally(test);
@@ -1099,6 +1230,36 @@ public final class WorldTests {
             m.s.works.tick(world,m);
         }
         test.assertTrue(m.s.works.workshop(rider,m).guns().getFirst().ammo()==5,"Dismounted operator did not resume the shot");
+        var network=m.campaign.logistics();
+        var rounds=ru.lastbahmut.economy.Depot.Item.SHELLS;
+        int store=network.create(x+13,z,8);
+        test.assertTrue(store>0 && network.deposit(store,java.util.Map.of(rounds,3)) &&
+                network.reserve(store,java.util.Map.of(rounds,2)),"Cannot stock field magazine");
+        m.s.team.get(id).kit="engineer";
+        var gun=m.s.works.workshop(rider,m).guns().getFirst();
+        test.assertTrue(gun.refill()==1 && gun.supply()==1,"Incorrect free supply: "+gun);
+        String reload="repair gun "+gun.id()+" 1";
+        Orders.execute(world,rider,m,"repair gun "+gun.id()+" 2");
+        Orders.execute(world,rider,m,"repair gun 9999 1");
+        rider.setPos(x+12,64,z);
+        Orders.execute(world,rider,m,reload);
+        rider.setPos(x+5.5,64,z+.5);
+        test.assertTrue(m.s.works.queue(2).isEmpty(),"Bad refill cost, target or range");
+        String accepted=Orders.execute(world,rider,m,reload);
+        Orders.execute(world,rider,m,reload);
+        test.assertTrue(m.s.works.queue(2).size()==1,"Duplicate reload: "+accepted);
+        rider.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,new ItemStack(Items.IRON_AXE));
+        rider.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,ItemStack.EMPTY);
+        for(int i=0;i<240 && !m.s.works.queue(1).isEmpty();i++) {
+            m.s.works.labor(rider,m,true);
+            m.s.works.tick(world,m);
+            m.campaign.tick(here,java.util.List.of());
+        }
+        m.s.works.labor(rider,m,false);
+        test.assertTrue(m.s.works.workshop(rider,m).guns().getFirst().ammo()==6 &&
+                network.store(store).goods().get(rounds)==2 && network.available(store).getOrDefault(rounds,0)==0,
+                "Refill payment or labor failed: "+m.s.works.queue(1));
+        System.out.println("LB-REFILL PASS selected battery, local stock, reserve protected, one round paid");
         m.s.works.clear();
         m.s.transport.clear();
         Participants.leave(rider);

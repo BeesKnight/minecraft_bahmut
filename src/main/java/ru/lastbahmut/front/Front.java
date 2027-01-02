@@ -63,6 +63,10 @@ public final class Front {
             started = 0;
         }
 
+        private String magnetName() {
+            return MagnetRoom.of(id).title+(owner==HUMAN?" · наша крепость":" · крепость противника");
+        }
+
         private void advance(long now, Consumer<String> message) {
             disputed=human>0 && mob>0;
             if (disabled) return;
@@ -73,7 +77,7 @@ public final class Front {
                 else if (mobCan && human == 0) challenger = MOB;
                 else return;
                 started = now;
-                if (magnet) message.accept("Тревога у магнетита " + id + " (" + x + ", " + z + ")");
+                if (magnet) message.accept("Тревога у магнетита · " + magnetName() + " (" + x + ", " + z + ")");
             }
             if (!(challenger == HUMAN ? humanCan : mobCan)) {
                 if (!magnet && plant < PLANT) reset();
@@ -93,7 +97,7 @@ public final class Front {
             if (magnet) {
                 disabled = true;
                 supplied = false;
-                message.accept("Отключён магнетит " + id);
+                message.accept("Отключён магнетит · " + magnetName());
             } else {
                 owner = challenger;
                 captured = now;
