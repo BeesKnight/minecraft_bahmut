@@ -1867,6 +1867,70 @@ public final class WorldTests {
         System.out.println("LB-MAIL PASS private + flight + inbox + publish + forecast + quick report + hand delivery at broken loft");
     }
 
+    private static void lobbyDisconnect(GameTestHelper test) {
+        var world=test.getLevel();
+        var m=new Match();
+        m.s.profile="blitz";
+        m.map=BattleMap.load(m.s.profile);
+        m.s.mapVersion=m.map.version();
+        m.s.phase=Match.Phase.LOBBY;
+        var chief=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"LobbyChief"));
+        var deputy=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"LobbyDeputy"));
+        var scout=new FakePlayer(world,new GameProfile(UUID.randomUUID(),"LobbyScout"));
+        var players=java.util.List.of(chief,scout,deputy);
+        var home=m.map.spawn(true);
+        var leader=Match.id(chief);
+        var other=Match.id(deputy);
+        m.s.leader=leader;
+        for(var player:players) {
+            player.setPos(home.x()+.5,home.y(),home.z()+.5);
+            world.addNewPlayer(player);
+            player.getInventory().add(new ItemStack(Items.EMERALD,7));
+            player.inventoryMenu.setCarried(new ItemStack(Items.DIAMOND,2));
+            Orders.execute(world,player,m,"join");
+        }
+        Orders.execute(world,chief,m,"deputy LobbyDeputy");
+        Orders.execute(world,chief,m,"ready yes");
+        Orders.execute(world,deputy,m,"ready yes");
+        Orders.execute(world,chief,m,"start");
+        test.assertTrue(!m.active(),"Unready player must prevent departure while connected");
+        chief.inventoryMenu.setCarried(new ItemStack(Items.PAPER,3));
+        test.assertTrue(MatchServer.logoutLobby(m,chief) && m.s.leader.equals(other) && m.s.deputy.isEmpty()
+                && !m.s.team.containsKey(leader) && Participants.enrolled(chief)
+                && chief.inventoryMenu.getCarried().isEmpty(),"Ready host kept a seat, lost HOME or left no successor");
+        test.assertTrue(MatchServer.logoutLobby(m,scout) && !MatchServer.logoutLobby(m,scout)
+                && m.s.revision==2 && m.s.team.size()==1 && m.s.departed.isEmpty(),
+                "Disconnected scout blocked departure or earned free reinforcement");
+        m.restore(m.bytes());
+        test.assertTrue(MatchServer.returnOrResume(world,m,scout)==null && !Participants.enrolled(scout)
+                && scout.getInventory().countItem(Items.EMERALD)==7,"Lobby reconnect failed to restore HOME");
+        Orders.execute(world,scout,m,"join");
+        test.assertTrue(!m.s.team.get(Match.id(scout)).ready,"Rejoin silently signed the player in");
+        Orders.execute(world,scout,m,"leave");
+        Orders.execute(world,deputy,m,"start");
+        test.assertTrue(m.active() && m.s.leader.equals(other) && m.s.team.size()==1
+                && m.campaign.solo()!=null && m.s.departed.isEmpty(),"Offline seat survived the checkpoint");
+        test.assertTrue(MatchServer.returnOrResume(world,m,chief)==null && !Participants.enrolled(chief)
+                && chief.getInventory().countItem(Items.EMERALD)==7 && chief.inventoryMenu.getCarried().is(Items.DIAMOND)
+                && chief.inventoryMenu.getCarried().getCount()==2,"Late login lost HOME or retained lobby equipment");
+        int reserve=m.campaign.reserve();
+        Orders.execute(world,deputy,m,"pause on");
+        Orders.execute(world,chief,m,"join");
+        test.assertTrue(m.s.paused && !MatchServer.logoutLobby(m,deputy) && m.s.team.containsKey(other)
+                && !m.s.team.containsKey(leader) && m.campaign.reserve()==reserve,"Lobby rules affected a paused game");
+        Orders.execute(world,deputy,m,"pause off");
+        Orders.execute(world,chief,m,"join");
+        Orders.execute(world,chief,m,"join");
+        test.assertTrue(m.s.team.containsKey(leader) && m.campaign.reserve()==reserve-1
+                && m.s.leader.equals(other) && !MatchServer.logoutLobby(m,chief),
+                "Former lobby host returned for free, paid twice or reclaimed command");
+        for(var player:players) {
+            Orders.execute(world,player,m,"leave");
+            world.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        }
+        System.out.println("LB-LOBBY PASS unready logout + ready host + succession + HOME + late reinforcement");
+    }
+
     private static void care(GameTestHelper test, Match m) {
         var world = test.getLevel();
         var medic = new FakePlayer(world,new GameProfile(UUID.randomUUID(),"Medic"));
@@ -2033,6 +2097,7 @@ public final class WorldTests {
             training.s.mapVersion = map.version();
             training.s.profile = "mill";
             care(test,training);
+            lobbyDisconnect(test);
             var field = new Match();
             field.map=BattleMap.load("blitz");
             field.s.profile="blitz";

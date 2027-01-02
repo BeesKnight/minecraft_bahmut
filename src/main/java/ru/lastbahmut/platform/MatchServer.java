@@ -308,8 +308,7 @@ public final class MatchServer {
         var level = p.serverLevel().getServer().getLevel(FRONT);
         if (level == null) return;
         var m = Match.of(level);
-        if (Participants.enrolled(p) && (!m.s.team.containsKey(Match.id(p)) || p.serverLevel()!=level)) Participants.leave(p);
-        var member=m.s.team.get(Match.id(p));
+        var member=returnOrResume(level,m,p);
         if(member!=null && !Participants.reconcile(level,p,member) && member.needsRestore)
             tell(p,message("arrival.restore"));
         if(p.serverLevel()==level) {
@@ -321,9 +320,20 @@ public final class MatchServer {
         Link.send(p,live,member!=null && m.s.paused);
         if(member!=null && !member.needsRestore && p.serverLevel()==level)welcome(p,live);
     }
+    static Match.Member returnOrResume(ServerLevel level,Match m,ServerPlayer p) {
+        var member=m.s.team.get(Match.id(p));
+        if (Participants.enrolled(p) && (member==null || p.serverLevel()!=level)) Participants.leave(p);
+        return member;
+    }
+
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer p) || !p.level().dimension().equals(FRONT)) return;
-        var m = Match.of(p.serverLevel());
+        if (!(event.getEntity() instanceof ServerPlayer p))return;
+        LAST_INPUT.remove(p);
+        // The host can still be in the source dimension while preparing the map.
+        var level=p.serverLevel().getServer().getLevel(FRONT);
+        if(level==null)return;
+        var m=Match.of(level);
+        if(logoutLobby(m,p) || p.serverLevel()!=level)return;
         m.s.works.labor(p,m,false);
         if(m.s.paused)m.s.transport.suspend(p);
         else m.s.transport.disconnect(p.serverLevel(),p,m);
@@ -333,8 +343,18 @@ public final class MatchServer {
             if(Participants.enrolled(p) && !member.needsRestore)Participants.capture(p,member);
             m.checkpoint();
         }
-        LAST_INPUT.remove(p);
     }
+
+    static boolean logoutLobby(Match m,ServerPlayer p) {
+        if(!m.leaveLobby(Match.id(p)))return false;
+        // Don't teleport a closing connection. Remove temporary gear (including cursor
+        // and crafting slots) before vanilla can drop it. HOME is restored on login.
+        if(Participants.enrolled(p))Participants.clearLoadout(p);
+        m.s.revision++;
+        m.checkpoint();
+        return true;
+    }
+
     private static void stop(ServerStoppingEvent event) {
         channels = Map.of();
         Stations.clear();
