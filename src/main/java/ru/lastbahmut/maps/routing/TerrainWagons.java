@@ -55,7 +55,8 @@ public final class TerrainWagons implements WagonRoute {
     }
 
     private boolean storm(long tick) {
-        return navigation.map().id().equals("long") && Winter.at(tick).now()==Winter.Weather.BLIZZARD;
+        return navigation.map().id().equals("long")
+                && Winter.at(tick,navigation.weatherMode()).now()==Winter.Weather.BLIZZARD;
     }
 
     private static double weather(int z) {

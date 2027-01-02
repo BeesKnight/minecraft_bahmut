@@ -216,7 +216,7 @@ final class WalkGrid {
     }
 
     private Column fixed(int n) { return edits.isEmpty()?base.get(n):edits.getOrDefault(n,base.get(n)); }
-    private void invalidate() {
+    void invalidate() {
         version++;
         observations.clear();
         samples.clear();
