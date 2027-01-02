@@ -149,6 +149,7 @@ public final class TerrainWorksGame {
                 && damagedRun.movingTicks()>pavedRun.movingTicks()
                 && repairedRun.movingTicks()==pavedRun.movingTicks(),"Road did not change travel time");
         TerrainImpactGame.run(test,level,m);
+        new GateRepairGame(test,m).run();
         System.out.println("LB-TERRAIN PASS actual crew + shipment + restore + damage + repair "+detour+" -> "+paved);
     }
 
