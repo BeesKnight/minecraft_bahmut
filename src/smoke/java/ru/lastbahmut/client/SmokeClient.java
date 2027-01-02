@@ -110,6 +110,21 @@ public final class SmokeClient {
         Screenshot.grab(mc.gameDirectory,PROFILE+"-"+suffix+"-check.png",mc.getMainRenderTarget(),
                 msg->System.out.println("LB-CHECK "+msg.getString()));
     }
+    // A board update can invalidate the previous frame before ClientTickEvent.Post.
+    // Send both keys against the freshly rendered controls, with normal focus checks.
+    @SubscribeEvent
+    public static void logisticsFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Post event) {
+        if(stage!=42 || ticks<wait)return;
+        var mc=Minecraft.getInstance();
+        if(!(mc.screen instanceof LogisticsScreen s) || !SupplyInput.active(s))return;
+        shot(mc,"logistics");
+        tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
+        tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+        if(!(mc.screen instanceof OperationsScreen))
+            throw new IllegalStateException("First keyboard control did not return to headquarters");
+        System.out.println("LB-STORES-KEYS PASS Tab and Enter returned to headquarters");
+        step(43);
+    }
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
         if (PROFILE==null || PROFILE.equals("assault") || stage==99) return;
@@ -905,13 +920,9 @@ public final class SmokeClient {
                 step(42);return;
             }
             case 42 -> {
-                if(!(mc.screen instanceof LogisticsScreen s))throw new IllegalStateException("Missing logistics screen");
-                shot(mc,"logistics");
-                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
-                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
-                if(mc.screen==s)throw new IllegalStateException("First keyboard control did not return to headquarters");
-                System.out.println("LB-STORES-KEYS PASS Tab and Enter returned to headquarters");
-                step(43);return;
+                if(ticks>wait+120)throw new IllegalStateException("No active logistics frame, screen="+mc.screen+
+                        ", focused="+mc.isWindowActive());
+                return;
             }
             case 43 -> {
                 if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Cannot return to headquarters");
