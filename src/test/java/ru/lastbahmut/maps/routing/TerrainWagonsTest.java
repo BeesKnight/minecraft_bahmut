@@ -56,6 +56,30 @@ class TerrainWagonsTest {
         }
     }
 
+    @Test void adjacentWestPostsAreReachableWithEverySectorSupplied() {
+        var start=new Stop(140.5,2195.5);
+        var end=new Stop(140.5,2695.5);
+        nav.bridge(true);
+        PassengerRoad.Route route=null;
+        for(int i=0;i<64 && route==null;i++) {
+            nav.advance();
+            var board=new PassengerRoad(map,start.x(),start.z(),true,false,
+                    slot->true,slot->false,0,(a,b)->true,roads);
+            route=board.route(end);
+        }
+        assertNotNull(route,"A neighbouring stop must not wait for the full front");
+        assertEquals(603,route.ticks());
+        var trip=PassengerTrip.scheduled(map,nav,start.x(),start.z(),route,"west",List.of(),-1);
+        assertNotNull(trip);
+        for(int tick=0;tick<route.ticks();tick++) {
+            nav.advance();
+            assertEquals(tick+1==route.ticks()?PassengerTrip.Result.ARRIVED:PassengerTrip.Result.MOVING,
+                    trip.advance(map,nav,true,null,(x,z)->true,(x,z)->true,tick,roads));
+            assertEquals(start.x(),trip.x(),1e-8);
+        }
+        assertEquals(end.z(),trip.z(),1e-8);
+    }
+
     @Test void firstPollOfALongRouteWaitsUntilSearchFinishes() {
         var start = new Stop(500.5,100.5);
         var end = new Stop(500.5,4900.5);
