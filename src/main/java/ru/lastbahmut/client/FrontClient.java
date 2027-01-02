@@ -222,6 +222,7 @@ public final class FrontClient {
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
             board = update;
+            OrderWheel.progress.bind(board);
             FieldTarget.receiveUnits(board,board.visibleSquads());
             FrontHistory.record(board);
             OrderWheel.check(mc);

@@ -6,6 +6,7 @@ import ru.lastbahmut.api.Board;
 import ru.lastbahmut.client.desk.DeskPage;
 import ru.lastbahmut.client.desk.DeskOrders;
 import ru.lastbahmut.client.desk.DeskSubmission;
+import ru.lastbahmut.client.orders.OrderProgress;
 import ru.lastbahmut.client.desk.FrontHistory;
 import static ru.lastbahmut.client.ui.Texts.get;
 import ru.lastbahmut.military.CommandPlan;
@@ -280,7 +281,7 @@ final class CommandPanel {
         var mark=object;
         var field=board.field();
         boolean mill=board.profile().equals("mill");
-        wrap(mark.label(),PAPER);
+        wrap(SoloHud.markLabel(mark),PAPER);
         line(get("desk.label.position"),mark.x()+" / "+mark.z(),GOLD);
         if(mill) {
             tile(0,1,get("desk.label.route"),PRIMARY,()->screen.select(2));
@@ -700,16 +701,16 @@ final class CommandPanel {
         if(!ids.isEmpty()) {
             var detail=board.field().commands().get(id);
             if(detail!=null) {
-                String group=get("desk.label.squad")+id;
+                String group=OrderWheel.squadName(id);
                 if(ranks!=null && ranks.escort()==id)group+=get("desk.label.guard");
                 line(group,detail.present()+" / "+detail.initial(),SEA);
                 var progress=OrderWheel.progress.at(board,id);
                 if(progress!=null && !detail.demobilizing()) {
-                    boolean blocked=progress.progress()==ru.lastbahmut.client.orders.OrderProgress.Progress.BLOCKED;
-                    wrap(progress.summary(),blocked?RED:SEA);
-                    String reason=progress.reason();
+                    boolean blocked=progress.progress()==CommandPlan.Progress.BLOCKED;
+                    wrap(OrderProgress.summary(progress),blocked?RED:SEA);
+                    String reason=OrderProgress.reason(progress);
                     if(!reason.isEmpty())wrap(reason,GOLD);
-                    if(section==1)wrap(progress.location(),SOFT);
+                    if(section==1)wrap(OrderProgress.location(progress),SOFT);
                 }
             } else if(!picked.isEmpty()) {
                 line(all?get("desk.label.mobile_group"):get("desk.label.selected")+picked.size(),

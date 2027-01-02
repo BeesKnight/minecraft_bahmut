@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import ru.lastbahmut.client.orders.OrderProgress.Status;
-import ru.lastbahmut.client.orders.OrderProgress.Progress;
+import ru.lastbahmut.military.CommandPlan.Status;
+import ru.lastbahmut.military.CommandPlan.Progress;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OrderProgressTest {
