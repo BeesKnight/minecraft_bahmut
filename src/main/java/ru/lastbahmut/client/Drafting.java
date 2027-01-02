@@ -153,6 +153,8 @@ final class Drafting {
             } else {
                 if(offer.workId()>0)p.line(tr("works.job",offer.workId()),offer.progress()+"%",SEA);
                 p.progress(offer.progress(),100,SEA);
+                if(offer.kind()==WorkOffer.Kind.ROAD || offer.kind()==WorkOffer.Kind.REPAIR)
+                    p.line(tr("works.reserved"),Integer.toString(offer.reserved()),PAPER);
             }
             if(!offer.reasonKey().isBlank())p.wrap(net.minecraft.network.chat.Component.translatable(
                     offer.reasonKey(),offer.reasonArgs().toArray()).getString(),RED);
@@ -175,6 +177,9 @@ final class Drafting {
                 p.wrap(tr("works.objects",offer.objects()),PAPER);
                 var estimate=offer.expected();
                 if(estimate!=null)p.wrap(tr("works.expected",estimate.wood(),estimate.stone(),estimate.iron()),SOFT);
+                var credited=offer.credited();
+                if(credited!=null && offer.workId()>0)
+                    p.wrap(tr("works.credited",credited.wood(),credited.stone(),credited.iron()),SEA);
             }
             if(WorkPreview.allowed(WorkPreview.Action.ACCEPT,selected,offer,board.ticks())) {
                 p.wrap(tr("works.refund"),SOFT);

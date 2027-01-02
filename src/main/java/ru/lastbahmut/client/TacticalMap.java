@@ -601,13 +601,14 @@ final class TacticalMap {
             if(id!=0)return get("map.group",id);
         }
         var name=caption(m);
+        if(m.kind().equals("pin") && !m.labelKey().isBlank())return name;
         int dot=name.indexOf(" · ");
         return dot<0?name:name.substring(0,dot);
     }
 
     private String caption(Mark m) {
         return switch(m.kind()) {
-            case "pin" -> pins.contains(m)?get("map.personal"):m.label();
+            case "pin" -> pins.contains(m)?get("map.personal"):SoloHud.markLabel(m);
             case "stale" -> get("map.stale")+" · "+m.label();
             case "intel" -> get(m.published()?"map.published":"map.private")+" · "+m.label();
             default -> SoloHud.markLabel(m);

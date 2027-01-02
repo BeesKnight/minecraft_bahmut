@@ -303,7 +303,7 @@ final class SoloHud {
         }
         if(!mc.level.dimension().equals(MatchServer.FRONT))return;
         boolean minimal=FrontClient.minimal();
-        boolean hasMap=visible && board.width()>0 && !minimal;
+        boolean hasMap=visible && board.width()>0 && !minimal && Chart.get(board.profile()).ready();
         var layout=HudLayout.fit(g.guiWidth(),g.guiHeight(),hasMap,!mc.player.getActiveEffects().isEmpty());
         int max=layout.leftWidth();
         int y=LEFT;
@@ -416,7 +416,8 @@ final class SoloHud {
 
     static String markLabel(Board.Mark mark) {
         if(mark.labelKey().isBlank())return mark.label();
-        return net.minecraft.network.chat.Component.translatable(mark.labelKey(),mark.labelArgs().toArray()).getString();
+        String label=net.minecraft.network.chat.Component.translatable(mark.labelKey(),mark.labelArgs().toArray()).getString();
+        return mark.kind().equals("pin") && !mark.label().isBlank()?mark.label()+" · "+label:label;
     }
 
     private static int objective(GuiGraphics g,Board board,int y,int max,int limit,boolean detailed) {

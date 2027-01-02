@@ -62,6 +62,21 @@ class TextsTest {
         for (var status : ru.lastbahmut.engineering.clearance.Clearance.Status.values())
             assertTrue(dictionary.has("lastbahmut.01.clearance."+status.name().toLowerCase(java.util.Locale.ROOT)));
         assertTrue(dictionary.has("lastbahmut.01.work.crew"));
+        for (var mode : ru.lastbahmut.economy.RearPlanner.Mode.values()) {
+            label(dictionary,"rear."+mode.name());
+            assertTrue(dictionary.has("lastbahmut.03.rear."+mode.name().toLowerCase(Locale.ROOT)+"Hint"));
+        }
+        for (var goal : ru.lastbahmut.economy.RearPlanner.Goal.values())
+            label(dictionary,"rear."+goal.name());
+        for (var status : ru.lastbahmut.economy.RearPlanner.Status.values())
+            assertTrue(dictionary.has(status.key()));
+        for (var signal : ru.lastbahmut.campaign.TeamSignals.Kind.values())
+            assertTrue(dictionary.has(signal.key()));
+        for (var status : ru.lastbahmut.campaign.TeamSignals.Status.values()) {
+            assertTrue(dictionary.has(status.key()));
+            if(status!=ru.lastbahmut.campaign.TeamSignals.Status.SENT)
+                label(dictionary,"orders.signal."+status.name());
+        }
         for (var gate : CommandPlan.Gate.values()) {
             label(dictionary, "desk.gate." + gate.name());
             label(dictionary, "map.gate." + gate.name());

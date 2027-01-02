@@ -35,7 +35,7 @@ final class CommandPanel {
     private Board.Mark object;
     private int returnScroll;
     private boolean details,settings,barracks,primaryVisible;
-    enum Fold { GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW, OBJECTIVES, DEPOTS }
+    enum Fold { GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW, OBJECTIVES, DEPOTS, REAR }
     private final java.util.Set<Fold> expanded=java.util.EnumSet.noneOf(Fold.class);
 
     boolean fold(Fold id,String title) {
@@ -189,6 +189,7 @@ final class CommandPanel {
 
     private boolean telegraph;
     private final FieldGuide guide=new FieldGuide(this);
+    private final RearDesk rear=new RearDesk(this);
     ru.lastbahmut.api.TransportView.Option tripPreview() {return screen.tab==8?guide.preview():null;}
     private java.util.List<String> offices;
     private void telegraph() {
@@ -225,6 +226,7 @@ final class CommandPanel {
             closeObject();
             all=false;mobile=false;picked.clear();operation="";
             guide.clear();
+            rear.clear();
             outbound.clear();inbox.clear();comment="";address=0;
             offices=null;telegraph=false;details=false;settings=false;barracks=false;
             entry=0;page=0;frame=0;pendingReport=null;pendingWorks=null;
@@ -1125,6 +1127,7 @@ final class CommandPanel {
                 else wrap(get("desk.label.ask_the_commander_or_quartermaster_for_a"),SOFT);
             }
         }
+        rear.draw(board.rear());
         CampaignMenu.supply(this);
         if(fold(Fold.PRODUCTION,get("desk.label.production")))production();
         if(!fold(Fold.STOCK,get("desk.label.field_depot")))return;
@@ -1301,8 +1304,7 @@ final class CommandPanel {
                 :get("desk.label.signals_without_voice_select_a_phrase_to")),SOFT);
         key(get("desk.label.signal_my_position"));
         wrap(ru.lastbahmut.client.orders.FieldSignals.suggestion(board),SEA);
-        cmd(0,2,get("desk.label.help_2"),"signal help");cmd(1,2,get("desk.label.on_my_way"),"signal go");
-        cmd(0,2,get("desk.label.holding"),"signal hold");cmd(1,2,get("desk.label.falling_back"),"signal back");
+        signals();
         FieldBindings.warning(this);
         y+=5;
         if(fold(Fold.FREQUENCY,get("desk.label.frequency")+" · "+RadioKey.channelName(board.radio())))
@@ -1311,6 +1313,55 @@ final class CommandPanel {
         if(board.profile().equals("mill"))post(board.field().mail());
         else if(fold(Fold.STATION,get("desk.label.station")+(board.broadcasting()?" · "+get("hud.broadcast"):"")))
             CampaignMenu.radio(this);
+    }
+
+    private void signals() {
+        var options=board.signalOptions();
+        if(options==null && board.profile().equals("mill")) {
+            cmd(0,2,get("desk.label.help_2"),"signal help");
+            cmd(1,2,get("desk.label.on_my_way"),"signal go");
+            cmd(0,2,get("desk.label.holding"),"signal hold");
+            cmd(1,2,get("desk.label.falling_back"),"signal back");
+            return;
+        }
+        if(options!=null && options.nextSignalTick()>board.ticks())
+            label(get("orders.signal.wait",Board.time(options.nextSignalTick()-board.ticks()+19)),SOFT);
+        if(options!=null && options.channels().contains(ru.lastbahmut.campaign.TeamSignals.Channel.FIELD)) {
+            var kinds=options.kinds();
+            for(int i=0;i<kinds.size();i++) {
+                var kind=kinds.get(i);
+                String name=Component.translatable(kind.key()).getString();
+                int columns=i==kinds.size()-1 && i%2==0?1:2;
+                tile(i%2,columns,name,DEFAULT,()->{
+                    var latest=board.signalOptions();
+                    if(latest!=null && latest.kinds().contains(kind) && latest.nextSignalTick()<=board.ticks())
+                        send("signal "+kind.name().toLowerCase(java.util.Locale.ROOT));
+                });
+            }
+        }
+        var signals=board.signals().stream().filter(s->s.expires()>board.ticks()).toList();
+        if(signals.isEmpty())return;
+        key(get("orders.signal.history"));
+        for(var signal:signals) {
+            var point=signal.point();
+            String title=signal.sender()+" · "+Component.translatable(signal.kind().key()).getString();
+            tile(0,1,title,DEFAULT,()->focus(point.x(),point.z()));
+            String state=Component.translatable(signal.status().key()).getString();
+            if(!signal.helper().isBlank())state+=" · "+signal.helper();
+            line(state,Board.time(signal.expires()-board.ticks()+19),SEA);
+            if(options==null)continue;
+            var answers=options.replies().getOrDefault(signal.id(),List.of());
+            for(int i=0;i<answers.size();i++) {
+                var answer=answers.get(i);
+                tile(i,answers.size(),get("orders.signal."+answer.name().toLowerCase(java.util.Locale.ROOT)),
+                        answer==ru.lastbahmut.campaign.TeamSignals.Status.CANCELLED?DANGER:DEFAULT,()->{
+                    var latest=board.signalOptions();
+                    if(latest!=null && board.ticks()<signal.expires()
+                            && latest.replies().getOrDefault(signal.id(),List.of()).contains(answer))
+                        send("signal reply "+signal.id()+" "+answer.name().toLowerCase(java.util.Locale.ROOT));
+                });
+            }
+        }
     }
 
     private void frequencies(){
