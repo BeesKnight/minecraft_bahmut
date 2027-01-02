@@ -104,6 +104,8 @@ public final class Navigation {
     public Routing routing() { return routing; }
     public BattleMap map() { return grid.map; }
     public int revision() { return grid.version(); }
+    /** Changed persistent columns since the previous supply update, indexed by z * width + x. */
+    public java.util.BitSet takeChangedColumns() { return grid.takeChangedColumns(); }
     private Winter.Mode weather=Winter.Mode.DYNAMIC;
     void weather(Winter.Mode mode) {
         if(weather==mode)return;
