@@ -14,6 +14,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import ru.lastbahmut.network.Link;
 import java.util.UUID;
+import static ru.lastbahmut.client.ui.Texts.get;
 
 /** Opt-in test compiled only for -Psmoke. Never enter an existing world. */
 @EventBusSubscriber(modid="lastbahmut",value=Dist.CLIENT)
@@ -390,13 +391,13 @@ public final class SmokeClient {
                     throw new IllegalStateException("Hamlet panel unavailable");
                 var cart=board.field().hamlet();
                 if(cart.waiting()!=15 || cart.aboard()!=0)throw new IllegalStateException("Initial wagon state "+cart);
-                if(!press(mc,"Отметить · Кузнец Илья"))return;
+                if(!press(mc,get("use.action.mark")+" · "+get("use.cargo.first")))return;
                 step(102);return;
             }
             case 102 -> {
                 var cart=board.field().hamlet();
                 if(cart.aboard()!=0 || cart.marked()!=1)throw new IllegalStateException("Cannot mark smith "+cart);
-                if(!press(mc,"Отметить · Зерно · 80"))return;
+                if(!press(mc,get("use.action.mark")+" · "+get("use.cargo.grain")))return;
                 step(103);return;
             }
             case 103 -> {
@@ -404,7 +405,7 @@ public final class SmokeClient {
                 if(cart.marked()!=9 || cart.aboard()!=0 || cart.waiting()!=15)
                     throw new IllegalStateException("Cargo differs from selection "+cart);
                 beforeDeparture=board.field().workshop().reserve();
-                if(!press(mc,"Сержант · отправить"))return;
+                if(!press(mc,get("use.cart.assist")))return;
                 shot(mc,"hamlet-load");
                 step(104);return;
             }
@@ -660,14 +661,14 @@ public final class SmokeClient {
             case 150 -> {
                 if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Missing map");
                 layerSites=TacticalMap.sites;
-                var layers=s.visibleControl("Настроить слои карты");
+                var layers=s.visibleControl(get("desk.label.map_layers"));
                 if(layers==null || !s.mouseClicked(layers.x(),layers.y(),0))throw new IllegalStateException("Missing layers");
                 wheelVersion=board.revision();
                 step(151);return;
             }
             case 151 -> {
-                if(!(mc.screen instanceof OperationsScreen s) || s.visibleControl("Закрыть штаб")!=null ||
-                        s.visibleControl("Объекты")==null)throw new IllegalStateException("Layer focus reached the map");
+                if(!(mc.screen instanceof OperationsScreen s) || s.visibleControl(get("desk.label.close_hq"))!=null ||
+                        s.visibleControl(get("desk.label.sites"))==null)throw new IllegalStateException("Layer focus reached the map");
                 tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
                 s.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
                 s.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
@@ -1184,7 +1185,7 @@ public final class SmokeClient {
             case 115 -> {
                 if(board.returnPoint()==null || !board.returnPoint().label().startsWith("Крепость"))
                     throw new IllegalStateException("Home choice rejected");
-                refusal=((OperationsScreen)mc.screen).visibleControl(net.minecraft.network.chat.Component.translatable("lastbahmut.03.desk.label.decline_help").getString());
+                refusal=((OperationsScreen)mc.screen).visibleControl(get("desk.label.decline_help"));
                 if(refusal==null) {
                     if(ticks>wait+120)throw new IllegalStateException("No refusal control");
                     ((OperationsScreen)mc.screen).mouseScrolled(mc.screen.width-20,mc.screen.height/2.,0,-1);
@@ -1202,14 +1203,14 @@ public final class SmokeClient {
             case 120 -> {
                 if(!board.field().care().giveUpCommand().equals("giveup") || !mc.player.isSpectator())
                     throw new IllegalStateException("Repeat click at the same location did not cancel the refusal");
-                if(!press(mc,net.minecraft.network.chat.Component.translatable("lastbahmut.03.desk.label.decline_help").getString()))return;
+                if(!press(mc,get("desk.label.decline_help")))return;
                 step(116);return;
             }
             case 116 -> {
                 if(!board.field().care().giveUpCommand().equals("giveup confirm") || !mc.player.isSpectator())
                     throw new IllegalStateException("No warning before losing a life");
                 shot(mc,"confirm");
-                if(!press(mc,net.minecraft.network.chat.Component.translatable("lastbahmut.03.desk.label.confirm_loss_of_life").getString()))return;
+                if(!press(mc,get("desk.label.confirm_loss_of_life")))return;
                 step(117);return;
             }
             case 117 -> {
