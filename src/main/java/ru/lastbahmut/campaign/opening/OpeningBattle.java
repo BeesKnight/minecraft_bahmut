@@ -22,6 +22,7 @@ public final class OpeningBattle {
         public boolean active() { return phase != Phase.HELD && phase != Phase.LOST; }
     }
     private final int flag, x, z;
+    private final General.Character character;
     private final List<Long> squads = new ArrayList<>();
     private Phase phase = Phase.ORIENT;
     private long changed;
@@ -33,7 +34,8 @@ public final class OpeningBattle {
                 .orElseThrow();
     }
 
-    public OpeningBattle(BattleMap map, Front front) {
+    public OpeningBattle(BattleMap map, Front front, General.Character character) {
+        this.character = character;
         var yard = yard(map,front);
         flag = front.flags().indexOf(yard);
         x = yard.x;
@@ -63,9 +65,10 @@ public final class OpeningBattle {
             changed = time;
             message.accept("Дозор на подходе к внешнему двору ("+x+", "+z+")");
         }
-        if (phase == Phase.PATROL && time >= 4 * MINUTE) {
-            int defenders = (int) army.fighters().stream().filter(f -> f.human && f.health > 0
-                    && f.distance2(x,z) <= 120*120).count();
+        if (phase == Phase.PATROL && time >= assaultAt()) {
+            int defenders = general.reports(time).stream()
+                    .filter(c -> Math.hypot(c.x()-x,c.z()-z)<=120)
+                    .mapToInt(c -> c.count() * (int)(c.expires()-time) / (int)(c.expires()-c.seen())).sum();
             int size = Math.min(16, 3 + difficulty + players / 2 + defenders / 3);
             if (command && supplied && send(map,front,army,traffic,strength,nav,size,false))
                 message.accept("Штурм внешнего двора ("+x+", "+z+")");
@@ -83,6 +86,15 @@ public final class OpeningBattle {
             }
             finish(time,false,general,message);
         }
+    }
+
+    private long assaultAt() {
+        return switch (character) {
+            case AGGRESSIVE -> 4 * MINUTE;
+            case MANEUVER -> 4 * MINUTE + 30 * SECOND;
+            case SIEGE -> 5 * MINUTE;
+            case CAUTIOUS -> 5 * MINUTE + 30 * SECOND;
+        };
     }
 
     private boolean send(BattleMap map, Front front, Army army, Convoys traffic, Mobilization strength,
@@ -116,7 +128,7 @@ public final class OpeningBattle {
 
     public void validate(long time, BattleMap map, Front front, Army army) {
         if (flag < 0 || flag >= front.flags().size() || front.flag(flag).x != x || front.flag(flag).z != z
-                || phase == null || changed < 0 || changed > time || squads.size() > 2
+                || phase == null || character == null || changed < 0 || changed > time || squads.size() > 2
                 || squads.stream().distinct().count() != squads.size()
                 || squads.stream().anyMatch(id -> army.squad(id) == null ? !army.wasIssued(id) : army.squad(id).human))
             throw new IllegalArgumentException("Invalid opening battle");

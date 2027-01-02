@@ -192,7 +192,7 @@ public final class Depot {
         return true;
     }
     public boolean fundRepair(int material,int timber) {
-        if(material<0 || timber<0 || material>get(Item.MATERIAL) || timber>get(Item.TIMBER))return false;
+        if(material<0 || timber<0 || material>get(Item.MATERIAL)-protectedMaterials || timber>get(Item.TIMBER))return false;
         items.merge(Item.MATERIAL,-material,Integer::sum);
         items.merge(Item.TIMBER,-timber,Integer::sum);
         return true;
@@ -222,6 +222,11 @@ public final class Depot {
     public int lostDrivers() { return lostDrivers; }
     public void staff(Army staff) { this.staff=java.util.Objects.requireNonNull(staff); }
     public Map<Long,Long> driverTrips() { return Map.copyOf(driverTrips); }
+    public long driverId(long trip) {
+        if(trip<=0)return 0;
+        return driverTrips.entrySet().stream().filter(e->e.getValue()==trip)
+                .mapToLong(Map.Entry::getKey).findFirst().orElse(0);
+    }
     public void bindDrivers(List<Long> ids) {
         if(!openingPaid || !driverTrips.isEmpty() || ids.size()!=availableDrivers
                 || ids.stream().distinct().count()!=ids.size()
@@ -400,7 +405,7 @@ public final class Depot {
     boolean schedule(Recipe type,int batches,int priority) {
         var job=jobs.get(type);
         if(job.team!=0 || job.waiting!=0 || job.reserved || !canProduce(type)
-                || !room(type,job) || !affordable(type))return false;
+                || !network.room(0,type.product,type.quantity,false) || !affordable(type))return false;
         if(!order(type,type.team,0,batches,priority))return false;
         pay(type,job);
         return true;

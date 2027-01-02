@@ -10,7 +10,8 @@ import ru.lastbahmut.military.CommandPlan.Formation;
 final class Drill {
     private final WalkGrid grid;
     private double dx,dz;
-    private int shields,shield,infantry,archer;
+    private int shields,shield,infantry,archer,medical;
+    private boolean hasMedic;
     private Fighter previous,leader;
     private Formation shape;
     double x,z;
@@ -34,8 +35,13 @@ final class Drill {
             plan.narrow=plan.columnUntil>=tick;
         }
         shape=plan.narrow?Formation.COLUMN:plan.formation;
-        shield=infantry=archer=shields=0;
-        if(shape==Formation.SHIELD)for(long id:s.members)if(army.fighter(id).heavy())shields++;
+        shield=infantry=archer=shields=medical=0;
+        hasMedic=false;
+        if(shape==Formation.SHIELD)for(long id:s.members) {
+            var f=army.fighter(id);
+            if(f.heavy())shields++;
+            if("medic".equals(f.duty))hasMedic=true;
+        }
     }
 
     private boolean passage(Fighter leader,double tx,double tz) {
@@ -67,8 +73,13 @@ final class Drill {
             case WEDGE -> {side=alternate(slot)*1.22;depth=Math.abs(side);}
             case SHIELD -> {
                 if(f.heavy()) side=(shield++-(shields-1)/2.)*1.16;
+                else if("medic".equals(f.duty)) {side=alternate(medical++)*1.6;depth=2.65;}
                 else if(f.archer()) {side=alternate(archer++)*1.66;depth=4;}
-                else {side=alternate(infantry%5)*1.2;depth=1.38+1.24*(infantry++/5);}
+                else {
+                    side=alternate(infantry%5)*1.2;
+                    int row=infantry++/5;
+                    depth=1.38+1.24*(hasMedic && row>0?row+1:row);
+                }
             }
             case LOOSE -> {
                 side=alternate(slot%5)*2.9+(slot/5%2)*1.25;

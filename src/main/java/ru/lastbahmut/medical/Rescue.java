@@ -136,15 +136,55 @@ public final class Rescue {
     private transient Visibility visibility;
     private transient LongPredicate soloBusy;
     private transient Navigation navigation;
+    private transient Army army;
+    private transient Map<Long,Patient> playerTargets;
 
+    public void bind(Army army) {
+        this.army=army;
+        playerTargets=new LinkedHashMap<>();
+    }
     public void visibility(Visibility visibility) { this.visibility=visibility; }
     public void soloBusy(LongPredicate busy) { soloBusy=busy; }
     public void navigation(Navigation navigation) { this.navigation=navigation; }
 
     public Patient medicTarget(long id) {
         if(id<=0)return null;
+        if(playerTargets!=null && playerTargets.containsKey(id))return playerTargets.get(id);
         for(var wound:roster.values())if(wound.helper==id)return patient(wound);
         return null;
+    }
+
+    /** Player care is persisted with the player's injury. Rebuild only the movement targets each tick. */
+    public void beginPlayerCare() {
+        if(playerTargets!=null)playerTargets.clear();
+    }
+
+    public long medicForPlayer(long previous,double x,double y,double z,long now,long deadline) {
+        if(army==null || previous==0 && deadline-now<60)return 0;
+        var target=new Patient(0,0,Phase.BLEEDING,deadline,x,y,z,-1,0);
+        Army.Fighter best=null;
+        double closest=Double.POSITIVE_INFINITY;
+        for(var f:army.fighters()) {
+            if(previous!=0 && previous!=f.id || !medic(f) || medicTarget(f.id)!=null || !reachable(f,x,y,z,now))continue;
+            var squad=army.squad(f.squad);
+            if(squad==null || squad.demobilizing)continue;
+            double distance=f.distance2(x,z);
+            if(distance>256 || distance>=closest || previous==0 && now+60+Math.max(0,Math.sqrt(distance)-4)/.1>deadline)continue;
+            best=f;
+            closest=distance;
+        }
+        if(best==null)return 0;
+        playerTargets.put(best.id,target);
+        return best.id;
+    }
+
+    public boolean completePlayerCare(long id) {
+        if(playerTargets==null || playerTargets.remove(id)==null)return false;
+        var fighter=army.fighter(id);
+        if(fighter==null || !medic(fighter))return false;
+        fighter.dressings--;
+        fighter.service++;
+        return true;
     }
 
     public CareStatus careStatus(long id,long now) {
@@ -386,11 +426,16 @@ public final class Rescue {
                 w.cart = trip.id;
             }
         }
-        int eta=firstTripSeconds(trip,first,map,bridge,null);
-        String order = "Санитарная повозка " + trip.id + " выехала за " + trip.pickups
-                + (navigation==null?" • первый рейс от " + eta + " с":" • расчёт пути")
-                + (now + eta*20 > first.deadline ? first.phase == Phase.BLEEDING
-                        ? " • нужна перевязка на месте" : " • срок под угрозой" : "");
+        String order="Санитарная повозка "+trip.id+" выехала за "+trip.pickups;
+        if(navigation==null) {
+            int eta=firstTripSeconds(trip,first,map,bridge,null);
+            order+=" • первый рейс от "+eta+" с";
+            if(now+eta*20>first.deadline)order+=first.phase==Phase.BLEEDING?
+                    " • нужна перевязка на месте":" • срок под угрозой";
+        } else {
+            order+=" • расчёт пути";
+            if(first.phase==Phase.BLEEDING)order+=" • нужна перевязка на месте";
+        }
         message.accept(order);
         return order;
     }
@@ -495,9 +540,9 @@ public final class Rescue {
         return floor==0?previous:floor;
     }
 
-    private boolean reachable(Army.Fighter f,Wound w,long now) {
+    private boolean reachable(Army.Fighter f,double x,double y,double z,long now) {
         return f!=null && f.human && f.shelterUntil<=now && (soloBusy==null || !soloBusy.test(f.id))
-                && (visibility==null || Math.abs(f.y-w.y)<=2 && visibility.visible(f.x,f.y+1.6,f.z,w.x,w.y+.75,w.z));
+                && (visibility==null || Math.abs(f.y-y)<=2 && visibility.visible(f.x,f.y+1.6,f.z,x,y+.75,z));
     }
 
     private static boolean medic(Army.Fighter f) {
@@ -510,7 +555,7 @@ public final class Rescue {
             if (w.helper > 0) {
                 var f = army.fighter(w.helper);
                 boolean approaching=w.approachUntil>now && f!=null && medic(f);
-                if(reachable(f,w,now) && f.distance2(w.x,w.z)<=(approaching?256:16)) {
+                if(reachable(f,w.x,w.y,w.z,now) && f.distance2(w.x,w.z)<=(approaching?256:16)) {
                     engaged.add(w.helper);
                     if(w.approachUntil>0 && f.distance2(w.x,w.z)<=16) {
                         w.approachUntil=0;
@@ -526,7 +571,7 @@ public final class Rescue {
                 .sorted(URGENCY).toList();
         for (var w : waiting) {
             if (w.helper == 0 && now % 5 == 0) assign(w,army,engaged,now);
-            if(w.helper==0 || w.approachUntil>0 || now<w.ready)continue;
+            if(w.helper==0 || w.approachUntil>0 || now<w.ready || now>w.deadline)continue;
             var f=army.fighter(w.helper);
             if(f!=null && medic(f)) {
                 f.dressings--;
@@ -545,7 +590,8 @@ public final class Rescue {
         Army.Fighter best=null;
         double earliest=Double.POSITIVE_INFINITY;
         for(var f:army.fighters()) {
-            if(engaged.contains(f.id) || !reachable(f,w,now))continue;
+            if(engaged.contains(f.id) || playerTargets!=null && playerTargets.containsKey(f.id)
+                    || !reachable(f,w.x,w.y,w.z,now))continue;
             double distance=Math.sqrt(f.distance2(w.x,w.z));
             if(distance>(medic(f)?16:4))continue;
             double duration=medic(f)?60+Math.max(0,distance-4)/.1:100;
@@ -575,7 +621,7 @@ public final class Rescue {
             radius=trip.toField?3:0;
         } else {
             var first=roster.get(trip.pickups.getFirst());
-            destination=new Routing.Position(first.x+.5,first.y,first.z+.5);
+            destination=new Routing.Position(first.x,first.y,first.z);
             radius=5;
         }
         var next=routes.step(routeId(trip),from,destination,radius,AMBULANCE,Routing.Conditions.OPEN);
@@ -624,7 +670,18 @@ public final class Rescue {
         return t.x == endX && t.z == endZ;
     }
 
-    private boolean walk(Trip t, double x, double z, double speed) {
+    private boolean walk(Trip t,double x,double y,double z,double speed) {
+        if(navigation!=null) {
+            var routes=navigation.routing();
+            var from=new Routing.Position(t.teamX,t.teamY,t.teamZ);
+            var target=new Routing.Position(x,y,z);
+            var next=routes.step(routeId(t),from,target,0,Routing.Profile.foot(speed),Routing.Conditions.OPEN);
+            t.teamX=next.x();
+            t.teamY=next.y();
+            t.teamZ=next.z();
+            t.routeStatus=routes.status(routeId(t));
+            return t.routeStatus==Routing.Status.ARRIVED;
+        }
         double dx = x-t.teamX, dz = z-t.teamZ, d = Math.hypot(dx,dz);
         t.teamX = d <= speed ? x : t.teamX + dx*speed/d;
         t.teamZ = d <= speed ? z : t.teamZ + dz*speed/d;
@@ -635,7 +692,7 @@ public final class Rescue {
     private boolean advance(Trip t, BattleMap map, boolean bridge, long now, Consumer<String> message) {
         Wound w = t.pickups.isEmpty() ? null : roster.get(t.pickups.getFirst());
         if (w == null && t.leg != Leg.RETURN && t.leg != Leg.UNLOAD) {
-            if (!walk(t,t.x,t.z,.2)) return false;
+            if (!walk(t,t.x,t.y,t.z,.2)) return false;
             t.leg = Leg.RETURN;
         }
         switch (t.leg) {
@@ -643,7 +700,7 @@ public final class Rescue {
                 if (navigation==null?drive(t,map,bridge,false):travel(t,map,bridge,false,message)) t.leg = Leg.FETCH;
             }
             case FETCH -> {
-                if (!walk(t,w.x,w.z,.2)) return false;
+                if (!walk(t,w.x,w.y,w.z,.2)) return false;
                 if (w.phase == Phase.BLEEDING) {
                     if (w.player == null && w.helper != -t.id && (w.helper == 0 || w.approachUntil>0 || w.ready > now+60)) {
                         w.helper = -t.id;
@@ -656,7 +713,7 @@ public final class Rescue {
                 t.leg = Leg.CARRY;
             }
             case CARRY -> {
-                if (walk(t,t.x,t.z,.125)) t.leg = Leg.LOAD;
+                if (walk(t,t.x,t.y,t.z,.125)) t.leg = Leg.LOAD;
                 w.x = t.teamX;
                 w.y = t.teamY;
                 w.z = t.teamZ;

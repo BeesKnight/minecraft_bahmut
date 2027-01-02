@@ -39,7 +39,19 @@ final class Haul {
                              Routing.Profile profile,double radius) {
         if(y==0)y=nav.floor(x,z);
         var from=new Routing.Position(x,y,z);
-        var end=new Routing.Position(targetX,nav.floor(targetX,targetZ),targetZ);
+        double targetY=nav.floor(targetX,targetZ);
+        if(targetY==0) {
+            var bay=nav.cartBay(targetX,targetZ);
+            if(bay==null) {
+                status=Routing.Status.NO_PATH;
+                remaining=-1;
+                return from;
+            }
+            targetX=bay.x();
+            targetY=bay.y();
+            targetZ=bay.z();
+        }
+        var end=new Routing.Position(targetX,targetY,targetZ);
         var routing=nav.routing();
         var next=routing.step(key(id),from,end,radius,profile,Routing.Conditions.OPEN);
         status=routing.status(key(id));

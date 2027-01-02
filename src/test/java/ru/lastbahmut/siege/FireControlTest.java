@@ -78,6 +78,42 @@ class FireControlTest {
         assertEquals(1,fire.airborne());
     }
 
+    @Test void delayDoesNotReserveAnExpiredFixOrOverrideTheSafetyOfTheNextRound() {
+        var o=fire.schedule(ready,"p",250,200,70,Round.HE,2,1,1,true);
+        assertNull(fire.step(o.id(),ready,21,false,true));
+        assertEquals(Status.NO_REPORT,fire.at(gun).status());
+        var restored=copy(fire,21);
+        assertNull(restored.step(o.id(),ready,22,true,false));
+        assertEquals(Status.ALLIES,restored.at(gun).status());
+        assertEquals(2,restored.at(gun).left());
+        var shot=restored.step(o.id(),ready,23,true,true);
+        assertEquals(70,shot.path().targetY());
+        assertEquals(gun.feet()+2.5,shot.path().muzzleY());
+        assertNull(restored.step(o.id(),ready,263,false,true));
+        assertEquals(1,restored.at(gun).left());
+        assertEquals(1,restored.airborne());
+    }
+
+    @Test void terrainCanInterceptAShotBeforeALaterBlockOnTheSameTick() {
+        var order=fire.schedule(ready,"p",250,200,Round.HE,1,0,10,true);
+        var shot=fire.step(order.id(),ready,10);
+        var wall=FireControl.trace(shot,20,p->p.z()>=120.25,(x,z)->z==119?100:64);
+        assertEquals(119, (int)wall.at().z());
+        var first=FireControl.trace(shot,20,p->p.z()>=118.8,(x,z)->z==119?100:64);
+        assertTrue(first.at().z()<119);
+    }
+
+    @Test void preparationPrioritizesStrengthAmongFreshDeliveredInSectorContacts() {
+        var strong=new Contact(250,198,1000,1001,2500,8);
+        var weak=new Contact(250,200,2100,2101,2500,4);
+        var expired=new Contact(250,175,999,1000,2500,10);
+        var outside=new Contact(250,10,2180,2181,2500,12);
+        var reports=List.of(strong,weak,expired,outside);
+        assertEquals(strong,FireControl.target(gun,reports,2200,-1,true));
+        assertEquals(weak,FireControl.target(gun,reports,2201,-1,true));
+        assertEquals(weak,FireControl.target(gun,reports,2200,-1));
+    }
+
     @Test void oneBlockWallAndReloadedDuplicateNeverApplyDamageTwice() {
         var o=fire.schedule(ready,"p",250,200,Round.SIEGE,1,0,10,true);
         var shot=fire.step(o.id(),ready,10);

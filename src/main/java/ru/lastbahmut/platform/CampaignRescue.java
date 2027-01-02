@@ -1,7 +1,5 @@
 package ru.lastbahmut.platform;
 
-import static ru.lastbahmut.platform.TripBriefing.stage;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,7 +32,7 @@ final class CampaignRescue {
         var rescue = campaign.rescue();
         var result = new ArrayList<String>();
         result.add("Ранены " + rescue.wounded() + " • спасены " + rescue.saved() + " • погибли " + rescue.lost());
-        for (var t : rescue.wagons()) result.add("Обоз " + t.id() + " • " + stage(t.leg())
+        for (var t : rescue.wagons()) result.add("Обоз " + t.id() + " • " + stage(t)
                 + " • " + t.aboard() + "/3, ждут " + t.reserved());
         if(campaign.withdrawal().active())result.addAll(campaign.withdrawal().report(campaign.ticks()));
         for (var p : rescue.patients()) {
@@ -56,13 +54,21 @@ final class CampaignRescue {
             marks.add(new Board.Mark((int)w.x(),(int)w.z(),(w.relief()?"Помощь":"Отход")+" №"+w.id()%100+
                     " • "+w.phase(),w.broken()?0xffff776e:0xffffc66a,"wagon"));
         for (var t : campaign.rescue().wagons())
-            marks.add(new Board.Mark((int)t.x(),(int)t.z(),"✚ " + t.id() + " • " + stage(t.leg()),0xff66e5af,"wagon"));
+            marks.add(new Board.Mark((int)t.x(),(int)t.z(),"✚ " + t.id() + " • " + stage(t),0xff66e5af,"wagon"));
         for (var p : campaign.rescue().patients()) {
             if (marks.size() >= 180) break;
             if (p.phase() == Phase.RIDING || p.phase() == Phase.IN_BED) continue;
             marks.add(new Board.Mark((int)p.x(),(int)p.z(),label(campaign.rescue(),p,campaign.ticks()),
                     p.phase() == Phase.BLEEDING ? 0xffff776e : 0xff81edd5,"care"));
         }
+    }
+
+    private static String stage(Rescue.Wagon wagon) {
+        if(wagon.leg()!=Leg.UNLOAD && wagon.leg()!=Leg.LOAD) {
+            if(wagon.routeStatus()==ru.lastbahmut.maps.routing.Routing.Status.NO_PATH)return "путь закрыт";
+            if(wagon.routeStatus()==ru.lastbahmut.maps.routing.Routing.Status.CALCULATING)return "расчёт пути";
+        }
+        return TripBriefing.stage(wagon.leg());
     }
 
     private static String label(Rescue rescue,Rescue.Patient p,long tick) {
@@ -99,15 +105,15 @@ final class CampaignRescue {
             if (t.leg() == Leg.OUT || t.leg() == Leg.RETURN || !near(players,t.teamX(),t.teamY(),t.teamZ())) continue;
             for (int direction : new int[]{-1,1}) {
                 boolean aisle = t.leg() == Leg.UNLOAD;
-                double x = t.teamX()+.5+(aisle ? 0 : direction*1.25);
-                double z = t.teamZ()+.5+(aisle ? direction : 0);
+                double x = t.teamX()+(aisle ? 0 : direction*1.25);
+                double z = t.teamZ()+(aisle ? direction : 0);
                 actor(level,"team"+t.id()+"/"+direction,x,t.teamY(),z,"§a✚ Санитар",true);
             }
         }
         for (var p : rescue.patients()) {
             if (p.phase() == Phase.RIDING && wagons.stream().noneMatch(w -> w.unloading() == p.id())) continue;
             if (!near(players,p.x(),p.y(),p.z())) continue;
-            double x = p.x()+.5, z = p.z()+.5;
+            double x = p.x(), z = p.z();
             double y = p.y() + switch (p.phase()) {
                 case CARRIED, RIDING -> .82;
                 case IN_BED -> .58;

@@ -61,6 +61,7 @@ final class Actors {
     }
 
     private final Map<String, Entity> props = new HashMap<>();
+    private final Map<Long, Mob> staff = new HashMap<>();
     private final Map<String, Integer> flags = new HashMap<>();
     private final WagonModels carts = new WagonModels();
     private ServerLevel activeLevel;
@@ -175,6 +176,8 @@ final class Actors {
         turns.forEach(List::clear);
         props.values().forEach(Entity::discard);
         props.clear();
+        staff.values().forEach(Entity::discard);
+        staff.clear();
     }
     void freeze() {
         corners.clear();
@@ -195,6 +198,7 @@ final class Actors {
             return;
         }
         int phase=(int)(now % THINK_PERIOD);
+        personnel(level,m.campaign,players);
         if (phase==0) refresh(level,m,players);
         for (var unit : turns.get(phase)) {
             var mob=soldiers.get(unit.id());
@@ -544,14 +548,17 @@ final class Actors {
         } else entity.moveTo(w.x(),y,w.z());
     }
 
-    private void shipments(ServerLevel level, Campaign campaign, List<ServerPlayer> players) {
-        Set<String> seen = new HashSet<>();
+    private void personnel(ServerLevel level, Campaign campaign, List<ServerPlayer> players) {
+        Set<Long> seen = new HashSet<>();
+        var trips=campaign.driverTrips();
         for (var person : campaign.settlement().staff()) {
-            if (!person.active() || !near(players,person.x(),person.z(),64) || !loaded(level,person.x(),person.z())
+            if (!person.active() || person.duty().equals("driver") && trips.getOrDefault(person.id(),-1L)!=0
+                    || person.duty().equals("smith") && campaign.serviceRecord(person.id()).state()
+                    != ru.lastbahmut.military.ServiceRecord.State.RESERVE
+                    || !near(players,person.x(),person.z(),64) || !loaded(level,person.x(),person.z())
                     || !campaign.navigation().canProject("worker",person.x(),person.y(),person.z())) continue;
-            String key="staff-"+person.id();
-            seen.add(key);
-            Entity worker=props.get(key);
+            seen.add(person.id());
+            Mob worker=staff.get(person.id());
             if (worker == null || !worker.isAlive()) {
                 var actor=EntityType.VINDICATOR.create(level);
                 if (actor == null) continue;
@@ -559,27 +566,39 @@ final class Actors {
                 actor.addTag("lb.staff");
                 actor.getPersistentData().putLong("lbStaff",person.id());
                 actor.setNoAi(true);
+                actor.setNoGravity(true);
                 actor.setInvulnerable(true);
                 actor.setSilent(true);
                 actor.setCustomNameVisible(true);
                 actor.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(switch (person.duty()) {
                     case "builder" -> Items.IRON_PICKAXE;
-                    case "worker" -> Items.IRON_AXE;
+                    case "worker", "smith" -> Items.IRON_AXE;
                     default -> Items.AIR;
                 }));
                 actor.moveTo(person.x(),person.y(),person.z());
                 if (!level.addFreshEntity(actor)) continue;
-                props.put(key,actor);
+                staff.put(person.id(),actor);
                 worker=actor;
             }
             double dx=person.x()-worker.getX(), dz=person.z()-worker.getZ();
             if (dx!=0 || dz!=0) worker.setYRot((float)Math.toDegrees(Math.atan2(-dx,dz)));
             worker.moveTo(person.x(),person.y(),person.z());
+            if (person.activity()==ru.lastbahmut.campaign.settlement.Settlement.Activity.WORK
+                    && (campaign.ticks()+person.id())%20==0) worker.swing(InteractionHand.MAIN_HAND);
             var title=Component.translatable("lastbahmut.04.settlement."+person.duty())
                     .append(" · ").append(Component.translatable("lastbahmut.04.settlement."
                             +person.activity().name().toLowerCase(Locale.ROOT)));
             if (!title.equals(worker.getCustomName())) worker.setCustomName(title);
         }
+        staff.entrySet().removeIf(entry -> {
+            if (seen.contains(entry.getKey())) return false;
+            entry.getValue().discard();
+            return true;
+        });
+    }
+
+    private void shipments(ServerLevel level, Campaign campaign, List<ServerPlayer> players) {
+        Set<String> seen = new HashSet<>();
         for (var wreck : campaign.wrecks()) {
             if (!near(players,wreck.x(),wreck.z(),64) || !loaded(level,wreck.x(),wreck.z())) continue;
             double y=campaign.navigation().floor(wreck.x(),wreck.z());

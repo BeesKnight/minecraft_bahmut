@@ -21,7 +21,7 @@ import ru.lastbahmut.military.Army.Fighter;
 
 /** Physical dispatch. Each load is removed from the source once and credited only at its destination. */
 public final class Convoys {
-    public record View(long id, boolean human, double x, double z, int boxes, String cargo) {}
+    public record View(long id, boolean human, double x, double y, double z, int boxes, String cargo) {}
     private record Corner(double x, double z) {}
     private enum Route { REINFORCEMENTS, COLLECTION, SUPPLY, FORGE, NECROPOLIS, SALVAGE, CAMP, ORDNANCE, RECOVERY }
 
@@ -36,12 +36,20 @@ public final class Convoys {
         Trophies.Crate crate;
         long origin;
         long smith; // Who prepared the repair kit before this crew left the depot.
+        int smithWork;
         Wreckage cargo;
         long squad;
         int quantity, leg, pressure;
         double x,z;
         List<Corner> path;
         TimberRoute timber;
+        final Haul haul=new Haul();
+
+        double height(Navigation nav) {
+            if(timber!=null)return timber.view(x,z).position().y();
+            if(haul.y()!=0)return haul.y();
+            return nav==null?64:nav.floor(x,z);
+        }
 
         void timberLeg(Routing.Position goal) {
             path = List.of(new Corner(goal.x(),goal.z()));
@@ -71,6 +79,7 @@ public final class Convoys {
         }
 
         void travel(BattleMap map, BattleMap.Point dest, boolean open) {
+            haul.reset();
             if (timber!=null && returning && destination==0) {
                 timber.turnaround();
                 timberLeg(TimberRoute.store(map));
@@ -99,7 +108,20 @@ public final class Convoys {
             path.add(new Corner(dest.x(), dest.z()));
         }
 
-        boolean move() {
+        boolean move(Navigation nav) {
+            if(nav!=null) {
+                if(leg==path.size())return true;
+                var target=path.getLast();
+                var kind=boxes()>20?ru.lastbahmut.logistics.Transport.HEAVY_WAGON:ru.lastbahmut.logistics.Transport.WAGON;
+                double radius=route==Route.RECOVERY && !returning?1:route==Route.COLLECTION?10:4;
+                var next=haul.advance(nav,id,x,z,target.x+.5,target.z+.5,Haul.profile(kind,boxes()),radius);
+                x=next.x();
+                z=next.z();
+                if(haul.status()!=Routing.Status.ARRIVED)return false;
+                leg=path.size();
+                nav.routing().forget(Haul.key(id));
+                return true;
+            }
             double remaining = (boxes() > 20 ? 4.0 : 6.0) / Profile.SECOND;
             while (remaining > 0 && leg < path.size()) {
                 Corner p = path.get(leg);
@@ -199,6 +221,9 @@ public final class Convoys {
         var t=trips.get(id);
         return t==null || t.timber==null ? null : t.timber.view(t.x,t.z);
     }
+    boolean smithBusy(long id) {
+        return trips.values().stream().anyMatch(t->t.smith==id && t.smithWork>0);
+    }
     record Collection(long id,boolean loaded,int destination,int x,int z,int eta) {}
     boolean collecting(Recipe type) {
         for(var t:trips.values())if(t.type==type && !t.returning)return true;
@@ -215,6 +240,7 @@ public final class Convoys {
                 return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,
                         view.remainingTicks()<0 ? -1 : (int)Math.ceil(view.remainingTicks()/Profile.SECOND));
             }
+            if(navigation!=null)return new Collection(t.id,t.loaded,t.destination,(int)t.x,(int)t.z,t.haul.eta());
             double left=0,x=t.x,z=t.z;
             for(int i=t.leg;i<t.path.size();i++) {
                 var p=t.path.get(i);
@@ -299,7 +325,8 @@ public final class Convoys {
     public Trophies trophies() { return trophies; }
 
     public List<View> wrecks() {
-        return debris.values().stream().map(w -> new View(w.id,w.human,w.x,w.z,w.boxes(),
+        return debris.values().stream().map(w -> new View(w.id,w.human,w.x,
+                navigation==null?64:navigation.floor(w.x,w.z),w.z,w.boxes(),
             w.label() + (w.booking == 0 ? "" : " • вывоз №" + w.booking))).toList();
     }
 
@@ -346,6 +373,7 @@ public final class Convoys {
         t.destination=store;
         t.refit=true;
         t.smith=network.availableSmith();
+        if(t.smith!=0)t.smithWork=5*Profile.SECOND;
         t.loaded=false;
         t.origin=w.id;
         t.travel(network.map(),new BattleMap.Point((int)w.x,64,(int)w.z),open);
@@ -531,17 +559,18 @@ public final class Convoys {
             var next=t.path.get(t.leg);
             float yaw=(float)Math.toDegrees(Math.atan2(t.x-next.x,next.z-t.z));
             if (t.timber!=null) yaw=t.timber.view(t.x,t.z).yaw();
+            else if(t.haul.y()!=0)yaw=t.haul.yaw();
             result.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,"Обоз №"+t.id,label(t),
                     t.x,t.z,end.x,end.z,yaw,t.boxes(),t.timber!=null?TimberRoute.CART.road():t.boxes()>20?.2:.3));
         }
-        if(network!=null)network.freight().passengers(result);
+        if(network!=null)network.freight().passengers(result,navigation);
         return result;
     }
 
     public List<View> view() {
         var views = new ArrayList<View>(trips.size());
-        for (Trip t : trips.values()) views.add(new View(t.id,t.human,t.x,t.z,t.boxes(),label(t)));
-        if (network!=null) network.freight().views(views);
+        for (Trip t : trips.values()) views.add(new View(t.id,t.human,t.x,t.height(navigation),t.z,t.boxes(),label(t)));
+        if (network!=null) network.freight().views(views,navigation);
         return List.copyOf(views);
     }
 
@@ -689,6 +718,7 @@ public final class Convoys {
         Trip t = trips.remove(id);
         if (t == null) return;
         if (t.timber!=null && navigation!=null) t.timber.forget(navigation.routing(),id);
+        if(navigation!=null)navigation.routing().forget(Haul.key(id));
         if(t.route==Route.COLLECTION && t.loaded) {
             depot.intercepted(t.type);
             firstDelivery.finish(t.type,t.id,(int)t.x,(int)t.z,-1,0);
@@ -715,6 +745,7 @@ public final class Convoys {
         if (network==null) logistics(map,depot);
         for (Trip t : List.copyOf(trips.values())) {
             // Live escorts and attackers fight in the level, remote ones use the same positions.
+            if(t.smithWork>0)t.smithWork--;
             if (time % Profile.SECOND == 0) {
                 int danger = 0;
                 for (Fighter f : army.fighters()) if (!f.local && f.distance2(t.x,t.z) < 100)
@@ -741,7 +772,7 @@ public final class Convoys {
             }
             if (t.route==Route.SUPPLY && t.loading>0) { t.loading--; continue; }
             if (t.leg < t.path.size() && time%3 != 0 && crater != null && crater.test(t.x,t.z)) continue;
-            if (!(t.timber==null ? t.move() : t.moveTimber(navigation))) continue;
+            if (!(t.timber==null ? t.move(navigation) : t.moveTimber(navigation))) continue;
             if (!t.human && !receiving && t.route != Route.SUPPLY && (t.route != Route.SALVAGE || t.returning))
                 continue;
             switch (t.route) {
@@ -887,6 +918,9 @@ public final class Convoys {
             || provisions < 0 || provisions > 256 || ordnance < 0 || ordnance > 256)
             throw new IllegalArgumentException("Неверное снабжение");
         for (Trip t : trips.values()) {
+            t.haul.validate();
+            if(t.smithWork<0 || t.smithWork>5*Profile.SECOND || t.smithWork>0 && t.smith==0)
+                throw new IllegalArgumentException("Повреждена занятость кузнеца");
             if(t.evacuating && (t.human || !map.id().equals("long") || t.quantity<1 || t.quantity>48
                     || t.route!=Route.ORDNANCE && t.route!=Route.FORGE && t.route!=Route.CAMP && t.route!=Route.NECROPOLIS))
                 throw new IllegalArgumentException("Повреждён рейс отхода");

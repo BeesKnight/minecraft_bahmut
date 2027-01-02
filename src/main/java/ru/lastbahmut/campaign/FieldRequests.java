@@ -6,10 +6,13 @@ import java.util.List;
 import java.util.Set;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.intelligence.Dispatch;
+import ru.lastbahmut.campaign.settlement.Incidents;
+import static ru.lastbahmut.campaign.FieldRequests.Kind.*;
 
 /** A request points to an existing object. It never grants goods, reserves a seat or starts a wave. */
 public final class FieldRequests {
-    public enum Kind { SERGEANT, CART, BREACH, LOFT, ARROWS, CONVOY, PATROL, REST }
+    public enum Kind { SERGEANT, CART, BREACH, LOFT, ARROWS, CONVOY, PATROL,
+        MISSING, ISOLATED, BANDAGES, CARGO, WORKSHOP, BLIZZARD, REST }
     public record View(long id,Kind kind,long source,int x,int z,String title,String action,String ignored) {}
     record Origin(Kind kind,long source) {}
     record Need(Kind kind,long source,int x,int z,String title,String action,String ignored) {
@@ -57,6 +60,51 @@ public final class FieldRequests {
     private final Slot first=new Slot(),second=new Slot();
     private final Set<Origin> used=new LinkedHashSet<>();
     private long sequence;
+
+    void updateWithIncidents(long time, List<Need> first, List<Need> second, List<Campaign.Player> online,
+                             OperationPlan plan, Campaign campaign) {
+        update(time, offers(first, online, plan, 1, campaign),
+                plan.split() ? offers(second, online, plan, 2, campaign) : List.of());
+    }
+
+    private static List<Need> offers(List<Need> original, List<Campaign.Player> online, OperationPlan plan,
+                                     int number, Campaign campaign) {
+        var offers = new java.util.ArrayList<>(original);
+        for (var event : campaign.settlement().incidents().active()) {
+            var cause = event.cause();
+            if (online.stream().noneMatch(p -> p.active() && plan.member(p.id()) && plan.number(p.id()) == number
+                    && Math.hypot(p.x() - cause.x(), p.z() - cause.z()) <= 128)) continue;
+            boolean command = online.stream().anyMatch(p -> p.active() && plan.member(p.id())
+                    && campaign.headquarters(p.id()));
+            Need choice = switch (cause.kind()) {
+                case PATROL -> prompt(event, MISSING, "Дозор не вернулся",
+                        "Проверьте последнее место дозора или отправьте туда другой отряд.",
+                        "Через 90 с поиск по старому донесению прекратится.");
+                case ISOLATED -> command ? prompt(event, ISOLATED, "Отрезан отряд №" + cause.source(),
+                        "Прикажите отойти или верните знамя на пути к тылу.",
+                        "Подвоз к отряду остаётся прерванным.") : null;
+                case BANDAGES -> prompt(event, BANDAGES, "Госпиталь ждёт перевязочные материалы",
+                        "Подвезите бинты к госпиталю или пополните запас стройматериалов в крепости.",
+                        "Новые пациенты ждут свободного комплекта.");
+                case CARGO -> campaign.friendlyAt(cause.x(),cause.z()) ? prompt(event, CARGO, "Разбит обоз",
+                        "Отправьте возницу за грузом или прикройте место до прибытия помощи.",
+                        "Пока груз у дороги, склад его не получит.") : null;
+                case WORKSHOP -> command ? prompt(event, WORKSHOP, "Цех остановлен при отходе",
+                        "Верните базу в строй или переведите производство на доступное предприятие.",
+                        "Смена останется без работы, заказ не будет выпущен.") : null;
+                case BLIZZARD -> prompt(event, BLIZZARD, "Метель",
+                        "Держитесь у знамени или прикройте обоз на дороге.",
+                        "Видимость ограничена до смены погоды.");
+                case LINK, CART -> null; // Existing offers check the repairers, authority and relief routes.
+            };
+            if (choice != null) offers.add(choice);
+        }
+        return offers;
+    }
+
+    private static Need prompt(Incidents.Event e, Kind kind, String title, String action, String ignored) {
+        return new Need(kind, e.id(), e.cause().x(), e.cause().z(), title, action, ignored);
+    }
     void update(long now,List<Need> a,List<Need> b) {
         // Do not constantly reissue a persistent problem just because another one interrupted it.
         var live=new HashSet<Origin>();

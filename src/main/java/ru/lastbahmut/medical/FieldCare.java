@@ -66,6 +66,13 @@ public final class FieldCare {
         return phase == Phase.STABLE && helper == null;
     }
 
+    /** A trained soldier has already spent the dressing after uninterrupted contact. */
+    public int stabilizeByMedic() {
+        if(phase!=Phase.BLEEDING || helper!=null)throw new IllegalStateException("Нет свободного раненого");
+        phase=Phase.STABLE;
+        return MedicalStation.EVACUATION_TICKS;
+    }
+
     /** Only the winning admission can debit the ward. A failed payment leaves both the
      * stretcher and the shared set of player/NPC beds untouched. */
     public Rescue.Supply admit(String place, Set<String> occupied, Supplier<Rescue.Supply> payment) {

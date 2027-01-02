@@ -1,6 +1,7 @@
 package ru.lastbahmut.evacuation;
 
 import java.util.function.Consumer;
+import ru.lastbahmut.maps.routing.Routing;
 
 /** One physical wagon and four unique loads on the winter hamlet access roads. */
 public final class Hamlet {
@@ -18,6 +19,14 @@ public final class Hamlet {
         boolean deliver(Cargo cargo);
         boolean clear(double x,double z,double endX,double endZ);
         boolean exposed(double x,double z);
+
+        /** The flat exercise only supplies an obstruction predicate. The campaign supplies a timed route. */
+        default Routing.Position step(Routing.Position from, double tx, double tz) {
+            double dx = tx - from.x(), dz = tz - from.z();
+            double fraction = Math.min(1, .4 / Math.hypot(dx, dz));
+            double nx = from.x() + dx * fraction, nz = from.z() + dz * fraction;
+            return clear(from.x(), from.z(), nx, nz) ? new Routing.Position(nx, from.y(), nz) : null;
+        }
     }
     public record View(int version,Phase phase,int aboard,int waiting,int delivered,int lost,
                        int x,int z,boolean near,String status,boolean toolsUsed,String specialist,int marked) {
@@ -32,12 +41,16 @@ public final class Hamlet {
     private Phase phase=Phase.FARM;
     // A mark reserves two seats. The item stays at the ruins until the loader finishes.
     private int aboard,marked,delivered,lost,version,waypoint,work,danger,farmDanger;
-    private double x=X[0],z=Z[0];
+    private double x=X[0],y,z=Z[0];
     private float yaw=-90;
     private boolean toolsUsed;
     private String delay="";
 
     public double x(){return x;}
+    public double y(){return y;}
+    public void ground(int feet) {
+        if (y == 0 && feet > 0) y = feet;
+    }
     public double z(){return z;}
     public float yaw(){return yaw;}
     public boolean finished(){return phase==Phase.LOST || phase==Phase.DONE;}
@@ -115,7 +128,7 @@ public final class Hamlet {
 
     private void depart() { phase=Phase.OUT;waypoint=1; }
 
-    /** One call per simulated game tick. Proximity is sampled every second, motion every second tick. */
+    /** One call per simulated game tick. Proximity is sampled every second. */
     public void tick(long time,Services services,Consumer<String> log) {
         if(finished())return;
         if(time%20==0) {
@@ -152,15 +165,14 @@ public final class Hamlet {
             version++;
             return;
         }
-        if((time&1)!=0)return;
         double dx=X[waypoint]-x,dz=Z[waypoint]-z,distance=Math.hypot(dx,dz);
         if(distance>0) {
-            double step=Math.min(1,.8/distance);
-            double nx=x+step*dx,nz=z+step*dz;
-            if(!services.clear(x,z,nx,nz)) {delay="Проезд перекрыт · освободите дорогу";return;}
+            var next=services.step(new Routing.Position(x,y,z),X[waypoint],Z[waypoint]);
+            if(next==null) {delay="Проезд перекрыт · освободите дорогу";return;}
             delay="";
-            yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
-            x=nx;z=nz;
+            if (next.x()!=x || next.z()!=z)
+                yaw=(float)Math.toDegrees(Math.atan2(x-next.x(),next.z()-z));
+            x=next.x();y=next.y();z=next.z();
             return;
         }
         if(phase==Phase.BACK) {
@@ -203,7 +215,8 @@ public final class Hamlet {
 
     public void validate() {
         if(phase==null || version<0 || delay==null || !Double.isFinite(x) || !Double.isFinite(z)
-                || x<X[0] || x>X[4] || z<Z[2] || z>Z[0] || !Float.isFinite(yaw)
+                || !Double.isFinite(y) || y<0 || y>320
+                || x<1 || x>=1000 || z<1 || z>=5000 || !Float.isFinite(yaw)
                 || waypoint<0 || waypoint>=X.length || work<0 || work>=LOAD_TICKS || phase!=Phase.LOADING && work!=0
                 || danger<0 || danger>=200 || farmDanger<0 || farmDanger>=200
                 || ((aboard|delivered|lost)&~ALL)!=0 || (aboard&delivered)!=0 || (aboard&lost)!=0

@@ -155,6 +155,53 @@ class RescueTest {
                 .filter(p->p.id()==ids[0]).findFirst().orElseThrow().phase());
     }
 
+    @Test void aRespondingMedicCannotTreatAnotherPatientOrSpendASecondDressing() {
+        var squad=army.form("officer",6,245,200,true);
+        var medic=army.fighter(squad.members.get(1));
+        rescue.bind(army);
+        assertEquals(medic.id,rescue.medicForPlayer(0,245,64,200,1,600));
+        assertEquals(0,rescue.medicForPlayer(0,245,64,200,1,600));
+        assertTrue(rescue.completePlayerCare(medic.id));
+        assertFalse(rescue.completePlayerCare(medic.id));
+        assertEquals(2,medic.dressings);
+        assertEquals(1,medic.service);
+        assertNull(rescue.medicTarget(medic.id));
+        rescue.soloBusy(id->id==medic.id);
+        assertEquals(0,rescue.medicForPlayer(0,245,64,200,2,600));
+    }
+
+    @Test void winterAmbulanceUsesNavigationAndKeepsItsPassengerAcrossReload() {
+        var winter=BattleMap.load("long",4107);
+        var nav=new ru.lastbahmut.simulation.Navigation(winter);
+        army.bind(nav);
+        rescue.navigation(nav);
+        long id=casualties(1,0,502,175)[0];
+        assertTrue(rescue.aid(id,"doctor",true,0));
+        assertTrue(rescue.continueAid(rescue.dressings().getFirst(),true,60));
+        time=60;
+        rescue.request(id,time,winter,true,depot,events::add);
+        var json=new Gson();
+        boolean restored=false;
+        for(int i=0;i<2200 && rescue.wounded()>0;i++) {
+            nav.advance();
+            rescue.tick(++time,winter,true,true,army,depot,events::add);
+            if(!restored && rescue.patients().getFirst().phase()==Rescue.Phase.RIDING) {
+                var wagon=rescue.wagons().getFirst();
+                rescue=json.fromJson(json.toJson(rescue),Rescue.class);
+                rescue.validate(winter,army,time);
+                nav=new ru.lastbahmut.simulation.Navigation(winter);
+                rescue.navigation(nav);
+                assertEquals(wagon,rescue.wagons().getFirst());
+                assertEquals(id,rescue.patients().getFirst().id());
+                restored=true;
+            }
+        }
+        assertTrue(restored);
+        assertEquals(1,rescue.saved());
+        assertTrue(army.veterans().contains(id));
+        assertEquals(0,rescue.staff());
+    }
+
     @Test void hospitalQueueKeepsUrgencyAndDeductsOnlyOneBedAfterReload() {
         var ids=casualties(2,0,228,114);
         for(var id:ids)rescue.queueHamlet(id,time,false);
