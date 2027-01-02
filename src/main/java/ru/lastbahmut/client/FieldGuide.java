@@ -100,7 +100,10 @@ final class FieldGuide {
             }
         }
         if(plan.duty()>0) {
-            p.cmd(0,2,get("desk.label.need_help"),"signal help");
+            var options=board.signalOptions();
+            boolean help=options!=null && options.kinds().contains(ru.lastbahmut.campaign.TeamSignals.Kind.HELP)
+                    && options.nextSignalTick()<=board.ticks();
+            p.tile(0,2,get("desk.label.need_help"),help?DEFAULT:LOCKED,()->p.send("signal help"));
             p.cmd(1,2,get("desk.label.done"),Board.done(target.index(),plan.duty(),plan.duties()));
         }
         if(wing==null) {

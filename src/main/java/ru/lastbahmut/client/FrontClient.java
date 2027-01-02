@@ -120,6 +120,7 @@ public final class FrontClient {
             // A reconnect in transit can start with the first frame instead of a station visit.
             if(arrivalCampaign==null && frame.active())arrivalTransition(campaign,ArrivalLink.Transition.STATION);
             if(!campaign.equals(arrivalCampaign))return;
+            if(frame.active() && frame.winter() && !ArrivalClient.inScene())Chart.preload("long");
             ArrivalClient.scene(frame,request->ArrivalLink.request(campaign,request));
             if(!ArrivalClient.inScene() && !frame.active())arrivalTransition(campaign,ArrivalLink.Transition.LANDED);
         };
