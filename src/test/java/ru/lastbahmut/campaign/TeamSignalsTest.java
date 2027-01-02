@@ -34,10 +34,16 @@ class TeamSignalsTest {
         assertEquals(0,signals.send(c,WOUNDED,HELP,FIELD,GATE,0));
         assertEquals(SENT,signals.view(c,"b").getFirst().status());
         assertTrue(signals.view(c,"g").isEmpty());
+        assertTrue(signals.options(c,OTHER_WING).replies().isEmpty());
+        assertEquals(List.of(ACCEPTED),signals.options(c,MEDIC).replies().get(id));
+        assertEquals(List.of(CANCELLED),signals.options(c,WOUNDED).replies().get(id));
+        assertEquals(List.of(HELP),signals.options(c,new Campaign.Player("d",500,100,false)).kinds());
         assertTrue(signals.view(c,"stranger").isEmpty());
         assertFalse(signals.reply(c,OTHER_WING,id,ACCEPTED));
         assertFalse(signals.reply(c,MEDIC,id+1,ACCEPTED));
         assertTrue(signals.reply(c,MEDIC,id,ACCEPTED));
+        assertEquals(List.of(CANCELLED),signals.options(c,MEDIC).replies().get(id));
+        assertTrue(signals.options(c,ENGINEER).replies().isEmpty());
         assertFalse(signals.reply(c,ENGINEER,id,ACCEPTED));
         assertFalse(signals.reply(c,MEDIC,id,COMPLETED));
         c = Campaign.load(c.save());
@@ -48,6 +54,7 @@ class TeamSignalsTest {
         assertEquals(ACCEPTED,accepted.status());
         assertEquals(60,accepted.nextSignalTick());
         run(c,60);
+        assertEquals(List.of(COMPLETED,CANCELLED),signals.options(c,MEDIC).replies().get(id));
         assertFalse(signals.reply(c,ENGINEER,id,COMPLETED));
         assertTrue(signals.reply(c,MEDIC,id,COMPLETED));
         assertFalse(signals.reply(c,MEDIC,id,COMPLETED));
@@ -62,6 +69,8 @@ class TeamSignalsTest {
         var signals = c.teamSignals();
         long id = signals.send(c,ENGINEER,REPAIR,RADIO,GATE,8);
         c.pause(true);
+        assertTrue(signals.options(c,MEDIC).replies().isEmpty());
+        assertTrue(signals.options(c,MEDIC).channels().isEmpty());
         assertFalse(signals.reply(c,MEDIC,id,ACCEPTED));
         c.pause(false);
         assertTrue(signals.reply(c,MEDIC,id,ACCEPTED));
