@@ -21,7 +21,9 @@ public record Muster(long departure, State state, List<String> roster, boolean d
 
     public Muster {
         roster = List.copyOf(roster);
-        shifts = Map.copyOf(shifts);
+        var ordered = new java.util.EnumMap<Recipe, Integer>(Recipe.class);
+        ordered.putAll(shifts);
+        shifts = java.util.Collections.unmodifiableMap(ordered);
         crew = List.copyOf(crew);
         lots = List.copyOf(lots);
         cuts = List.copyOf(cuts);

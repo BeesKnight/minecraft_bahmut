@@ -140,7 +140,8 @@ class TrophyTest {
         var c = inspect();
         int materials=c.materials(), reserve=c.reserve();
         long empty=dispatch(c);
-        run(c,TRIP-10);
+        // Search and movement occupy different ticks. Intercept the empty cart on its approach.
+        for (int i=0; i<TRIP+600 && Math.hypot(X-cart(c).x(),Z-cart(c).z())>=4; i++) run(c,1);
         assertEquals(empty,cart(c).id());
         assertEquals(0,cart(c).boxes());
         assertTrue(Math.hypot(X-cart(c).x(),Z-cart(c).z())<4);
