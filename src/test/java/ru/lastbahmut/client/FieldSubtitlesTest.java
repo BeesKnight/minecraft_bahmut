@@ -10,7 +10,7 @@ import ru.lastbahmut.client.FieldSubtitles.Layout;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FieldSubtitlesTest {
-    private final Feed feed=new Feed();
+    private final Feed feed=new Feed(key -> key);
 
     @Test void onlyKnownActionBarTranslationsBecomeCombatSubtitles() {
         assertFalse(feed.receive(true,"subtitles.item.shield.block",FieldCue.BLOCK.caption,5));
@@ -37,14 +37,23 @@ class FieldSubtitlesTest {
         assertNull(feed.current(12000,0,0,0));
     }
 
+    @Test void subtitleFollowsLanguageReloadWithoutReplayingTheEvent() {
+        var label=new StringBuilder("Блок");
+        assertTrue(feed.receive(true,FieldCue.BLOCK.key,label::toString,0));
+        assertEquals("Блок",feed.current(1,0,0,0).text());
+        label.replace(0,4,"Block");
+        assertEquals("Block",feed.current(2,0,0,0).text());
+        assertNull(feed.current(2000,0,0,0));
+    }
+
     @Test void aBellOnlyUsesTheAlreadySelectedLampRelativeToTheCamera() {
         assertNull(feed.current(0,0,0,0));
         feed.bell(0,10,5);
-        assertTrue(feed.current(6,0,0,0).text().endsWith("впереди"));
-        assertTrue(feed.current(7,0,0,90).text().endsWith("слева"));
-        assertTrue(feed.current(8,0,0,-90).text().endsWith("справа"));
-        assertTrue(feed.current(9,0,0,180).text().endsWith("сзади"));
-        assertTrue(feed.current(10,0,9,180).text().endsWith("рядом"));
+        assertEquals("hud.bell.ahead",feed.current(6,0,0,0).text());
+        assertEquals("hud.bell.left",feed.current(7,0,0,90).text());
+        assertEquals("hud.bell.right",feed.current(8,0,0,-90).text());
+        assertEquals("hud.bell.back",feed.current(9,0,0,180).text());
+        assertEquals("hud.bell.near",feed.current(10,0,9,180).text());
         assertNull(feed.current(2505,0,0,0));
     }
 
@@ -56,7 +65,7 @@ class FieldSubtitlesTest {
         assertEquals(FieldCue.BREAK.caption,feed.current(20,0,0,0).text());
         assertNull(feed.current(2011,0,0,0));
         feed.bell(-20,0,2012);
-        assertTrue(feed.current(2013,0,0,0).text().endsWith("справа"));
+        assertEquals("hud.bell.right",feed.current(2013,0,0,0).text());
     }
 
     @Test void vanillaModeDoesNotConsumeMessagesAndLogoutClearsThePreviousFight() {
@@ -78,6 +87,17 @@ class FieldSubtitlesTest {
         assertEquals("× Выстрел сорван",feed.current(12,0,0,0).text());
     }
 
+    @Test void restoredScaleNeverRevivesCaptionsFromAPreviousSession() {
+        feed.receive(true,FieldCue.HIT.key,"+ Hit",0);
+        feed.percent(150);
+        assertEquals(150,feed.percent());
+        assertNull(feed.current(100,0,0,0));
+        feed.percent(-1);
+        assertEquals(100,feed.percent());
+        feed.percent(0);
+        assertFalse(feed.receive(true,FieldCue.HIT.key,"+ Hit",110));
+    }
+
     @Test void everyScaleFitsTheExistingHeaderAtCommonAndNarrowGuiWidths() {
         for(int pixels:List.of(960,1366,1920,2560))for(int gui=1;pixels/gui>=320;gui++) {
             int width=pixels/gui;
@@ -86,8 +106,8 @@ class FieldSubtitlesTest {
             for(int size:List.of(100,125,150,175))for(int measured:List.of(60,114,172,251,427)) {
                 var line=Layout.fit(size,measured,available,9);
                 assertTrue(line.width()<=available);
-                assertTrue(line.y()>=20);
-                assertTrue(line.y()+9*line.scale()<=36);
+                assertTrue(line.y()>=0);
+                assertTrue(line.y()+9*line.scale()<=16);
                 assertTrue(line.scale()>0 && line.scale()<=size/100f);
                 if(measured==60)assertEquals(size/100f,line.scale());
             }

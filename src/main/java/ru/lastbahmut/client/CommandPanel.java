@@ -3,6 +3,11 @@ package ru.lastbahmut.client;
 import ru.lastbahmut.maps.Grid;
 import net.minecraft.client.gui.GuiGraphics;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.client.desk.DeskPage;
+import ru.lastbahmut.client.desk.DeskOrders;
+import ru.lastbahmut.client.desk.DeskSubmission;
+import ru.lastbahmut.client.desk.FrontHistory;
+import static ru.lastbahmut.client.ui.Texts.get;
 import ru.lastbahmut.military.CommandPlan;
 import ru.lastbahmut.military.CommandPlan.Formation;
 import ru.lastbahmut.military.CommandPlan.Gate;
@@ -15,20 +20,32 @@ import static ru.lastbahmut.client.FrontClient.board;
 final class CommandPanel {
     private static final String[] MAPS={"mill","blitz","normal","long"};
     private static final String[] SIZES={"288 × 480","500 × 600","500 × 1200","1000 × 5000"};
-    private static final String[] SCENES={"Учения","Перекрытие","Обрыв моста","Оборона"};
+    private static final String[] SCENES={"desk.label.drill","desk.label.blockade","desk.label.bridge_collapse","desk.label.defence"};
     private static final String[] VARIANTS={"normal","close-entry","break-bridge","raid"};
     private static final String[] JOBS={"farm","mill","bakery","lumber","quarry","coal","iron","smelter","workshop","smith","arrows","reinforced"};
-    private static final String[] NAMES={"Ферма","Мельница","Пекарня","Лесопилка","Карьер","Уголь","Рудник","Печь","Мастерская","Кузница","Стрелы","Усиление"};
+    private static final String[] NAMES={"desk.label.farm","desk.label.mill","desk.label.bakery","desk.label.sawmill","desk.label.quarry","desk.label.coal","desk.label.mine","desk.label.furnace","desk.label.workshop","desk.label.smithy","desk.label.arrows","desk.label.reinforcement"};
     private static final int[] MAX={6,3,3,4,6,6,8,4,4,4,4,4};
     private static final String[] CHANS={"all","hq","intel","supply","engineer","guns","west","center","east","sos"};
-    private static final String[] CHANNELS={"Общий","Штаб","Разведка","Снабжение","Инженеры","Артиллерия","Запад","Центр","Восток","Бедствие"};
     final OperationsScreen screen;
     String profile="long";
     int squad,limit;
     private int scenario,difficulty=1,job,size=3;
     private boolean mobs;
-    private String decision="";
-    private long decisionRevision=-1;
+    private Board.Mark object;
+    private int returnScroll;
+    private boolean details,settings,barracks,primaryVisible;
+    enum Fold { GEAR, TROPHIES, PRODUCTION, STOCK, FREQUENCY, COMMAND, LOFT, STATION, CREW }
+    private final java.util.Set<Fold> expanded=java.util.EnumSet.noneOf(Fold.class);
+
+    boolean fold(Fold id,String title) {
+        boolean open=expanded.contains(id);
+        tile(0,1,title+(open?"   −":"   ›"),open?ACTIVE:DEFAULT,()->{
+            if(!expanded.remove(id))expanded.add(id);
+        });
+        return open;
+    }
+    private int frame;
+    private long nextFrame;
     private int x,y,w,start,bottom;
     private GuiGraphics g;
     static final int DEFAULT=0, ACTIVE=1, PRIMARY=2, DANGER=3, LOCKED=4;
@@ -48,8 +65,8 @@ final class CommandPanel {
     }
     void key(String s){
         y+=5;
-        text(g,s,x,y,GOLD);
-        box(g,x+len(s)+8,y+4,w-len(s)-8,1,LINE);
+        text(g,fit(s,w),x,y,GOLD);
+        if(len(s)+8<w)box(g,x+len(s)+8,y+4,w-len(s)-8,1,LINE);
         y+=15;
     }
     void progress(int value,int total,int color) {
@@ -58,30 +75,24 @@ final class CommandPanel {
         y+=9;
     }
     void line(String left,String right,int color) {
-        text(g,fit(left,w-len(right)-8),x,y,PAPER);
+        if(len(left)+len(right)+8>w) {
+            wrap(left,PAPER);
+            wrap(right,color);
+            return;
+        }
+        text(g,left,x,y,PAPER);
         end(g,right,x+w,y,color);y+=14;
     }
     void tile(int i,int n,String name,int type,Runnable click) {
         int u=x+(w+4)*i/n, tw=x+(w+4)*(i+1)/n-4-u;
         boolean over=false;
         if(y>=start && y+20<=bottom && type!=LOCKED)over=screen.area(u,y,tw,20,len(name)>tw-8?name:"",name,click);
-        int bg=switch(type){
-            case PRIMARY -> over?0xffffda96:GOLD;
-            case ACTIVE -> over?0xff35564f:0xff25473f;
-            case DANGER -> over?0xff703832:0xff3d2929;
-            case LOCKED -> INK;
-            default -> over?HOVER:SURFACE;
-        };
-        int ink=switch(type){case PRIMARY->DEEP;case ACTIVE->SEA;case DANGER->RED;case LOCKED->EDGE;default->over?GOLD:PAPER;};
-        int border=switch(type){case PRIMARY->bg;case ACTIVE->0xff618f82;case DANGER->0xff875249;default->over?GOLD:LINE;};
-        panel(g,u,y,tw,20,bg,border);
-        if(type==ACTIVE)box(g,u,y,3,20,SEA);
-        if(type==PRIMARY) {
-            box(g,u+1,y+1,tw-2,1,0xffffe0a9);
-            box(g,u+1,y+18,tw-2,1,BRASS);
+        if(type==PRIMARY && y>=start && y+20<=bottom){
+            if(primaryVisible)type=DEFAULT;
+            primaryVisible=true;
         }
+        Ink.action(g,u,y,tw,name,type,over);
         if(type==LOCKED && screen.hot(u,y,tw,20) && y>=start && y+20<=bottom)screen.tooltip(name);
-        mid(g,fit(name,tw-7),u+tw/2,y+6,ink);
         if(i==n-1)y+=24;
     }
     void cmd(int i,int n,String name,String command){
@@ -96,6 +107,7 @@ final class CommandPanel {
         tile(4,5,"+",DEFAULT,more);
     }
     void render(GuiGraphics graphics,int left,int top,int width,int end,float scale){
+        primaryVisible=false;
         g=graphics;x=left+11;w=width-22;start=top+30;bottom=end-6;
         panel(g,left,top,width,end-top,PANEL,LINE);
         box(g,left+1,top+1,width-2,23,SURFACE);
@@ -106,22 +118,21 @@ final class CommandPanel {
         boolean mill=board.profile().equals("mill");
         var pages=screen.tabs();
         if(screen.tab>=pages.size() && screen.tab>0)screen.select(0);
-        String title=empty?"Новая операция":building?"Развёртывание":lobby||!board.member()?"Сбор отряда":pages.get(screen.tab);
-        String symbol=switch(title){
-            case "Снабжение","Груз"->"crate"; case "Эвакуация","Маршрут"->"wagon";
-            case "Штаб"->"desk";case "Дорога"->"wagon";case "Медицина"->"care"; case "Связь"->"radio"; case "Работы"->"work";
-            case "Разведка"->"intel";case "Журнал"->"paper";default->"squad";
-        };
-        icon(g,symbol,x+5,top+12,GOLD);
-        bold(g,title,x+18,top+8,PAPER);
+        DeskPage current=pages.isEmpty()?DeskPage.fallback(board.phase()):pages.get(screen.tab);
+        if(object!=null && (screen.map.floor()!=0 || screen.map.tx!=object.x() || screen.map.tz!=object.z()))closeObject();
+        if(object!=null)current=DeskPage.OBJECT;
+        String title=get(current.key);
+        if(current==DeskPage.ORDERS && rosterPage())title=get("desk.label.roster");
+        icon(g,current.icon,x+5,top+12,GOLD);
+        int room=w-24;
         if(board.member()) {
-            int channel=List.of(CHANS).indexOf(board.radio());
-            String name=channel<0?board.radio():CHANNELS[channel];
-            if(RadioKey.interrupted())name="Эфир завершён";
+            String name=RadioKey.channelName(board.radio());
             int color=RadioKey.interrupted()?GOLD:SEA;
             icon(g,"radio",x+w-len(name)-11,top+12,color);
             end(g,name,x+w,top+8,color);
+            room-=len(name)+18;
         }
+        bold(g,fit(title,room),x+18,top+8,PAPER);
         clip(g,left+1,start,width-2,bottom-start,scale);
         y=start+2-screen.scroll;
         if(empty)create();
@@ -131,24 +142,26 @@ final class CommandPanel {
             var pct=java.util.regex.Pattern.compile("(\\d+)%").matcher(board.headline());
             if(pct.find())progress(Integer.parseInt(pct.group(1)),100,SEA);
             wrap(board.advice(),SOFT);
-            cmd(0,1,"Обновить","view");
-        } else if(!board.member() || lobby)lobby(ended);
-        else if(title.equals("Журнал")) journal();
+            cmd(0,1,get("desk.label.refresh"),"view");
+        } else if(current==DeskPage.JOIN)join();
+        else if(!board.member() || lobby)lobby(ended);
+        else if(current==DeskPage.JOURNAL)journal();
         else if(ended) results(mill);
-        else if(board.field().stalled()) deadlock();
-        else if(board.paused()) intermission();
-        else switch(title) {
-            case "Штаб"->headquarters();
-            case "Дорога"->guide.road();
-            case "Эвакуация"->evacuate();
-            case "Груз"->cargo();
-            case "Маршрут"->road();
-            case "Связь"->radio();
-            case "Работы"->work();
-            case "Снабжение"->supply();
-            case "Разведка"->intel();
-            case "Медицина"->medics();
-            default ->squads();
+        else if(board.field().stalled())deadlock();
+        else if(board.paused())intermission();
+        else switch(current) {
+            case FRONT -> headquarters();
+            case RIDES -> guide.road();
+            case EVACUATION -> evacuate();
+            case CARGO -> cargo();
+            case ROUTE -> road();
+            case RADIO -> radio();
+            case WORKS -> work();
+            case SUPPLIES -> supply();
+            case INTEL -> intel();
+            case CARE -> medics();
+            case OBJECT -> objectCard();
+            default -> squads();
         }
         int content=y+screen.scroll-start;
         screen.scrollMax=Math.max(0,content-(bottom-start));
@@ -163,6 +176,7 @@ final class CommandPanel {
     void focus(int u,int v) {
         var map=screen.map;
         if(map.lens==null)return;
+        map.surface();
         map.tx=u;
         map.tz=v;
         map.lens.near(u,v,300);
@@ -183,68 +197,184 @@ final class CommandPanel {
                 .filter(id->java.util.Arrays.stream(ru.lastbahmut.economy.Depot.Recipe.values())
                         .anyMatch(r->ru.lastbahmut.economy.Logistics.produces(map,id,r)))
                 .sorted(java.util.Comparator.comparingInt(id->map.point(id).z())).toList();
-        tile(0,1,"←   К сводке",DEFAULT,()->{telegraph=false;screen.scroll=0;});
-        key("Штабной телеграф");
+        tile(0,1,get("desk.label.back_to_briefing"),DEFAULT,()->{telegraph=false;screen.scroll=0;});
+        key(get("desk.label.hq_telegraph"));
         int prev=-1;
         for(var id:offices) {
             var at=map.point(id);
             if(prev!=Grid.sector(at.z(),map.length())) {
                 prev=Grid.sector(at.z(),map.length());
-                key("Сектор "+(prev+1));
+                key(get("desk.label.sector")+(prev+1));
             }
             int flag=Grid.slot(at.x(),at.z(),map);
             boolean ready=(board.field().workshop().control() & 1<<flag)!=0;
             tile(0,2,ru.lastbahmut.maps.Workstations.title(id),DEFAULT,()->focus(at.x(),at.z()));
-            tile(1,2,ready?"Открыть смены":"Нет связи",ready?ACTIVE:LOCKED,()->send("telegraph "+id));
+            tile(1,2,ready?get("desk.label.open_shifts"):get("desk.label.out_of_contact"),ready?ACTIVE:LOCKED,()->send("telegraph "+id));
         }
     }
 
-    private void decision(String command,String offer,String warning) {
-        boolean confirm=decision.equals(command) && decisionRevision==board.revision();
-        tile(0,1,confirm?warning:offer,confirm?DANGER:DEFAULT,()->{
-            if(confirm) {
-                decision="";
-                send(command);
-            } else {
-                decision=command;
-                decisionRevision=board.revision();
+    void cancelAction(){
+        editing=false;
+        nextFrame=0;
+    }
+
+    void refresh(boolean reset,boolean roster) {
+        if(reset) {
+            expanded.clear();
+            closeObject();
+            all=false;mobile=false;picked.clear();operation="";
+            guide.clear();
+            outbound.clear();inbox.clear();comment="";address=0;
+            offices=null;telegraph=false;details=false;settings=false;barracks=false;
+            entry=0;page=0;frame=0;pendingReport=null;pendingWorks=null;
+        } else {
+            if(object!=null && !object.kind().equals("position")) {
+                var old=object;
+                // The current protocol provides a stable player name, but no mobile object ID.
+                // For other marks require the exact snapshot instead of silently following a replacement.
+                if(old.kind().equals("friend")) {
+                    object=board.marks().stream().filter(m->m.kind().equals("friend") && old.label().equals(m.label()))
+                            .findFirst().orElse(null);
+                    if(object!=null && screen.map.tx==old.x() && screen.map.tz==old.z()) {
+                        screen.map.tx=object.x();screen.map.tz=object.z();
+                    }
+                }
+                else if(!board.marks().contains(old))object=screen.map.chart==null?null:screen.map.chart.sites().stream()
+                        .filter(m->m.kind().equals(old.kind()) && m.x()==old.x() && m.z()==old.z()).findFirst().orElse(null);
+                if(object==null){
+                    screen.cancelInput();
+                    screen.scroll=returnScroll;
+                    screen.feedback(get("desk.label.the_object_changed_select_it_again"));
+                }
             }
+            if(roster && (all || !picked.isEmpty()) ||
+                    mobile && picked.stream().anyMatch(k->!board.field().commands().containsKey(k)
+                            || !board.field().commands().get(k).mobile())) {
+                picked.clear();all=false;mobile=false;squad=0;
+                screen.feedback(get("desk.label.the_roster_changed_select_the_squads_aga"));
+            }
+        }
+    }
+
+    void inspect(int u,int v){inspect(new Board.Mark(u,v,get("desk.label.position"),GOLD,"position"));}
+    void inspect(Board.Mark mark){
+        if(!board.member() || board.paused() || board.field().stalled() || board.field().casualty()
+                || !board.phase().equals("ACTIVE"))return;
+        if(object==null)returnScroll=screen.scroll;
+        object=mark;
+        screen.scroll=0;
+        screen.map.surface();
+        screen.map.tx=mark.x();
+        screen.map.tz=mark.z();
+        screen.cancelInput();
+    }
+
+    boolean closeObject(){
+        if(object==null)return false;
+        object=null;
+        screen.scroll=returnScroll;
+        return true;
+    }
+
+    private void objectCard(){
+        var mark=object;
+        var field=board.field();
+        boolean mill=board.profile().equals("mill");
+        wrap(mark.label(),PAPER);
+        line(get("desk.label.position"),mark.x()+" / "+mark.z(),GOLD);
+        if(mill) {
+            tile(0,1,get("desk.label.route"),PRIMARY,()->screen.select(2));
+        } else switch(mark.kind()){
+            case "care","return","hospital","courtyard" -> tile(0,1,get("desk.label.medical"),PRIMARY,()->screen.select(4));
+            case "friend" -> {
+                boolean tracking=SoloHud.tracking(mark.label());
+                if(mark.medic())label(get("desk.label.medic"),SEA);
+                tile(0,1,tracking?get("desk.label.clear_route"):get("desk.label.go_to_ally"),PRIMARY,
+                        ()->SoloHud.track(tracking?"":mark.label()));
+                var plan=field.operation();
+                if(plan!=null)for(int i=0;i<plan.owners().size();i++)if(plan.owners().get(i).equals(mark.label()))
+                    wrap(plan.duties().get(i),SOFT);
+                tile(0,1,get("desk.label.signals"),DEFAULT,()->screen.select(5));
+            }
+            case "wagon" -> {
+                if(field.transport().available())tile(0,1,get("desk.label.wagon_rides"),PRIMARY,()->screen.select(8));
+                tile(0,1,get("desk.label.convoys"),DEFAULT,()->logistics(2));
+            }
+            case "crate" -> tile(0,1,get("desk.label.depots_and_trips"),PRIMARY,()->logistics(0));
+            case "desk" -> tile(0,1,get("desk.label.operation"),PRIMARY,()->screen.select(7));
+            case "squad" -> {
+                var ids=field.arrows().stream().filter(a->a.x()==mark.x() && a.z()==mark.z()
+                        && board.squads().contains(a.id())).map(Board.Arrow::id).distinct().toList();
+                for(var id:ids)tile(0,1,get("desk.label.roster_2")+id,PRIMARY,()->{
+                    screen.select(DeskSection.ROSTER);
+                    pick(0);pick(id);
+                });
+            }
+            case "base" -> {
+                tile(0,1,get("desk.label.barracks"),PRIMARY,()->screen.select(DeskSection.ROSTER));
+                tile(0,1,get("desk.label.depots_and_trips"),DEFAULT,()->logistics(0));
+            }
+            case "work","bridge" -> {
+                if(mark.kind().equals("work"))tile(0,1,get("desk.label.shifts_and_orders"),DEFAULT,()->logistics(3));
+                tile(0,1,get("desk.label.crew"),PRIMARY,()->{screen.select(1);page=1;});
+                tile(0,1,get("desk.label.blueprint"),DEFAULT,()->{screen.select(1);page=0;});
+            }
+            case "intel","stale","loft","pigeon" -> tile(0,1,get("desk.label.recon"),PRIMARY,()->screen.select(3));
+            default -> {
+                for(var option:field.directions())if(option.x()==mark.x() && option.z()==mark.z())
+                    wrap(option.benefit(),SEA);
+                if(board.desk().command())primary(get("desk.label.team_objective_5_min"),"priority "+mark.x()+" "+mark.z());
+                if(board.profile().equals("long"))tile(0,1,get("desk.label.operation"),DEFAULT,()->screen.select(7));
+                tile(0,1,get("desk.label.shifts_and_orders"),DEFAULT,()->logistics(3));
+            }
+        }
+        if(!mill)tile(0,1,get("desk.label.orders"),DEFAULT,()->{
+            screen.select(0);
+            screen.map.surface();screen.map.tx=mark.x();screen.map.tz=mark.z();
         });
+        tile(0,1,get("desk.label.back"),DEFAULT,this::closeObject);
+    }
+
+    private void join(){
+        wrap(board.headline(),GOLD);
+        wrap(board.detail(),PAPER);
+        primary(get("desk.label.join_the_squad"),"join");
+        wrap(board.advice(),SOFT);
+        participants();
     }
 
     private void deadlock() {
-        key("Нет сил для продолжения");
-        wrap("Нет доступных отрядов, смен и пополнения. Продолжить наступление некому. Победителя нет.",PAPER);
+        key(get("desk.label.no_forces_left"));
+        wrap(get("desk.label.no_squads_crews_or_reinforcements_can_co"),PAPER);
         if(!board.leader()) {
-            wrap("Выбор за ведущим · "+board.field().leader(),SEA);
+            wrap(get("desk.label.host_decides")+board.field().leader(),SEA);
             return;
         }
-        wrap("Возврат отменит события после последней играбельной точки. Потребуется тот же состав.",GOLD);
-        decision("recover","Восстановить партию…","Подтвердить возврат");
-        decision("close","Завершить без победителя…","Подтвердить завершение");
-        if(!decision.isEmpty())tile(0,1,"Отмена",DEFAULT,()->decision="");
+        wrap(get("desk.label.restoring_the_last_playable_checkpoint_w"),GOLD);
+        tile(0,1,get("desk.label.restore_match"),DEFAULT,()->screen.confirm(get("desk.label.confirm_restore"),"recover"));
+        tile(0,1,get("desk.label.end_in_a_draw"),DANGER,()->screen.confirm(get("desk.label.confirm_end"),"close"));
     }
 
     private void relief() {
         if(board.field().relief().isEmpty())return;
-        key("Пополнение · резерв пуст");
-        wrap("Освободите одного человека для возвращения бойца. На выбранной работе станет на одного меньше.",GOLD);
+        key(get("desk.label.reinforcement_no_reserves"));
+        wrap(get("desk.label.free_one_person_to_bring_a_soldier_back"),GOLD);
         for(var slot:board.field().relief())
             tile(0,1,slot.source()+" · "+slot.workers()+" → "+(slot.workers()-1),DEFAULT,()->send(slot.command()));
     }
 
     private void intermission() {
-        key("Перерыв · время остановлено");
-        if(board.leader())tile(0,1,"Продолжить операцию",PRIMARY,()->send("pause off"));
-        else wrap("Продолжит ведущий · "+board.field().leader(),SEA);
-        tile(0,1,"Выйти из игры до продолжения",DEFAULT,()->{
+        key(get("desk.label.break_clock_stopped"));
+        if(board.leader())tile(0,1,get("desk.label.resume_operation"),PRIMARY,()->send("pause off"));
+        else wrap(get("desk.label.waiting_for_host")+board.field().leader(),SEA);
+        tile(0,1,get("desk.label.leave_until_play_resumes"),DEFAULT,()->{
             var mc=net.minecraft.client.Minecraft.getInstance();
             if(mc.level==null || !board.paused())return;
             mc.level.disconnect();
             mc.disconnect();
             mc.setScreen(new net.minecraft.client.gui.screens.TitleScreen());
         });
-        wrap("Рейсы и лечение сохранены. Вернитесь до снятия паузы, чтобы остаться в повозке.",SOFT);
+        wrap(get("desk.label.trips_and_treatment_are_saved_return_bef"),SOFT);
         for(var row:board.field().briefing())wrap(row,PAPER);
     }
 
@@ -259,35 +389,37 @@ final class CommandPanel {
         int fill=d.here()?PARCHMENT:SURFACE, color=d.here()?PRINT:PAPER;
         panel(g,x,y,w,35,fill,BRASS);
         icon(g,"desk",x+13,y+12,color);
-        bold(g,d.here()?"ОПЕРАТИВНАЯ СВОДКА":"ПОЛЕВАЯ КАРТА",x+25,y+7,color);
-        text(g,d.here()?"Крепость   ·   "+board.field().leader():"Штабной стол    "+desk.x()+" / "+desk.z(),x+9,y+21,color);
+        bold(g,d.here()?get("desk.label.field_report"):get("desk.label.field_map"),x+25,y+7,color);
+        text(g,d.here()?get("desk.label.fortress")+board.field().leader():get("desk.label.command_table")+desk.x()+" / "+desk.z(),x+9,y+21,color);
         y+=40;
         if(d.here() && board.field().workshop().preparation() && board.field().hamlet()!=null)
             HamletPanel.report(this);
         council();
         if(board.field().respite() && board.leader()) {
-            key("Затишье · время для перерыва");
-            tile(0,1,"Сохранить и поставить на паузу",PRIMARY,()->send("pause on"));
+            key(get("desk.label.lull_safe_to_take_a_break"));
+            tile(0,1,get("desk.label.save_and_pause"),PRIMARY,()->send("pause on"));
         }
         if(board.field().operation()!=null)guide.headquarters();
         else if(board.field().hamlet()!=null)HamletPanel.draw(this,board.field().hamlet());
         if(!d.here()) {
-            tile(0,1,"Показать штаб",PRIMARY,()->focus(desk.x(),desk.z()));
-            label("У стола доступны сводка и общая цель.",SOFT);
+            tile(0,1,get("desk.label.show_hq"),PRIMARY,()->focus(desk.x(),desk.z()));
+            label(get("desk.label.visit_the_table_for_the_briefing_and_sha"),SOFT);
         }
         if(d.here()) {
-            line("В строю   "+d.troops(),"Резерв   "+d.reserve(),SEA);
-            line("Пайки   "+d.food(),"Материалы   "+d.material(),GOLD);
-            line("Снаряды   "+d.shells(),"Раненые   "+d.wounded(),d.wounded()>0?RED:SOFT);
-            line(sky.now().title,sky.next().title+" через "+Board.time(sky.remaining()),BLUE);
+            line(get("desk.label.on_duty")+d.troops(),get("desk.label.reserve")+d.reserve(),SEA);
+            line(get("desk.label.rations")+d.food(),get("desk.label.materials")+d.material(),GOLD);
+            line(get("desk.label.shells")+d.shells(),get("desk.label.wounded")+d.wounded(),d.wounded()>0?RED:SOFT);
+            line(get("desk.weather."+sky.now().name().toLowerCase(java.util.Locale.ROOT)),get("desk.weather."+sky.next().name().toLowerCase(java.util.Locale.ROOT))+get("desk.label.in")+Board.time(sky.remaining()),BLUE);
         }
         if(board.field().operation()==null && board.field().workshop().preparation())guide.previewFront();
-        key("Секторы   •   запад / центр / восток");
+        tile(0,1,details?get("desk.label.hide_details"):get("desk.label.sectors_and_services"),DEFAULT,()->details=!details);
+        if(!details)return;
+        key(get("desk.label.sectors_west_centre_east"));
         int cell=(w+2)/10;
         for(int i=0;i<10;i++) {
             int u=x+cell*i;
             int sector=i;
-            boolean over=y>=start && y+36<=bottom && screen.area(u,y,cell-2,36,"Сектор "+(i+1)+"   ·   перейти к рубежу",()->focus(board.width()/2,sector*depth+depth/2));
+            boolean over=y>=start && y+36<=bottom && screen.area(u,y,cell-2,36,get("desk.label.sector")+(i+1)+get("desk.label.go_to_line"),()->focus(board.width()/2,sector*depth+depth/2));
             panel(g,u,y,cell-2,36,over?HOVER:INK,over?GOLD:LINE);
             mid(g,""+(i+1),u+(cell-2)/2,y+5,over?GOLD:PAPER);
             for(var flag:board.marks())if(flag.kind().equals("flag") && flag.z()/depth==i) {
@@ -297,76 +429,76 @@ final class CommandPanel {
         }
         y+=40;
         if(marked) {
-            tile(0,d.command()?2:1,"Цель   "+d.x()+" / "+d.z(),ACTIVE,()->focus(d.x(),d.z()));
-            if(d.command())cmd(1,2,"Снять цель","priority clear");
+            tile(0,d.command()?2:1,get("desk.label.target")+d.x()+" / "+d.z(),ACTIVE,()->focus(d.x(),d.z()));
+            if(d.command())cmd(1,2,get("desk.label.clear_target"),"priority clear");
         }
         if(d.command()) {
-            if(screen.map.tx<0)tile(0,1,"Выберите точку на карте",LOCKED,null);
-            else primary("Общая цель    "+screen.map.tx+" / "+screen.map.tz+"   ·   5 мин","priority "+screen.target());
+            if(screen.map.tx<0)tile(0,1,get("desk.label.pick_a_point_on_the_map"),LOCKED,null);
+            else primary(get("desk.label.shared_objective")+screen.map.tx+" / "+screen.map.tz+get("desk.label.5_min"),"priority "+screen.target());
         }
-        key("Приказы и службы");
-        tile(0,1,FrontClient.showHints?"Подсказки у объектов · вкл":"Подсказки у объектов · выкл",
-                DEFAULT,()->FrontClient.showHints=!FrontClient.showHints);
-        tile(0,2,"Отряды",DEFAULT,()->screen.select(0));
-        tile(1,2,"Огонь   ·   "+board.field().workshop().guns().size(),DEFAULT,()->{screen.select(1);page=2;});
-        tile(0,2,"Склады",DEFAULT,()->logistics(0));
-        tile(1,2,"Обозы"+(d.here()?"   ·   "+d.deliveries():""),DEFAULT,()->logistics(2));
-        if(d.manager())tile(0,2,"Телеграф цехов",ACTIVE,()->{telegraph=true;screen.scroll=0;});
-        else tile(0,2,"Смены и заказы",DEFAULT,()->logistics(3));
-        tile(1,2,"Тыловая поставка",DEFAULT,()->logistics(4));
-        tile(0,2,"Госпиталь",DEFAULT,()->screen.select(4));
-        tile(1,2,"Вывод базы",DEFAULT,()->net.minecraft.client.Minecraft.getInstance().setScreen(new WithdrawalScreen(screen)));
-        tile(0,2,"Разведка"+(d.here()?"   ·   "+d.mail():""),DEFAULT,()->screen.select(3));
-        tile(1,2,"Приём и передача",DEFAULT,()->screen.select(5));
+        key(get("desk.label.orders_and_services"));
+        tile(0,1,FrontClient.showHints?get("desk.label.object_hints_on"):get("desk.label.object_hints_off"),
+                DEFAULT,FrontClient::toggleHints);
+        tile(0,2,get("desk.label.squads"),DEFAULT,()->screen.select(0));
+        tile(1,2,get("desk.label.fire")+board.field().workshop().guns().size(),DEFAULT,()->{screen.select(1);page=2;});
+        tile(0,2,get("desk.label.depots"),DEFAULT,()->logistics(0));
+        tile(1,2,get("desk.label.convoys")+(d.here()?"   ·   "+d.deliveries():""),DEFAULT,()->logistics(2));
+        if(d.manager())tile(0,2,get("desk.label.workshop_telegraph"),ACTIVE,()->{telegraph=true;screen.scroll=0;});
+        else tile(0,2,get("desk.label.shifts_and_orders"),DEFAULT,()->logistics(3));
+        tile(1,2,get("desk.label.supply_delivery"),DEFAULT,()->logistics(4));
+        tile(0,2,get("desk.label.hospital"),DEFAULT,()->screen.select(4));
+        tile(1,2,get("desk.label.base_withdrawal"),DEFAULT,()->net.minecraft.client.Minecraft.getInstance().setScreen(new WithdrawalScreen(screen)));
+        tile(0,2,get("desk.label.recon")+(d.here()?"   ·   "+d.mail():""),DEFAULT,()->screen.select(3));
+        tile(1,2,get("desk.label.inbox_and_outbox"),DEFAULT,()->screen.select(5));
         if(!board.field().forecast().isBlank()) {
-            key("Сведения с фронта");
+            key(get("desk.label.front_reports"));
             wrap(board.field().forecast(),SOFT);
         }
-        if(d.here() && d.mail()>0)cmd(0,1,"Опубликовать донесения","publish all");
+        if(d.here() && d.mail()>0)cmd(0,1,get("desk.label.publish_reports"),"publish all");
         if(!board.journal().isEmpty()) {
-            key("Последние события");
-            board.journal().stream().limit(3).forEach(s->wrap(FrontClient.assigned(s),SOFT));
+            key(get("desk.label.recent_events"));
+            board.journal().stream().limit(3).forEach(s->wrap(s,SOFT));
         }
     }
 
     private void create(){
         if(!board.leader()){
             wrap(board.detail(),PAPER);wrap(board.advice(),SOFT);
-            cmd(0,1,"Обновить","view");return;
+            cmd(0,1,get("desk.label.refresh"),"view");return;
         }
-        key("Театр военных действий");
+        key(get("desk.label.theatre_of_operations"));
         for(int i=0;i<4;i++){
             int k=i;boolean on=MAPS[i].equals(profile);
             boolean over=y>=start && y+21<=bottom && screen.area(x,y,w,21,"",()->profile=MAPS[k]);
             box(g,x,y,w,21,over?HOVER:on?0xff27423f:SURFACE);
             if(on)box(g,x,y,3,21,SEA);
             icon(g,i==0?"mill":i==3?"frost":"flag",x+13,y+10,on?SEA:SOFT);
-            text(g,Board.title(MAPS[i]),x+25,y+6,on?PAPER:SOFT);
+            text(g,get("desk.profile."+MAPS[i]),x+25,y+6,on?PAPER:SOFT);
             end(g,SIZES[i],x+w-7,y+6,on?SEA:SOFT);
             y+=24;
         }
         boolean mill=profile.equals("mill");
-        key(mill?"Условия эвакуации":"Сложность");
+        key(mill?get("desk.label.evacuation_conditions"):get("desk.label.difficulty"));
         for(int i=0;i<4;i++) {
             int k=i;
-            tile(i%2,2,mill?SCENES[i]:Board.DIFFICULTIES.get(i),(mill?scenario:difficulty)==i?ACTIVE:DEFAULT,
+            tile(i%2,2,mill?get(SCENES[i]):get("desk.difficulty."+i),(mill?scenario:difficulty)==i?ACTIVE:DEFAULT,
                     ()->{if(mill)scenario=k;else difficulty=k;});
         }
         if(mill){
-            tile(0,2,"Люди",!mobs?ACTIVE:DEFAULT,()->mobs=false);
-            tile(1,2,"Мобы",mobs?ACTIVE:DEFAULT,()->mobs=true);
+            tile(0,2,get("desk.label.people"),!mobs?ACTIVE:DEFAULT,()->mobs=false);
+            tile(1,2,get("desk.label.mobs"),mobs?ACTIVE:DEFAULT,()->mobs=true);
         }
-        primary("Создать  ·  "+Board.title(profile),"create "+profile+" "+
+        primary(get("desk.label.create")+get("desk.profile."+profile),"create "+profile+" "+
                 (mill?VARIANTS[scenario]+(mobs?" mobs":""):difficulty));
         y+=3;
         wrap(mill?switch(scenario){
-            case 1->"На 40-й секунде закроется въезд. Обозу понадобится объезд.";
-            case 2->"На 40-й секунде рухнет мост. Успейте вывезти раненых за 3 минуты.";
-            case 3->"Защитите погрузку и удержите дорогу до выхода обоза.";
-            default->"Вывезите шестерых раненых, ящики и орудие на двух повозках.";
-        }:"Захватите три магнетита в крепости противника. На подготовку "+
-                (profile.equals("blitz")?10:profile.equals("normal")?15:20)+" мин.",SOFT);
-        wrap("Одна карта на сохранение.",GOLD);
+            case 1->get("desk.label.the_entrance_closes_at_40_seconds_the_co");
+            case 2->get("desk.label.the_bridge_falls_at_40_seconds_evacuate");
+            case 3->get("desk.label.protect_the_loading_area_and_hold_the_ro");
+            default->get("desk.label.use_two_wagons_to_evacuate_six_casualtie");
+        }:get("desk.label.capture_all_three_lodestones_in_the_enem")+
+                (profile.equals("blitz")?10:profile.equals("normal")?15:20)+get("desk.label.min"),SOFT);
+        wrap(get("desk.label.one_map_per_save"),GOLD);
     }
     private void lobby(boolean ended){
         label(board.detail(),PAPER);progress(board.readyCount(),Math.max(1,board.players()),SEA);
@@ -375,35 +507,41 @@ final class CommandPanel {
         boolean party=board.profile().equals("long") && board.players()>=2 && board.players()<=4;
         if(party)participants();
         if(!board.member()){
-            if(!ended)primary("Вступить в отряд","join");
-            else label("Партия завершена",GOLD);
+            if(!ended)primary(get("desk.label.join_the_squad"),"join");
+            else label(get("desk.label.match_over"),GOLD);
         } else {
             var suggested=board.field().recommendation();
             if(board.profile().equals("long") && Board.KITS.contains(suggested)) {
-                String role=Board.ROLES.get(Board.KITS.indexOf(suggested));
-                if(suggested.equals(board.kit()))label("Рекомендуем · "+role+" · уже надет",SEA);
-                else tile(0,1,"Взять рекомендуемый · "+role,PRIMARY,()->send("kit "+suggested));
+                String role=get("desk.role."+suggested);
+                if(suggested.equals(board.kit()))label(get("desk.label.recommended")+role+get("desk.label.equipped"),SEA);
+                else tile(0,1,get("desk.label.equip_suggested_kit")+role,PRIMARY,()->send("kit "+suggested));
             }
-            key("Снаряжение");
+            key(get("desk.label.equipment"));
             for(int i=0;i<9;i++){
                 String kit=Board.KITS.get(i);
-                tile(i%3,3,Board.ROLES.get(i),board.kit().equals(kit)?ACTIVE:DEFAULT,()->send("kit "+kit));
+                tile(i%3,3,get("desk.role."+kit),board.kit().equals(kit)?ACTIVE:DEFAULT,()->send("kit "+kit));
             }
-            tile(0,board.leader()?2:1,board.ready()?"Снять готовность":"Готов",board.ready()?ACTIVE:PRIMARY,
+            tile(0,board.leader()?2:1,board.ready()?get("desk.label.not_ready"):get("desk.label.ready"),board.ready()?ACTIVE:PRIMARY,
                     ()->send(board.ready()?"ready no":"ready yes"));
-            if(board.leader())tile(1,2,board.players()==board.readyCount()?"Начать":"Готовы "+board.readyCount()+" / "+board.players(),board.players()==board.readyCount()?PRIMARY:LOCKED,()->send("start"));
+            if(board.leader())tile(1,2,board.players()==board.readyCount()?get("desk.label.start"):get("desk.label.ready_2")+board.readyCount()+" / "+board.players(),board.players()==board.readyCount()?PRIMARY:LOCKED,()->send("start"));
             if(!board.profile().equals("mill"))wrap(CampaignMenu.role(board.kit()),GOLD);
         }
         FieldBindings.warning(this);
         if(!party)participants();
     }
     private void participants() {
-        key("Участники");
+        key(get("desk.label.players"));
         for(int i=1;i<board.rows().size();i++) label(board.rows().get(i),board.rows().get(i).startsWith("✓")?SEA:SOFT);
     }
     private void evacuate(){
+        line(get("desk.label.time_left"),Board.time(3600-board.ticks()),board.ticks()>3000?RED:GOLD);
         label(board.headline(),GOLD);
         label(board.detail(),SOFT);
+        if(board.field().broken() || board.field().closed()) {
+            for(var cart:board.field().wagons())if(cart.eta()<0)
+                wrap(get("desk.label.no_route")+cart.id(),RED);
+            tile(0,1,get("desk.label.route"),DEFAULT,()->screen.select(2));
+        }
         for(var cart:board.field().wagons()){
             y+=4;
             int k=cart.used();
@@ -412,7 +550,7 @@ final class CommandPanel {
             icon(g,"wagon",x+12,y+10,cart.detour()?GOLD:SEA);
             text(g,cart.id()+"   "+cart.stage(),x+23,y+6,PAPER);
             end(g,k+" / 20",x+w-7,y+6,SEA);
-            text(g,"Раненых "+cart.wounded()+"   Ящиков "+cart.boxes()+(cart.gun()?"   Орудие":""),x+8,y+20,SOFT);
+            text(g,get("desk.label.wounded_2")+cart.wounded()+get("desk.label.crates")+cart.boxes()+(cart.gun()?get("desk.label.gun"):""),x+8,y+20,SOFT);
             for(int i=0;i<20;i++) {
                 int a=(w-14)*i/20,b=(w-14)*(i+1)/20;
                 box(g,x+7+a,y+33,b-a-1,3,i<k?GOLD:EDGE);
@@ -423,75 +561,115 @@ final class CommandPanel {
         for(int i=2;i<board.rows().size();i++)label(board.rows().get(i),PAPER);
         progress((int)board.ticks(),3600,board.ticks()>3000?RED:GOLD);
         if(board.leader()) {
-            cmd(0,2,"Выход A","send A");cmd(1,2,"Выход B","send B");
-            cmd(0,2,"Стоп погрузки","cancel");cmd(1,2,"Продолжить","resume");
-            tile(0,1,"Срочный выход",DANGER,()->send("urgent"));
+            cmd(0,2,get("desk.label.exit_a"),"send A");cmd(1,2,get("desk.label.exit_b"),"send B");
+            cmd(0,2,get("desk.label.stop_loading"),"cancel");cmd(1,2,get("desk.label.resume"),"resume");
+            tile(0,1,get("desk.label.leave_now"),DANGER,()->screen.confirm(get("desk.label.leave_now"),"urgent"));
         }
         wrap(board.advice(),SOFT);
     }
     private void cargo(){
         label(board.detail(),PAPER);
         if(board.leader()){
-            key("Загрузить в первую очередь");
-            cmd(0,2,"Лекарства","priority medicine");cmd(1,2,"Снаряды","priority shells");
-            cmd(0,2,"Пайки","priority rations");cmd(1,2,"Камень","priority stone");
-            key("Место под ящики");
-            counter("Ящиков",limit,()->limit=Math.max(0,limit-1),()->limit=Math.min(20,limit+1));
-            primary("Применить лимит","limit "+limit);
+            key(get("desk.label.load_first"));
+            cmd(0,2,get("desk.label.medicine"),"priority medicine");cmd(1,2,get("desk.label.shells_2"),"priority shells");
+            cmd(0,2,get("desk.label.rations_2"),"priority rations");cmd(1,2,get("desk.label.stone"),"priority stone");
+            key(get("desk.label.space_for_crates"));
+            counter(get("desk.label.crates_2"),limit,()->limit=Math.max(0,limit-1),()->limit=Math.min(20,limit+1));
+            primary(get("desk.label.apply_limit"),"limit "+limit);
         }
-        wrap("В двух повозках 40 мест. Носилки занимают два места, орудие восемь.",SOFT);
-        for(var c:board.field().wagons())line("Повозка "+c.id(),"Свободно  "+(20-c.used()),SEA);
+        wrap(get("desk.label.two_wagons_hold_40_slots_each_stretcher"),SOFT);
+        for(var c:board.field().wagons())line(get("desk.label.wagon")+c.id(),get("desk.label.free")+(20-c.used()),SEA);
     }
     private void road(){
         label(board.detail(),PAPER);
-        for(var c:board.field().wagons())line(c.id()+"  "+(c.detour()?"Объезд":"Прямой путь"),c.eta()<0?"—":Board.time(c.eta()),SEA);
-        key("Хронометраж");
+        for(var c:board.field().wagons())line(c.id()+"  "+(c.detour()?get("desk.label.detour"):get("desk.label.direct_route")),c.eta()<0?"—":Board.time(c.eta()),SEA);
+        key(get("desk.label.timing"));
         for(var s:board.ledger())label(s,SOFT);
         if(!board.leader())return;
-        key("Управление");
-        cmd(0,2,"Прикрытие","cover");cmd(1,2,"Связь","link");
-        cmd(0,2,"Перекрыть","close-entry");cmd(1,2,"Сломать мост","break");
-        cmd(0,2,"Ремонт","repair");cmd(1,2,"Сохранить","save");
+        key(get("desk.label.controls"));
+        cmd(0,2,get("desk.label.cover"),"cover");cmd(1,2,get("desk.label.signals"),"link");
+        cmd(0,2,get("desk.label.block_road"),"close-entry");cmd(1,2,get("desk.label.break_bridge"),"break");
+        cmd(0,2,get("desk.label.repair"),"repair");cmd(1,2,get("desk.label.save"),"save");
     }
 
     private final java.util.Set<Long> picked=new java.util.LinkedHashSet<>();
-    private boolean all;
+    private boolean all,mobile;
+    private DeskSubmission.Works pendingWorks;
+    private DeskSubmission.Report pendingReport;
+    void reconcile(Board before) {
+        if(pendingWorks!=null) {
+            var draft=screen.map.draft;
+            if(draft.placed() && pendingWorks.appeared(draft.command(),before.field().workshop().plots(),
+                    board.field().workshop().plots()))draft.clear();
+            pendingWorks=null;
+        }
+        if(pendingReport!=null) {
+            if(pendingReport.sent(comment,board.field().mail().entries()))comment="";
+            pendingReport=null;
+        }
+    }
     private int section,stageAction=1;
     private Gate gate=Gate.ARRIVAL;
     private String operation="";
     boolean rosterPage() {return section==3;}
     void rosterPage(boolean roster) {section=roster?3:0;}
 
-    boolean commanding() {
-        return screen.tab==0 && board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
+    boolean commanding() {return object==null && screen.tab==0 && selectionAllowed();}
+
+    boolean selectionAllowed() {
+        return !board.paused() && !board.field().casualty() && !board.field().stalled()
+                && board.member() && board.phase().equals("ACTIVE") && !board.profile().equals("mill")
                 && !board.squads().isEmpty();
     }
 
-    boolean chosen(long id) { return all?board.squads().contains(id):picked.contains(id); }
+    boolean chosen(long id) { return picked.contains(id); }
+
+    boolean routeMode(){return commanding() && section==1;}
+    boolean explicitSquad(long id){return !all && picked.contains(id);}
+    void selectSquads(List<Long> ids){
+        var group=DeskOrders.group(ids,board.squads(),board.field().commands());
+        if(!group.ids().isEmpty() && !board.field().casualty() && !board.paused())screen.select(0);
+        operation=board.campaignId();
+        picked.clear();all=false;mobile=true;
+        picked.addAll(group.ids());
+        squad=picked.size()==1?board.squads().indexOf(picked.iterator().next())+1:0;
+        if(squad>0)OrderWheel.remember(picked.iterator().next());
+        if(!ids.isEmpty() && picked.size()!=ids.size())screen.feedback(get("desk.label.garrisons_and_squads_that_are_not_ready"));
+        screen.scroll=0;
+    }
 
     void pick(long id) {
+        operation=board.campaignId();
+        if(screen.tab!=0 || object!=null)screen.select(0);
+        if(all || id==0)picked.clear();
         all=id==0;
-        if(id==0) picked.clear();
+        mobile=false;
+        if(id==0) {
+            picked.addAll(DeskOrders.group(board.squads(),board.squads(),board.field().commands()).ids());
+            mobile=true;
+        }
         else if(board.squads().contains(id) && !picked.add(id)) picked.remove(id);
         squad=picked.size()==1?board.squads().indexOf(picked.iterator().next())+1:0;
         if(squad>0)OrderWheel.remember(picked.iterator().next());
         screen.scroll=0;
     }
 
-    private String selection() {
-        return all?"0":String.join(",",picked.stream().map(Object::toString).toList());
-    }
-
     private void issue(String op,String target) {
-        if(!all && picked.isEmpty() || !board.squads().containsAll(picked)) {
-            screen.feedback("Сначала выберите отряд");
+        var group=DeskOrders.capture(picked,mobile,board.field().commands());
+        if(screen.map.floor()!=0){
+            screen.feedback(get("desk.floor"));
             return;
         }
-        send("command "+selection()+" "+op+(op.equals("follow")?"":" "+target));
-        if(all) {
-            all=false;
-            if(OrderWheel.selected()>0)pick(OrderWheel.selected());
+        if(!commanding() || group.ids().isEmpty() || !board.squads().containsAll(group.ids())) {
+            screen.feedback(get("desk.label.select_a_squad_first"));
+            return;
         }
+        String command="command "+group.selection()+" "+op+(op.equals("follow")?"":" "+target);
+        if(group.replaces(op)) {
+            String name=op.equals("clear")?get("desk.label.clear"):OrderWheel.label(op);
+            screen.confirm(get("desk.replace",name,group.ids().size(),group.stages()),command);
+        } else send(command);
+
     }
     private void issue(String op) {issue(op,"0 0");}
 
@@ -505,17 +683,84 @@ final class CommandPanel {
     private void squads(){
         if(!operation.equals(board.campaignId())) {
             operation=board.campaignId();
-            picked.clear();all=false;gate=Gate.ARRIVAL;stageAction=1;
+            picked.clear();all=false;mobile=false;gate=Gate.ARRIVAL;stageAction=1;
             if(OrderWheel.selected()>0)picked.add(OrderWheel.selected());
         }
         var ids=board.squads();
         var ranks=board.field().recruitment();
-        if(ranks!=null) {
-            int role=Board.KITS.indexOf(board.kit());
-            line(ranks.summary(),role<0?"":Board.ROLES.get(role),GOLD);
-            if(ranks.escort()>0)label("№"+ranks.escort()+"  ·  Охранение",SEA);
-            if(ranks.controlled()!=ranks.owned())line("Под командованием "+ranks.controlled(),"Набрано "+ranks.owned(),PAPER);
+        if(rosterPage())delegated(ids);
+        if(!ids.containsAll(picked)){picked.clear();all=false;mobile=false;}
+        if(screen.map.floor()!=0 && !rosterPage()) {
+            wrap(get("desk.floor"),GOLD);
+            tile(0,1,get("desk.surface"),PRIMARY,screen.map::surface);
+            return;
         }
+        squad=picked.size()==1?ids.indexOf(picked.iterator().next())+1:0;
+        long id=squad>0?ids.get(squad-1):0;
+        if(!ids.isEmpty()) {
+            var detail=board.field().commands().get(id);
+            if(detail!=null) {
+                String group=get("desk.label.squad")+id;
+                if(ranks!=null && ranks.escort()==id)group+=get("desk.label.guard");
+                line(group,detail.present()+" / "+detail.initial(),SEA);
+            } else if(!picked.isEmpty()) {
+                line(all?get("desk.label.mobile_group"):get("desk.label.selected")+picked.size(),
+                        picked.stream().map(k->"№"+k).collect(java.util.stream.Collectors.joining(" · ")),SEA);
+            }
+            if(ids.size()>1 || picked.isEmpty()){
+                int n=ids.size()+1;
+                tile(0,n,get("desk.label.all"),all?ACTIVE:DEFAULT,()->pick(0));
+                for(int i=0;i<ids.size();i++) {
+                    long k=ids.get(i);
+                    tile(i+1,n,"№"+k,picked.contains(k)?ACTIVE:DEFAULT,()->pick(k));
+                }
+            }
+            if(section!=3)for(long k:ids)if(section==2?chosen(k):orderTarget(k)) {
+                var alert=board.marks().stream().filter(m->m.kind().equals("straggler/"+k)).findFirst().orElse(null);
+                if(alert==null)continue;
+                tile(0,1,alert.label()+"  ›",ACTIVE,()->{
+                    pick(0);pick(k);section=3;TacticalMap.forces=true;
+                    screen.map.surface();
+                    screen.map.lens.near(alert.x()+.5,alert.z()+.5,64);
+                });
+            }
+            if(rosterPage())roster(id,detail);
+            else if(picked.isEmpty())wrap(all?get("desk.label.no_free_squads_select_a_garrison_by_numb"):
+                    get("desk.label.select_a_squad"),GOLD);
+            else {
+                if(section==0)immediate();
+                else tile(0,1,get("desk.back_orders"),DEFAULT,()->{section=0;screen.scroll=0;});
+                tile(0,2,get("desk.label.route"),section==1?ACTIVE:DEFAULT,()->{section=section==1?0:1;screen.scroll=0;});
+                tile(1,2,get("desk.label.formation"),section==2?ACTIVE:DEFAULT,()->{section=section==2?0:2;screen.scroll=0;});
+                if(section==1)stages();
+                else if(section==2)formations(detail);
+            }
+        }
+        if(!ids.isEmpty() && (section==0 || rosterPage())) {
+            y+=5;
+            tile(0,1,get(barracks?"desk.close_recruit":"desk.recruit"),barracks?ACTIVE:DEFAULT,()->barracks=!barracks);
+        }
+        if(ids.isEmpty() || barracks && (section==0 || rosterPage())) {
+            if(ranks!=null) {
+                label(ranks.summary(),SOFT);
+                if(ranks.controlled()!=ranks.owned())line(get("desk.label.under_command")+ranks.controlled(),
+                        get("desk.label.recruited")+ranks.owned(),PAPER);
+            }
+            counter(get("desk.label.soldiers"),size,()->size=Math.max(3,size-1),()->size=Math.min(16,size+1));
+            String staff=size<6?"":size<8?get("desk.label.medic_2"):get("desk.label.medic_and_engineer");
+            String reason=ranks==null?"":ranks.reason(size);
+            if(reason.isEmpty())primary(get("desk.label.recruit")+size+staff,"recruit "+size);
+            else {
+                tile(0,1,reason,LOCKED,null);
+                if(Math.max(ranks.controlled(),ranks.owned())>=ranks.limit())
+                    wrap(get("desk.label.select_a_number_roster_recall_and_disban")+
+                            (ranks.limit()==3?get("desk.label.an_officer_can_lead_up_to_5_squads"):""),GOLD);
+            }
+            if(ids.isEmpty()) wrap(get("desk.label.recruit_a_squad_and_mark_a_position_six"),SOFT);
+        }
+    }
+
+    private void delegated(List<Long> ids) {
         String commander=board.field().leader();
         for(var e:board.field().commands().entrySet()) {
             if(ids.contains(e.getKey()))continue;
@@ -523,86 +768,15 @@ final class CommandPanel {
             if(!contact.delegated() && !contact.temporary())continue;
             var player=net.minecraft.client.Minecraft.getInstance().player;
             if(board.leader() && player!=null && !player.getGameProfile().getName().equals(contact.owner()))continue;
-            wrap("№"+e.getKey()+(contact.temporary()?" временно ведёт ":" ведёт ")+contact.controller()+
-                    (contact.temporary()?". При возвращении командира управление вернётся.":
-                    ". Для отзыва обратитесь к "+(commander.isBlank()?"командующему":commander)+"."),GOLD);
-        }
-        if(!ids.containsAll(picked))picked.clear();
-        squad=picked.size()==1?ids.indexOf(picked.iterator().next())+1:0;
-        long id=squad>0?ids.get(squad-1):0;
-        if(!ids.isEmpty()) {
-            int n=ids.size()+1;
-            tile(0,n,"Все",all?ACTIVE:DEFAULT,()->pick(0));
-            for(int i=0;i<ids.size();i++) {
-                long k=ids.get(i);
-                tile(i+1,n,"№"+k,picked.contains(k)?ACTIVE:DEFAULT,()->pick(k));
-            }
-            String[] tabs={"Приказ","Маршрут","Строй","Состав"};
-            for(int i=0;i<tabs.length;i++){
-                int k=i;
-                tile(i,4,tabs[i],section==i?ACTIVE:DEFAULT,()->{section=k;screen.scroll=0;});
-            }
-            var detail=board.field().commands().get(id);
-            if(id!=0) {
-                var card=board.field().squads().getOrDefault(id,List.of());
-                if(card.size()>1)wrap(card.get(1),SEA);
-            }
-            if(section!=3)for(long k:ids)if(section==2?chosen(k):orderTarget(k)) {
-                var alert=board.marks().stream().filter(m->m.kind().equals("straggler/"+k)).findFirst().orElse(null);
-                if(alert==null)continue;
-                tile(0,1,alert.label()+"  ›",ACTIVE,()->{
-                    pick(0);pick(k);section=3;TacticalMap.forces=true;
-                    screen.map.lens.near(alert.x()+.5,alert.z()+.5,64);
-                });
-            }
-            if(section==0 || section==1) {
-                String group=all?"Все · без гарнизонов":picked.isEmpty()?"Выберите отряд":id!=0?"Отряд №"+id:"Выбрано "+picked.size();
-                line(group,screen.map.tx<0?"У меня":screen.map.tx+" / "+screen.map.tz,GOLD);
-                if(all && ids.stream().noneMatch(this::orderTarget))
-                    wrap("Нет свободных отрядов. Для гарнизона выберите его номер.",GOLD);
-            }
-            switch(section) {
-                case 0 -> immediate();
-                case 1 -> stages();
-                case 2 -> formations(detail);
-                default -> roster(id,detail);
-            }
-        }
-        if(ids.isEmpty() || section==3 || section==0) {
-            key("Казарма");
-            counter("Бойцов",size,()->size=Math.max(3,size-1),()->size=Math.min(16,size+1));
-            String staff=size<6?"":size<8?" • медик":" • медик и инженер";
-            String reason=ranks==null?"":ranks.reason(size);
-            if(reason.isEmpty())primary("Нанять  "+size+staff,"recruit "+size);
-            else {
-                tile(0,1,reason,LOCKED,null);
-                if(Math.max(ranks.controlled(),ranks.owned())>=ranks.limit())
-                    wrap("Выберите номер → Состав → Вернуть и распустить."+
-                            (ranks.limit()==3?" Офицер ведёт до 5 отрядов.":""),GOLD);
-            }
-            if(ids.isEmpty()) wrap("Наймите отряд и укажите рубеж на карте. От шести бойцов в отряде есть медик, от восьми — инженер.",SOFT);
-            if(rosterPage()) {
-                key("Управление в поле");
-                String wheel=FrontClient.WHEEL.getTranslatedKeyMessage().getString();
-                tile(0,1,wheel+(OrderWheel.toggleOnly?" · Только щелчок":" · Жест или щелчок"),ACTIVE,
-                        ()->OrderWheel.toggleOnly=!OrderWheel.toggleOnly);
-                tile(0,1,"Круг и подсказка · "+FrontClient.textScale+"%",DEFAULT,
-                        ()->FrontClient.textScale=FrontClient.textScale==130?100:FrontClient.textScale+15);
-                subtitleControls();
-                tile(0,1,"Подсказки у объектов · "+(FrontClient.showHints?"вкл":"выкл"),DEFAULT,
-                        ()->FrontClient.showHints=!FrontClient.showHints);
-                FieldBindings.list(this);
-            }
-            label(board.headline(),GOLD);
-            label(board.detail(),PAPER);
-            if(!board.rows().isEmpty())label(board.rows().getFirst(),SOFT);
+            wrap("№"+e.getKey()+(contact.temporary()?get("desk.label.temporarily_leads"):get("desk.label.leads"))+contact.controller()+
+                    (contact.temporary()?get("desk.label.command_reverts_when_the_commander_retur"):
+                    get("desk.label.to_recall_contact")+(commander.isBlank()?get("desk.label.the_commander"):commander)+"."),GOLD);
         }
     }
 
     private boolean orderTarget(long id) {
         var plan=board.field().commands().get(id);
-        return chosen(id) && plan!=null && (!all || !plan.demobilizing()
-                && !plan.action().equals("hold") && !plan.action().equals("cover"));
+        return chosen(id) && plan!=null && (!(all || mobile) || plan.mobile());
     }
 
     private int queuedStages() {
@@ -620,44 +794,48 @@ final class CommandPanel {
 
     private void immediate() {
         int stages=queuedStages();
-        boolean available=board.squads().stream().anyMatch(this::orderTarget);
-        if(stages>0)wrap("Прямой приказ снимет этапов: "+stages+". Shift сохранит маршрут.",GOLD);
+        if(stages>0)wrap(get("desk.label.steps_lost_with_a_direct_order")+stages+get("desk.label.shift_keeps_the_route"),GOLD);
+        boolean signal=signalling();
+        if(signal)tile(0,1,get("desk.label.send_signal"),PRIMARY,()->issue("signal"));
+        boolean point=screen.map.tx>=0;
+        if(point)line(get("desk.label.target"),screen.map.tx+" / "+screen.map.tz,GOLD);
         for(int i=0;i<OrderWheel.ORDERS.size();i++){
             var order=OrderWheel.ORDERS.get(i);
-            boolean missing=screen.map.tx<0 && !order.name().equals("follow");
-            tile(i%2,2,missing?order.label()+" · цель?":order.label(),missing || !available?LOCKED:DEFAULT,()->issue(net.minecraft.client.gui.screens.Screen.hasShiftDown()
-                    ?append(order.name()):order.name(),screen.target()));
+            if(!point && !order.name().equals("follow"))continue;
+            boolean primary=!signal && (!point || order.name().equals("hold"));
+            tile(point?i%2:0,point?2:1,order.label(),primary?PRIMARY:DEFAULT,()->issue(
+                    net.minecraft.client.gui.screens.Screen.hasShiftDown()?append(order.name()):order.name(),screen.target()));
         }
-        if(signalling())tile(0,1,"Подать сигнал",PRIMARY,()->issue("signal"));
-        line("Добавить этап","Shift + приказ",SOFT);
-        line("Выбрать на карте","Ctrl + ЛКМ",SOFT);
+        if(!point)wrap(get("desk.target_hint"),SOFT);
+        else line(get("desk.label.add_step"),get("desk.label.shift_order"),SOFT);
+        y+=5;
     }
 
     private void stages() {
         var order=OrderWheel.ORDERS.get(stageAction);
         tile(0,2,order.label()+"   ›",ACTIVE,()->stageAction=(stageAction+1)%OrderWheel.ORDERS.size());
-        tile(1,2,gate.label+"   ›",ACTIVE,()->gate=Gate.values()[(gate.ordinal()+1)%Gate.values().length]);
+        tile(1,2,get("desk.gate."+gate.name().toLowerCase(java.util.Locale.ROOT))+"   ›",ACTIVE,()->gate=Gate.values()[(gate.ordinal()+1)%Gate.values().length]);
         boolean missing=screen.map.tx<0 && !order.name().equals("follow");
         boolean available=board.squads().stream().anyMatch(this::orderTarget);
-        tile(0,2,missing?"Укажите цель":"+ Этап",missing || !available?LOCKED:PRIMARY,()->issue(append(order.name()),screen.target()));
-        tile(1,2,"Сигнал",signalling()?PRIMARY:LOCKED,()->issue("signal"));
+        tile(0,2,missing?get("desk.label.choose_a_target"):get("desk.label.step"),missing || !available?LOCKED:PRIMARY,()->issue(append(order.name()),screen.target()));
+        tile(1,2,get("desk.label.signal"),signalling()?PRIMARY:LOCKED,()->issue("signal"));
         boolean queued=queuedStages()>0;
-        tile(0,2,"Снять последний",queued?DEFAULT:LOCKED,()->issue("undo"));
-        tile(1,2,"Очистить",queued?DANGER:LOCKED,()->issue("clear"));
-        wrap("Shift + ЛКМ на карте добавляет цель. "+switch(gate){
-            case ARRIVAL -> "Выход после прибытия основной группы.";
-            case SIGNAL -> "Сержант ждёт сигнала на предыдущем рубеже.";
-            case GROUP -> "Дождаться всех выбранных отрядов и их бойцов.";
-            case QUIET -> "Пять секунд без разрывов у сбора и цели.";
+        tile(0,2,get("desk.label.undo_last"),queued?DEFAULT:LOCKED,()->issue("undo"));
+        tile(1,2,get("desk.label.clear"),queued?DANGER:LOCKED,()->issue("clear"));
+        wrap(get("desk.label.shift_left_click_to_add_a_destination")+switch(gate){
+            case ARRIVAL -> get("desk.label.leave_once_the_main_group_arrives");
+            case SIGNAL -> get("desk.label.sergeant_awaits_a_signal_at_the_last_pos");
+            case GROUP -> get("desk.label.wait_for_all_selected_squads_and_their_s");
+            case QUIET -> get("desk.label.no_shell_bursts_near_the_rally_point_or");
         },SOFT);
         for (long id:board.squads()) if(orderTarget(id)) {
             var v=board.field().commands().get(id);
             if(v==null) continue;
             key("№"+id+"  ·  "+v.queue().size()+" / "+CommandPlan.LIMIT);
-            label(v.queue().isEmpty()?"Дальнейших этапов нет":v.waiting(),v.queue().isEmpty()?SOFT:GOLD);
+            label(v.queue().isEmpty()?get("desk.label.no_further_steps"):v.waiting(),v.queue().isEmpty()?SOFT:GOLD);
             int i=0;
             for(var step:v.queue()) {
-                line(++i+"  "+OrderWheel.label(step.action())+"  "+step.x()+" / "+step.z(),step.gate().label,SEA);
+                line(++i+"  "+OrderWheel.label(step.action())+"  "+step.x()+" / "+step.z(),get("desk.gate."+step.gate().name().toLowerCase(java.util.Locale.ROOT)),SEA);
             }
         }
     }
@@ -666,81 +844,89 @@ final class CommandPanel {
         var forms=Formation.values();
         for(int i=0;i<forms.length;i++){
             var form=forms[i];
-            tile(i==4?0:i%2,i==4?1:2,form.label,v!=null && v.formation()==form?ACTIVE:DEFAULT,
+            tile(i==4?0:i%2,i==4?1:2,get("desk.formation."+form.name().toLowerCase(java.util.Locale.ROOT)),v!=null && v.formation()==form?ACTIVE:DEFAULT,
                     ()->issue("form_"+form.name()));
         }
-        if(v!=null && v.narrow()) wrap("В проходе отряд временно идёт колонной.",GOLD);
-        key("Предел преследования");
+        if(v!=null && v.narrow()) wrap(get("desk.label.squad_switches_to_a_column_in_narrow_gap"),GOLD);
+        key(get("desk.label.pursuit_limit"));
         int[] ranges={2,4,7};
         String[] commands={"tight","normal","wide"};
         for(int i=0;i<3;i++) {
             int k=i;
-            tile(i,3,ranges[i]+" бл.",v!=null && v.radius()==ranges[i]?ACTIVE:DEFAULT,()->issue(commands[k]));
+            tile(i,3,ranges[i]+get("desk.label.blocks"),v!=null && v.radius()==ranges[i]?ACTIVE:DEFAULT,()->issue(commands[k]));
         }
-        wrap("У укрепления щиты держат вход, стрелки занимают бойницы. Охрана не уходит дальше двух блоков от поста.",SOFT);
+        wrap(get("desk.label.shields_guard_the_entrance_and_archers_t"),SOFT);
         for(long id:board.squads()) if(chosen(id)) {
             var view=board.field().commands().get(id);
-            if(view!=null)line("Отряд №"+id,view.formation().label+" · "+view.radius()+" бл.",SEA);
+            if(view!=null)line(get("desk.label.squad")+id,get("desk.formation."+view.formation().name().toLowerCase(java.util.Locale.ROOT))+" · "+view.radius()+get("desk.label.blocks"),SEA);
         }
     }
 
     private void roster(long id,CommandPlan.View v) {
         if(id!=0 && v!=null) {
             if(v.demobilizing()) {
-                tile(0,1,"Отменить роспуск · За мной",ACTIVE,()->send("order "+id+" follow 0 0"));
-                wrap("Отряд идёт к казарме. Когда прибудут все, бойцы вернутся в резерв.",GOLD);
+                tile(0,1,get("desk.label.cancel_disbanding_follow_me"),ACTIVE,()->send("order "+id+" follow 0 0"));
+                wrap(get("desk.label.squad_returning_to_barracks_soldiers_rej"),GOLD);
             } else if(v.delegated() || v.temporary()) {
-                wrap("Набрал отряд  "+v.owner()+" · "+(v.temporary()?"временное командование":"передан штабом"),GOLD);
-                wrap(v.temporary()?"После возвращения командира отряд снова будет под его началом.":
-                        "Для роспуска командующий "+board.field().leader()+" должен отозвать передачу. Роспуск подтверждает "+v.owner()+".",SOFT);
-            } else tile(0,1,"Вернуть и распустить №"+id,DANGER,()->send("disband "+id));
+                wrap(get("desk.label.recruited_by")+v.owner()+" · "+(v.temporary()?get("desk.label.temporary_command"):get("desk.label.assigned_by_hq")),GOLD);
+                wrap(v.temporary()?get("desk.label.the_squad_reverts_to_its_commander_on_th"):
+                        get("desk.label.to_disband_commander")+board.field().leader()+get("desk.label.must_revoke_the_transfer_disbanding_requ")+v.owner()+".",SOFT);
+            } else tile(0,1,get("desk.label.recall_and_disband")+id,DANGER,()->screen.confirm(get("desk.label.recall_and_disband")+id,"disband "+id));
             var card=board.field().squads().getOrDefault(id,List.of());
             for(int i=0;i<card.size();i++)if(i!=1)wrap(card.get(i),SOFT);
             var alerts=board.marks().stream().filter(m->m.kind().equals("straggler/"+id)).toList();
             if(!alerts.isEmpty()) {
-                key("Нужна помощь · "+alerts.size());
+                key(get("desk.label.needs_help")+alerts.size());
                 for(var a:alerts) {
                     wrap(a.label(),a.color());
-                    tile(0,1,"На карте  "+a.x()+" / "+a.z()+"  ›",ACTIVE,()->{
+                    tile(0,1,get("desk.label.show_on_map")+a.x()+" / "+a.z()+"  ›",ACTIVE,()->{
                         TacticalMap.forces=true;
+                        screen.map.surface();
                         screen.map.lens.near(a.x()+.5,a.z()+.5,64);
                     });
                 }
             }
-            if(v.bandages()>0 || v.engineer()) line("Бинты "+v.bandages(),v.engineer()?"Инженер в строю":"",SEA);
+            if(v.bandages()>0 || v.engineer()) line(get("desk.label.bandages")+v.bandages(),v.engineer()?get("desk.label.engineer_on_duty"):"",SEA);
             if(!v.posts().isEmpty()) {
-                key("Боевые места");
+                key(get("desk.label.battle_positions"));
                 for(var post:v.posts()) line("№"+post.fighter()+"  "+post.role(),post.x()+" / "+post.z(),SEA);
             }
-            key("Порядок отхода");
-            cmd(0,3,"Беречь","order "+id+" cautious "+screen.target());
-            cmd(1,3,"Обычно","order "+id+" balanced "+screen.target());
-            cmd(2,3,"Стоять","order "+id+" laststand "+screen.target());
+            key(get("desk.label.retreat_policy"));
+            cmd(0,3,get("desk.label.cautious"),"order "+id+" cautious "+screen.target());
+            cmd(1,3,get("desk.label.normal"),"order "+id+" balanced "+screen.target());
+            cmd(2,3,get("desk.label.stand_fast"),"order "+id+" laststand "+screen.target());
         } else {
-            key("Состав и роспуск");
+            key(get("desk.label.roster_and_disbanding"));
             for(long number:board.squads()) {
                 var card=board.field().squads().getOrDefault(number,List.of());
-                tile(0,1,"Отряд №"+number+"  ·  Открыть  ›",DEFAULT,()->{pick(0);pick(number);});
+                tile(0,1,get("desk.label.squad")+number+get("desk.label.open"),DEFAULT,()->{pick(0);pick(number);});
                 if(card.size()>1)wrap(card.get(1),SOFT);
             }
         }
     }
     int page;
     private int ammo,shots=1,delay,entry;
-    private static final String[] TOOLS={"Окоп","Траншея","Перекрытие","Бруствер","Бункер","Бункер XL","Склад","Орудие"};
+    private static final String[] TOOLS={"desk.label.foxhole","desk.label.trench","desk.label.blockade","desk.label.parapet","desk.label.bunker","desk.label.large_bunker","desk.label.depot","desk.label.gun_2"};
     private static final Kind[] TYPES={Kind.TRENCH,Kind.DITCH,Kind.ROOF,Kind.WALL,Kind.BUNKER,Kind.FORT,Kind.STORE,Kind.GUN};
     private static final String[] SHELLS={"he","siege","smoke"};
     private void work(){
-        String[] pages={"Чертёж","Бригада","Огонь"};
+        String[] pages={get("desk.label.blueprint"),get("desk.label.crew"),get("desk.label.fire_2")};
         for(int i=0;i<pages.length;i++){
             int tab=i;
             tile(i,3,pages[i],page==i?ACTIVE:DEFAULT,()->{page=tab;screen.scroll=0;if(tab==2 && screen.map.draft.gun()!=null)screen.map.draft.focusGun(screen.map.draft.gun());});
         }
+        if(screen.map.floor()!=0 && page!=1){
+            wrap(get("desk.floor"),GOLD);
+            tile(0,1,get("desk.surface"),PRIMARY,screen.map::surface);
+            return;
+        }
         var state=board.field().workshop();
         var draft=screen.map.draft;
+        draft.workPanel(this);
+        if(draft.active && draft.drawingWork())return;
         var stake=state.stake();
         if(page!=2 && stake!=null)
-            cmd(0,1,"Снять начало окопа · "+stake.x()+" / "+stake.z(),"works unmark "+stake.expires());
+            cmd(0,1,get("desk.label.clear_trench_start")+stake.x()+" / "+stake.z(),"works unmark "+stake.expires());
         if(page!=2 && screen.map.tx>=0)for(var plot:state.plots()) {
             if(!plot.ready() || !plot.plan().covers(screen.map.tx,screen.map.tz) || plot.garrison().isBlank())continue;
             wrap(plot.plan().kind().title+" · "+plot.garrison(),SEA);
@@ -749,49 +935,51 @@ final class CommandPanel {
         if(page==2){
             var gun=draft.gun();
             if(gun==null && !state.guns().isEmpty()) {
-                wrap("Выбранное орудие недоступно. Укажите другое и заново выберите цель.",GOLD);
-                tile(0,1,"Выбрать орудие",PRIMARY,draft::nextGun);
+                wrap(get("desk.label.gun_unavailable_select_another_and_choos"),GOLD);
+                tile(0,1,get("desk.label.select_gun"),PRIMARY,draft::nextGun);
             }
-            else if(gun==null)wrap("Постройте орудие на вкладке «Чертёж».",GOLD);
+            else if(gun==null)wrap(get("desk.label.build_a_gun_under_blueprint"),GOLD);
             else {
                 var p=gun.plan();
-                tile(0,1,"Батарея №"+gun.id()+"   ·   "+p.x()+" / "+p.z()+"    ›",ACTIVE,draft::nextGun);
-                line(gun.staffed()?"Расчёт на месте":"Нужен расчёт","Снаряды "+gun.ammo()+" / 6",gun.staffed()?SEA:GOLD);
+                tile(0,1,get("desk.label.battery")+gun.id()+"   ·   "+p.x()+" / "+p.z()+"    ›",ACTIVE,draft::nextGun);
+                line(gun.staffed()?get("desk.label.crew_ready"):get("desk.label.crew_needed"),get("desk.label.shells_3")+gun.ammo()+" / 6",gun.staffed()?SEA:GOLD);
                 if(gun.mission()!=0) {
-                    label("Задача №"+gun.mission()+" · осталось "+gun.remaining()+" выстр.",GOLD);
-                    if(gun.canCancel())cmd(0,1,"Отменить задачу №"+gun.mission(),"fire cancel "+gun.mission());
+                    wrap(get("desk.battery.mission",gun.mission(),gun.remaining()),GOLD);
+                    if(gun.canCancel())cmd(0,1,get("desk.battery.cancel",gun.mission()),"fire cancel "+gun.mission());
                 }
                 if(gun.ammo()<6) {
-                    label("Доступно на одном складе до 24 м · "+gun.supply(),SOFT);
-                    if(gun.refill()>0)cmd(0,1,"Пополнить · до "+gun.refill()+" снар.",
+                    wrap(get("desk.battery.supply",gun.supply()),SOFT);
+                    if(gun.refill()>0)cmd(0,1,get("desk.battery.refill",gun.refill()),
                             "repair gun "+gun.id()+" "+gun.refill());
-                    else wrap("Инженеру · подойдите к исправной пушке на 8 м. Для работы удерживайте "+
-                            FrontClient.useKey()+" с топором.",SOFT);
+                    else wrap(get("desk.battery.engineer",FrontClient.useKey()),SOFT);
                 }
-                if(gun.ready()>board.ticks())label("Перезарядка · "+Board.time(gun.ready()-board.ticks()),GOLD);
+                if(gun.ready()>board.ticks())label(get("desk.label.reloading")+Board.time(gun.ready()-board.ticks()),GOLD);
             }
             for(var request:board.field().mail().requests()) {
                 var age=Board.time(board.ticks()-request.seen());
-                tile(0,1,"Запрос · "+request.label()+" · "+age,ACTIVE,()->focus(request.x(),request.z()));
+                tile(0,1,get("desk.label.request")+request.label()+" · "+age,ACTIVE,()->focus(request.x(),request.z()));
             }
-            key("Боеприпасы");
-            String[] types={"Фугас","Осадный","Дым"};
+            key(get("desk.label.ammunition"));
+            String[] types={get("desk.label.high_explosive"),get("desk.label.siege"),get("desk.label.smoke")};
             for(int i=0;i<3;i++) {
                 int type=i;
                 tile(i,3,types[i],ammo==i?ACTIVE:DEFAULT,()->ammo=type);
             }
-            counter("Выстрелов",shots,()->shots=Math.max(1,shots-1),()->shots=Math.min(6,shots+1));
-            counter("Задержка, с",delay,()->delay=Math.max(0,delay-5),()->delay=Math.min(300,delay+5));
+            counter(get("desk.label.rounds"),shots,()->shots=Math.max(1,shots-1),()->shots=Math.min(6,shots+1));
+            counter(get("desk.label.delay_s"),delay,()->delay=Math.max(0,delay-5),()->delay=Math.min(300,delay+5));
             boolean point=screen.map.tx>=0;
-            String reason=gun==null?"Нет орудий":gun.mission()!=0?"Занята задачей №"+gun.mission():!point?"Укажите цель на карте":state.preparation()?"Идёт подготовка":
-                    board.field().transport().aboard()?"Сначала высадитесь":!gun.staffed()?"Нужен расчёт":
-                    !gun.canFire()?"Подойдите к орудию":shots>gun.ammo()?"Недостаточно снарядов":draft.range(gun,screen.map.tx,screen.map.tz);
-            if(gun!=null && !point)wrap("Выберите точку между красной и золотой дугами. Сектор ±60°.",GOLD);
-            if(gun!=null && !gun.staffed())wrap("Встаньте в 6 блоках от орудия или подведите двух бойцов.",GOLD);
+            String reason=gun==null?get("desk.label.no_guns"):
+                    gun.mission()!=0?get("desk.battery.busy",gun.mission()):
+                    !point?get("desk.label.choose_a_target_on_the_map"):state.preparation()?get("desk.label.preparing"):
+                    board.field().transport().aboard()?get("desk.label.dismount_first"):!gun.staffed()?get("desk.label.crew_needed"):
+                    !gun.canFire()?get("desk.battery.approach"):
+                    shots>gun.ammo()?get("desk.label.not_enough_shells"):draft.range(gun,screen.map.tx,screen.map.tz);
+            if(gun!=null && !point)wrap(get("desk.label.pick_a_point_between_the_red_and_gold_ar"),GOLD);
+            if(gun!=null && !gun.staffed())wrap(get("desk.label.stand_within_6_blocks_of_the_gun_or_brin"),GOLD);
             if(gun!=null && gun.staffed() && gun.mission()==0 && !gun.canFire())
-                wrap("На расстоянии командуют ведущий или офицер. Для личного наведения подойдите на 6 блоков.",GOLD);
-            if(gun!=null && point)line("До цели",Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
-                    gun.plan().z()-screen.map.tz))+" бл.",PAPER);
+                wrap(get("desk.battery.remote"),GOLD);
+            if(gun!=null && point)line(get("desk.label.range"),Math.round(Math.hypot(gun.plan().x()-screen.map.tx,
+                    gun.plan().z()-screen.map.tz))+get("desk.label.blocks"),PAPER);
             if(reason.isEmpty()) {
                 int tx=screen.map.tx,tz=screen.map.tz;
                 var shell=ru.lastbahmut.engineering.Shell.fire(gun.plan(),tx,tz,board.ticks());
@@ -803,98 +991,111 @@ final class CommandPanel {
                     case "squad","friend","care","player","wagon" -> Math.hypot(m.x()-tx,m.z()-tz)<=radius+5;
                     default -> false;
                 });
-                wrap("Подлёт "+(shell.duration()/20.0)+" с · "+(smoke?"дым на "+
-                        ru.lastbahmut.siege.BattleDamage.SMOKE_TICKS/20+" с":"разброс 0 м")+" · радиус "+radius+" м",SOFT);
+                String flight=smoke?get("desk.battery.smoke",shell.duration()/20.0,
+                        ru.lastbahmut.siege.BattleDamage.SMOKE_TICKS/20,radius):
+                        get("desk.battery.flight",shell.duration()/20.0,radius);
+                wrap(flight,SOFT);
                 var fix=ru.lastbahmut.siege.FireSafety.latest(state.evidence(),tx,tz);
-                if(fix!=null)wrap("Донесение · "+fix.label()+" · "+Board.time(board.ticks()-fix.seen())+" назад",GOLD);
-                else wrap("Нет свежей метки. Нужен прямой обзор цели.",GOLD);
-                if(friends)wrap(smoke?"Дым может закрыть обзор своим.":"В зоне огня могут быть свои. Проверьте цель.",RED);
-            }
-            tile(0,1,reason.isEmpty()?"Огонь   ·   "+screen.target():reason,reason.isEmpty()?DANGER:LOCKED,
-                    ()->send("fire "+screen.target()+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id()));
-            cmd(0,1,"Ремонт воронки или бункера","fire clear");
-            key("Огневые задачи");
+                if(fix!=null)wrap(get("desk.battery.report",fix.label(),Board.time(board.ticks()-fix.seen())),GOLD);
+                else wrap(get("desk.battery.sight"),GOLD);
+                String warning=friends?get(smoke?"desk.battery.allies":"desk.label.friendlies_may_be_in_the_blast_area_chec"):"";
+                if(friends)wrap(warning,RED);
+                // Keep the gun, target and cost that were actually drawn, even if a key moves the cursor.
+                String target=screen.target();
+                String order="fire "+target+" "+SHELLS[ammo]+" "+shots+" "+delay+" "+gun.id();
+                String review=get("desk.label.battery")+gun.id()+" · "+get("desk.fire",types[ammo],shots,target,delay)
+                        +" "+flight+(friends?" "+warning:"");
+                tile(0,1,get("desk.label.fire")+target,DANGER,()->screen.confirm(review,order));
+            } else tile(0,1,reason,LOCKED,null);
+            cmd(0,1,get("desk.battery.repair"),"fire clear");
+            key(get("desk.label.fire_missions"));
             for(String s:state.battery())wrap(s,SOFT);
-            wrap("Дальность 40–240 блоков. Дальняя цель требует свежих разведданных. Перезарядка 12 с.",SOFT);
+            wrap(get("desk.label.range_40_240_blocks_distant_targets_requ"),SOFT);
             return;
         }
         if(page==1){
-            line("Строители  "+state.crew()+" / 6","Резерв  "+state.reserve(),SEA);
-            String reason=board.paused()?"Матч на паузе.":!state.canPlan()?"Бригаду назначает ведущий, инженер или офицер.":
-                    state.crew()>=6?"Бригада в полном составе.":state.reserve()==0?"Нет свободных людей в резерве.":"";
-            tile(0,2,"Отозвать −1",!board.paused() && state.canPlan() && state.crew()>0?DEFAULT:LOCKED,()->send("works crew "+(state.crew()-1)));
-            tile(1,2,"Назначить +1",reason.isEmpty()?PRIMARY:LOCKED,
+            line(get("desk.label.builders")+state.crew()+" / 6",get("desk.label.reserve_2")+state.reserve(),SEA);
+            String reason=board.paused()?get("desk.label.match_paused"):!state.canPlan()?get("desk.label.the_host_engineer_or_officer_assigns_the"):
+                    state.crew()>=6?get("desk.label.crew_full"):state.reserve()==0?get("desk.label.no_available_reserves"):"";
+            tile(0,2,get("desk.label.recall_1"),!board.paused() && state.canPlan() && state.crew()>0?DEFAULT:LOCKED,()->send("works crew "+(state.crew()-1)));
+            tile(1,2,get("desk.label.assign_1"),reason.isEmpty()?PRIMARY:LOCKED,
                     ()->send("works crew "+(state.crew()+1)));
             if(!reason.isBlank())wrap(reason,GOLD);
-            else if(state.crew()==0)wrap("Назначьте строителей из резерва. Они сами возьмутся за работу.",GOLD);
-            cmd(0,2,"Помочь рядом","works join");cmd(1,2,"Ремонт","repair");
-            cmd(0,1,"Окоп перед собой","build trench");
-            key("Задачи  ·  "+board.jobs().size());
-            if(!board.jobs().isEmpty()){
-                entry=Math.min(entry,board.jobs().size()-1);
-                var selected=board.jobs().get(entry);
-                var number=selected.substring(1,selected.indexOf(' '));
-                tile(0,1,selected.replace("ПКМ",FrontClient.useKey())+"  ›",ACTIVE,()->entry=(entry+1)%board.jobs().size());
-                cmd(0,3,"Помочь","works join "+number);
-                cmd(1,3,"Срочно","works priority "+number+" 1");
-                cmd(2,3,"Отменить","works cancel "+number);
-                for(String s:board.jobs()) {
-                    boolean blocked=s.contains("Нет подъезда") || s.contains("путь перекрыт") || s.contains("Нет доступа");
-                    wrap(s.replace("ПКМ",FrontClient.useKey()),blocked?RED:s.equals(selected)?PAPER:SOFT);
+            else if(state.crew()==0)wrap(get("desk.label.assign_builders_from_the_reserve_they_wi"),GOLD);
+            cmd(0,2,get("desk.label.help_nearby"),"works join");cmd(1,2,get("desk.label.repair"),"repair");
+            cmd(0,1,get("desk.label.dig_ahead"),"build trench");
+            key(get("desk.label.jobs")+board.jobs().size());
+            var plots=state.plots().stream().filter(plot->plot.id()>0).toList();
+            var selected=plots.stream().filter(plot->plot.id()==entry).findFirst().orElse(null);
+            if(selected==null && entry!=0) {
+                entry=0;
+                screen.feedback(get("desk.label.the_object_changed_select_it_again"));
+            }
+            if(!plots.isEmpty()) {
+                tile(0,1,selected==null?get("desk.label.select_a_work_site"):"№"+entry+" · "+selected.progress()+"%   ›",ACTIVE,()->{
+                    var plot=plots.get((plots.indexOf(selected)+1)%plots.size());
+                    entry=plot.id();focus(plot.plan().x(),plot.plan().z());
+                });
+                if(selected!=null) {
+                    int number=selected.id();
+                    cmd(0,3,get("desk.label.help"),"works join "+number);
+                    cmd(1,3,get("desk.label.urgent"),"works priority "+number+" 1");
+                    tile(2,3,get("desk.label.cancel"),DANGER,()->screen.confirm(get("desk.label.cancel_job")+number,"works cancel "+number));
                 }
-            } else label("Участки свободны",SOFT);
-            wrap("Для работы встаньте в 8 блоках и держите "+FrontClient.useKey()+" с лопатой. Для укрепления и ремонта нужен топор.",SOFT);
+            }
+            for(String s:board.jobs())wrap(s,SOFT);
+            if(board.jobs().isEmpty())label(get("desk.label.plots_clear"),SOFT);
+            wrap(get("desk.label.stand_within_8_blocks_and_hold")+FrontClient.useKey()+get("desk.label.with_a_shovel_use_an_axe_for_fortificati"),SOFT);
             return;
         }
-        if(!board.jobs().isEmpty()) {
-            var blocked=board.jobs().stream().filter(s->s.contains("Нет подъезда") || s.contains("путь перекрыт")
-                    || s.contains("Нет доступа")).findFirst().orElse(null);
-            if(blocked!=null)wrap(blocked,RED);
-            if(state.crew()==0 || blocked!=null)
-                tile(0,1,state.crew()==0?"Нет строителей  ·  К бригаде ›":"Проверить очередь ›",PRIMARY,()->{
-                    page=1;screen.scroll=0;
-                    if(blocked!=null)entry=board.jobs().indexOf(blocked);
-                });
-        }
+        if(!board.jobs().isEmpty())
+            tile(0,1,state.crew()==0?get("desk.label.no_builders_open_crew"):get("desk.label.review_queue"),DEFAULT,()->{
+                page=1;screen.scroll=0;
+            });
         Board.Storage stock=draft.stock();
-        tile(0,1,(stock.id()==0?"Тыл":"Склад №"+stock.id())+"  ·  "+stock.basic()+" обыч.  "+stock.steel()+" усил.  ›",
+        tile(0,1,(stock.id()==0?get("desk.label.rear"):get("desk.label.depot_2")+stock.id())+"  ·  "+stock.basic()+get("desk.label.basic")+stock.steel()+get("desk.label.reinforced"),
                 state.stores().size()>1?ACTIVE:DEFAULT,draft::cycle);
         for(int i=0;i<TYPES.length;i++) {
             Kind k=TYPES[i];
-            tile(i%2,2,TOOLS[i],draft.tool==k?ACTIVE:DEFAULT,()->{
+            tile(i%2,2,get(TOOLS[i]),draft.tool==k?ACTIVE:DEFAULT,()->{
                 if(draft.tool==k)draft.stop();else draft.choose(k);
             });
         }
         if(draft.tool!=null) {
             var k=draft.tool;
             tile(0,2,draft.facing()+"   R",DEFAULT,draft::rotate);
-            tile(1,2,"Сбросить",DEFAULT,draft::clear);
-            counter("Приоритет",draft.priority,()->draft.priority=Math.max(1,draft.priority-1),
+            tile(1,2,get("desk.label.reset"),DEFAULT,draft::clear);
+            counter(get("desk.label.priority"),draft.priority,()->draft.priority=Math.max(1,draft.priority-1),
                     ()->draft.priority=Math.min(5,draft.priority+1));
             var q=draft.quote;
             if(q!=null) {
-                line(draft.placed()?draft.dimensions():"Предпросмотр","Секций  "+q.accepted()+" / "+q.parts().size(),SEA);
-                line("Расход  "+q.basic()+" + "+q.steel()+" усил.","Работа  "+Board.time(q.ticks()),PAPER);
+                line(draft.placed()?draft.dimensions():get("desk.label.preview"),get("desk.label.sections")+q.accepted()+" / "+q.parts().size(),SEA);
+                line(get("desk.label.cost")+q.basic()+" + "+q.steel()+get("desk.label.reinforced_2"),get("desk.label.work")+Board.time(q.ticks()),PAPER);
                 if(q.accepted()>0)label(draft.estimate(),SEA);
-                if(q.missingBasic()+q.missingSteel()>0)label("Нужно ещё  "+q.missingBasic()+" + "+q.missingSteel()+" усил.",GOLD);
-                if(!q.reason().isBlank())label(q.reason(),RED);
+                wrap(draft.balance(),SOFT);
+                if(q.missingBasic()+q.missingSteel()>0)label(get("desk.label.short_by")+q.missingBasic()+" + "+q.missingSteel()+get("desk.label.reinforced_2"),GOLD);
+                wrap(draft.obstacle(),RED);
             } else {
-                line(k.title,"Цена  "+k.cost+" + "+k.reinforced()+" усил.",GOLD);
-                label(k.line()?"Протяните линию по карте":"Укажите место на карте",PAPER);
+                line(get(TOOLS[List.of(TYPES).indexOf(k)]),get("desk.label.price")+k.cost+" + "+k.reinforced()+get("desk.label.reinforced_2"),GOLD);
+                label(k.line()?get("desk.label.drag_a_line_on_the_map"):get("desk.label.choose_a_location_on_the_map"),PAPER);
             }
-            boolean ok=state.canPlan() && draft.placed() && q!=null && q.accepted()>0;
-            tile(0,1,!state.canPlan()?"Нет прав на утверждение":ok?"Утвердить  ·  "+q.accepted()+" секц.":"Утвердить",
-                    ok?PRIMARY:LOCKED,()->send(draft.command()));
-            if(k.cut())wrap("Золотой квадрат — огневая ступень. Спрыгните в окоп, запрыгните на жёлтую отметку и стреляйте стоя.",GOLD);
-            if(k==Kind.GUN)wrap("Стрелка показывает направление ствола. "+FrontClient.useKey()+" по готовой пушке открывает прицел.",GOLD);
-            wrap("Бирюзовый — доступно. Красный — занято. Золотой — нехватка. ПКМ по секции исключает её из плана.",SOFT);
+            boolean ok=state.canPlan() && draft.canSubmit();
+            tile(0,1,!state.canPlan()?get("desk.label.no_approval_rights"):ok?get("desk.label.approve")+q.accepted()+get("desk.label.sections_2"):get("desk.label.approve_2"),
+                    ok?PRIMARY:LOCKED,()->{
+                        if(!draft.canSubmit() || draft.quote!=q)return;
+                        pendingWorks=DeskSubmission.Works.of(draft.command(),q);
+                        send(draft.command());
+                    });
+            if(k.cut())wrap(get("desk.label.the_gold_square_is_a_firing_step_jump_in"),GOLD);
+            if(k==Kind.GUN)wrap(get("desk.label.the_arrow_shows_where_the_barrel_points")+FrontClient.useKey()+get("desk.label.on_a_finished_gun_opens_the_sights"),GOLD);
+            wrap(get("desk.label.teal_is_open_red_is_occupied_and_gold_in"),SOFT);
         } else {
-            wrap("Выберите инструмент. Проведите линию или поставьте объект. Цену и свободные места увидите до утверждения.",SOFT);
-            line("Строители  "+state.crew(),"Резерв  "+state.reserve(),SEA);
+            wrap(get("desk.label.select_a_tool_draw_a_line_or_place_an_ob"),SOFT);
+            line(get("desk.label.builders")+state.crew(),get("desk.label.reserve_2")+state.reserve(),SEA);
         }
         if(stock.id()!=0){
-            key("Пополнить склад №"+stock.id());
-            cmd(0,2,"Обычные +5","works load "+stock.id()+" basic");cmd(1,2,"Усиленные +5","works load "+stock.id()+" steel");
+            key(get("desk.label.restock_depot")+stock.id());
+            cmd(0,2,get("desk.label.basic_5"),"works load "+stock.id()+" basic");cmd(1,2,get("desk.label.reinforced_5"),"works load "+stock.id()+" steel");
         }
     }
     private void council() {
@@ -907,33 +1108,35 @@ final class CommandPanel {
         council();
         var mill=board.field().millRepair();
         if(mill!=null) {
-            key("Большая лесопилка");
-            wrap((mill.working()?"Смена чинит цех · ":"Работа остановлена · ремонт ")+mill.seconds()+" с",GOLD);
+            key(get("desk.label.large_sawmill"));
+            wrap((mill.working()?get("desk.label.crew_repairing_workshop"):get("desk.label.work_suspended_repairs"))+mill.seconds()+get("desk.label.s"),GOLD);
             if(!mill.working()) {
                 if(!mill.lock().isEmpty())wrap(mill.lock(),SOFT);
-                else if(board.field().canManage())primary("Ремонт · 1 из резерва","sawmill "+mill.revision());
-                else wrap("Запросите смену у командующего или интенданта.",SOFT);
+                else if(board.field().canManage())primary(get("desk.label.repair_1_reserve"),"sawmill "+mill.revision());
+                else wrap(get("desk.label.ask_the_commander_or_quartermaster_for_a"),SOFT);
             }
         }
         CampaignMenu.supply(this);
+        if(fold(Fold.PRODUCTION,get("desk.label.production")))production();
+        if(!fold(Fold.STOCK,get("desk.label.field_depot")))return;
+        for(int i=0;i<Math.min(16,board.ledger().size());i+=2) {
+            String second=i+1<board.ledger().size()?board.ledger().get(i+1):"";
+            line(board.ledger().get(i),second,SOFT);
+        }
+        wrap(get("desk.label.deputy")+board.field().deputy(),SEA);
+    }
+
+    private void production(){
         String shift=JOBS[job]+" ";
-        key("Производство");
         tile(0,5,"<",DEFAULT,()->job=Math.floorMod(job-1,JOBS.length));
-        mid(g,NAMES[job],x+w/2,y+6,PAPER);
+        mid(g,get(NAMES[job]),x+w/2,y+6,PAPER);
         tile(4,5,">",DEFAULT,()->job=(job+1)%JOBS.length);
         label(board.ledger().stream().filter(s->s.startsWith(shift)).findFirst()
-                .map(s->"Смена  "+s.substring(shift.length())).orElse("Смена не назначена"),SEA);
+                .map(s->get("desk.label.shift")+s.substring(shift.length())).orElse(get("desk.label.no_crew_assigned")),SEA);
         if(board.field().canManage())for(int i=0;i<3;i++){
             int count=i*MAX[job]/2;
-            cmd(i,3,count+" чел.","work "+JOBS[job]+" "+count);
+            cmd(i,3,count+get("desk.label.people_2"),"work "+JOBS[job]+" "+count);
         }
-        key("Полевой склад");
-        for(int i=0;i<Math.min(16,board.ledger().size());i+=2) {
-            text(g,board.ledger().get(i),x,y,PAPER);
-            if(i+1<board.ledger().size()) text(g,board.ledger().get(i+1),x+w/2,y,SOFT);
-            y+=13;
-        }
-        wrap("Заместитель · "+board.field().deputy(),SEA);
     }
     boolean editing;
     String comment="";
@@ -945,44 +1148,48 @@ final class CommandPanel {
     private void selectLetter(Board.Letter letter) {
         var ids=letter.action()==1?outbound:inbox;
         if(!ids.remove(letter.id())) {
-            if(ids.size()>=8){screen.feedback("За раз можно выбрать до восьми меток.");return;}
+            if(ids.size()>=8){screen.feedback(get("desk.label.select_up_to_eight_markers_at_a_time"));return;}
             ids.add(letter.id());
         }
     }
     private void post(Board.Post post) {
-        key("Голубиная почта");
+        key(get("desk.label.pigeon_post"));
         wrap(post.status(),SEA);
-        if(post.canManage())tile(0,1,post.clerk()?"Снять дежурного":"Дежурный · 1 паёк за метку",
+        if(post.canManage())tile(0,1,post.clerk()?get("desk.label.dismiss_clerk"):get("desk.label.duty_clerk_1_ration_per_marker"),
                 post.clerk()?ACTIVE:DEFAULT,()->send(post.clerk()?"clerk off":"clerk on"));
         outbound.removeIf(id->post.entries().stream().noneMatch(r->r.id()==id && r.action()==1));
         inbox.removeIf(id->post.entries().stream().noneMatch(r->r.id()==id && r.action()==2));
         if(address>0 && !post.addresses().contains(address))address=0;
         var options=new java.util.ArrayList<>(List.of(0,-1));
         options.addAll(post.addresses());
-        String destination=address==0?"Этот штаб":address<0?"Все штабы":"Штаб №"+address;
+        String destination=address==0?get("desk.label.this_hq"):address<0?get("desk.label.all_hqs"):get("desk.label.hq")+address;
         tile(0,2,destination+"  ›",ACTIVE,()->address=options.get((options.indexOf(address)+1)%options.size()));
-        tile(1,2,"Опубликовать"+(inbox.isEmpty()?"":" · "+inbox.size()),post.atDesk()?DEFAULT:LOCKED,()->
+        tile(1,2,get("desk.label.publish")+(inbox.isEmpty()?"":" · "+inbox.size()),post.atDesk()?DEFAULT:LOCKED,()->
                 send("publish"+(address==0?"":address<0?" all":" to "+address)+numbers(inbox)));
         if(board.kit().equals("scout") || board.kit().equals("sniper")){
-            String note=comment.isEmpty() && !editing?"Комментарий к донесению":comment+(editing?"_":"");
+            String note=comment.isEmpty() && !editing?get("desk.label.report_comment"):comment+(editing?"_":"");
             if(editing && len(note)>w-10)note="…"+FONT.plainSubstrByWidth(note,w-20,true);
             tile(0,1,note,editing?ACTIVE:DEFAULT,()->editing=true);
             String ids=outbound.isEmpty()?post.entries().stream().filter(r->r.action()==1)
                     .findFirst().map(r->" "+r.id()).orElse(""):numbers(outbound);
-            if(post.handDesk()>0)tile(0,1,"Сдать лично · стол №"+post.handDesk(),ids.isEmpty()?LOCKED:ACTIVE,
+            if(post.handDesk()>0)tile(0,1,get("desk.label.deliver_in_person_table")+post.handDesk(),ids.isEmpty()?LOCKED:ACTIVE,
                     ()->send("dispatch hand "+post.handDesk()+ids));
-            tile(0,1,"Отправить "+(outbound.isEmpty()?"последнюю метку":" · "+outbound.size()),PRIMARY,()->{
-                if(ids.isEmpty()){screen.feedback("Нет свежих личных отметок.");return;}
-                String cmd="dispatch"+ids+" "+comment.trim();
-                if(cmd.length()>160){screen.feedback("Сократите комментарий или выберите меньше меток.");return;}
+            wrap(post.hint(),SOFT);
+            boolean ready=post.destination()>0 && post.latest()>0 && !ids.isEmpty();
+            String selectedIds=outbound.isEmpty()?" "+post.latest():numbers(outbound);
+            tile(0,1,get("desk.label.send")+(outbound.isEmpty()?get("desk.label.latest_marker"):" · "+outbound.size()),ready?PRIMARY:LOCKED,()->{
+                if(ids.isEmpty()){screen.feedback(get("desk.label.no_recent_personal_markers"));return;}
+                String cmd="dispatch"+selectedIds+" "+comment.trim();
+                if(cmd.length()>160){screen.feedback(get("desk.label.shorten_the_comment_or_select_fewer_mark"));return;}
+                pendingReport=new DeskSubmission.Report(outbound.isEmpty()?java.util.Set.of(post.latest()):outbound,comment);
                 send(cmd.trim());
             });
         }
-        cmd(0,2,"Учебный полёт","loft train");
-        tile(1,2,"Со слов",screen.map.tx>=0?DEFAULT:LOCKED,()->send("spot word "+screen.target()));
-        if(post.entries().isEmpty())wrap("Разведчик или снайпер удерживает цель в подзорной трубе от 2 до 8 с.",SOFT);
+        cmd(0,2,get("desk.label.training_flight"),"loft train");
+        tile(1,2,get("desk.hearsay"),screen.map.tx>=0?DEFAULT:LOCKED,()->send("spot word "+screen.target()));
+        if(post.entries().isEmpty())wrap(get("desk.label.a_scout_or_sniper_must_keep_the_target_i"),SOFT);
         else {
-            key("Письма  ·  "+post.entries().size());
+            key(get("desk.label.letters")+post.entries().size());
             for(var letter:post.entries()){
                 if(letter.action()==0)wrap(letter.title(),SOFT);
                 else {
@@ -992,26 +1199,26 @@ final class CommandPanel {
                 if(!letter.comment().isBlank())wrap(letter.comment(),GOLD);
             }
         }
-        key("Голубятни");
-        cmd(0,2,"Развернуть","loft build");cmd(1,2,"Приписаться","loft bind");
-        cmd(0,2,"Ремонт","loft repair");cmd(1,2,"Список","loft list");
+        if(!fold(Fold.LOFT,get("desk.label.pigeon_lofts")))return;
+        cmd(0,2,get("desk.label.deploy"),"loft build");cmd(1,2,get("desk.label.register"),"loft bind");
+        cmd(0,2,get("desk.label.repair"),"loft repair");cmd(1,2,get("desk.label.list"),"loft list");
     }
     private void intel(){
-        key("Прогноз штаба");
+        key(get("desk.label.hq_forecast"));
         wrap(board.field().forecast(),PAPER);
         if(!board.field().mail().contacts().isEmpty()) {
-            key("Запросить огонь");
+            key(get("desk.label.request_fire"));
             for(var mark:board.field().mail().contacts().stream().limit(5).toList())
                 cmd(0,1,mark.label()+" · "+mark.x()+" / "+mark.z()+" · "+Board.time(board.ticks()-mark.seen()),
                         "support "+mark.mark());
-            wrap("Заявка действует минуту. Выстрел подтверждает расчёт.",SOFT);
+            wrap(get("desk.label.request_valid_for_one_minute_the_gun_cre"),SOFT);
         }
         post(board.field().mail());
-        key("Наблюдения");
+        key(get("desk.label.sightings"));
         for(var m:board.marks())if(m.kind().equals("intel")||m.kind().equals("stale")){
             line(fit(m.label(),w-70),m.x()+" / "+m.z(),m.color());
         }
-        wrap("Отметьте письма и опубликуйте их у действующего штаба. Без выбора публикуется вся свежая почта.",SOFT);
+        wrap(get("desk.label.select_letters_and_publish_at_an_active"),SOFT);
     }
     private void medics(){
         var care=board.field().care();
@@ -1019,109 +1226,181 @@ final class CommandPanel {
         if(casualty)wrap(board.headline(),PAPER);
         else {
             relief();
-            key("Помощь рядом");
+            key(get("desk.label.help_nearby_2"));
         }
-        if(!care.aidHint().isEmpty())tile(0,1,FrontClient.AID.getTranslatedKeyMessage().getString()+" · "+care.aidHint(),care.aidCommand().isEmpty()?LOCKED:PRIMARY,
+        boolean confirming=care.giveUpCommand().equals("giveup confirm");
+        if(!care.aidHint().isEmpty())tile(0,1,FrontClient.label(FieldAlerts.Offer.care(FieldAlerts.Key.AID,care,board.revision())),care.aidCommand().isEmpty()?LOCKED:confirming?DEFAULT:PRIMARY,
                 ()->send(care.aidCommand()));
-        if(!care.carryHint().isEmpty())tile(0,1,FrontClient.CARRY.getTranslatedKeyMessage().getString()+" · "+care.carryHint(),care.carryCommand().isEmpty()?LOCKED:DEFAULT,
+        if(!care.carryHint().isEmpty())tile(0,1,FrontClient.label(FieldAlerts.Offer.care(FieldAlerts.Key.CARRY,care,board.revision())),care.carryCommand().isEmpty()?LOCKED:DEFAULT,
                 ()->send(care.carryCommand()));
         if(casualty) {
             var post=board.returnPoint();
             if(post!=null) {
                 tile(0,1,post.label(),ACTIVE,()->focus(post.x(),post.z()));
-                wrap(care.carryCommand().equals("carry front")?"Вы выбрали возвращение в крепости.":
-                        "Место пополнения уточним перед высадкой. Если путь опасен, вас отправят в тыл.",SOFT);
+                wrap(care.carryCommand().equals("carry front")?get("desk.label.you_chose_to_return_at_the_fortress"):
+                        get("desk.label.your_return_point_is_checked_before_depl"),SOFT);
             }
             if(!care.giveUpCommand().isEmpty()) {
                 wrap(care.giveUpCost(),GOLD);
                 // Keep confirmation away from the original click, including a fast double click.
-                if(care.giveUpCommand().equals("giveup confirm")) {
-                    primary("Продолжить ждать помощь","giveup cancel");
-                    tile(0,1,"Подтвердить потерю жизни",DANGER,()->send(care.giveUpCommand()));
-                } else tile(0,1,"Отказаться от помощи…",DANGER,()->send(care.giveUpCommand()));
+                if(confirming) {
+                    primary(get("desk.label.keep_waiting_for_help"),"giveup cancel");
+                    tile(0,1,get("desk.label.confirm_loss_of_life"),DANGER,()->send(care.giveUpCommand()));
+                } else tile(0,1,get("desk.label.decline_help"),DANGER,()->send(care.giveUpCommand()));
             }
             relief();
-            if(!care.giveUpCommand().isEmpty())wrap("Перевязка даёт 8 минут на эвакуацию. Медик может вернуть вас в строй в поле.",SOFT);
+            if(!care.giveUpCommand().isEmpty())wrap(get("desk.label.bandaging_gives_you_8_minutes_to_evacuat"),SOFT);
             return;
         }
-        if(care.aidHint().isEmpty() && care.carryHint().isEmpty())wrap("Подойдите к раненому на четыре блока.",SOFT);
-        wrap("Медик может поднять стабилизированного бойца. Следующий подъём доступен после визита в госпиталь.",SOFT);
+        if(care.aidHint().isEmpty() && care.carryHint().isEmpty())wrap(get("desk.label.move_within_four_blocks_of_the_casualty"),SOFT);
+        wrap(get("desk.label.a_medic_can_revive_a_stabilised_soldier"),SOFT);
         if(!board.profile().equals("mill")){
-            key("Санитарная служба");
-            primary("Запросить вывоз","rescue");
+            key(get("desk.label.medical_service"));
+            primary(get("desk.label.request_evacuation"),"rescue");
             for(String s:board.field().rescue())wrap(s,PAPER);
         }
     }
     private int recipient;
     private void delegate() {
         var roster=board.field().roster();
-        if(roster.isEmpty() || board.field().commands().isEmpty())return;
-        key("Подчинение отрядов");
+        if(roster.size()<2 || board.field().commands().isEmpty())return;
+        key(get("desk.label.squad_command"));
         recipient=Math.floorMod(recipient,roster.size());
         var name=roster.get(recipient);
-        tile(0,1,"Передать  ·  "+name+"    ›",ACTIVE,()->recipient=(recipient+1)%roster.size());
-        wrap("Командир ведёт до трёх отрядов, офицер до пяти. Отзыв возвращает отряд набравшему его игроку.",SOFT);
+        tile(0,1,get("desk.label.transfer")+name+"    ›",ACTIVE,()->recipient=(recipient+1)%roster.size());
+        wrap(get("desk.label.a_commander_can_lead_three_squads_an_off"),SOFT);
         for(var e:board.field().commands().entrySet()) {
             long id=e.getKey();
             var detail=e.getValue();
-            line("№"+id+"  ·  "+detail.owner(),detail.controller()+(detail.temporary()?" · временно":""),SEA);
-            tile(0,2,"Передать",name.equals(detail.controller())?LOCKED:DEFAULT,()->send("delegate "+id+" "+name));
-            tile(1,2,"Отозвать",detail.delegated() || detail.temporary()?DANGER:LOCKED,()->send("revoke "+id));
+            line("№"+id+"  ·  "+detail.owner(),detail.controller()+(detail.temporary()?get("desk.label.temporary"):""),SEA);
+            tile(0,2,get("desk.label.transfer_2"),name.equals(detail.controller())?LOCKED:DEFAULT,
+                    ()->screen.confirm(get("desk.transfer",id,name),"delegate "+id+" "+name));
+            tile(1,2,get("desk.label.recall"),detail.delegated() || detail.temporary()?DANGER:LOCKED,
+                    ()->screen.confirm(get("desk.revoke",id,detail.owner()),"revoke "+id));
         }
     }
 
     private void subtitleControls() {
-        tile(0,1,"Полевые субтитры · "+FieldSubtitles.setting()+"  ›",DEFAULT,FieldSubtitles::cycle);
+        tile(0,1,get("desk.label.field_subtitles")+FieldSubtitles.setting()+"  ›",DEFAULT,FrontClient::cycleSubtitles);
         FieldSubtitles.preview(g,x,y,w-6);
         y+=20;
     }
 
     private void radio(){
         wrap(RadioKey.keyName()+(ru.lastbahmut.voice.RadioSwitch.available()
-                ?" · удерживайте до подтверждения частоты. Потом нажмите кнопку речи Simple Voice Chat."
-                :" · сигналы без голоса. Нажмите фразу для отправки."),SOFT);
-        key("Сигнал с моей позицией");
-        cmd(0,2,"Помощь","signal help");cmd(1,2,"Иду","signal go");
-        cmd(0,2,"Держу","signal hold");cmd(1,2,"Отхожу","signal back");
+                ?get("desk.label.hold_until_the_frequency_is_confirmed_th")
+                :get("desk.label.signals_without_voice_select_a_phrase_to")),SOFT);
+        key(get("desk.label.signal_my_position"));
+        wrap(ru.lastbahmut.client.orders.FieldSignals.suggestion(board),SEA);
+        cmd(0,2,get("desk.label.help_2"),"signal help");cmd(1,2,get("desk.label.on_my_way"),"signal go");
+        cmd(0,2,get("desk.label.holding"),"signal hold");cmd(1,2,get("desk.label.falling_back"),"signal back");
         FieldBindings.warning(this);
-        subtitleControls();
-        key("Частота");
+        y+=5;
+        if(fold(Fold.FREQUENCY,get("desk.label.frequency")+" · "+RadioKey.channelName(board.radio())))
+            frequencies();
+        if(fold(Fold.COMMAND,get("desk.label.command")))commanders();
+        if(board.profile().equals("mill"))post(board.field().mail());
+        else if(fold(Fold.STATION,get("desk.label.station")))CampaignMenu.radio(this);
+    }
+
+    private void frequencies(){
         for(int i=0;i<CHANS.length;i++){
             String channel=CHANS[i];
-            tile(i%2,2,CHANNELS[i],channel.equals(board.radio())?ACTIVE:channel.equals("sos")?DANGER:DEFAULT,()->send("channel "+channel));
+            tile(i%2,2,RadioKey.channelName(channel),channel.equals(board.radio())?ACTIVE:channel.equals("sos")?DANGER:DEFAULT,()->send("channel "+channel));
         }
-        wrap("Текст  /lb radio сообщение",SOFT);
-        key("Командование");
-        line("Командующий",board.field().leader(),SEA);
-        line("Заместитель",board.field().deputy(),PAPER);
+
+    }
+
+    private void commanders(){
+        line(get("desk.label.commander"),board.field().leader(),SEA);
+        line(get("desk.label.deputy_2"),board.field().deputy(),PAPER);
         var me=net.minecraft.client.Minecraft.getInstance().player;
         if(board.leader() && me!=null && board.field().leader().equals(me.getGameProfile().getName()))delegate();
         if(board.leader()) for(String name:board.field().roster()) {
             if(name.equals(board.field().leader()))continue;
             label(name,SOFT);
-            cmd(0,2,"Назначить замом","deputy "+name);
-            cmd(1,2,"Передать штаб","lead "+name);
+            cmd(0,2,get("desk.label.appoint_deputy"),"deputy "+name);
+            tile(1,2,get("desk.label.hand_over_hq"),DANGER,()->screen.confirm(get("desk.label.transfer_hq")+name,"lead "+name));
         }
-        if(board.leader())cmd(0,1,"Сохранить кампанию","save");
-        if(board.profile().equals("mill"))post(board.field().mail());
-        CampaignMenu.radio(this);
+        if(board.leader())cmd(0,1,get("desk.label.save_campaign"),"save");
+
     }
     private void journal(){
-        if(board.journal().isEmpty())label("Пока нет событий.",SOFT);
+        if(board.phase().equals("ACTIVE")){
+            wrap(board.headline(),PAPER);
+            if(!board.field().stalled())wrap(board.detail(),SOFT);
+            var operation=board.field().operation();
+            if(operation!=null) {
+                tile(0,1,operation.target().title(),ACTIVE,()->focus(operation.target().x(),operation.target().z()));
+                wrap(operation.summary(),SEA);
+            }
+            if(board.field().transport().available())tile(0,1,get("desk.label.wagon_rides"),DEFAULT,()->screen.select(8));
+            tile(0,1,get("desk.label.settings"),settings?ACTIVE:DEFAULT,()->settings=!settings);
+            if(settings){
+                String wheel=FieldBindings.keyName(FrontClient.WHEEL);
+                tile(0,1,wheel+(OrderWheel.toggleOnly?get("desk.label.click_only"):get("desk.label.gesture_or_click")),ACTIVE,
+                        FrontClient::toggleWheel);
+                FieldBindings.settings(this);
+                subtitleControls();
+                FieldBindings.list(this);
+            }
+            key(get("desk.label.recent_events"));
+        }
+        if(board.journal().isEmpty())label(get("desk.label.no_events_yet"),SOFT);
         for(var s:board.journal()) {
-            y+=3;wrap(FrontClient.assigned(s),PAPER);box(g,x,y,w,1,LINE);y+=6;
+            y+=3;wrap(s,PAPER);box(g,x,y,w,1,LINE);y+=6;
         }
     }
     private void results(boolean mill) {
-        key("Исход");
+        key(get("desk.label.outcome"));
         label(board.headline(),SEA);label(board.detail(),PAPER);
         wrap(board.advice(),GOLD);
         if(mill && board.leader()){
-            key("Повторить сценарий");
-            for(int i=0;i<4;i++)cmd(i%2,2,SCENES[i],"replay "+VARIANTS[i]);
+            key(get("desk.label.play_again"));
+            for(int i=0;i<4;i++)cmd(i%2,2,get(SCENES[i]),"replay "+VARIANTS[i]);
         }
-        key("Сводка");
+        if(!mill){
+            CampaignMenu.results(this);
+            history();
+        }
+        key(get("desk.label.briefing"));
         for(var s:board.rows())if(mill)label(s,SOFT);else wrap(s,SOFT);
-        if(!mill) CampaignMenu.results(this);
+    }
+
+    private void history() {
+        int count=FrontHistory.size();
+        if(count==0)return;
+        key(get("desk.label.front_this_session"));
+        long now=net.minecraft.Util.getMillis();
+        if(nextFrame>0 && now>=nextFrame){
+            frame=Math.min(count-1,frame+1);
+            nextFrame=frame<count-1?now+1400:0;
+        }
+        frame=Math.clamp(frame,0,count-1);
+        var snapshot=FrontHistory.at(frame);
+        line(Board.time(snapshot.tick()),(frame+1)+" / "+count,GOLD);
+        int sectors=Math.max(1,board.length()/Grid.depth(board.length()));
+        int width=Math.max(1,w/sectors);
+        for(var point:snapshot.points()) {
+            if(point.magnet())continue;
+            int column=Grid.sector(point.z(),board.length());
+            int row=Grid.lane(point.x(),board.width());
+            int left=x+column*width,top=y+row*13;
+            box(g,left,top,width-2,12,point.color());
+            mid(g,point.color()==Board.Mark.ALLY?"+":point.color()==0xffed7159?"×":"–",left+width/2,top+2,INK);
+            if(snapshot.changes().contains(point))frame(g,left,top,width-2,12,GOLD);
+        }
+        y+=43;
+        tile(0,3,"‹",frame==0?LOCKED:DEFAULT,()->{frame--;nextFrame=0;});
+        tile(1,3,nextFrame==0?get("desk.label.play"):get("desk.label.pause"),count>1?ACTIVE:LOCKED,()->{
+            if(nextFrame!=0)nextFrame=0;
+            else {if(frame==count-1)frame=0;nextFrame=now+1400;}
+        });
+        tile(2,3,"›",frame==count-1?LOCKED:DEFAULT,()->{frame++;nextFrame=0;});
+        label(get("desk.label.allies_enemy_neutral"),SOFT);
+        for(var point:snapshot.changes()){
+            String place=point.magnet()?get("desk.label.lodestone"):get("desk.label.sector")+(Grid.sector(point.z(),board.length())+1);
+            tile(0,1,place+" · "+point.x()+" / "+point.z(),DEFAULT,()->focus(point.x(),point.z()));
+        }
     }
 }

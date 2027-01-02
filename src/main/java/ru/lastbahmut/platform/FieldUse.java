@@ -1,5 +1,8 @@
 package ru.lastbahmut.platform;
 
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -19,6 +22,18 @@ public final class FieldUse {
 
     public static boolean busy(Player p) {
         return p.isUsingItem() || usable(p.getMainHandItem()) || usable(p.getOffhandItem());
+    }
+
+    /** Check the actual picked surface; ownership and valid terrain still belong to FieldWorks. */
+    public static boolean supportsStake(Player p,BlockHitResult hit) {
+        if(!p.onGround() || p.isPassenger() || p.isSpectator() || !p.isAlive() || busy(p)
+                || !p.getMainHandItem().is(Items.IRON_SHOVEL)
+                || hit.getType()!=HitResult.Type.BLOCK || hit.getDirection()!=Direction.UP)return false;
+        var pos=hit.getBlockPos();
+        if(!p.canInteractWithBlock(pos,0) || !p.level().hasChunkAt(pos))return false;
+        var state=p.level().getBlockState(pos);
+        return !(state.getBlock() instanceof FenceGateBlock || state.getBlock() instanceof DoorBlock)
+                && state.isFaceSturdy(p.level(),pos,Direction.UP);
     }
 
     static boolean vanilla(PlayerInteractEvent.RightClickBlock event) {

@@ -14,7 +14,7 @@ class QuickOrdersTest {
     private final Army.Squad a=army.form("hero",4,200,120,true);
     private final Army.Squad b=army.form("hero",4,203,120,true);
     private final List<Long> ids=List.of(a.id,b.id);
-    private final QuickOrders.Target ground=new QuickOrders.Target(445,163);
+    private final QuickOrders.Target ground=new QuickOrders.Target(445,119,163);
 
     private Map<Long,CommandPlan.View> views() { return CommandPlan.views(army,"hero",0); }
     private QuickOrders open() { return new QuickOrders(memory,"winter",7,ids,views(),ground,100); }
@@ -39,7 +39,7 @@ class QuickOrdersTest {
         q.choose(2);
         for(var action:List.of("assault","patrol","hold","retreat")) {
             assertEquals("",q.click(action));
-            assertEquals("Укажите землю",q.blocked(action));
+            assertEquals(QuickOrders.Denial.GROUND,q.blocked(action));
         }
         assertEquals("command "+b.id+" follow",q.click("follow"));
         assertEquals("",q.click("follow"));
@@ -51,6 +51,7 @@ class QuickOrdersTest {
         q.choose(1);
         q.choose(0);
         assertEquals(1,q.size());
+        assertEquals(List.of(b.id),q.selected());
         assertEquals("command mobile:"+b.id+" retreat 445 163",q.click("retreat"));
         assertEquals(a.id,open().chosen());
         var stale=open();
@@ -115,5 +116,68 @@ class QuickOrdersTest {
         assertEquals("",q.release(9999,"assault"));
         assertFalse(q.closed());
         assertEquals("command "+a.id+" hold 445 163",q.click("hold"));
+    }
+
+    @Test void allSixSupportedOrdersUseTheFrozenPointAndRejectProtocolFragments() {
+        for(String action:Army.ORDERS) {
+            var q=open();
+            q.choose(1);
+            assertEquals(119,q.target.y());
+            assertEquals("",q.click("hold 0 0"));
+            assertEquals("",q.click("signal"));
+            assertEquals("command "+a.id+" "+action+(action.equals("follow")?"":" 445 163"),q.click(action));
+            assertEquals("",q.click(action));
+        }
+    }
+
+    @Test void lastFighterLostOrActionChangedCannotBeConfirmedOnAnOldSnapshot() {
+        var q=open();
+        q.choose(2);
+        b.members.removeLast();
+        assertFalse(q.valid("winter",7,ids,views()));
+        var next=open();
+        b.issue("cover",200,110,army.lead(b));
+        assertFalse(next.valid("winter",7,ids,views()));
+    }
+
+    @Test void endingDemobilizationNeedsExplicitConfirmationAndCannotPassToAnotherSquad() {
+        b.demobilizing=true;
+        var q=open();
+        q.choose(2);
+        assertEquals("",q.release(400,"follow"));
+        assertEquals("follow",q.pending());
+        q.cycle(1);
+        assertEquals("",q.confirm());
+        q.choose(2);
+        assertEquals("",q.click("cover"));
+        assertEquals("command "+b.id+" cover 445 163",q.confirm());
+        assertEquals("",q.confirm());
+    }
+
+    @Test void noMobileSquadCannotRedirectToAllAndACancelledSessionNeverReopens() {
+        var q=open();
+        q.choose(0);
+        assertEquals(QuickOrders.Denial.NO_MOBILE,q.blocked("patrol"));
+        assertEquals("",q.release(400,"patrol"));
+        assertEquals("",q.click("patrol"));
+        q.cancel();
+        q.choose(2);
+        assertEquals("",q.click("hold"));
+    }
+
+    @Test void switchingActionOrMissingSquadNeverConfirmsTheOldSelection() {
+        a.demobilizing=true;
+        var q=open();
+        q.choose(1);
+        assertEquals("",q.click("hold"));
+        assertEquals("hold",q.pending());
+        q.browse();
+        assertEquals("",q.confirm());
+        assertEquals("",q.click("follow"));
+        q.choose(5);
+        assertEquals(QuickOrders.NONE,q.chosen());
+        assertEquals("",q.confirm());
+        assertEquals("",q.click("follow"));
+        assertEquals(QuickOrders.Denial.CHOOSE,q.blocked("follow"));
     }
 }

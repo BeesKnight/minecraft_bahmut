@@ -1,0 +1,61 @@
+package ru.lastbahmut.client.ui;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import ru.lastbahmut.api.Board;
+import ru.lastbahmut.campaign.Winter;
+import ru.lastbahmut.client.desk.DeskPage;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.Workstations;
+import ru.lastbahmut.military.CommandPlan;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** The merger checks dictionary parity. These keys are composed dynamically by different screens. */
+class TextsTest {
+    private static void label(JsonObject dictionary, String key) {
+        String id = "lastbahmut.03." + key.toLowerCase(Locale.ROOT);
+        assertTrue(dictionary.has(id), id);
+        String value = dictionary.get(id).getAsString();
+        assertFalse(value.isBlank() || value.startsWith("lastbahmut.") || value.contains("/lb "), id);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ru_ru", "en_us"})
+    void everyActiveScreenHasItsRuntimeLabels(String locale) throws IOException {
+        String file = "/assets/lastbahmut/lang/" + locale + ".json";
+        JsonObject dictionary;
+        try (var stream = getClass().getResourceAsStream(file)) {
+            assertNotNull(stream, file);
+            dictionary = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
+        for (String id : List.of("map.magnet", "map.flag.west", "map.flag.center", "map.flag.east"))
+            label(dictionary, id);
+        for (var mode : HudSettings.Mode.values()) label(dictionary, "settings.mode." + mode.name());
+        for (var page : DeskPage.values()) label(dictionary, page.key);
+        for (var kit : Board.KITS) label(dictionary, "desk.role." + kit);
+        for (var weather : Winter.Weather.values()) {
+            label(dictionary, "hud.weather." + weather.name());
+            label(dictionary, "desk.weather." + weather.name());
+        }
+        for (var gate : CommandPlan.Gate.values()) {
+            label(dictionary, "desk.gate." + gate.name());
+            label(dictionary, "map.gate." + gate.name());
+            label(dictionary, "orders.next." + gate.name());
+        }
+        for (var form : CommandPlan.Formation.values()) {
+            label(dictionary, "desk.formation." + form.name());
+            label(dictionary, "orders." + form.name());
+        }
+        for (String id : List.of("mill", "blitz", "normal", "long")) {
+            label(dictionary, "desk.profile." + id);
+            for (var station : Workstations.all(BattleMap.load(id))) label(dictionary, "use.site." + station.id());
+        }
+    }
+}

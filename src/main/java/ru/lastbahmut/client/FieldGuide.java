@@ -1,5 +1,7 @@
 package ru.lastbahmut.client;
 
+import static ru.lastbahmut.client.ui.Texts.get;
+
 import net.minecraft.client.Minecraft;
 import ru.lastbahmut.api.Board;
 import ru.lastbahmut.api.TransportView.Option;
@@ -14,48 +16,49 @@ final class FieldGuide {
     private final CommandPanel p;
     private int selected=-1;
     private Option trip;
+    void clear(){selected=-1;trip=null;}
     FieldGuide(CommandPanel panel){p=panel;}
 
     private void route(WinterGoals.Route option) {
         var player=Minecraft.getInstance().player;
         long metres=Math.round(Math.hypot(player.getX()-option.x(),player.getZ()-option.z()));
         boolean active=option.index()==selected;
-        p.tile(0,1,option.title()+" · "+option.benefit()+"   "+metres+" м",active?ACTIVE:DEFAULT,()->{
+        p.tile(0,1,option.title()+" · "+option.benefit()+"   "+metres+get("desk.label.m"),active?ACTIVE:DEFAULT,()->{
             selected=option.index();
             p.focus(option.x(),option.z());
         });
     }
 
     void previewFront() {
-        p.key("Первый рубеж");
+        p.key(get("desk.label.first_line"));
         for(int i=3;i<6;i++) {
             var at=p.screen.map.chart.map.point("flag"+i);
             route(new WinterGoals.Route(i,at.x(),at.z(),WinterGoals.name(i),WinterGoals.benefit(i)));
         }
-        p.wrap("После начала боя удерживайте круг у знамени 65 с.",SOFT);
+        p.wrap(get("desk.label.hold_the_flag_circle_for_65_s_once_the_b"),SOFT);
     }
 
     private void firstDelivery(ru.lastbahmut.economy.FirstDelivery.View batch) {
         String name=switch(batch.site()) {
-            case "sawmill" -> "Деревня";
-            case "farmEast" -> "Восточная ферма";
-            default -> "Западная ферма";
+            case "sawmill" -> get("desk.label.village");
+            case "farmEast" -> get("desk.label.east_farm");
+            default -> get("desk.label.west_farm");
         };
         String cargo=Logistics.name(batch.type().product)+" × "+batch.type().quantity;
-        String trip="Обоз №"+batch.trip();
-        String stock="склад №"+batch.destination();
+        String trip=get("desk.label.convoy")+batch.trip();
+        String stock=get("desk.label.depot_3")+batch.destination();
         boolean loss=batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.LOST;
-        p.key("Первая партия · "+name);
+        p.key(get("desk.label.first_batch")+name);
         p.tile(0,1,cargo+" · "+batch.x()+" / "+batch.z(),loss?DANGER:ACTIVE,()->p.focus(batch.x(),batch.z()));
         String eta=ru.lastbahmut.economy.ProductionPlan.time(batch.seconds());
         String status=switch(batch.phase()) {
-            case PRODUCTION -> batch.status()+(batch.seconds()>0?" · работы "+eta:"");
-            case WAITING -> "Готово · "+batch.status();
-            case PICKUP -> trip+" за грузом · "+eta;
+            case PRODUCTION -> batch.status()+(batch.seconds()>0?get("desk.label.production_2")+eta:"");
+            case WAITING -> get("desk.label.ready_3")+batch.status();
+            case PICKUP -> trip+get("desk.label.collecting")+eta;
             case HAUL -> trip+" → "+stock+" · "+eta;
-            case RECEIVED -> trip+" → "+stock+" · принято +"+batch.type().quantity+
-                    " · свободно после приёмки "+batch.freeAfter();
-            case LOST -> trip+" потерян с грузом · осмотрите место перехвата";
+            case RECEIVED -> trip+" → "+stock+get("desk.label.received")+batch.type().quantity+
+                    get("desk.label.free_after_receipt")+batch.freeAfter();
+            case LOST -> trip+get("desk.label.lost_with_cargo_inspect_the_ambush_site");
         };
         p.wrap(status,loss?RED:PAPER);
         if(batch.trip()!=0 && !batch.status().isEmpty())p.wrap(batch.status(),GOLD);
@@ -64,55 +67,55 @@ final class FieldGuide {
     private void shared(Board.Operation plan,boolean preparing) {
         var target=plan.target();
         var wing=plan.wing();
-        p.key(wing==null?"Общая операция":"Группа "+wing.number()+(plan.commander()?" · вы старший":" · задача"));
+        p.key(wing==null?get("desk.label.joint_operation"):get("desk.label.group")+wing.number()+(plan.commander()?get("desk.label.you_lead"):get("desk.label.task")));
         p.tile(0,1,target.title()+" · "+target.benefit(),ACTIVE,()->p.focus(target.x(),target.z()));
         p.wrap(plan.summary(),PAPER);
         if(preparing) {
-            String status=plan.countdown()>0?"Выход через "+plan.countdown()+" с":"Готовы "+plan.readyCount()+"/"+plan.total();
-            p.tile(0,1,status+(plan.ready()?" · Отменить":" · Я готов"),plan.ready()?DANGER:PRIMARY,
+            String status=plan.countdown()>0?get("desk.label.depart_in")+plan.countdown()+get("desk.label.s"):get("desk.label.ready_2")+plan.readyCount()+"/"+plan.total();
+            p.tile(0,1,status+(plan.ready()?get("desk.label.cancel_3"):get("desk.label.ready_4")),plan.ready()?DANGER:PRIMARY,
                     ()->p.send(plan.ready()?"muster no":"muster yes"));
         }
         for(int i=0;i<plan.duties().size();i++) {
             int task=i+1;
             String owner=plan.owners().get(i);
             boolean mine=plan.duty()==task;
-            p.tile(0,1,plan.duties().get(i)+" · "+(mine?"Отпустить":owner.isEmpty()?"Беру":owner),
+            p.tile(0,1,plan.duties().get(i)+" · "+(mine?get("desk.label.release"):owner.isEmpty()?get("desk.label.claim"):owner),
                     mine?ACTIVE:owner.isEmpty()?DEFAULT:LOCKED,()->p.send("duty "+(mine?0:task)));
             var cart=board.field().hamlet();
             if(i==1 && cart!=null && HamletGuide.standby(false,preparing,plan.total(),plan.owners())) {
                 switch(cart.phase()) {
                     case LOADING -> p.wrap(cart.status(),SEA);
                     case FARM -> {
-                        if(cart.marked()!=0)p.wrap("Сержант ждёт подтверждения",GOLD);
-                        else if(cart.aboard()==0)p.wrap("Сержант ждёт ваш выбор у повозки",SOFT);
+                        if(cart.marked()!=0)p.wrap(get("desk.label.the_sergeant_awaits_confirmation"),GOLD);
+                        else if(cart.aboard()==0)p.wrap(get("desk.label.make_your_choice_by_the_wagon"),SOFT);
                     }
                     default -> {}
                 }
             }
         }
         if(plan.duty()>0) {
-            p.cmd(0,2,"Нужна помощь","signal help");
-            p.cmd(1,2,"Готово",Board.done(target.index(),plan.duty(),plan.duties()));
+            p.cmd(0,2,get("desk.label.need_help"),"signal help");
+            p.cmd(1,2,get("desk.label.done"),Board.done(target.index(),plan.duty(),plan.duties()));
         }
         if(wing==null) {
-            p.wrap(plan.duty()==0?"Можно действовать свободно.":"Чтобы сменить дело, выберите свободное.",SOFT);
+            p.wrap(plan.duty()==0?get("desk.label.free_to_act"):get("desk.label.choose_a_free_duty_to_switch"),SOFT);
             return;
         }
         int other=3-wing.number();
-        p.line("Группа 1 · "+wing.firstCount()+" чел.","Группа 2 · "+wing.secondCount()+" чел.",SEA);
+        p.line(get("desk.label.group_1")+wing.firstCount()+get("desk.label.people_2"),get("desk.label.group_2")+wing.secondCount()+get("desk.label.people_2"),SEA);
         var route=wing.other();
-        p.tile(0,1,"Группа "+other+" · "+route.title()+" · "+route.benefit(),DEFAULT,()->p.focus(route.x(),route.z()));
-        p.wrap("Общий резерв "+wing.reserve()+" · при равной срочности первым снабжают фланг группы "+wing.priority()+".",PAPER);
+        p.tile(0,1,get("desk.label.group")+other+" · "+route.title()+" · "+route.benefit(),DEFAULT,()->p.focus(route.x(),route.z()));
+        p.wrap(get("desk.label.shared_reserve")+wing.reserve()+get("desk.label.ties_favour_group")+wing.priority()+".",PAPER);
         if(wing.headquarters()) {
             int next=3-wing.priority();
-            p.cmd(0,1,"Отдать приоритет группе "+next,"wingpriority "+next);
+            p.cmd(0,1,get("desk.label.prioritise_group")+next,"wingpriority "+next);
             if(!wing.shortage().isBlank()) {
                 p.wrap(wing.shortage(),RED);
-                p.tile(0,1,"Проверить заявки",DEFAULT,()->p.logistics(1));
+                p.tile(0,1,get("desk.label.review_requests"),DEFAULT,()->p.logistics(1));
             }
         }
-        p.wrap("Сменить дело или группу можно у казармы, в своём дворе или на безопасном посту. Переход освободит дело и снимет готовность.",SOFT);
-        p.cmd(0,1,"Перейти в группу "+other,"wing "+other);
+        p.wrap(get("desk.label.switch_duty_or_group_at_the_barracks_in"),SOFT);
+        p.cmd(0,1,get("desk.label.join_group")+other,"wing "+other);
     }
 
     void headquarters() {
@@ -128,44 +131,44 @@ final class FieldGuide {
         var request=plan.request();
         if(alarm!=null)p.tile(0,1,alarm.benefit()+" · "+alarm.title(),DANGER,()->p.focus(alarm.x(),alarm.z()));
         if(request!=null) {
-            p.key("Рядом · просьба №"+request.id());
+            p.key(get("desk.label.nearby_request")+request.id());
             p.tile(0,1,request.title(),ACTIVE,()->p.focus(request.x(),request.z()));
             p.wrap(request.action(),PAPER);
             p.wrap(request.ignored(),SOFT);
             switch(request.kind()) {
-                case CART -> p.tile(0,1,"Помощь обозу",DEFAULT,()->Minecraft.getInstance().setScreen(new WithdrawalScreen(p.screen)));
-                case LOFT,CONVOY,PATROL -> p.tile(0,1,"Разведка",DEFAULT,()->p.screen.select(3));
+                case CART -> p.tile(0,1,get("desk.label.help_convoy"),DEFAULT,()->Minecraft.getInstance().setScreen(new WithdrawalScreen(p.screen)));
+                case LOFT,CONVOY,PATROL -> p.tile(0,1,get("desk.label.recon"),DEFAULT,()->p.screen.select(3));
                 case SERGEANT -> {
-                    p.wrap("Санитарная повозка · 3 человека из резерва",GOLD);
-                    p.primary("За сержантом №"+request.source(),"rescue "+request.source());
-                    p.tile(0,1,"Медицина",DEFAULT,()->p.screen.select(4));
+                    p.wrap(get("desk.label.ambulance_3_from_reserve"),GOLD);
+                    p.primary(get("desk.label.rescue_sergeant")+request.source(),"rescue "+request.source());
+                    p.tile(0,1,get("desk.label.medical"),DEFAULT,()->p.screen.select(4));
                 }
-                case ARROWS -> p.tile(0,1,"Снабжение",DEFAULT,()->p.logistics(1));
+                case ARROWS -> p.tile(0,1,get("desk.label.supply"),DEFAULT,()->p.logistics(1));
                 default -> {}
             }
         }
         if(wagon!=null && !wagon.near())HamletPanel.draw(p,wagon);
         if(preparing) {
-            p.wrap("До сигнала открыт первый сектор. Граница на Z 500.",SOFT);
-            p.key("Первый удар");
-            p.wrap("Запад · тихий обход. Деревня · лес для стройки. Восток · дозор на пути к карьеру.",PAPER);
+            p.wrap(get("desk.label.only_the_first_sector_is_open_until_the"),SOFT);
+            p.key(get("desk.label.first_strike"));
+            p.wrap(get("desk.label.west_quiet_flank_village_timber_east_pat"),PAPER);
             for(var r:choices)route(r);
             var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
             if(choice!=null && field.canOpenFront())
-                p.tile(0,1,(field.solo()?"Начать бой · ":"Предложить · ")+choice.title(),PRIMARY,()->{
+                p.tile(0,1,(field.solo()?get("desk.label.start_battle"):get("desk.label.propose"))+choice.title(),PRIMARY,()->{
                     p.send("advance "+(choice.index()-3));
                     selected=-1;
                 });
-            else if(plan.commander())p.wrap(field.solo()?"Выберите рубеж, чтобы начать досрочно.":
-                    "Смена цели отменит готовность команды.",GOLD);
-            if(!field.solo())p.wrap("Общий старт через 10 с после согласия всех. Можно дождаться конца подготовки.",SOFT);
+            else if(plan.commander())p.wrap(field.solo()?get("desk.label.select_a_line_to_start_early"):
+                    get("desk.label.changing_the_objective_resets_readiness"),GOLD);
+            if(!field.solo())p.wrap(get("desk.label.the_group_leaves_10_s_after_everyone_agr"),SOFT);
         } else {
             if(shift!=null) {
                 p.key(shift.name());
                 var recipe=shift.recipe();
-                p.wrap(Logistics.name(recipe.product)+" × "+recipe.quantity+" в тыл · "+Board.time(shift.seconds()*20L)+" + доставка",PAPER);
+                p.wrap(Logistics.name(recipe.product)+" × "+recipe.quantity+get("desk.label.to_rear")+Board.time(shift.seconds()*20L)+get("desk.label.delivery"),PAPER);
                 if(shift.blocked().isEmpty())
-                    p.primary("Заказать партию · "+recipe.team+" чел.","firstshift "+shift.lane());
+                    p.primary(get("desk.label.order_batch")+recipe.team+get("desk.label.people_2"),"firstshift "+shift.lane());
                 else p.tile(0,1,shift.blocked(),LOCKED,null);
             }
             for(var batch:field.deliveries())firstDelivery(batch);
@@ -176,46 +179,46 @@ final class FieldGuide {
                     var target=board.marks().stream().filter(m->m.kind().equals("mission")).findFirst().orElse(null);
                     if(target!=null)p.tile(0,1,target.label(),ACTIVE,()->p.focus(target.x(),target.z()));
                 }
-                p.tile(0,1,ride.aboard()?"В пути · управление":"Выбрать повозку   ›",PRIMARY,()->p.screen.select(8));
+                p.tile(0,1,ride.aboard()?get("desk.label.in_transit_controls"):get("desk.label.select_wagon"),PRIMARY,()->p.screen.select(8));
             }
         }
-        p.key("Снабжение стройки");
+        p.key(get("desk.label.construction_supplies"));
         p.wrap(field.industry(),PAPER);
-        p.tile(0,1,"Наладить выпуск стройматериалов",DEFAULT,()->p.logistics(LogisticsScreen.MATERIALS));
+        p.tile(0,1,get("desk.label.produce_building_materials"),DEFAULT,()->p.logistics(LogisticsScreen.MATERIALS));
         if(!preparing && plan.commander()) {
-            p.key("Изменить цель");
+            p.key(get("desk.label.change_objective"));
             for(var r:choices)route(r);
             var choice=choices.stream().filter(r->r.index()==selected).findFirst().orElse(null);
-            if(choice!=null)p.tile(0,1,"Новая цель · "+choice.title(),PRIMARY,()->{
+            if(choice!=null)p.tile(0,1,get("desk.label.new_objective")+choice.title(),PRIMARY,()->{
                 p.send("objective "+choice.index());
                 selected=-1;
                 p.screen.scroll=0;
             });
-            if(field.solo())p.cmd(0,1,"Отложить текущую на 2 мин","solo next");
+            if(field.solo())p.cmd(0,1,get("desk.label.defer_for_2_min"),"solo next");
         }
         if(!field.solo()) {
             for(var ally:board.marks())if(ally.kind().equals("friend")) {
                 boolean tracking=SoloHud.tracking(ally.label());
-                p.tile(0,1,(tracking?"Снять маршрут · ":"К товарищу · ")+ally.label(),tracking?ACTIVE:DEFAULT,()->{
+                p.tile(0,1,(tracking?get("desk.label.clear_route_2"):get("desk.label.go_to_ally_2"))+ally.label(),tracking?ACTIVE:DEFAULT,()->{
                     SoloHud.track(tracking?"":ally.label());
                     if(!tracking)p.focus(ally.x(),ally.z());
                 });
             }
             return;
         }
-        p.key("Охранение");
+        p.key(get("desk.label.escort"));
         var ranks=field.recruitment();
         if(ranks.escort()>0) {
             if(board.squads().contains(ranks.escort()))
-                p.cmd(0,1,"№"+ranks.escort()+" · за мной","solo escort");
-            else p.wrap("Охранение передано другому командиру.",SOFT);
+                p.cmd(0,1,"№"+ranks.escort()+get("desk.label.follow_me"),"solo escort");
+            else p.wrap(get("desk.label.another_commander_controls_the_escort"),SOFT);
         } else {
             String reason=ranks.reason(6);
-            if(reason.isEmpty())p.cmd(0,1,"Набрать охранение · 6 чел.","solo escort");
+            if(reason.isEmpty())p.cmd(0,1,get("desk.label.recruit_escort_6_people"),"solo escort");
             else p.wrap(reason,GOLD);
         }
-        p.tile(0,2,"Отряды",DEFAULT,()->p.screen.select(0));
-        p.tile(1,2,"Бригада",DEFAULT,()->{p.page=1;p.screen.select(1);});
+        p.tile(0,2,get("desk.label.squads"),DEFAULT,()->p.screen.select(0));
+        p.tile(1,2,get("desk.label.crew"),DEFAULT,()->{p.page=1;p.screen.select(1);});
     }
 
     Option preview() {
@@ -226,6 +229,7 @@ final class FieldGuide {
     private void showRoute(Option ride) {
         trip=ride;
         var map=p.screen.map;
+        map.surface();
         double width=Math.abs(ride.destinationX()-ride.x())+120;
         double depth=Math.abs(ride.destinationZ()-ride.z())+120;
         map.lens.near((ride.x()+ride.destinationX())*.5,(ride.z()+ride.destinationZ())*.5,
@@ -235,16 +239,16 @@ final class FieldGuide {
     void road() {
         var view=board.field().transport();
         if(!view.available()) {
-            p.wrap("Перевозка сейчас недоступна.",GOLD);
+            p.wrap(get("desk.label.transport_unavailable"),GOLD);
             return;
         }
-        p.key(view.aboard()?"В пути":"Повозки и попутки");
+        p.key(view.aboard()?get("desk.label.in_transit"):get("desk.label.wagon_rides"));
         if(view.aboard())p.wrap(view.title(),GOLD);
-        else if(board.field().solo())p.line("Охранение в повозке",Integer.toString(view.guards()),SEA);
+        else if(board.field().solo())p.line(get("desk.label.escort_aboard"),Integer.toString(view.guards()),SEA);
         p.wrap(view.status(),PAPER);
         if(view.aboard()) {
-            p.line("Осталось "+view.remaining()+" м","Охрана "+view.guards(),SEA);
-            if(view.seconds()>0)p.label("До прибытия ≈ "+Board.time(view.seconds()*20L),SOFT);
+            p.line(get("desk.label.remaining")+view.remaining()+get("desk.label.m"),get("desk.label.guards")+view.guards(),SEA);
+            if(view.seconds()>0)p.label(get("desk.label.arrival")+Board.time(view.seconds()*20L),SOFT);
         }
         for(var option:view.options()) {
             if(view.aboard()) {
@@ -256,14 +260,14 @@ final class FieldGuide {
             p.tile(0,1,option.title(),active?ACTIVE:DEFAULT,()->showRoute(option));
             p.wrap(option.detail(),active?PAPER:SOFT);
             if(active) {
-                p.line("От "+option.x()+" / "+option.z(),"До "+option.destinationX()+" / "+option.destinationZ(),GOLD);
-                if(option.enabled())p.primary(option.action().startsWith("ride board ")?"Подсесть":"В путь",option.booking());
+                p.line(get("desk.label.from")+option.x()+" / "+option.z(),get("desk.label.to")+option.destinationX()+" / "+option.destinationZ(),GOLD);
+                if(option.enabled())p.primary(option.action().startsWith("ride board ")?get("desk.label.board"):get("desk.label.depart"),option.booking());
             }
         }
         if(!view.aboard() && preview()==null) {
-            p.wrap(trip==null?"Выберите рейс для просмотра пути.":"Рейс изменился. Выберите его заново.",GOLD);
+            p.wrap(trip==null?get("desk.label.select_a_trip_to_preview_its_route"):get("desk.label.trip_changed_select_again"),GOLD);
             trip=null;
         }
-        p.tile(0,1,"Вернуться в штаб",DEFAULT,()->p.screen.select(7));
+        p.tile(0,1,get("desk.label.back_to_hq"),DEFAULT,()->p.screen.select(7));
     }
 }

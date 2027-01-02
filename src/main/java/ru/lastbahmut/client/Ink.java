@@ -1,10 +1,12 @@
 package ru.lastbahmut.client;
 
+import static ru.lastbahmut.client.CommandPanel.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.ChatFormatting;
+import ru.lastbahmut.client.uniform.FieldIcon;
 
 /** Geometry in logical map pixels. All icons are original 9 by 9 stencils. */
 final class Ink {
@@ -15,7 +17,9 @@ final class Ink {
     static final Font FONT=Minecraft.getInstance().font;
     static int len(String text) { return FONT.width(text); }
     static String fit(String text,int w) {
-        return len(text)<=w ? text : FONT.plainSubstrByWidth(text,Math.max(0,w-9))+"…";
+        if(len(text)<=w)return text;
+        int dots=len("…");
+        return w<dots?"":FONT.plainSubstrByWidth(text,w-dots)+"…";
     }
     static void text(GuiGraphics g,String s,int x,int y,int c) { g.drawString(FONT,s,x,y,c,false); }
     static void bold(GuiGraphics g,String s,int x,int y,int c) {
@@ -56,8 +60,48 @@ final class Ink {
         box(g,cx-r+2,cy-r,r*2-3,2*r+1,edge);box(g,cx-r,cy-r+2,2*r+1,2*r-3,edge);
         box(g,cx-r+2,cy-r+1,r*2-3,2*r-1,fill);box(g,cx-r+1,cy-r+2,2*r-1,2*r-3,fill);
     }
-    static void icon(GuiGraphics g,String id,int x,int y,int color) {
-        int[] bits=switch(id) {
+    /** One 20 px row. Preserve space for the label even on the compact count controls. */
+    static void action(GuiGraphics g,int x,int y,int w,String name,int type,boolean focus) {
+        int base=switch(type) {
+            case PRIMARY -> focus?0xffffda96:GOLD;
+            case ACTIVE -> focus?0xff35564f:0xff25473f;
+            case DANGER -> focus?0xff703832:0xff3d2929;
+            case LOCKED -> INK;
+            default -> focus?HOVER:SURFACE;
+        };
+        int ink=switch(type) {
+            case PRIMARY -> DEEP;
+            case ACTIVE -> SEA;
+            case DANGER -> RED;
+            case LOCKED -> SOFT;
+            default -> focus?GOLD:PAPER;
+        };
+        int edge=switch(type) {
+            case ACTIVE -> 0xff618f82;
+            case DANGER -> 0xff875249;
+            case LOCKED -> INK;
+            default -> LINE;
+        };
+        panel(g,x,y,w,20,base,focus?PAPER:edge);
+        if(type==ACTIVE)box(g,x+1,y+1,2,18,SEA);
+        if(type==PRIMARY) {
+            box(g,x+1,y+1,w-2,1,focus?DEEP:0xffffe0a9);
+            box(g,x+1,y+18,w-2,1,BRASS);
+        }
+        if(type==LOCKED) {
+            // A muted, broken rail remains distinguishable from the solid selected rail in grayscale.
+            for(int i=3;i<18;i+=5)box(g,x+1,y+i,2,3,EDGE);
+        }
+        boolean warn=type==DANGER && len(name)+18<=w;
+        if(warn)text(g,"!",x+5,y+6,RED);
+        mid(g,fit(name,w-7),x+(w+(warn?7:0))/2,y+6,ink);
+    }
+
+    static void icon(GuiGraphics g,FieldIcon id,int x,int y) {
+        id.draw(g,x-6,y-6);
+    }
+    private static int[] stencil(String id) {
+        return switch(id) {
             case "desk" -> new int[]{16,56,124,254,511,146,146,511,511};
             case "priority" -> new int[]{16,16,56,511,254,124,108,198,130};
             case "frost" -> new int[]{16,146,84,56,511,56,84,146,16};
@@ -91,6 +135,10 @@ final class Ink {
             case "crop" -> new int[]{455,257,257,0,16,0,257,257,455};
             default -> new int[]{0,16,56,124,254,124,56,16,0};
         };
+    }
+    private static final java.util.Map<String,int[]> STENCILS=new java.util.HashMap<>();
+    static void icon(GuiGraphics g,String id,int x,int y,int color) {
+        int[] bits=STENCILS.computeIfAbsent(id,Ink::stencil);
         for(int row=0;row<9;row++) {
             for(int col=0;col<9;) {
                 if((bits[row]&(256>>col))==0){col++;continue;}
