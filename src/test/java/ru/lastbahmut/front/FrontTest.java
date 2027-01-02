@@ -68,6 +68,31 @@ class FrontTest {
         return f;
     }
 
+    @Test void aRoadClosureSurvivesASeparateBridgeRepairAndLeavesTheOtherFlankSupplied() {
+        var map = ru.lastbahmut.maps.BattleMap.load("long");
+        var front = new Front(true,map);
+        for (var point : map.flags()) front.addFlag(point.x(),point.z(),Front.HUMAN);
+        front.supply();
+        var bridge = front.links().stream().filter(Front.Link::bridge).findFirst().orElseThrow();
+        assertTrue(front.supplyLink(bridge.first(),bridge.second(),false));
+        assertFalse(front.supplyLink(bridge.second(),bridge.first(),false));
+        assertTrue(front.flag(bridge.second()).supplied());
+        front.bridge(false);
+        assertTrue(front.flag(bridge.second()).supplied());
+        var ford = front.links().stream().filter(l -> !l.bridge() && l.first() / 3 == bridge.first() / 3
+                && l.second() / 3 == bridge.second() / 3).findFirst().orElseThrow();
+        assertTrue(front.supplyLink(ford.first(),ford.second(),false));
+        assertFalse(front.flag(bridge.second()).supplied());
+        assertEquals(Front.HUMAN,front.flag(bridge.second()).owner());
+        front.bridge(true);
+        assertTrue(front.flag(bridge.second()).supplied());
+        assertFalse(front.links().stream().filter(l -> l.first()==bridge.first() && l.second()==bridge.second())
+                .findFirst().orElseThrow().open());
+        assertTrue(front.supplyLink(bridge.first(),bridge.second(),true));
+        assertFalse(front.supplyLink(bridge.first(),bridge.second(),true));
+        assertFalse(front.supplyLink(0,front.flags().size()-1,false));
+    }
+
     @Test void controlSurvivesIsolationAndRequiresAPlantAndAFullMinute() {
         var f = setup(false);
         assertTrue(f.flag(4).supplied());

@@ -139,14 +139,14 @@ public final class RearPlanner {
                 || recipe!=goal.recipe && incoming(l,recipe)>0)status=Status.WAITING;
         else if(!l.depot().canProduce(recipe))status=Status.SUPPLY;
         else if(!l.room(0,recipe.product,recipe.quantity,false))status=Status.CAPACITY;
-        else if(recipe.team>request.maxWorkers || recipe.team>l.depot().hireable()+l.depot().storekeepers())
+        else if(recipe.team>request.maxWorkers || recipe.team>l.depot().availableWorkers())
             status=Status.WORKERS;
         else if(!site.equals("workshop") && l.depot().readyDrivers()==0)status=Status.DRIVER;
         int seconds=progress.workers()>0?progress.left():progress.seconds();
         int eta=progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
         long version=31*revision+Integer.toUnsignedLong(java.util.Objects.hash(goal.name(),request.squad,
                 request.priority,request.maxWorkers,available,reserved,incoming,target,recipe.name(),
-                progress.made(),site,status.name(),l.depot().hireable(),l.depot().storekeepers(),l.depot().readyDrivers(),
+                progress.made(),site,status.name(),l.depot().hireable(),l.depot().freeStorekeepers(),l.depot().readyDrivers(),
                 l.space(0,recipe.product),recipe.inputs().keySet().stream().sorted().map(l.depot()::get).toList()));
         return new Quote(request,version,available,reserved,incoming,need,batches,output,output-need,
                 recipe,progress.made(),recipe.inputs(),recipe.team,site,point.x(),point.z(),flag.x,flag.z,

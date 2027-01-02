@@ -38,6 +38,16 @@ public final class MillSession {
                         int departureTick, int arrivalTick, int etaTick, boolean detour) {}
 
     public record Plan(long revision, int boxesA, int boxesB, String priority, int estimatedLastTick) {}
+    public record Outcome(long tick, List<String> admitted, List<String> fatalities,
+                          List<CargoLedger.Batch> delivered, List<CargoLedger.Batch> left) {
+        public Outcome {
+            admitted = List.copyOf(admitted);
+            fatalities = List.copyOf(fatalities);
+            delivered = List.copyOf(delivered);
+            left = List.copyOf(left);
+        }
+        public boolean gunDelivered() { return delivered.stream().anyMatch(b -> b.kind() == Kind.GUN); }
+    }
     public record Handling(String patient, boolean unloading, double progress) {}
     enum Stage { LOAD, DEPART, ROUTE, ROAD, ARRIVE, ADMIT, LOSS, ORDER, FINISH }
     record Transit(int tick, Stage stage, String wagon, String detail) {}
@@ -87,6 +97,20 @@ public final class MillSession {
     /** IDs are A, B, yard and ward. The returned list is immutable. */
     public List<CargoLedger.Batch> contents(String holder) { return cargo.contents(holder); }
     public List<MedicalStation.Patient> patients() { return hospital.roster(); }
+
+    /** Derive the closing manifest from the patient and cargo ledgers, including stranded wagons. */
+    public Outcome outcome() {
+        if (!finished) return null;
+        var admitted = new ArrayList<String>();
+        var fatalities = new ArrayList<String>();
+        for (var patient : hospital.roster()) {
+            if (patient.admittedAt() >= 0) admitted.add(patient.id());
+            else fatalities.add(patient.id());
+        }
+        var left = new ArrayList<>(cargo.contents("yard"));
+        for (var cart : carts) left.addAll(cargo.contents(cart.id));
+        return new Outcome(clock, admitted, fatalities, cargo.contents("ward"), left);
+    }
 
     // Recorded after the actual operation. Replay recreates this sequence without consulting wall time.
     int transferCount() { return transfers.size(); }
@@ -307,8 +331,15 @@ public final class MillSession {
             }
         }
         finished = (saved + died == 6 && a.done && b.done) || clock == MAX_TICKS;
-        if (finished) record(Stage.FINISH, "", "Итог • спасено " + saved + "/6 • ящиков " + delivered
-                + " • " + (cargo.gunDelivered() ? "орудие доставлено" : "орудие не доставлено"));
+        if (finished) {
+            var result = outcome();
+            if (result.admitted().size() != saved || result.fatalities().size() != died
+                    || result.delivered().stream().filter(b -> b.kind() != Kind.GUN).count() != delivered
+                    || result.left().size() + result.delivered().size() != STARTING_BOXES + 1)
+                throw new IllegalStateException("Mill outcome disagrees with the transfer ledger");
+            record(Stage.FINISH, "", "Итог • спасено " + saved + "/6 • ящиков " + delivered
+                    + " • " + (result.gunDelivered() ? "орудие доставлено" : "орудие не доставлено"));
+        }
     }
 
     public void advance(int ticks) {
