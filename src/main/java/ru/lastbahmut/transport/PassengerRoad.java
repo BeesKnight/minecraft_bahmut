@@ -14,11 +14,15 @@ import ru.lastbahmut.transport.PassengerTrip.Stop;
 
 /** Reachable road junctions, calculated from the passenger's position, not a global front line. */
 public final class PassengerRoad {
-    public record Route(List<Stop> path, int metres, boolean ford, int delay) {
-        public int seconds() {return (int)Math.ceil((metres/PassengerTrip.SPEED+delay)/20);}
+    public record Route(List<Stop> path, int metres, boolean ford, int delay, WagonRoute.Plan plan) {
+        public Route(List<Stop> path,int metres,boolean ford,int delay) { this(path,metres,ford,delay,null); }
+        public long revision() {return plan==null?0:plan.revision();}
+        public int ticks() { return plan!=null?plan.ticks():(int)Math.ceil(metres/PassengerTrip.SPEED)+delay; }
+        public int seconds() {return Math.ceilDiv(ticks(),20);}
     }
 
     private final BattleMap map;
+    private final WagonRoute terrain;
     private final long departure;
     private final int depth,river,origin;
     private final double x,z;
@@ -40,6 +44,13 @@ public final class PassengerRoad {
 
     public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
                          IntPredicate supplied,IntPredicate neutral,long departure,BiPredicate<Stop,Stop> clear) {
+        this(map,x,z,bridge,preparing,supplied,neutral,departure,clear,null);
+    }
+
+    public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
+                         IntPredicate supplied,IntPredicate neutral,long departure,BiPredicate<Stop,Stop> clear,
+                         WagonRoute terrain) {
+        this.terrain=terrain;
         this.map=map;
         this.clear=clear;
         this.departure=departure;
@@ -75,7 +86,16 @@ public final class PassengerRoad {
                 var from=current==origin?new Stop(x,z):new Stop(road(current),row(current));
                 var path=new ArrayList<Stop>();
                 connect(path,from,current,next,own[next]?row(next):stop(next).z());
-                double candidate=distance[current]+metres(from,path);
+                double candidate;
+                if(terrain!=null) {
+                    var plan=terrain.plan(from,path,departure+(long)distance[current],clear);
+                    if(plan==null)continue;
+                    candidate=distance[current]+plan.ticks();
+                } else {
+                    double length=metres(from,path);
+                    candidate=distance[current]+length/PassengerTrip.SPEED
+                            +PassWeather.delay(departure+(long)distance[current],from.x(),from.z(),path,0);
+                }
                 if(candidate>=distance[next])continue;
                 distance[next]=candidate;
                 previous[next]=current;
@@ -257,6 +277,11 @@ public final class PassengerRoad {
     }
 
     private Route itinerary(List<Stop> path,boolean ford) {
+        if(terrain!=null) {
+            var plan=terrain.plan(new Stop(x,z),path,departure,clear);
+            if(plan==null)return null;
+            return new Route(List.copyOf(path),(int)Math.ceil(plan.metres()),ford,0,plan);
+        }
         double distance=metres(new Stop(x,z),path);
         if(!Double.isFinite(distance))return null;
         return new Route(List.copyOf(path),(int)Math.ceil(distance),ford,PassWeather.delay(departure,x,z,path,0));
