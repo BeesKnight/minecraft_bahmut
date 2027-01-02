@@ -8,6 +8,7 @@ import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.medical.Rescue;
 import static ru.lastbahmut.maps.MapPlan.Tile.*;
 import ru.lastbahmut.military.Army;
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,6 +32,77 @@ class NavigationTest {
         f.z+=.7;
         nav.observe(f);
         assertEquals("",nav.halt(f));
+    }
+
+    @Test void medicLeaderLeavesFormationStopsAtFourAndResumesAfterCare() {
+        var march=new March(map);
+        var army=new Army();
+        var squad=army.form("a",List.of("infantry","infantry","infantry"),250.5,175.5);
+        var medic=army.lead(squad);
+        medic.duty="medic";
+        medic.dressings=3;
+        var rear=army.fighter(squad.members.getLast());
+        rear.z=150.5;
+        squad.issue("assault",250.5,190.5,medic);
+        army.bind(march.navigation());
+        double start=medic.z;
+        march.move(army,true,false);
+        assertEquals(start,medic.z);
+        assertTrue(rear.z>150.5);
+
+        var patient=new Rescue.Patient(100,squad.id,Rescue.Phase.BLEEDING,600,
+                medic.x,medic.y,start+8,0,0);
+        army.medicalTargets(id->id==medic.id?patient:null);
+        march.move(army,true,false);
+        assertEquals(patient.z(),medic.targetZ);
+        assertEquals(patient.y(),medic.targetY);
+        assertTrue(medic.z>start);
+        medic.z=patient.z()-4;
+        march.move(army,true,false);
+        assertEquals(patient.z()-4,medic.z);
+        assertEquals(medic.z,medic.targetZ);
+
+        medic.local=true;
+        medic.z=start;
+        march.move(army,true,false);
+        assertEquals(start,medic.z);
+        assertEquals(patient.z(),medic.targetZ);
+        medic.local=false;
+        army.medicalTargets(id->null);
+        rear.z=start;
+        march.move(army,true,false);
+        assertTrue(medic.z>start);
+        assertEquals(0,medic.targetY);
+        assertNotEquals(patient.z(),medic.targetZ);
+    }
+
+    @Test void squadContinuesItsOrderUntilTheNextLeaderIsAppointed() {
+        var march=new March(map);
+        var army=new Army();
+        var squad=army.form("a",3,250.5,175.5,true);
+        squad.issue("assault",250.5,190.5,army.lead(squad));
+        army.kill(squad.leader,1,ignored->{});
+        assertEquals(0,squad.leader);
+        var remote=army.fighter(squad.members.getFirst());
+        var local=army.fighter(squad.members.getLast());
+        local.local=true;
+        double start=remote.z, projected=local.z;
+        march.move(army,true,false);
+        assertTrue(remote.z>start);
+        assertTrue(local.targetZ>projected);
+        assertEquals(projected,local.z);
+    }
+
+    @Test void replanningInsideTheBridgeApproachKeepsTheDirectionOfTravel() {
+        var first=new Navigation(map);
+        first.bridge(true);
+        var at=first.step(27,250.5,64,343.5,258,0,299,.139,"infantry");
+        for(int i=0;i<13;i++)at=first.step(27,at.x(),at.y(),at.z(),258,0,299,.139,"infantry");
+        nav.bridge(true);
+        var resumed=nav.step(27,at.x(),at.y(),at.z(),258,0,299,.139,"infantry");
+        var continuous=first.step(27,at.x(),at.y(),at.z(),258,0,299,.139,"infantry");
+        assertTrue(resumed.z()<at.z());
+        assertEquals(continuous,resumed);
     }
 
     @Test void winterFlankMarchNeverDetoursToTheCentreRoad() {
