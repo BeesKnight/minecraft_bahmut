@@ -17,6 +17,7 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -142,24 +143,34 @@ public final class ArmyCombatTest {
     /** The disposable level is not the front. Bind the real combat callbacks just to this trial's mobs. */
     private static final class Hits {
         private final Match match;
+        private final java.util.function.Consumer<LivingIncomingDamageEvent> incoming;
         private final java.util.function.Consumer<LivingDamageEvent.Pre> before;
         private final java.util.function.Consumer<LivingDamageEvent.Post> after;
         private final java.util.function.Consumer<LivingShieldBlockEvent> block;
 
         Hits(Match match) {
             this.match=match;
+            incoming=e->{
+                var target=e.getEntity();
+                var attacker=e.getSource().getEntity();
+                if(ours(target,attacker) && target.getTags().contains(Actors.ALLY)==attacker.getTags().contains(Actors.ALLY))
+                    e.setCanceled(true);
+            };
             before=e->{if(ours(e.getEntity(),e.getSource().getEntity()))Skirmish.beforeInMatch(e,match);};
             after=e->{if(ours(e.getEntity(),e.getSource().getEntity()))Skirmish.afterInMatch(e,match);};
             block=e->{if(ours(e.getEntity(),e.getDamageSource().getEntity()))Skirmish.blockInMatch(e,match);};
         }
 
         private boolean ours(LivingEntity victim,Entity attacker) {
-            return victim.getTags().contains(Actors.ACTOR) && attacker instanceof LivingEntity mob
-                    && mob.getTags().contains(Actors.ACTOR) && match.campaign.engagement(Skirmish.identity(victim))!=null;
+            return victim.getTags().contains(Actors.ACTOR) && victim.getPersistentData().contains("lbUnit")
+                    && attacker instanceof LivingEntity mob && mob.getTags().contains(Actors.ACTOR)
+                    && mob.getPersistentData().contains("lbUnit")
+                    && match.campaign.engagement(Skirmish.identity(victim))!=null;
         }
 
         void bind() {
             var bus=NeoForge.EVENT_BUS;
+            bus.addListener(LivingIncomingDamageEvent.class,incoming);
             bus.addListener(LivingDamageEvent.Pre.class,before);
             bus.addListener(LivingDamageEvent.Post.class,after);
             bus.addListener(LivingShieldBlockEvent.class,block);
@@ -167,6 +178,7 @@ public final class ArmyCombatTest {
 
         void close() {
             var bus=NeoForge.EVENT_BUS;
+            bus.unregister(incoming);
             bus.unregister(before);
             bus.unregister(after);
             bus.unregister(block);
