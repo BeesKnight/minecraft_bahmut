@@ -1034,13 +1034,17 @@ public final class WorldTests {
     /** Poll the same read-only preview while the terrain search yields between slices. */
     private static ru.lastbahmut.api.TransportView.Option readyRide(Match m,
             net.minecraft.server.level.ServerPlayer rider,String action) {
+        // Each read yields on wall-clock time as well as node count. A busy host may
+        // need more slices. Never accept a disabled entry or spend a seat while waiting.
+        final int maxPolls=256;
         var options=TransportService.view(m,rider).options();
-        for(int i=0;i<64;i++) {
+        for(int poll=1;poll<=maxPolls;poll++) {
             for(var option:options) if(option.enabled() && option.action().startsWith(action))return option;
+            if(poll==maxPolls)break;
             m.campaign.navigation().advance();
             options=TransportService.view(m,rider).options();
         }
-        throw new IllegalStateException("No enabled "+action+" at "+rider.position()+" after 64 polls: "+options);
+        throw new IllegalStateException("No enabled "+action+" at "+rider.position()+" after "+maxPolls+" polls: "+options);
     }
 
     private static void winterTrip(GameTestHelper test) {
