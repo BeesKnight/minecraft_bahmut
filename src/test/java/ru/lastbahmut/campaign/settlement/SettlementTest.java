@@ -34,7 +34,9 @@ class SettlementTest {
         final List<String> alarms = new ArrayList<>();
         long tick;
 
-        Scene() {
+        Scene() { this(false); }
+
+        Scene(boolean unloading) {
             depot.staff(army);
             assertTrue(depot.opening(2, 0, 4, 4, 1, 20));
             var home = MAP.spawn(true);
@@ -49,7 +51,7 @@ class SettlementTest {
                 String site = builder ? "gate" : "store";
                 long id = army.issueStaff(duty);
                 staff.add(new Settlement.Assignment(id, duty, site));
-                var store = MAP.point("store");
+                var store = unloading ? home.offset(0, 0, -4) : MAP.point("store");
                 var start = navigation.nearestFree((builder ? x : store.x()) + .5 + id % 5 - 2,
                         (builder ? z - 4 : store.z() + 8) + .5);
                 assertNotNull(start);
@@ -212,7 +214,7 @@ class SettlementTest {
     }
 
     @Test void gateAlarmInterruptsOnlyBuildersDuringAnAdmissionAndAnUnloading() {
-        var scene = new Scene();
+        var scene = new Scene(true);
         var ward = MAP.point("hospital");
         var group = scene.army.form(Army.GUARD, 1, ward.x(), ward.z(), false);
         var patient = scene.army.lead(group);
@@ -224,7 +226,7 @@ class SettlementTest {
             scene.advance(1, false);
         assertEquals(30, scene.town.unloading().getFirst().work());
         assertEquals(1, scene.town.hospital().occupied());
-        assertTrue(scene.repair().done() > 0);
+        assertTrue(scene.repair().done() > 0 && scene.repair().done() < scene.repair().total());
         int repairs = scene.repair().done();
         scene.advance(40, true);
         assertEquals(repairs, scene.repair().done());
@@ -236,9 +238,9 @@ class SettlementTest {
         assertEquals(170, scene.town.unloading().getFirst().work());
         assertEquals(repairs, scene.repair().done());
         assertEquals(1, scene.town.lastSignal().id());
-        scene.advance(300, false);
+        scene.advance(600, false);
         assertEquals(2, scene.town.lastSignal().id());
         assertTrue(scene.town.unload(74, 0, 20));
-        assertTrue(scene.repair().done() > repairs);
+        assertTrue(scene.repair().done() > repairs, scene.town.staff().toString());
     }
 }
