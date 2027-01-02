@@ -9,6 +9,18 @@ final class StationArt {
             CHALK = 0xfff8ecd5, GOLD = 0xfff1c780, MINT = 0xffbde6bf, SLATE = 0xff253c35;
     private StationArt() {}
 
+    record Layout(int x, int y, float scale) {}
+
+    static Layout layout(int width, int height, int reserved) {
+        double limit = Math.min(1.45, width / (W + 12.));
+        // A wide window can fit the whole page to the left of the notification column.
+        int top = (width - limit * W) / 2 >= 160 ? 0 : reserved;
+        float scale = (float)Math.min(limit, Math.max(1, height - top) / (H + 14.));
+        int x = Math.round((width - scale * W) / 2);
+        int y = Math.max(top, Math.round((height - scale * H) / 2));
+        return new Layout(x, y, scale);
+    }
+
     static void page(GuiGraphics g, boolean board) {
         g.fill(-3, 5, W+4, H+5, 0x660d0e08);
         g.fill(0, 0, W, H, 0xff4b2c1f);
