@@ -128,6 +128,12 @@ final class FieldWorks {
 
     void clear() {terrain.stop();crew.clear();siege.clear();}
     int builders(){return crew.size()+siege.repairHands()+(int)jobs.stream().filter(WorkOrder::duty).count();}
+    List<ru.lastbahmut.economy.RearPlanner.Battery> batteries() {
+        return sites.stream().filter(s->s.plan.kind()==Kind.GUN && s.complete && s.health>0)
+                .map(s->new ru.lastbahmut.economy.RearPlanner.Battery(
+                        s.key,s.plan.x(),s.plan.z(),s.ammunition)).toList();
+    }
+
     ru.lastbahmut.transport.PassengerTrip.Vehicle passengerVehicle(){return crew.wagon.passengerVehicle();}
     void restore(Match m) {
         prepareQueue();
