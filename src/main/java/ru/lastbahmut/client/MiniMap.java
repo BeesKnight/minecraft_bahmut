@@ -50,7 +50,7 @@ final class MiniMap {
 
     /** Match the HUD bearing. Never turn an arbitrary mark or a missing friend into a destination. */
     static Mark goal(List<Mark> marks,Predicate<String> tracking,boolean casualty) {
-        Mark priority=null,mission=null;
+        Mark priority=null,mission=null,duty=null;
         for(var mark:marks) {
             if(casualty) {
                 if(mark.kind().equals("return"))return mark;
@@ -60,9 +60,11 @@ final class MiniMap {
                 case "friend" -> {if(tracking.test(mark.label()))return mark;}
                 case "priority" -> priority=mark;
                 case "mission" -> mission=mark;
+                case "duty" -> duty=mark;
             }
         }
-        return priority!=null?priority:mission;
+        if(priority!=null)return priority;
+        return mission!=null?mission:duty;
     }
 
     record Point(int x,int y) {}

@@ -12,12 +12,13 @@ public final class FieldGoal {
                               boolean regroup, List<Arrow> squads, long selected) {
         if (casualty) return marks.stream().filter(m -> m.kind().equals("return")).findFirst().orElse(null);
         if (personal != null) return personal;
-        Mark priority = null, mission = null;
+        Mark priority = null, mission = null, duty = null;
         for (var mark : marks) {
             switch (mark.kind()) {
                 case "friend" -> { if (!ally.isEmpty() && ally.equals(mark.label())) return mark; }
                 case "priority" -> priority = mark;
                 case "mission" -> mission = mark;
+                case "duty" -> duty = mark;
             }
         }
         if (regroup) {
@@ -27,6 +28,6 @@ public final class FieldGoal {
         if (priority != null) return priority; // Even a friendly position may have a deliberate defence order.
         if (!assigned && mission != null) for (var mark : marks)
             if (mark.friendlyFlag() && mark.x() == mission.x() && mark.z() == mission.z()) return null;
-        return mission;
+        return mission!=null?mission:duty;
     }
 }

@@ -460,8 +460,9 @@ final class SoloHud {
         };
         String range=get("hud.distance",Math.round(distance));
         if(!detailed)FieldBearing.draw(g,aim);
-        y=strip(g,y,max,FieldIcon.FLAG,title,range,aim,color);
-        if(op!=null && op.duty()>0 && op.duty()<=op.duties().size() && y+17<=limit)
+        boolean duty=aim.kind().equals("duty");
+        y=strip(g,y,max,duty?FieldIcon.ORDER:FieldIcon.FLAG,title,range,aim,color);
+        if(!duty && op!=null && op.duty()>0 && op.duty()<=op.duties().size() && y+17<=limit)
             y=line(g,y,max,FieldIcon.ORDER,get("hud.duty",op.duties().get(op.duty()-1)),BLUE);
         if(detailed && distance>140 && board.field().transport().available() && y+17<=limit)
             y=line(g,y,max,FieldIcon.WAGON,get("hud.ride",FieldBindings.keyName(FrontClient.ROAD)),SEA);
