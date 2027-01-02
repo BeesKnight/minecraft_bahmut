@@ -16,6 +16,7 @@ import ru.lastbahmut.engineering.clearance.Clearance.Status;
 import ru.lastbahmut.engineering.roads.RoadNetwork;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.TerrainText;
+import ru.lastbahmut.maps.debris.Debris;
 
 /** Owned by FieldWorks. Match serializes the ledger, shipments and treasury in the same image. */
 final class TerrainWorks {
@@ -38,6 +39,14 @@ final class TerrainWorks {
 
     boolean reserved(int x,int z) {
         return roads.reserved(x,z) || roads.paved(x,z) || roads.blocked(x,z);
+    }
+
+    int roadReserved(int id) {
+        return roads.remaining(id).stream().mapToInt(RoadNetwork.Section::cost).sum();
+    }
+
+    Debris.Yield clearanceCredited(int id) {
+        return clearance.credited(id);
     }
 
     void restore(Match m) {
