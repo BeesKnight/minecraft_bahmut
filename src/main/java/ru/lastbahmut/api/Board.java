@@ -10,7 +10,8 @@ public record Board(String phase, String profile, String variant, int difficulty
                     List<String> ledger, List<String> journal, List<String> jobs, Briefing field, String logistics, String withdrawal, String campaignId, String station, String arsenal, boolean canExchange, Desk desk,
                     boolean broadcasting,List<Event> events,java.util.Map<java.util.UUID,Long> visibleSquads,
                     List<FieldExchange.Offer> offers,java.util.Map<java.util.UUID,java.util.UUID> boardingOffers,
-                    java.util.Map<Long,SquadOrder> squadOrders) {
+                    java.util.Map<Long,SquadOrder> squadOrders,
+                    ru.lastbahmut.campaign.Campaign.Outcome outcome) {
     public record SquadOrder(String name,int emblem,ru.lastbahmut.military.CommandPlan.Status status) {}
     public java.util.Map<Long,Long> squadRevisions() {
         var revisions=new java.util.HashMap<Long,Long>();
