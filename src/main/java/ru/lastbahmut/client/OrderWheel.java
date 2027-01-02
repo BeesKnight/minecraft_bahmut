@@ -26,6 +26,8 @@ import java.util.Locale;
 
 import static ru.lastbahmut.client.FrontClient.board;
 import static ru.lastbahmut.client.Ink.*;
+import ru.lastbahmut.client.orders.OrderCatalog;
+import ru.lastbahmut.client.orders.OrderProgress;
 import static ru.lastbahmut.client.orders.WheelLayout.*;
 import static ru.lastbahmut.client.ui.Texts.get;
 
@@ -35,21 +37,34 @@ final class OrderWheel {
         String label() {return get("orders."+name);}
         String shortLabel() {
             return switch(name) {
-                case "hold","retreat" -> get("orders.short."+name);
+                case "hold","retreat","gather","shelter" -> get("orders.short."+name);
                 default -> label();
             };
         }
     }
-    // Preserve the headquarters list order and the field shortcuts at twelve and six o'clock.
-    static final List<Order> ORDERS=List.of(
-            new Order("follow","friend"),new Order("hold","base"),new Order("assault","squad"),
-            new Order("retreat","pin"),new Order("cover","flag"),new Order("patrol","intel"));
-    private static final List<Order> RING=List.of(ORDERS.get(0),ORDERS.get(1),ORDERS.get(4),
-            ORDERS.get(2),ORDERS.get(3),ORDERS.get(5));
+    private static Order order(String name) {
+        String icon=switch(name) {
+            case "follow" -> "friend";
+            case "hold" -> "base";
+            case "assault" -> "squad";
+            case "retreat" -> "pin";
+            case "cover" -> "flag";
+            case "patrol" -> "intel";
+            case "shelter" -> "shelter";
+            case "gather" -> "gather";
+            default -> throw new IllegalArgumentException(name);
+        };
+        return new Order(name,icon);
+    }
+
+    static final List<Order> ORDERS=OrderCatalog.CURRENT.desk().stream().map(OrderWheel::order).toList();
+    private static final List<Order> RING=OrderCatalog.CURRENT.ring().stream().map(OrderWheel::order).toList();
+    private static final WheelLayout.Ring geometry=new WheelLayout.Ring(RING.size());
     static String label(String action) {
         for(var order:ORDERS)if(order.name.equals(action))return order.label();
         return get("orders.unknown");
     }
+    static final OrderProgress progress=new OrderProgress();
     private static final QuickOrders.Memory memory=new QuickOrders.Memory();
     static boolean toggleOnly;
     private static boolean resumePointer;
@@ -161,6 +176,7 @@ final class OrderWheel {
     }
 
     static void reset() {
+        progress.clear();
         close(false);
         resumePointer=false;
         memory.current("",List.of());
@@ -226,8 +242,8 @@ final class OrderWheel {
             case GLFW.GLFW_KEY_LEFT,GLFW.GLFW_KEY_RIGHT -> {
                 wheel.input.browse();
                 wheel.lastMouse=pointer(mc);
-                int start=wheel.keyboard>=0?wheel.keyboard:part(wheel.lastMouse.x,wheel.lastMouse.y);
-                wheel.keyboard=WheelLayout.next(start,key==GLFW.GLFW_KEY_LEFT);
+                int start=wheel.keyboard>=0?wheel.keyboard:geometry.part(wheel.lastMouse.x,wheel.lastMouse.y);
+                wheel.keyboard=geometry.next(start,key==GLFW.GLFW_KEY_LEFT);
             }
             case GLFW.GLFW_KEY_ENTER,GLFW.GLFW_KEY_KP_ENTER -> {
                 if(wheel.keyboard<0 || !pointer(mc).equals(wheel.lastMouse))return;
@@ -279,7 +295,7 @@ final class OrderWheel {
         if(active==null || active.input.fixed())return;
         var p=pointer(mc);
         var wheel=active;
-        wheel.finish(mc,wheel.input.release(Util.getMillis(),action(part(p.x,p.y))));
+        wheel.finish(mc,wheel.input.release(Util.getMillis(),action(geometry.part(p.x,p.y))));
     }
     static void click(Minecraft mc,int button,double x,double y) {
         check(mc);
@@ -290,7 +306,7 @@ final class OrderWheel {
         wheel.keyboard=-1;
         if(wheel.confirmVisible && !wheel.input.pending().isEmpty() && WheelLayout.button(x,y,CONFIRM_Y))
             wheel.finish(mc,wheel.input.confirm());
-        else wheel.pick(mc,part(x,y));
+        else wheel.pick(mc,geometry.part(x,y));
     }
     private void pick(Minecraft mc,int sector) {
         confirmVisible=false;
@@ -315,13 +331,13 @@ final class OrderWheel {
     }
     private void paint(GuiGraphics g,Pointer pointer) {
         if(!pointer.equals(lastMouse))keyboard=-1;
-        int hover=keyboard>=0?keyboard:part(pointer.x,pointer.y);
+        int hover=keyboard>=0?keyboard:geometry.part(pointer.x,pointer.y);
         var layout=WheelLayout.fit(g.guiWidth(),g.guiHeight(),FrontClient.textScale);
         g.drawManaged(()->{
             g.pose().pushPose();
             g.pose().translate(layout.x(),layout.y(),0);
             g.pose().scale(layout.scale(),layout.scale(),1);
-            for(var run:SHAPE) {
+            for(var run:geometry.shape()) {
                 int ink=switch(run.part()) {
                     case RIM -> BRASS;
                     case GAP -> DEEP;
@@ -329,12 +345,21 @@ final class OrderWheel {
                 };
                 box(g,run.x(),run.y(),run.width(),1,ink);
             }
-            for(int i=0;i<SECTORS;i++) {
-                int x=labelX(i),y=labelY(i);
+            for(int i=0;i<RING.size();i++) {
+                int x=geometry.labelX(i),y=geometry.labelY(i);
                 Order order=RING.get(i);
                 boolean blocked=input.blocked(order.name)!=QuickOrders.Denial.NONE;
                 icon(g,blocked?"close":order.icon,x,y-7,i==hover?DEEP:blocked?SOFT:GOLD);
-                mid(g,order.shortLabel(),x,y+3,i==hover?DEEP:blocked?SOFT:PAPER);
+                String label=order.shortLabel();
+                int color=i==hover?DEEP:blocked?SOFT:PAPER;
+                if(RING.size()>6 && len(label)>geometry.labelWidth(i)) {
+                    float scale=(float)geometry.labelWidth(i)/len(label);
+                    g.pose().pushPose();
+                    g.pose().translate(x,y+3,0);
+                    g.pose().scale(scale,scale,1);
+                    mid(g,label,0,0,color);
+                    g.pose().popPose();
+                } else mid(g,label,x,y+3,color);
             }
             recipient(g);
             intent(g,pointer,hover);
@@ -389,9 +414,10 @@ final class OrderWheel {
             String height=get("orders.height",input.target.y());
             mid(g,fit(cover.isEmpty()?height:height+" · "+get(cover),CARD-8),x,-38,PAPER);
         }
-        if(input.queued()>0)mid(g,get("orders.queue",input.queued()),x,-18,GOLD);
-        else if(input.disbanding())mid(g,get("orders.return"),x,-18,GOLD);
-        else if(!pending)mid(g,get("orders.keyboard"),x,-18,SOFT);
+        if(!selected.isEmpty() && RING.size()>6)mid(g,label(selected),x,-27,PAPER);
+        if(input.queued()>0)mid(g,get("orders.queue",input.queued()),x,-14,GOLD);
+        else if(input.disbanding())mid(g,get("orders.return"),x,-14,GOLD);
+        else if(!pending)mid(g,get("orders.keyboard"),x,-14,SOFT);
         if(pending) {
             boolean over=WheelLayout.button(p.x,p.y,CONFIRM_Y);
             panel(g,SIDE,CONFIRM_Y,CARD,BUTTON,over?GOLD:DEEP,GOLD);
@@ -418,7 +444,15 @@ final class OrderWheel {
         if(v==null)return;
         String line="№"+id+"  "+v.present()+"/"+v.initial()+"  ·  "+(v.demobilizing()?get("orders.back"):label(v.action()));
         String detail="";
-        if(detailed) {
+        var status=progress.at(board,id);
+        if(status!=null && !v.demobilizing()) {
+            if(detailed) {
+                String reason=status.reason();
+                detail=reason.isEmpty()?status.summary():status.summary()+" · "+reason;
+            } else if(status.progress()==OrderProgress.Progress.BLOCKED) {
+                line="№"+id+"  ·  "+status.summary();
+            }
+        } else if(detailed) {
             if(!v.queue().isEmpty()) {
                 var gate=v.queue().getFirst().gate();
                 String key=gate==CommandPlan.Gate.SIGNAL && v.released()?"received":gate.name().toLowerCase(Locale.ROOT);

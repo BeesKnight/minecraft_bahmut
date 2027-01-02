@@ -44,6 +44,10 @@ class TextsTest {
             label(dictionary, "hud.weather." + weather.name());
             label(dictionary, "desk.weather." + weather.name());
         }
+        for (var action : ru.lastbahmut.client.orders.OrderCatalog.known())label(dictionary,"orders."+action);
+        for (var action : List.of("hold","retreat","shelter","gather"))label(dictionary,"orders.short."+action);
+        for (var value : ru.lastbahmut.client.orders.OrderProgress.Progress.values())
+            label(dictionary,"orders.progress."+value.name());
         for (var gate : CommandPlan.Gate.values()) {
             label(dictionary, "desk.gate." + gate.name());
             label(dictionary, "map.gate." + gate.name());

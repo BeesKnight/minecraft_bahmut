@@ -703,6 +703,14 @@ final class CommandPanel {
                 String group=get("desk.label.squad")+id;
                 if(ranks!=null && ranks.escort()==id)group+=get("desk.label.guard");
                 line(group,detail.present()+" / "+detail.initial(),SEA);
+                var progress=OrderWheel.progress.at(board,id);
+                if(progress!=null && !detail.demobilizing()) {
+                    boolean blocked=progress.progress()==ru.lastbahmut.client.orders.OrderProgress.Progress.BLOCKED;
+                    wrap(progress.summary(),blocked?RED:SEA);
+                    String reason=progress.reason();
+                    if(!reason.isEmpty())wrap(reason,GOLD);
+                    if(section==1)wrap(progress.location(),SOFT);
+                }
             } else if(!picked.isEmpty()) {
                 line(all?get("desk.label.mobile_group"):get("desk.label.selected")+picked.size(),
                         picked.stream().map(k->"№"+k).collect(java.util.stream.Collectors.joining(" · ")),SEA);
