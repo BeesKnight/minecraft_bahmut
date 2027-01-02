@@ -219,6 +219,39 @@ final class ConvoyTest {
                 6,List.of(FIRST),true,RESERVE,1499,0,true,unsigned,Set.of())));
     }
 
+    @Test void gateOpensBeforeTheHorseReachesItForEveryColumnLength() {
+        var gate = new Point(500.5, 64, 124.5);
+        var road = new ConvoyRoute(List.of(new Point(500.5,64,341.5), new Point(500.5,64,101.5)),
+                List.of(new Point(504.5,64,105.5)), gate);
+        for (int count : List.of(1, 3, 5, 8, 12)) {
+            assertEquals(gate, road.point(road.gateDistance(count)));
+            int tick = Convoy.ORDER;
+            while (!road.gateDue(tick, count)) tick++;
+            assertTrue(tick <= Convoy.GATE);
+            assertTrue(road.lead(tick, count) + 4.3 < road.gateDistance(count));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new ConvoyRoute(
+                List.of(new Point(500.5,64,341.5), new Point(500.5,64,101.5)), road.yard(),
+                new Point(500.5,68,124.5)));
+    }
+
+    @Test void earlyGateSurvivesReloadEvenWhenTheNextChunkIsLate() {
+        var front = new Front() {
+            @Override public boolean gateDue(int tick, int wagons) { return tick >= 1170; }
+        };
+        var trip = Convoy.start(37, List.of(FIRST), true, RESERVE);
+        run(trip, 1169, Set.of(FIRST), front);
+        front.loaded = false;
+        trip.advance(Set.of(FIRST), front);
+        assertEquals(1, front.gate);
+        assertEquals(1169, trip.tick());
+        trip = reload(trip);
+        front.loaded = true;
+        run(trip, 350, Set.of(FIRST), front);
+        assertTrue(trip.done());
+        assertEquals(1, front.gate);
+    }
+
     @Test void foldedRoadsAndOverlappingLandingPointsFailBeforeDeparture() {
         Point first = new Point(0, 64, 0), second = new Point(0, 64, 50);
         var yard = List.of(first, new Point(.5, 65, 0), new Point(2, 64, 0));

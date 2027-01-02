@@ -37,8 +37,14 @@ public final class ConvoyRoute {
     private final List<Point> road;
     private final List<Point> yard;
     private final double[] length;
+    private final double gateDistance;
 
     public ConvoyRoute(List<Point> road, List<Point> yard) {
+        this(road, yard, null);
+    }
+
+    /** Gate is the centre of the passage at road height. Short trips only require a yard. */
+    public ConvoyRoute(List<Point> road, List<Point> yard, Point gate) {
         this.road = List.copyOf(road);
         this.yard = List.copyOf(yard);
         if (yard.isEmpty() || yard.size() > 256 || road.size() > 8192)
@@ -51,6 +57,36 @@ public final class ConvoyRoute {
                 throw new IllegalArgumentException("Unusable incline");
             length[i] = length[i-1] + distance;
         }
+        gateDistance = gate == null ? Double.NaN : locateGate(gate);
+    }
+
+    private double locateGate(Point gate) {
+        double nearest = Double.POSITIVE_INFINITY;
+        double distance = 0;
+        for (int i = 1; i < road.size(); i++) {
+            var a = road.get(i-1);
+            var b = road.get(i);
+            double dx = b.x-a.x, dy = b.y-a.y, dz = b.z-a.z;
+            double dot = (gate.x-a.x)*dx + (gate.y-a.y)*dy + (gate.z-a.z)*dz;
+            double fraction = Math.clamp(dot/(dx*dx + dy*dy + dz*dz), 0, 1);
+            double error = gate.distance(a.mix(b, fraction));
+            if (error < nearest) {
+                nearest = error;
+                distance = length[i-1] + fraction*(length[i]-length[i-1]);
+            }
+        }
+        if (nearest > .5 || distance <= 0 || distance >= length())
+            throw new IllegalArgumentException("Gate is outside the approach");
+        return distance;
+    }
+
+    public double gateDistance(int wagons) {
+        return Double.isNaN(gateDistance) ? lead(1250, wagons) : gateDistance;
+    }
+
+    /** Allow a full block of clearance ahead of the horse before the cart advances. */
+    public boolean gateDue(int tick, int wagons) {
+        return tick >= Convoy.GATE || !Double.isNaN(gateDistance) && lead(tick, wagons) + 5.3 >= gateDistance;
     }
 
     public List<Point> yard() { return yard; }
@@ -68,6 +104,7 @@ public final class ConvoyRoute {
     /** Test the geometry before charging the reserve. The platform rechecks the live blocks. */
     public boolean fits(int wagons) {
         if (wagons < 1 || length() < SPACING * (wagons - 1) + 32) return false;
+        if (Double.isFinite(gateDistance) && gateDistance <= lead(Convoy.ORDER, wagons) + 5.3) return false;
         // A folded road can place two carts on top of one another despite adequate arc length.
         for (double head = SPACING * (wagons-1); head <= length(); head += 1) {
             for (int i = 0; i < wagons; i++) {

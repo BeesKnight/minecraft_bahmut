@@ -118,6 +118,10 @@ public final class ArrivalScene implements Convoy.World {
         p.fallDistance = 0;
     }
 
+    @Override public boolean gateDue(int tick, int wagons) {
+        return front.route().gateDue(tick, wagons);
+    }
+
     @Override public boolean openGate(long departure) { return front.openGate(departure); }
     @Override public List<Point> yard() { return front.route().yard(); }
     @Override public boolean accept(Convoy.Delivery delivery) { return front.accept(delivery); }
