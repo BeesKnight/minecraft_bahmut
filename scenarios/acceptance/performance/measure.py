@@ -111,17 +111,27 @@ def assault(args):
     }
 
 
-def series(args):
+def tick_series(data, first_is_partial=False):
     # elapsed_ns is time from the end of the preceding tick, including server sleep.
-    data = [tuple(map(int, row)) for row in rows(args.ticks, "tick,ns,elapsed_ns")]
     if any(ns > elapsed for _, ns, elapsed in data):
         raise ValueError("work time exceeds wall interval")
     result = ticks([(tick, ns) for tick, ns, _ in data])
-    wall = sum(elapsed for _, _, elapsed in data)
+    intervals = [(tick, elapsed) for tick, _, elapsed in data]
+    if first_is_partial:
+        intervals = intervals[1:]
+    if not intervals:
+        raise ValueError("need at least one full wall interval")
+    wall = sum(elapsed for _, elapsed in intervals)
     result["wall_s"] = wall / 1e9
-    result["tps"] = len(data) * 1e9 / wall
-    result["tps_at_least_20"] = len(data) * 50_000_000 >= wall
-    result["wall_intervals"] = duration([(tick, elapsed) for tick, _, elapsed in data])
+    result["tps"] = len(intervals) * 1e9 / wall
+    result["tps_at_least_20"] = len(intervals) * 50_000_000 >= wall
+    result["wall_intervals"] = duration(intervals)
+    return result
+
+
+def series(args):
+    data = [tuple(map(int, row)) for row in rows(args.ticks, "tick,ns,elapsed_ns")]
+    result = tick_series(data)
     if args.frames:
         result["frames"] = frames(args.frames, len(data))
     if args.latency:
@@ -147,6 +157,71 @@ def series(args):
         result["load_samples"] = len(load)
         result["samples_at_target_6"] = sum(row[1:7] == (6, 100, 150, 5, 2, 3) for row in load)
         result["samples_at_target_12"] = sum(row[1] == 12 for row in load)
+    return result
+
+
+def qa_rows(path, marker, width, limits):
+    """Keep the original sequence numbers for locating peaks in the source log."""
+    data = []
+    first = previous = None
+    if limits and limits[0] > limits[1]:
+        raise ValueError(f"{marker}: reversed window")
+    with path.open(encoding="utf-8-sig") as file:
+        for line in file:
+            if marker not in line:
+                continue
+            row = line.split(marker, 1)[1].strip().split(",")
+            if len(row) != width:
+                raise ValueError(f"{marker}: invalid sample")
+            number = int(row[0])
+            if first is None:
+                first = number
+            elif number != previous + 1:
+                raise ValueError(f"{marker}: missing, duplicate or interrupted samples")
+            previous = number
+            if not limits or limits[0] <= number <= limits[1]:
+                data.append(row)
+    if not data or limits and (limits[0] < first or limits[1] > previous):
+        raise ValueError(f"{marker}: window outside captured range")
+    return data, int(data[0][0]) == first
+
+
+def qa(args):
+    """Analyze the raw console output of the opt-in QA observers."""
+    if args.kind == "ticks":
+        rows, first_is_partial = qa_rows(args.stdout, "LB-QA-TICK ", 3, args.window)
+        first = int(rows[0][0])
+        # The first Post in the JVM has no preceding Post. Preserve its work
+        # sample but exclude its synthetic wall interval when calculating TPS.
+        data = [(int(tick) - first + 1, int(ns), int(elapsed)) for tick, ns, elapsed in rows]
+        result = tick_series(data, first_is_partial)
+        for stats in (result, result["wall_intervals"]):
+            for peak in stats["worst_ticks_ms"]:
+                peak[0] += first - 1
+        result["first_tick"], result["last_tick"] = first, int(rows[-1][0])
+        return result
+
+    rows, _ = qa_rows(args.stdout, "LB-QA-FRAME ", 6, args.window)
+    intervals, render = [], []
+    previous = None
+    for frame, _, elapsed, work, interval, focus in rows:
+        frame, elapsed, work, interval = map(int, (frame, elapsed, work, interval))
+        if focus not in ("true", "false") or work <= 0 or elapsed < 0:
+            raise ValueError("invalid frame sample")
+        if previous is not None:
+            if elapsed - previous != interval or interval <= 0:
+                raise ValueError("inconsistent frame time")
+            intervals.append((frame, interval))
+        render.append((frame, work))
+        previous = elapsed
+    result = duration(intervals)
+    result["fps"] = len(intervals) * 1e9 / sum(ns for _, ns in intervals)
+    result["render"] = duration(render)
+    for stats in (result, result["render"]):
+        stats["worst_frames_ms"] = stats.pop("worst_ticks_ms")
+    result["first_frame"], result["last_frame"] = int(rows[0][0]), int(rows[-1][0])
+    result["unfocused_frames"] = sum(row[5] == "false" for row in rows)
+    result["outside_world_frames"] = sum(row[1] == "-1" for row in rows)
     return result
 
 
@@ -259,6 +334,11 @@ def main():
     raw.add_argument("--load", type=Path)
     raw.add_argument("--latency", type=Path)
     raw.set_defaults(run=series)
+    console = commands.add_parser("qa")
+    console.add_argument("kind", choices=("ticks", "frames"))
+    console.add_argument("stdout", type=Path)
+    console.add_argument("--window", nargs=2, type=int, metavar=("FIRST", "LAST"))
+    console.set_defaults(run=qa)
     session = commands.add_parser("play")
     session.add_argument("logs", nargs="+", type=Path)
     session.set_defaults(run=play)
