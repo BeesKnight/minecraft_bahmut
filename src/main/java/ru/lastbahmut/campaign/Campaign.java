@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.function.BiPredicate;
 import ru.lastbahmut.economy.Depot;
 import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.economy.ProductionPlan;
 import ru.lastbahmut.economy.Trophies;
 import ru.lastbahmut.economy.Convoys;
 import ru.lastbahmut.economy.Depot.Item;
@@ -1800,19 +1801,28 @@ public final class Campaign {
         return sawyer && supplied(MILL,HUMAN) && !withdrawal.closed(map,MILL);
     }
     public String plantLock(String site) {
+        return plantRestriction(site).text();
+    }
+    public ProductionPlan.Restriction plantRestriction(String site) {
         if(MILL.equals(site)) {
             var job=millRepair();
-            if(job==null)return "";
-            return job.working()?"Ремонт лесопилки · "+job.seconds()+" с":"Нужна смена · Тыл → Снабжение";
+            if(job==null)return ProductionPlan.Restriction.OPEN;
+            return job.working()
+                    ? ProductionPlan.Restriction.of("mill","Ремонт лесопилки · "+job.seconds()+" с",job.seconds())
+                    : ProductionPlan.Restriction.of("shift","Нужна смена · Тыл → Снабжение");
         }
-        if(profile!=Profile.LONG || !EnemyIndustry.convertible(site))return "";
+        if(profile!=Profile.LONG || !EnemyIndustry.convertible(site))return ProductionPlan.Restriction.OPEN;
         var at=map.point(site);
         int i=front.slot(at.x(),at.z());
         var f=front.flag(i);
-        if(f.owner()!=HUMAN || !f.ready(time))return "";
-        if(!spoils().checked(i))return "Инженеру · /lb inspect у знамени "+f.x+" / "+f.z;
-        if(!industry.running(site))return "Ремонт цеха · "+industry.repairSeconds(site)+" с";
-        return "";
+        if(f.owner()!=HUMAN || !f.ready(time))return ProductionPlan.Restriction.OPEN;
+        if(!spoils().checked(i))return ProductionPlan.Restriction.of("inspect",
+                "Инженеру · /lb inspect у знамени "+f.x+" / "+f.z,f.x,f.z);
+        if(!industry.running(site)) {
+            int seconds=industry.repairSeconds(site);
+            return ProductionPlan.Restriction.of("repair","Ремонт цеха · "+seconds+" с",seconds);
+        }
+        return ProductionPlan.Restriction.OPEN;
     }
     private boolean ready(String site, int side) {
         if(side==HUMAN && !site.equals("hospital") && withdrawal.closed(map,site))return false;
