@@ -22,6 +22,9 @@ public final class PassengerTrip {
     private WagonRoute.Plan plan;
     private int progress,elapsed;
     private boolean movedLastTick;
+    private boolean calculating;
+
+    public boolean calculating() { return calculating; }
     private long vehicle,pathId;
     private String title;
     private String service = "";
@@ -129,6 +132,7 @@ public final class PassengerTrip {
     }
     public long vehicle(){return vehicle;}
     private void install(WagonRoute.Plan route) {
+        calculating=false;
         plan=route;
         path=route.path();
         elapsed=progress=leg=0;
@@ -156,6 +160,7 @@ public final class PassengerTrip {
         detour=false;
     }
     public int remainingTicks(long tick) {
+        if(calculating)return -1;
         if(plan!=null)return plan.ticks()-elapsed;
         int delay=vehicle==0?PassWeather.delay(tick,x,z,path,leg):0;
         return (int)Math.ceil(distanceLeft()/speed)+delay;
@@ -196,11 +201,13 @@ public final class PassengerTrip {
     }
     public int seconds(){return seconds(0);}
     public int seconds(long tick) {
-        return Math.ceilDiv(remainingTicks(tick),20);
+        int remaining = remainingTicks(tick);
+        return remaining < 0 ? -1 : Math.ceilDiv(remaining,20);
     }
     public boolean slowed(long tick) {return vehicle==0 && PassWeather.slow(z,tick);}
     public String status(BattleMap map,boolean open) {
         if(leaving)return crossing(map,x,z)?"on_bank":"waiting";
+        if(calculating)return "calculating";
         if(stalled>=10)return "stuck";
         double bridge=map.point("bridge").z()+.5;
         return (z-bridge)*(destination().z-bridge)<0?(open && !detour?"via_bridge":"via_ford"):
@@ -235,9 +242,15 @@ public final class PassengerTrip {
         var current=bench();
         if(!safeRoad.test(x,z) || !safeRoad.test(current.x,current.z))return Result.THREAT;
         double nx,nz;
+        calculating = false;
         if(plan!=null && terrain==null)return ++stalled>60?Result.BLOCKED:Result.MOVING;
         if(outdated(terrain)) {
-            var route=terrain.plan(new Stop(x,z),List.of(destination()),tick,(a,end)->true);
+            var route = terrain.plan(new Stop(x,z), List.of(destination()), tick,
+                    (a,end) -> safeSegment(a.x,a.z,end.x,end.z,safeRoad) && safeRoad.test(end.x,end.z));
+            if (route == null && terrain.calculating()) {
+                calculating = true;
+                return Result.MOVING;
+            }
             if(!reroute(route))return ++stalled>60?Result.BLOCKED:Result.MOVING;
         }
         Stop nextDestination = null;

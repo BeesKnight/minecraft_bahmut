@@ -29,7 +29,10 @@ public interface WagonRoute {
 
     /** Changes on obstruction, repair, road completion or a change to the forecast. */
     long revision();
-    /** Must end at to. Empty means inaccessible, never arrival. */
+    /** Status of the immediately preceding fastest call. Read before polling another leg. */
+    default boolean calculating() { return false; }
+
+    /** Must end at to. An empty section can be pending or inaccessible, never arrival. */
     List<Segment> fastest(Stop from,Stop to,long departure,Profile profile);
     /** Traversable blocks per tick under manual control, zero if blocked. */
     double speed(Stop from,float heading,long tick,Profile profile);

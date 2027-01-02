@@ -101,6 +101,7 @@ public final class Reinforcements {
                 if (spot != null && spot.distance(group.at) <= 12)
                     add(offers, terms, campaign, roads, "group", spot, group.member);
             }
+            if (roads.calculating() && offers.isEmpty()) return blocked("calculating");
         }
         return offers.isEmpty() ? blocked("unsafe") : List.copyOf(offers);
     }

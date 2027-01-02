@@ -23,6 +23,17 @@ public final class PassengerRoad {
 
     private final BattleMap map;
     private final WagonRoute terrain;
+    private boolean calculating;
+    private boolean graphPending;
+
+    /** A search may span several board refreshes. Do not select a different stop while it runs. */
+    public boolean calculating() { return calculating; }
+
+    private WagonRoute.Plan poll(Stop origin, List<Stop> path, long tick) {
+        var plan = terrain.plan(origin, path, tick, clear);
+        if (plan == null && terrain.calculating()) calculating = true;
+        return plan;
+    }
     private final long departure;
     private final int depth,river,origin;
     private final double x,z;
@@ -68,6 +79,12 @@ public final class PassengerRoad {
         origin=junction(x,z);
         if(!inside(x,z) || !access(Grid.slot((int)x,(int)z,map)) || !access(origin))return;
         previous[origin]=origin;
+        // A truce confines all destinations to this sector. The terrain provider
+        // can plan its local streets directly without exploring distant side roads.
+        if (preparing && terrain != null && origin/3 == 0) {
+            for (int i = 0; i < 3; i++) if (own[i]) previous[i] = origin;
+            return;
+        }
         // A closed central crossing costs two extra turns of 360 m each. Count actual
         // metres, otherwise a western destination can cross the same bank three times.
         double[] distance=new double[own.length];
@@ -88,7 +105,11 @@ public final class PassengerRoad {
                 connect(path,from,current,next,own[next]?row(next):stop(next).z());
                 double candidate;
                 if(terrain!=null) {
-                    var plan=terrain.plan(from,path,departure+(long)distance[current],clear);
+                    var plan = poll(from, path, departure + (long)distance[current]);
+                    if (calculating) {
+                        graphPending = true;
+                        return;
+                    }
                     if(plan==null)continue;
                     candidate=distance[current]+plan.ticks();
                 } else {
@@ -177,7 +198,7 @@ public final class PassengerRoad {
     /** Prefer the squad lane, then the operation. If that lane has fallen, stop near
      * its objective. With no orders or after securing the map, use the furthest supplied line. */
     public int front(Campaign.Assignment squad,int operation) {
-        if(preparing)return -1;
+        if(preparing || graphPending)return -1;
         int requested=-1;
         if(squad!=null && (!squad.action().equals("follow") || Math.hypot(squad.x()-x,squad.z()-z)>24)) {
             boolean follow=squad.action().equals("follow");
@@ -212,6 +233,12 @@ public final class PassengerRoad {
         return new Stop(road(index),row(index)-55);
     }
 
+    /** The narrow hospital entrance admits stretchers, but not a coach with its shafts.
+     * Hold four blocks back and use the open apron for unloading. */
+    public Stop wardStop(int x, int z) {
+        return new Stop(x+.5, z+.5-(terrain == null ? 0 : 4));
+    }
+
     public Stop hospitalStop(boolean raised) {
         int street=raised?map.point("cityHospital").x():CityCourtyard.WEST;
         return new Stop(street+.5,CityCourtyard.GATE.z()+.5);
@@ -221,6 +248,7 @@ public final class PassengerRoad {
      * The short route only becomes available when the grille has actually moved. */
     public Route hospitalRoute(boolean raised) {
         var end=hospitalStop(raised);
+        if (graphPending) return null;
         if(x<CityCourtyard.GATE.x() && z>=CityCourtyard.NORTH && z<=CityCourtyard.SOUTH) {
             if(previous[Grid.slot((int)end.x(),(int)end.z(),map)]<0)return null;
             return itinerary(List.of(new Stop(end.x(),z),end),false);
@@ -236,10 +264,12 @@ public final class PassengerRoad {
     }
 
     public Route route(Stop end) {
-        if(!inside(end.x(),end.z()))return null;
+        if(graphPending || !inside(end.x(),end.z()))return null;
         int goal=junction(end.x(),end.z());
         if(!access(Grid.slot((int)end.x(),(int)end.z(),map)) || previous[goal]<0
                 || !own[goal] && end.z()>row(goal)-55)return null;
+        if (terrain != null && (goal == origin && own[origin] || preparing && goal/3 == 0 && own[goal]))
+            return itinerary(List.of(end),false);
         var slots=new ArrayDeque<Integer>();
         for(int i=goal;i!=origin;i=previous[i])slots.addFirst(i);
         int current=origin;
@@ -278,7 +308,7 @@ public final class PassengerRoad {
 
     private Route itinerary(List<Stop> path,boolean ford) {
         if(terrain!=null) {
-            var plan=terrain.plan(new Stop(x,z),path,departure,clear);
+            var plan = poll(new Stop(x,z),path,departure);
             if(plan==null)return null;
             return new Route(List.copyOf(path),(int)Math.ceil(plan.metres()),ford,0,plan);
         }

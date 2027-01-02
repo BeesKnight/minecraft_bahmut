@@ -128,14 +128,17 @@ final class TransportService {
         if(ambulance!=null) {
             for(var ward:ambulance.wards()) {
                 boolean city=ward.id().equals("cityHospital"), raised=m.s.transport.cityGateOpen();
-                var stop=city?road.hospitalStop(raised):new Stop(ward.x()+.5,ward.z()+.5);
+                var stop=city?road.hospitalStop(raised):ward.id().equals("field")?
+                        new Stop(ward.x()+.5,ward.z()+.5):road.wardStop(ward.x(),ward.z());
                 var route=city?road.hospitalRoute(raised):road.route(stop);
                 String method=city?(raised?" gate":" court"):"";
                 String name=city?(raised?text(player,"city_gate"):text(player,"city_court")):text(player,"ward."+ward.id().toLowerCase(java.util.Locale.ROOT));
                 boolean risk=route!=null && route.ticks()>=ambulance.remaining();
                 options.add(new Trip("ride aid "+ward.id()+" "+ambulance.patient()+method,name,stop,route,List.of(),
                         text(player,"beds",ward.free(),ambulance.name(),Board.time(ambulance.remaining()))+
-                                (risk?" · "+text(player,"risk"):""),ward.blocked(),ward.free()+"/"+(risk?"late":"ok")));
+                                (risk?" · "+text(player,"risk"):""),
+                        ward.blocked().isEmpty() && route==null && road.calculating()
+                                ?text(player,"calculating"):ward.blocked(),ward.free()+"/"+(risk?"late":"ok")));
             }
             options.sort(Comparator.comparingInt(t->t.route==null || !t.blocked.isEmpty()?Integer.MAX_VALUE:t.route.seconds()));
             return options;
@@ -168,6 +171,15 @@ final class TransportService {
                     escort.isEmpty()?text(player,"alone"):text(player,"escort",escort.size()),""));
         }
         options.add(new Trip("ride home",text(player,"home"),home,road.route(home),escort,"",""));
+        if (road.calculating()) {
+            var pending = text(player, "calculating");
+            // A partial graph can hide the intended stop or select a different one.
+            // Keep the list visible and let the next board refresh poll the provider.
+            options.replaceAll(trip -> new Trip(trip.action, trip.title, trip.stop, null, trip.guards,
+                    trip.note, trip.blocked.isEmpty() ? pending : trip.blocked, trip.condition));
+            if (index < 0 && !preparing(c))
+                options.addFirst(new Trip("ride front",text(player,"coach"),home,null,List.of(),"",pending));
+        }
         return options;
     }
 
@@ -262,7 +274,7 @@ final class TransportService {
             var exit=new Option("ride leave",text(p,"down"),leaving?text(p,"waiting"):
                     driving?text(p,"stop_first"):text(p,"shoulder"),
                     !driving && !leaving && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()),Long.toString(r.id()));
-            String status=r.slowed(m.time()) && !r.leaving()?text(p,"pass"):
+            String status=!r.calculating() && r.slowed(m.time()) && !r.leaving()?text(p,"pass"):
                     text(p,r.status(m.map,m.campaign.bridgeOpen()));
             return new TransportView(true,true,language(p).title(r),status,
                     i(r.x()),i(r.z()),i(end.x()),i(end.z()),r.remaining(),r.seconds(m.time()),r.guards().size(),controls(m,p,r,exit));
@@ -304,8 +316,14 @@ final class TransportService {
         long shown=-1;
         if(booking) {
             String request=String.join(" ",args);
-            var offer=view(m,p).options().stream().filter(o->o.booking().equals(request)).findFirst().orElse(null);
-            if(offer==null)return text(p,"changed");
+            var options = view(m,p).options();
+            var offer=options.stream().filter(o->o.booking().equals(request)).findFirst().orElse(null);
+            if (offer == null) {
+                String action = String.join(" ", java.util.Arrays.copyOf(args, args.length-1));
+                var pending = options.stream().filter(o -> o.action().equals(action) && !o.enabled())
+                        .findFirst().orElse(null);
+                return pending == null ? text(p,"changed") : pending.detail();
+            }
             if(!offer.enabled())return offer.detail();
             if(args[1].equals("drive") || args[1].equals("join"))shown=Long.parseLong(offer.terms());
             args=java.util.Arrays.copyOf(args,args.length-1);
