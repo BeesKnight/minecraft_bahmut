@@ -12,6 +12,18 @@ import org.junit.jupiter.api.Test;
 import ru.lastbahmut.campaign.Campaign;
 
 class RearPlannerTest {
+    @Test void depletedEmergencyBandagesStillAllowTheClothSupplyChainToBePlanned() {
+        var c=Campaign.reserveWinter(1,java.util.List.of("player"),3,4107,true);
+        assertTrue(c.land(1));
+        var depot=c.logistics().depot();
+        assertTrue(depot.protectedStock(Depot.Item.BANDAGE)>0);
+        assertTrue(depot.spend(Depot.Item.BANDAGE,depot.get(Depot.Item.BANDAGE)));
+        var planner=c.logistics().planner();
+        planner.mode(RearPlanner.Mode.AUTO);
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(2),()->planner.tick(c));
+        assertEquals(0,depot.get(Depot.Item.BANDAGE));
+    }
+
     @Test void mixedQuoteExcludesHeldMaterialsAndBooksOneBatchOnly() {
         var c=Campaign.start("long",1,3,4110);
         var l=c.logistics();

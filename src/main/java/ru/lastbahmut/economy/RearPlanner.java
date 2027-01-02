@@ -130,10 +130,14 @@ public final class RearPlanner {
             var progress=l.progress(recipe);
             if(progress.workers()>0 || progress.reserved() || progress.waiting()>0 || progress.trip()!=0)return recipe;
             Item missing=null;
-            for(var item:Item.values())if(recipe.inputs().getOrDefault(item,0)>
-                    l.depot().get(item)-l.depot().protectedStock(item)) {
-                missing=item;
-                break;
+            // A depleted emergency stock is not an input of every recipe.
+            var inputs=recipe.inputs();
+            for(var item:Item.values()) {
+                if(!inputs.containsKey(item))continue;
+                if(inputs.get(item)>l.depot().get(item)-l.depot().protectedStock(item)) {
+                    missing=item;
+                    break;
+                }
             }
             if(missing==null)return recipe;
             recipe=supplier(missing);
