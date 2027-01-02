@@ -6,6 +6,10 @@ import java.util.List;
 import java.util.Locale;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.Interaction;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.core.TimberRoute;
@@ -74,6 +78,19 @@ final class SawmillGame {
         var here = List.<net.minecraft.server.level.ServerPlayer>of(player);
         match.actors.update(level,match,here);
         match.s.transport.project(level,match,here);
+    }
+
+    private void checkCargoModel(long trip, CarriageFrame frame) {
+        var area = new AABB(frame.x()-1,frame.y()-1,frame.z()-1,frame.x()+1,frame.y()+2,frame.z()+1);
+        var seats = level.getEntitiesOfClass(Interaction.class,area,
+                e -> e.getPersistentData().getLong("lbRide")==trip);
+        test.assertTrue(seats.size()==1,"Missing or duplicate wagon at the gate");
+        var parts = level.getEntitiesOfClass(Display.BlockDisplay.class,area,
+                e -> e.getTags().contains("lb.carriage") && e.distanceToSqr(frame.x(),frame.y(),frame.z())<.01);
+        var blocks = parts.stream().map(part -> part.saveWithoutId(new CompoundTag())
+                .getCompound("block_state").getString("Name")).toList();
+        test.assertTrue(blocks.contains("minecraft:dark_oak_planks") && blocks.contains("minecraft:barrel"),
+                "Missing wagon body or cargo at the gate: "+blocks);
     }
 
     record Run(double crossing, long movingTicks, double forecast) {}
@@ -184,6 +201,7 @@ final class SawmillGame {
                 if (projected) {
                     var frame = CarriageScene.frame(level,cart.x(),view.position().y(),cart.z(),view.yaw());
                     test.assertTrue(frame!=null,"Missing wheel support");
+                    checkCargoModel(trip,frame);
                     var horse = frame.horse();
                     test.assertTrue(animal.distanceToSqr(horse.x(),horse.y(),horse.z())<.2,
                             "Draft animal separated from the wagon");
