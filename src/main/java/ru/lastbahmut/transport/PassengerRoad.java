@@ -7,16 +7,18 @@ import java.util.List;
 import java.util.function.IntPredicate;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.CityCourtyard;
 import ru.lastbahmut.maps.Grid;
 import ru.lastbahmut.transport.PassengerTrip.Stop;
 
 /** Reachable road junctions, calculated from the passenger's position, not a global front line. */
 public final class PassengerRoad {
-    public record Route(List<Stop> path, int metres, boolean ford) {
-        public int seconds() {return (int)Math.ceil(metres/(20*PassengerTrip.SPEED));}
+    public record Route(List<Stop> path, int metres, boolean ford, int delay) {
+        public int seconds() {return (int)Math.ceil((metres/PassengerTrip.SPEED+delay)/20);}
     }
 
     private final BattleMap map;
+    private final long departure;
     private final int depth,river,origin;
     private final double x,z;
     private final boolean bridge,preparing;
@@ -26,7 +28,13 @@ public final class PassengerRoad {
 
     public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
                          IntPredicate supplied,IntPredicate neutral) {
+        this(map,x,z,bridge,preparing,supplied,neutral,0);
+    }
+
+    public PassengerRoad(BattleMap map,double x,double z,boolean bridge,boolean preparing,
+                         IntPredicate supplied,IntPredicate neutral,long departure) {
         this.map=map;
+        this.departure=departure;
         this.x=x;
         this.z=z;
         this.bridge=bridge;
@@ -125,6 +133,29 @@ public final class PassengerRoad {
         return new Stop(road(index),row(index)-55);
     }
 
+    public Stop hospitalStop(boolean raised) {
+        int street=raised?map.point("cityHospital").x():CityCourtyard.WEST;
+        return new Stop(street+.5,CityCourtyard.GATE.z()+.5);
+    }
+
+    /** The western approach turns into the courtyards at the first open cross street.
+     * The short route only becomes available when the grille has actually moved. */
+    public Route hospitalRoute(boolean raised) {
+        var end=hospitalStop(raised);
+        if(x<CityCourtyard.GATE.x() && z>=CityCourtyard.NORTH && z<=CityCourtyard.SOUTH) {
+            if(previous[Grid.slot((int)end.x(),(int)end.z(),map)]<0)return null;
+            return itinerary(List.of(new Stop(end.x(),z),end),false);
+        }
+        if(raised)return route(end);
+        int turn=z<CityCourtyard.GATE.z()?CityCourtyard.NORTH:CityCourtyard.SOUTH;
+        var west=new Stop(end.x(),turn+.5);
+        var approach=route(west);
+        if(approach==null)return null;
+        var path=new ArrayList<>(approach.path());
+        path.add(end);
+        return itinerary(path,approach.ford());
+    }
+
     public Route route(Stop end) {
         if(!inside(end.x(),end.z()))return null;
         int goal=Grid.slot((int)end.x(),(int)end.z(),map);
@@ -150,12 +181,15 @@ public final class PassengerRoad {
         if(Math.abs(end.x()-road(goal))>8 && Math.abs(end.z()-v)>8)
             path.add(new Stop(road(goal),end.z()));
         path.add(end);
-        double distance=0;
-        u=x;v=z;
+        return itinerary(path,ford);
+    }
+
+    private Route itinerary(List<Stop> path,boolean ford) {
+        double distance=0,u=x,v=z;
         for(Stop p:path) {
             distance+=Math.hypot(u-p.x(),v-p.z());
             u=p.x();v=p.z();
         }
-        return new Route(List.copyOf(path),(int)Math.ceil(distance),ford);
+        return new Route(List.copyOf(path),(int)Math.ceil(distance),ford,PassWeather.delay(departure,x,z,path,0));
     }
 }

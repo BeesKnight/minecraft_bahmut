@@ -427,6 +427,42 @@ public final class SmokeClient {
                     return;
                 }
                 shot(mc,"capture");
+                visit(mc,477.5,64,3164.5,90,-9);
+                step(105);return;
+            }
+            case 105 -> {
+                if(mc.player.getZ()<3100 || !mc.player.onGround()
+                        || !mc.level.getBlockState(new net.minecraft.core.BlockPos(469,65,3164))
+                                .is(net.minecraft.world.level.block.Blocks.IRON_BARS)) {
+                    if(ticks>wait+120)throw new IllegalStateException("Hospital grille missing "+mc.player.position());
+                    return;
+                }
+                shot(mc,"hospital-east");
+                visit(mc,461.5,64,3164.5,-90,10);
+                step(106);return;
+            }
+            case 106 -> {
+                if(mc.player.getX()>465 || !mc.player.onGround()) {
+                    if(ticks>wait+120)throw new IllegalStateException("Cannot enter courtyard "+mc.player.position());
+                    return;
+                }
+                shot(mc,"hospital-yard");
+                mc.options.keyUp.setDown(true);
+                step(107);return;
+            }
+            case 107 -> {
+                if(mc.player.getX()<472) {
+                    if(ticks>wait+180) {
+                        mc.options.keyUp.setDown(false);
+                        throw new IllegalStateException("Hospital shortcut blocked "+mc.player.position());
+                    }
+                    return;
+                }
+                mc.options.keyUp.setDown(false);
+                if(!mc.level.getBlockState(new net.minecraft.core.BlockPos(469,65,3164)).isAir()
+                        || board.marks().stream().noneMatch(mark->mark.kind().equals("courtyard") && mark.label().contains("открыт")))
+                    throw new IllegalStateException("Hospital shortcut not synchronized");
+                System.out.println("LB-COURTYARD-CLIENT PASS east gate + walk from west "+mc.player.position());
                 visit(mc,538.5,71,4912.5,178,6);
                 step(77);return;
             }
@@ -436,7 +472,9 @@ public final class SmokeClient {
                 var cart=board.field().hamlet();
                 if(cart.delivered()!=9 || cart.waiting()!=6)
                     throw new IllegalStateException("Wagon did not unload both cargoes "+cart);
-                System.out.println("LB-HAMLET-CLIENT PASS hospital + warehouse delivery");
+                if(!cart.specialist().startsWith("Кузнец Илья №") || !cart.specialist().contains("10 с вместо 15 с"))
+                    throw new IllegalStateException("Missing smith after discharge "+cart);
+                System.out.println("LB-HAMLET-CLIENT PASS hospital + warehouse delivery + discharged smith");
                 shot(mc,"blizzard");
                 System.out.println("LB-STORM PASS weather cycle");
                 step(8);return;

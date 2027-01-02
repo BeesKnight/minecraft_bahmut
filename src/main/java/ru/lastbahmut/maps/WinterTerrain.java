@@ -72,6 +72,7 @@ final class WinterTerrain {
         plan.reserve(gun.x(),gun.z(),8);
         trails.landmarks();
         streets();
+        CityCourtyard.build(plan);
         milestones();
         // Escarpments frame the pass. Peaks come in staggered groups, leaving lateral
         // tracks and an open approach to the observation towers on both sides.

@@ -27,6 +27,12 @@ public final class General {
     private final Recon friendly = new Recon(), enemy = new Recon();
     private final Sergeants staff = new Sergeants();
     private final Crossing crossing = new Crossing();
+    private long passWatchedUntil;
+    public boolean watchPass(long now,long until) {
+        if(until<=now || until<=passWatchedUntil || until>now+120*20)return false;
+        passWatchedUntil=until;
+        return true;
+    }
     private transient BiPredicate<Integer,Integer> safeMuster;
     public void deployment(BiPredicate<Integer,Integer> safe) { safeMuster=safe; }
 
@@ -36,6 +42,7 @@ public final class General {
         if(front.lost(Front.MOB)>0 || !front.flag((map.sectors()-1)*3+1).ready(time))return rear;
         if(safeMuster!=null && map.id().equals("long")) {
             for(int index=lane;index<(map.sectors()-1)*3;index+=3) {
+                if(index/3==7 && time<passWatchedUntil)continue;
                 var post=front.flag(index);
                 if(post.owner()!=Front.MOB || !post.ready(time) || post.z<objective.z+300) continue;
                 if(!front.bridgeOpen() && post.z<map.point("bridge").z()) continue;
@@ -321,6 +328,8 @@ public final class General {
 
     public void validate(BattleMap map, long time) {
         validate();
+        if(passWatchedUntil<0 || passWatchedUntil>time+120*20 || passWatchedUntil>0 && !map.id().equals("long"))
+            throw new IllegalArgumentException("Неверный срок наблюдения за перевалом");
         if (cutSince > time || crossing==null) throw new IllegalArgumentException("Повреждены сведения о переправе");
         crossing.validate(time);
         for (int i=0;i<3;i++) if (lastFailure[i] < -1 || lastFailure[i] > time || cost[i] < 0 || cost[i] > 36000)

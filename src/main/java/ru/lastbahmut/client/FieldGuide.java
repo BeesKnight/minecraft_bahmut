@@ -53,6 +53,10 @@ final class FieldGuide {
             p.tile(0,1,plan.duties().get(i)+" · "+(mine?"Отпустить":owner.isEmpty()?"Беру":owner),
                     mine?ACTIVE:owner.isEmpty()?DEFAULT:LOCKED,()->p.send("duty "+(mine?0:task)));
         }
+        if(plan.duty()>0) {
+            p.cmd(0,2,"Нужна помощь","signal help");
+            p.cmd(1,2,"Готово",Board.done(target.index(),plan.duty(),plan.duties()));
+        }
         if(wing==null) {
             p.wrap(plan.duty()==0?"Можно действовать свободно.":"Чтобы сменить дело, выберите свободное.",SOFT);
             return;

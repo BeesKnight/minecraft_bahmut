@@ -116,7 +116,12 @@ public final class PassengerTrip {
         }
         return (int)Math.ceil(n);
     }
-    public int seconds(){return (int)Math.ceil(remaining()/(20*speed));}
+    public int seconds(){return seconds(0);}
+    public int seconds(long tick) {
+        int delay=vehicle==0?PassWeather.delay(tick,x,z,path,leg):0;
+        return (int)Math.ceil((remaining()/speed+delay)/20);
+    }
+    public boolean slowed(long tick) {return vehicle==0 && PassWeather.slow(z,tick);}
     public String status(BattleMap map,boolean open) {
         if(leaving)return crossing(map,x,z)?"Высадка на ближайшем берегу":"Ждём свободную обочину";
         if(stalled>=10)return "Путь перекрыт · ждём проезда";
@@ -136,6 +141,11 @@ public final class PassengerTrip {
 
     public Result advance(BattleMap map,Navigation nav,boolean open,Vehicle live,BiPredicate<Double,Double> passable,
                           BiPredicate<Double,Double> safeRoad) {
+        return advance(map,nav,open,live,passable,safeRoad,0);
+    }
+
+    public Result advance(BattleMap map,Navigation nav,boolean open,Vehicle live,BiPredicate<Double,Double> passable,
+                          BiPredicate<Double,Double> safeRoad,long tick) {
         var b=map.point("bridge");
         if(!open && crossing(map,x,z) && Math.abs(x-b.x()-.5)<map.bridgeRadius()+3)return Result.BRIDGE;
         if(leaving && !crossing(map,x,z))return Result.EXIT;
@@ -159,7 +169,7 @@ public final class PassengerTrip {
                 detour=true;
             }
             var goal=path.get(leg);
-            var step=nav.cartStep(pathId,x,z,goal.x,goal.z,SPEED);
+            var step=nav.cartStep(pathId,x,z,goal.x,goal.z,slowed(tick)?SPEED*.5:SPEED);
             nx=step.x();nz=step.z();
         }
         // The front bench reaches the boundary before the wagon centre.

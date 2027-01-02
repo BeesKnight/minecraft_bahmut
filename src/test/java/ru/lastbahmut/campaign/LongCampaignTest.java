@@ -139,6 +139,45 @@ class LongCampaignTest {
         assertEquals(LINE.size(),c.gains(true));
     }
 
+    @Test void fireAtTheLargeSawmillCostsARealRepairShiftAndDoesNotStopTheVillageMill() {
+        var c=approach();
+        var party=List.of(at(4),at(7),at(10));
+        hold(c,1920,party);
+        assertTrue(c.ready("largeSawmill"));
+        var site=MAP.point("largeSawmill");
+        var intact=Campaign.load(c.save());
+        assertTrue(FacilityBook.order(intact,MAP,"largeSawmill",true,"LUMBER",4,0,1,1).contains("4/4"));
+        c.commanders("unit4","unit7");
+        c.shell(site.x(),site.z(),Set.of(),true,10,6);
+        hold(c,120,party);
+        assertFalse(c.ready("largeSawmill"));
+        assertTrue(c.ready("sawmill"));
+        assertTrue(c.plantLock("largeSawmill").contains("Снабжение"));
+        assertEquals(60,c.millRepair().seconds());
+        var quote=c.millRepair();
+        int reserve=c.reserve();
+        c.repairMill("unit10",quote.revision(),false);
+        assertEquals(reserve,c.reserve());
+        c.shell(site.x(),site.z(),Set.of(),false,15,6);
+        assertEquals(90,c.millRepair().seconds());
+        assertTrue(c.repairMill("unit4",quote.revision(),false).contains("недоступна"));
+        var revised=c.millRepair();
+        assertTrue(Campaign.load(c.save()).repairMill("unit10",revised.revision(),true).startsWith("Начат ремонт"));
+        assertTrue(c.repairMill("unit7",revised.revision(),false).startsWith("Начат ремонт"));
+        c.repairMill("unit7",revised.revision(),false);
+        assertEquals(reserve-1,c.reserve());
+        hold(c,300,party);
+        c=Campaign.load(c.save());
+        assertEquals(75,c.millRepair().seconds());
+        assertTrue(c.millRepair().working());
+        hold(c,1500,party);
+        assertNull(c.millRepair());
+        assertEquals(reserve,c.reserve());
+        assertTrue(c.ready("largeSawmill"));
+        assertTrue(FacilityBook.order(c,MAP,"largeSawmill",true,"LUMBER",4,0,1,1).contains("4/4"));
+        assertEquals("largeSawmill",Campaign.load(c.save()).logistics().location(Depot.Recipe.LUMBER));
+    }
+
     @Test void damagedCapturedPlantNeedsInspectionSupplyAndActualWorkers() {
         var c=approach();
         hold(c,1900);

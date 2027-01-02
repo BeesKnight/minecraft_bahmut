@@ -9,11 +9,15 @@ import ru.lastbahmut.maps.BattleMap;
 /** Damage is attached to one site. Neither adjacent industries nor cargo already on the road disappear. */
 public final class EnemyIndustry {
     private static final List<String> SITES = List.of("foundry","necropolis","camp","siege",
-        "enemyStore","enemyBarracks","crossingTower2");
+        "enemyStore","enemyBarracks","crossingTower2","largeSawmill");
     private final Map<String,Integer> repairs = new LinkedHashMap<>();
 
     public void hit(BattleMap map,double x,double z,double damage,double radius) {
+        hit(map,x,z,damage,radius,true);
+    }
+    public void hit(BattleMap map,double x,double z,double damage,double radius,boolean humanGun) {
         for (String id : SITES) {
+            if(!humanGun && !id.equals("largeSawmill"))continue;
             var p = map.points().get(id);
             if (p == null) continue;
             double distance = Math.max(0,Math.hypot(p.x()-x,p.z()-z)-4);
@@ -43,6 +47,7 @@ public final class EnemyIndustry {
         var line = new StringBuilder();
         repairs.forEach((site,left) -> {
             String name = switch (site) {
+                case "largeSawmill" -> "большая лесопилка";
                 case "foundry" -> "кузница";
                 case "necropolis" -> "некрополь";
                 case "camp" -> "лагерь";

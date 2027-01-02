@@ -99,6 +99,12 @@ final class Views {
                 marks.add(new Mark(report.x(),report.z(),report.label()+" · "+Board.time(report.seen()),
                         fresh?0xfff4775d:0xff939e98,fresh?"intel":"stale"));
             }
+            if(member && s.profile.equals("long") && Math.abs(p.getZ()-3164)<380) {
+                var pad=ru.lastbahmut.maps.CityCourtyard.PAD;
+                boolean open=s.transport.cityGateOpen();
+                marks.add(new Mark(pad.x(),pad.z(),open?"Проход к госпиталю открыт":
+                        "Ворота госпиталя · встаньте на жёлтую плиту со двора",open?0xff65e3cf:0xffffc96b,"courtyard"));
+            }
             Quartermaster.marks(m,marks);
             CampaignRescue.marks(c,marks);
             rescue.addAll(CampaignRescue.report(c).stream().limit(16).toList());
@@ -234,7 +240,8 @@ final class Views {
                         member?me.number:0,member && (me.down>0 || me.respawn>0),
                         member && s.phase==Match.Phase.LOBBY?ru.lastbahmut.campaign.KitChoice.suggest(s.team.entrySet()
                                 .stream().filter(e->!e.getKey().equals(id)).map(e->e.getValue().kit).toList()):"",
-                        s.stalled,member?Quartermaster.relief(m,p):List.of()),
+                        s.stalled,member?Quartermaster.relief(m,p):List.of(),
+                        enabled?m.campaign.millRepair():null,enabled && Quartermaster.canManage(m,p)),
                 member && m.campaign!=null?Quartermaster.view(m,p):"",
                 member && m.campaign!=null?m.campaign.withdrawal().display(m.campaign.logistics(),m.time(),m.campaign.rescue()):"",
                 s.campaignId,member ? Stations.status(m,p) : "",

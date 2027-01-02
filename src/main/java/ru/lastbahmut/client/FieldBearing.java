@@ -32,7 +32,7 @@ final class FieldBearing {
         var cam=mc.gameRenderer.getMainCamera();
         var pos=cam.getPosition();
         double dx=mission.x()+.5-pos.x,dz=mission.z()+.5-pos.z;
-        int range=(int)Math.round(Math.hypot(dx,dz));
+        int range=(int)Math.round(Math.hypot(mission.x()+.5-mc.player.getX(),mission.z()+.5-mc.player.getZ()));
         if(range<10)return;
         var pin=project(g.guiWidth(),g.guiHeight(),mc.options.fov().get(),cam.getYRot(),cam.getXRot(),
                 dx,66-pos.y,dz);

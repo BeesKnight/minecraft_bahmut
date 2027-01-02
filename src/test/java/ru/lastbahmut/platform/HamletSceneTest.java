@@ -26,6 +26,22 @@ class HamletSceneTest {
     }
     private int grain(){return campaign.logistics().available(0).getOrDefault(Depot.Item.GRAIN,0);}
 
+    @Test void onlyTheDeliveredBlacksmithShowsHospitalAndRepairStatusOnTheCard() {
+        act("FIRST");act("send");
+        assertTrue(wagon.view(false,"Илья").specialist().isEmpty());
+        run(1500);
+        reload();
+        var report=wagon.view(false,campaign.hamletSmith());
+        assertTrue(report.specialist().contains("ждёт койку"));
+        assertFalse(report.status().contains("Илья"));
+        var crew=java.util.List.of(new Campaign.Player("clerk",500,100,true));
+        for(int i=0;i<1201;i++)campaign.tick(crew,java.util.List.of());
+        reload();
+        var healed=wagon.view(false,campaign.hamletSmith());
+        assertTrue(healed.specialist().contains("10 с вместо 15 с"),healed.specialist());
+        assertFalse(wagon.takeTools());
+    }
+
     @Test void winterTracksReachTheHospitalAndStoreAndAllowAnotherTripAfterReload() {
         int reserve=campaign.reserve(),stock=grain();
         act("GRAIN");act("SECOND");act("send");

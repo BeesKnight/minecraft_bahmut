@@ -189,6 +189,7 @@ public final class Trophies {
         c.documentsRead=true;
         return i;
     }
+    public boolean documentsRead(int i) { return sites.get(i).documentsRead; }
     public boolean checked(int i) { return sites.get(i).inspected(); }
     public boolean hasCargo(int i) { return !sites.get(i).emptied; }
     public Crate load(Front front, int i, long id, boolean human) {

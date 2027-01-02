@@ -5,7 +5,7 @@ import java.util.function.Consumer;
 /** One physical wagon and four unique loads on the winter hamlet access roads. */
 public final class Hamlet {
     public enum Cargo {
-        FIRST("Раненый · Илья"), SECOND("Раненый · Борис"), TOOLS("Инструменты"), GRAIN("Зерно · 80");
+        FIRST("Кузнец Илья"), SECOND("Раненый · Борис"), TOOLS("Инструменты"), GRAIN("Зерно · 80");
         public final String label;
         Cargo(String label) {this.label=label;}
         public int bit() {return 1<<ordinal();}
@@ -19,7 +19,7 @@ public final class Hamlet {
         boolean exposed(double x,double z);
     }
     public record View(int version,Phase phase,int aboard,int waiting,int delivered,int lost,
-                       int x,int z,boolean near,String status,boolean toolsUsed) {}
+                       int x,int z,boolean near,String status,boolean toolsUsed,String specialist) {}
 
     // The branch along Z=419 reaches the central road. Z=207 runs past the hospital and store.
     private static final double[] X={450.5,500.5,500.5,462.5,552.5};
@@ -46,8 +46,10 @@ public final class Hamlet {
         if(toolsUsed || !Cargo.TOOLS.in(delivered))return false;
         return toolsUsed=true;
     }
-    public View view(boolean near) {
-        return new View(version,phase,aboard,waiting(),delivered,lost,(int)x,(int)z,near,status(),toolsUsed);
+    public View view(boolean near) { return view(near,""); }
+    public View view(boolean near,String specialist) {
+        return new View(version,phase,aboard,waiting(),delivered,lost,(int)x,(int)z,near,status(),toolsUsed,
+                Cargo.FIRST.in(delivered)?specialist:"");
     }
     private String status() {
         if(danger>0)return "Перехват через "+Math.ceilDiv(200-danger,20)+" с · прикройте повозку";
@@ -167,8 +169,9 @@ public final class Hamlet {
                 delivered|=item.bit();
                 aboard&=~item.bit();
                 log.accept("Последний обоз · "+item.label+switch(item) {
-                    case FIRST,SECOND -> " в госпитале";
-                    case TOOLS -> " · первый ремонт вдвое быстрее";
+                    case FIRST -> " ждёт лечения в госпитале";
+                    case SECOND -> " в госпитале";
+                    case TOOLS -> " · первый инженерный ремонт вдвое быстрее";
                     case GRAIN -> " на складе крепости";
                 });
                 version++;

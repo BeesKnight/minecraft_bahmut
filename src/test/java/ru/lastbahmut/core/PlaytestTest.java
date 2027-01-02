@@ -23,6 +23,22 @@ final class PlaytestTest {
         assertTrue(Playtest.action(actor,20,"command 47 follow","План уже изменён.",false,1).contains("denied reason=stale"));
         assertTrue(Playtest.action(actor,21,"command 47 follow","Приказ принят",true,1).contains("replayed reason=duplicate"));
     }
+    @Test void aWorkshopShiftHasAnOutcomeWithoutLeakingTheSessionToken() {
+        var c=ru.lastbahmut.campaign.Campaign.start("long",1,6,42);
+        var map=ru.lastbahmut.maps.BattleMap.load("long");
+        var reply=ru.lastbahmut.economy.FacilityBook.order(c,map,"workshop",true,"SMITH",1,0,1,1);
+        var line=Playtest.action(actor,10,"facility Private SMITH 1 0 1 1",reply,false,1);
+        assertTrue(line.contains("event=facility target=- answer=accepted"),reply);
+        assertFalse(line.contains("Private"));
+        assertTrue(Playtest.action(actor,11,"facility Private SMITH 1 0 1 1","Нет доступа к производству",false,1)
+                .contains("answer=denied"));
+    }
+
+    @Test void dutySignalsOnlyLogThePreset() {
+        var line=Playtest.action(actor,10,"signal done 2 3 Private","Передано · Готово · Private",false,1);
+        assertTrue(line.contains("event=signal target=done answer=accepted"));
+        assertFalse(line.contains("Private"));
+    }
     @Test void aLoadedCartIsNotABusyResource() {
         for(String reply:java.util.List.of("У руин · занято 2/4","У руин · занято 4/4","Едем в госпиталь","Едем на склад"))
             assertTrue(Playtest.action(actor,10,"hamlet 1 FIRST",reply,false,1).contains("answer=accepted"),reply);

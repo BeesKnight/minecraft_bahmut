@@ -12,6 +12,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ContractsTest {
+    @Test void aMapRefreshCanShareATickWithAnOrderAndOnlyOneRejection() {
+        var window=new Requests.Window();
+        assertEquals(Requests.Window.Result.ACCEPT,window.check(20,"a","view"));
+        assertEquals(Requests.Window.Result.ACCEPT,window.check(20,"b","command 25 follow"));
+        assertEquals(Requests.Window.Result.DUPLICATE,window.check(20,"b","command 25 follow"));
+        assertEquals(Requests.Window.Result.BUSY,window.check(20,"c","command 27 attack"));
+        assertEquals(Requests.Window.Result.DUPLICATE,window.check(20,"d","command 27 attack"));
+        assertEquals(Requests.Window.Result.ACCEPT,window.check(21,"c","command 27 attack"));
+        assertEquals(Requests.Window.Result.ACCEPT,window.check(21,"e","menu"));
+        assertEquals(Requests.Window.Result.DUPLICATE,window.check(21,"f","view"));
+    }
     @Test void retryAndConflictingVersion() {
         var requests = new Requests();
         var user = UUID.randomUUID();

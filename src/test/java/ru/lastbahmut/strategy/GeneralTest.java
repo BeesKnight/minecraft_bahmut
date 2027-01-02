@@ -25,6 +25,28 @@ class GeneralTest {
         return general.plan(army,front,map,Profile.BLITZ,1,6,48,40,time,7);
     }
 
+    @Test void aWatchedPassPushesDepartureBackOneSectorWithoutInventingRecruits() {
+        var winter=BattleMap.load("long");
+        var line=new Front(true,winter);
+        for(var f:winter.flags())line.addFlag(f.x(),f.z(),f.z()<3500?Front.HUMAN:Front.MOB);
+        line.supply();
+        var time=100;
+        var normal=new General(0);
+        var moved=new Army();
+        normal.deployment((x,z)->true);
+        int cost=normal.plan(moved,line,winter,Profile.LONG,1,3,200,100,time,41);
+        assertTrue(cost>0);
+        assertTrue(moved.fighters().stream().allMatch(f->f.z>=3500 && f.z<4000));
+        general.deployment((x,z)->true);
+        assertTrue(general.watchPass(time,1300));
+        assertFalse(general.watchPass(time,1300));
+        assertFalse(general.watchPass(time,10000));
+        assertEquals(cost,general.plan(army,line,winter,Profile.LONG,1,3,200,100,time,41));
+        assertTrue(army.fighters().stream().allMatch(f->f.z>=4000 && f.z<4500));
+        assertTrue(general.plan(army,line,winter,Profile.LONG,1,3,200,100,1300,41)>0);
+        assertTrue(army.fighters().stream().anyMatch(f->f.z>=3500 && f.z<4000));
+    }
+
     @Test void regroupDelaysTheNextWaveWithoutErasingTheExistingPatrol() {
         assertEquals(4,plan(0));
         general.regroup(100,Profile.LONG);

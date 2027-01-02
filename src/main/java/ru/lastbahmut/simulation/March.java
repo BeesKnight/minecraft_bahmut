@@ -38,13 +38,16 @@ public final class March {
         return crater != null && crater.test(x,z) ? .6 : 1;
     }
 
-    /** Smoke can screen a unit anywhere along the ray. Adjacent fighters can still engage. */
     public boolean visible(double x,double z,double tx,double tz) {
+        return clearAir(x,z,tx,tz) && navigation.visible(x,z,tx,tz);
+    }
+
+    /** For a ray already clipped to the first solid surface. Smoke and snow still limit sight. */
+    public boolean clearAir(double x,double z,double tx,double tz) {
         if(sky!=null) {
             double dx=tx-x,dz=tz-z,range=sight(96);
             if(dx*dx+dz*dz>range*range)return false;
         }
-        if (!navigation.visible(x,z,tx,tz)) return false;
         if (smoke == null) return true;
         double d = Math.hypot(tx-x,tz-z);
         if (d <= 3) return true;

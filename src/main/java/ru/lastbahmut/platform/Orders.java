@@ -213,9 +213,16 @@ final class Orders {
             return "Передано в эфир.";
         }
         if (!m.active() || s.paused) return "Операция не идёт.";
-        if(action.equals("signal") && a.length==2) {
-            if(me.respawn>0 || !player.isAlive() || m.time()<me.nextSignal)return "Дождитесь следующей передачи.";
+        if(action.equals("signal") && (a.length==2 || a.length>2 && a[1].equals("done"))) {
+            if(me.respawn>0 || !player.isAlive() || player.isSpectator() && me.down==0 || m.time()<me.nextSignal)
+                return "Дождитесь следующей передачи.";
             String text=switch(a[1]) {
+                case "done" -> {
+                    var plan=m.campaign==null || m.campaign.solo()!=null?null:m.campaign.operation(key);
+                    if(plan==null || plan.duty()==0 ||
+                            !line.equals(Board.done(plan.target().index(),plan.duty(),plan.duties())))yield "";
+                    yield "Готово · "+plan.duties().get(plan.duty()-1)+" · "+plan.target().title();
+                }
                 case "help" -> "Нужна помощь";
                 case "go" -> "Иду";
                 case "hold" -> "Держу";
@@ -233,6 +240,8 @@ final class Orders {
                 ally.sendSystemMessage(call);
             return "Передано · "+text;
         }
+        if (s.transport.aboard(player) && Set.of("inspect","salvage","claim","discard","condemn","documents").contains(action))
+            return "Сначала высадитесь у знамени.";
         if (action.equals("giveup")) return Medics.giveUp(level,player,m,me,a);
         if (action.equals("carry")) return Medics.carry(level,player,m,me,a);
         if (action.equals("aid")) return Medics.help(level,player,m,me,a);
@@ -327,13 +336,17 @@ final class Orders {
             case "station" -> Stations.set(m,player,arg(a,1));
             case "store","route","request","quartermaster","shipment" -> Quartermaster.execute(level,player,m,a);
             case "withdraw" -> lead || key.equals(s.deputy) ? c.withdraw(key,a) : "Приказ об отходе доступен ведущему и заместителю";
+            case "sawmill" -> a.length==2 && Quartermaster.canManage(m,player)
+                    ? c.repairMill(key,Long.parseLong(a[1]),lead) : "Нет полномочий.";
             case "work" -> Quartermaster.canManage(m,player) ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
             case "stock" -> c.stock();
             case "rescue" -> c.rescue(a.length==1?0:number(a,1,1,Integer.MAX_VALUE));
             case "hamlet" -> s.hamlet.command(level,player,m,a);
             case "plan","build","fire","repair","works" -> s.works.execute(level,player,m,a);
             case "claim" -> !me.basicKit && me.kit.equals("engineer") ? s.works.claim(level,player,m) : "Нужен инженер";
-            case "documents" -> c.documents(player.getX(),player.getZ());
+            case "documents" -> player.isSpectator() || !player.isAlive() || player.isPassenger()
+                    || s.transport.aboard(player) || Math.abs(player.getY()-64)>2
+                    ? "Осмотрите документы на земле у знамени." : c.documents(key,player.getX(),player.getZ());
             case "condemn","discard" -> !me.basicKit && me.kit.equals(action.equals("discard")?"engineer":"officer")
                     ? c.mark(key,player.getX(),player.getZ(),action.equals("discard")) : "Нужен соответствующий класс";
             case "inspect" -> !me.basicKit && me.kit.equals("engineer") ? c.inspect(key,player.getX(),player.getZ()) : "Для осмотра нужен инженер.";

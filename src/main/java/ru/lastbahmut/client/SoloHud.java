@@ -93,7 +93,7 @@ final class SoloHud {
             if(mark.kind().equals("mission"))mission=mark;
             if(mark.kind().equals("soloStatus"))note=FrontClient.assigned(mark.label());
         }
-        int y=board.station().contains("В ЭФИРЕ") || board.desk().until()>board.ticks()?58:41;
+        int y=board.station().contains("В ЭФИРЕ")?58:41;
         int max=g.guiWidth()-Math.clamp(g.guiWidth()/6,82,132)-25;
         var ride=board.field().transport();
         String key=FrontClient.ROAD.getTranslatedKeyMessage().getString();
@@ -146,10 +146,18 @@ final class SoloHud {
                 if(cab!=null && cab.enabled())note=key+" · Повозка   "+note;
             }
         }
-        if(path==null && friend.isEmpty() && board.desk().until()>board.ticks()) {
+        if(path==null && friend.isEmpty() && !board.field().casualty() && board.desk().until()>board.ticks()) {
             var desk=board.desk();
-            FieldBearing.draw(g,new Board.Mark(desk.x(),desk.z(),"Цель штаба",GOLD,"priority"));
-        } else if(mission!=null)FieldBearing.draw(g,mission);
+            var route=board.field().directions().stream()
+                    .filter(r->Math.hypot(r.x()-desk.x(),r.z()-desk.z())<=12).findFirst().orElse(null);
+            boolean same=mission!=null && Math.hypot(mission.x()-desk.x(),mission.z()-desk.z())<=12;
+            String title="Цель штаба · "+desk.x()+" / "+desk.z();
+            if(route!=null)title="Штаб · "+route.title()+" · "+route.benefit();
+            else if(same)title="Штаб · "+mission.label();
+            if(!same)note="Общий ориентир ещё "+Board.time(desk.until()-board.ticks());
+            mission=new Board.Mark(desk.x(),desk.z(),title,GOLD,"priority");
+        }
+        if(mission!=null)FieldBearing.draw(g,mission);
         if(mission==null && note.isEmpty())return;
         if(mission==null) {
             int w=Math.min(max,len(note)+18);
@@ -157,7 +165,7 @@ final class SoloHud {
             text(g,fit(note,w-14),15,y+4,SEA);
             return;
         }
-        int dx=mission.x()-player.getBlockX(), dz=mission.z()-player.getBlockZ();
+        double dx=mission.x()+.5-player.getX(),dz=mission.z()+.5-player.getZ();
         String range=Math.round(Math.hypot(dx,dz))+" м";
         if(path==null && ride.available() && dx*dx+dz*dz>140*140 && !note.startsWith("Выполнено") && !note.startsWith("В тылу"))
             note=key+" · Повозки     "+note;

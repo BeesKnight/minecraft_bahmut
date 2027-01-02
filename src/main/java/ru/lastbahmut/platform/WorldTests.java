@@ -358,6 +358,18 @@ public final class WorldTests {
         Orders.execute(world,a,m,"duty 2");
         test.assertTrue(m.campaign.operation(other).duty()==2 && m.campaign.operation(id).duty()==0,
                 "Same duty issued twice");
+        var plan=Views.forPlayer(b,m).field().operation();
+        var done=Board.done(plan.target().index(),plan.duty(),plan.duties());
+        Orders.execute(world,a,m,done);
+        Orders.execute(world,b,m,Board.done(4,plan.duty(),plan.duties()));
+        Orders.execute(world,b,m,done+" extra");
+        test.assertTrue(m.s.team.get(id).signal.isEmpty() && m.s.team.get(other).signal.isEmpty(),"Accepted stale duty");
+        Orders.execute(world,b,m,done);
+        var again=Orders.execute(world,b,m,done);
+        test.assertTrue(again.startsWith("Дождитесь") && !m.campaign.operation(other).ready()
+                && Views.forPlayer(a,m).marks().stream().anyMatch(mark->mark.kind().equals("pin")
+                && mark.label().contains("Готово · Подготовить обоз")),"Duty report missing or changed readiness");
+        System.out.println("LB-DUTY PASS assigned only + stale plan + ally marker + throttle");
         Orders.execute(world,a,m,"muster yes");
         Orders.execute(world,b,m,"muster yes");
         test.assertTrue(m.campaign.operation(id).countdown()==10,"No shared countdown");
@@ -485,6 +497,101 @@ public final class WorldTests {
         System.out.println("LB-HAMLET PASS orders + projection + reload + cancellation");
     }
 
+    private static void buildArea(net.minecraft.server.level.ServerLevel world,Match m,int x0,int x1,int z0,int z1) {
+        var plan=ru.lastbahmut.maps.MapPlan.forMap(m.map);
+        for(int cx=x0>>4;cx<=x1>>4;cx++)for(int cz=z0>>4;cz<=z1>>4;cz++)
+            for(var f:plan.chunk(cx,cz)) {
+                var state=MapBuilder.material(m.map,f);
+                for(int y=Math.max(63,f.y());y<Math.min(76,f.y()+f.dy());y++)
+                    for(int x=Math.max(x0,f.x());x<Math.min(x1+1,f.x()+f.dx());x++)
+                        for(int z=Math.max(z0,f.z());z<Math.min(z1+1,f.z()+f.dz());z++)
+                            world.setBlock(new BlockPos(x,y,z),state,2);
+            }
+    }
+
+    private static void passOptics(GameTestHelper test) {
+        var world=test.getLevel();
+        var p=passenger(test,"PassScout");
+        var m=winterParty(p);
+        var id=Match.id(p);
+        m.s.team.get(id).kit="scout";
+        var tower=m.map.point("passWest");
+        buildArea(world,m,tower.x()-4,tower.x()+4,tower.z()-13,tower.z()+4);
+        // The middle column is the open door. Aim at masonry on the right.
+        p.setPos(tower.x()+2.5,64,tower.z()-11.5);
+        p.setYRot(0);
+        p.setXRot(-4);
+        p.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,new ItemStack(Items.SPYGLASS));
+        p.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
+        m.campaign.skipPreparation();
+        var scout=java.util.List.of(new Campaign.Player(id,p.getX(),p.getZ(),true));
+        var hit=p.pick(40,1,false);
+        test.assertTrue(hit instanceof net.minecraft.world.phys.BlockHitResult h &&
+                h.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && h.getBlockPos().getZ()==tower.z()-3,
+                "Not looking at tower masonry: "+hit.getLocation());
+        var cover=new BlockPos(p.getBlockX(),65,tower.z()-9);
+        world.setBlock(cover,Blocks.STONE.defaultBlockState(),2);
+        world.setBlock(cover.above(),Blocks.STONE.defaultBlockState(),2);
+        for(int i=-79;i<=45;i++) {
+            if(i==-39) {
+                test.assertTrue(m.s.intel.latest(id,m.time())==null,"Marked tower through cover");
+                world.setBlock(cover,Blocks.AIR.defaultBlockState(),2);
+                world.setBlock(cover.above(),Blocks.AIR.defaultBlockState(),2);
+                m.campaign.shellDamage((x,z)->false,(x,z)->Math.abs(z-(tower.z()-7))<2);
+            }
+            if(i==1) {
+                test.assertTrue(m.s.intel.latest(id,m.time())==null,"Marked tower through smoke");
+                m.campaign.shellDamage((x,z)->false,(x,z)->false);
+            }
+            m.campaign.tick(scout,java.util.List.of());
+            Recon.tick(world,m,java.util.List.of(p));
+            if(i==39)test.assertTrue(m.s.intel.latest(id,m.time())==null,"Tower identified too early");
+        }
+        var mark=m.s.intel.latest(id,m.time());
+        test.assertTrue(mark!=null && mark.target().equals("site:passWest") && mark.label().equals("Башня перевала")
+                && mark.x()==tower.x() && mark.z()==tower.z(),"No private tower mark from spyglass: "+mark);
+        p.stopUsingItem();
+        Recon.clear(m);
+        System.out.println("LB-OPTICS PASS cover + smoke + west tower + spyglass + private mark");
+    }
+
+    private static void hospitalGate(GameTestHelper test) {
+        var world=test.getLevel();
+        var foot=passenger(test,"Courtyard");
+        var m=winterParty(foot);
+        var party=java.util.List.of(foot);
+        var gate=ru.lastbahmut.maps.CityCourtyard.GATE;
+        var pad=ru.lastbahmut.maps.CityCourtyard.PAD;
+        var pos=new BlockPos(gate.x(),gate.y(),gate.z());
+        buildArea(world,m,413,500,3160,3168);
+        var closed=world.getBlockState(pos);
+        test.assertTrue(!closed.isAir() && !m.campaign.navigation().free(gate.x()+.5,gate.z()+.5),"Missing physical gate");
+        foot.setPos(gate.x()+1.5,64,gate.z()+.5);
+        m.campaign.skipPreparation();
+        m.campaign.tick(java.util.List.of(new Campaign.Player(Match.id(foot),foot.getX(),foot.getZ(),true)),java.util.List.of());
+        m.s.terrain.bind(world);
+        m.s.transport.update(world,m,party);
+        test.assertTrue(!m.s.transport.cityGateOpen(),"Gate opened from outside");
+        foot.setPos(pad.x()+.5,64,pad.z()+.5);
+        Orders.execute(world,foot,m,"pause on");
+        m.s.transport.update(world,m,party);
+        test.assertTrue(!m.s.transport.cityGateOpen(),"Gate opened on pause");
+        Orders.execute(world,foot,m,"pause off");
+        m.s.transport.update(world,m,party);
+        test.assertTrue(m.s.transport.cityGateOpen() && world.getBlockState(pos).isAir()
+                && m.campaign.navigation().free(gate.x()+.5,gate.z()+.5),"Gate did not open from the courtyard");
+        var saved=m.bytes();
+        Battlefield.detach(world);
+        world.setBlock(pos,closed,2);
+        m.restore(saved);
+        m.s.terrain.reconcile(world);
+        test.assertTrue(m.s.transport.cityGateOpen() && world.getBlockState(pos).isAir()
+                && m.campaign.navigation().free(gate.x()+.5,gate.z()+.5),"Gate did not survive reload");
+        test.assertTrue(Views.forPlayer(foot,m).marks().stream().anyMatch(a->a.kind().equals("courtyard")
+                && a.label().contains("открыт")),"No gate notice");
+        System.out.println("LB-COURTYARD PASS closed outside + inside pad + pause + reload");
+    }
+
     private static void winterTrip(GameTestHelper test) {
         var world=test.getLevel();
         var player=passenger(test,"Passenger");
@@ -507,6 +614,8 @@ public final class WorldTests {
             }
         truce(test);
         hamlet(test);
+        hospitalGate(test);
+        passOptics(test);
         player.setPos(500.5,64,100.5);
         Orders.execute(world,player,m,"advance 1");
         var escort=m.campaign.passengerEscort(id);
@@ -698,7 +807,7 @@ public final class WorldTests {
         var admissions=m.campaign.units().stream().filter(Campaign.Unit::human).limit(6).map(Campaign.Unit::id).toList();
         for(long id:admissions) {
             m.campaign.killed(id);
-            m.campaign.rescue().queueHamlet(id,m.time());
+            m.campaign.rescue().queueHamlet(id,m.time(),false);
         }
         m.campaign.tick(java.util.List.of(new Campaign.Player(Match.id(first),500,100,true)),java.util.List.of());
         var full=TransportService.view(m,second).options().stream()
@@ -726,41 +835,59 @@ public final class WorldTests {
         // FakePlayer's packet connection ignores the teleport used for respawns.
         var first=passenger(test,"ForwardRider");
         world.addNewPlayer(first);
-        var m=winterParty(first,second);
-        var c=m.campaign;
         var players=java.util.List.<net.minecraft.server.level.ServerPlayer>of(first,second);
-        for(var p:players) {
-            Participants.enter(world,p,m,m.s.team.get(Match.id(p)));
-            p.setPos(160.5,64,750.5);
+        int slowest=0;
+        for(int index=3;index<=5;index++) {
+            var m=winterParty(first,second);
+            var flag=m.map.flags().get(index);
+            int x=flag.x(),z=flag.z();
+            for(var p:players) {
+                Participants.enter(world,p,m,m.s.team.get(Match.id(p)));
+                p.setPos(x+.5,64,z+.5);
+            }
+            test.assertTrue(m.campaign.skipPreparation(),"No battlefield for the post");
+            var assault=players.stream().map(p->new Campaign.Player(Match.id(p),x,z,true)).toList();
+            // The test starts with a supplied, uncontested position on each flank.
+            for(int i=0;i<1900;i++) {
+                if(i%20==0)for(var u:m.campaign.units())
+                    if(!u.human() && Math.hypot(u.x()-x,u.z()-z)<270)m.campaign.killed(u.id());
+                m.campaign.tick(assault,java.util.List.of());
+            }
+            var site=m.campaign.reinforcementPost(x+.5,z+220.5,p->true);
+            test.assertTrue(site.z()==z-32,"Forward post never deployed at "+flag);
+            for(int px=x-18;px<=x+18;px++)for(int pz=z-34;pz<=z-30;pz++)
+                world.setBlock(new BlockPos(px,63,pz),Blocks.SNOW_BLOCK.defaultBlockState(),2);
+            buildArea(world,m,x-18,x+18,z-34,z-30);
+            var baseline=m.bytes();
+            for(int trial=0;trial<4;trial++) {
+                if(trial!=0)m.restore(baseline);
+                // The last run forces a safe alternative instead of the central landing.
+                var obstacle=new BlockPos(site.x(),site.y(),site.z());
+                var original=world.getBlockState(obstacle);
+                if(trial==3)world.setBlock(obstacle,Blocks.STONE.defaultBlockState(),2);
+                var patient=m.s.team.get(Match.id(first));
+                int wx=x+trial*15,wz=z+220-trial*40;
+                first.setPos(wx+.5,64,wz+.5);
+                Medics.wound(world,first,m,patient);
+                int ticks=0;
+                var holding=java.util.List.of(new Campaign.Player(Match.id(first),wx,wz,false),assault.getLast());
+                while(first.isSpectator() && ticks<90*20) {
+                    Medics.tick(world,m,players);
+                    if(first.isSpectator())m.campaign.tick(holding,java.util.List.of());
+                    ticks++;
+                }
+                var at=first.blockPosition();
+                test.assertTrue(ticks>0 && ticks<90*20 && !first.isSpectator() && patient.down==0 && patient.respawn==0
+                        && at.getZ()==site.z() && Math.abs(at.getX()-x)<=16 && at.getY()==site.y()
+                        && (trial!=3 || !at.equals(obstacle)),"Expected forward post near "+site+" at "+at+" after "+ticks);
+                slowest=Math.max(slowest,ticks);
+                if(trial==3)world.setBlock(obstacle,original,2);
+                Medics.clear(world,m);
+            }
+            for(var p:players)Participants.leave(p);
         }
-        test.assertTrue(c.skipPreparation(),"No battlefield for the post");
-        var assault=players.stream().map(p->new Campaign.Player(Match.id(p),160,750,true)).toList();
-        for(int i=0;i<1900;i++) {
-            if(i%20==0)for(var u:c.units())if(!u.human() && Math.hypot(u.x()-160,u.z()-750)<270)c.killed(u.id());
-            c.tick(assault,java.util.List.of());
-        }
-        var site=c.reinforcementPost(160.5,970.5,p->true);
-        test.assertTrue(site.z()==718,"Forward post never deployed");
-        var feet=new BlockPos(site.x(),site.y(),site.z());
-        world.setBlock(feet.below(),Blocks.SNOW_BLOCK.defaultBlockState(),2);
-        world.setBlock(feet,Blocks.AIR.defaultBlockState(),2);
-        world.setBlock(feet.above(),Blocks.AIR.defaultBlockState(),2);
-        var patient=m.s.team.get(Match.id(first));
-        first.setPos(160.5,64,970.5);
-        Medics.wound(world,first,m,patient);
-        int ticks=0;
-        var holding=java.util.List.of(new Campaign.Player(Match.id(first),160,970,false),assault.getLast());
-        while(first.isSpectator() && ticks<90*20) {
-            Medics.tick(world,m,players);
-            if(first.isSpectator())c.tick(holding,java.util.List.of());
-            ticks++;
-        }
-        test.assertTrue(ticks>0 && ticks<=90*20 && !first.isSpectator() && patient.down==0 && patient.respawn==0
-                && first.blockPosition().equals(feet),"Expected "+feet+" at "+first.position()+" after "+ticks);
-        Medics.clear(world,m);
-        for(var p:players)Participants.leave(p);
         world.removePlayerImmediately(first,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-        System.out.println("LB-POST PASS wound to forward post in "+ticks+" ticks");
+        System.out.println("LB-POST PASS 12 returns across three posts, max "+slowest+" ticks");
     }
 
     private static void replacement(GameTestHelper test,FakePlayer first,FakePlayer second) {

@@ -75,6 +75,7 @@ public final class Navigation {
         works(complete);
     }
     public void bridge(boolean open) { grid.bridge(open); }
+    public void cityGate(boolean open) { grid.cityGate(open); }
     public void probe(Probe probe) { grid.probe(probe); }
     public void advance() {
         expanded=0;

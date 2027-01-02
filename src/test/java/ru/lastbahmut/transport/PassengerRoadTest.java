@@ -73,6 +73,36 @@ class PassengerRoadTest {
         drive(route,false,from);
     }
 
+    @Test void theCityAmbulanceUsesTheCourtyardsUntilSomeoneRaisesTheSideGate() {
+        for(double origin:new double[]{3001.5,3499.5}) {
+            var roads=new PassengerRoad(MAP,X,origin,true,false,i->true,i->false);
+            var closed=roads.hospitalRoute(false);
+            var open=roads.hospitalRoute(true);
+            assertEquals(34,closed.metres()-open.metres());
+            assertTrue(closed.seconds()>open.seconds());
+            assertEquals(413.5,closed.path().getLast().x());
+            assertEquals(447.5,open.path().getLast().x());
+            for(boolean raised:new boolean[]{false,true}) {
+                var nav=new Navigation(MAP);
+                nav.cityGate(raised);
+                var route=roads.hospitalRoute(raised);
+                var ride=PassengerTrip.scheduled(MAP,nav,X,origin,route,"Госпиталь",List.of(),-191);
+                assertNotNull(ride);
+                Result result=Result.MOVING;
+                for(int tick=0;tick<800 && result==Result.MOVING;tick++) {
+                    nav.advance();
+                    result=ride.advance(MAP,nav,true,null);
+                    assertTrue(nav.free(ride.x(),ride.z()));
+                }
+                assertEquals(Result.ARRIVED,result,"Отказ у "+ride.x()+" / "+ride.z());
+                assertEquals(route.path().getLast().x(),ride.x(),2);
+            }
+        }
+        var cut=new PassengerRoad(MAP,X,3650,true,false,i->i>=21,i->false);
+        assertNull(cut.hospitalRoute(false));
+        assertNull(cut.hospitalRoute(true));
+    }
+
     @Test void forecastIncludesFordAndBothItinerariesReachTheSameStopAfterReload() {
         var open=new PassengerRoad(MAP,X,Z,true,false,i->true,i->false);
         var closed=new PassengerRoad(MAP,X,Z,false,false,i->true,i->false);

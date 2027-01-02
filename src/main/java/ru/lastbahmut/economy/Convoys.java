@@ -33,6 +33,7 @@ public final class Convoys {
         Map<Item,Integer> manifest;
         Trophies.Crate crate;
         long origin;
+        long smith; // Who prepared the repair kit before this crew left the depot.
         Wreckage cargo;
         long squad;
         int quantity, leg, pressure;
@@ -106,9 +107,14 @@ public final class Convoys {
             };
         }
 
+        int loadingTicks() { return !refit?40:smith!=0?200:300; }
         String label() {
-            if (refit) return aborted?"Возница возвращается":loaded?"Восстановленная повозка №"+cargo.chassis:
-                loading>0?"Смена экипажа · "+Math.ceilDiv(300-loading,20)+" с":"Возница с ремкомплектом";
+            if (refit) {
+                if(aborted)return "Возница возвращается";
+                String credit=smith!=0?" · кузнец Илья":"";
+                if(loaded)return "Восстановленная повозка №"+cargo.chassis+credit;
+                return (loading>0?"Ремонт · "+Math.ceilDiv(loadingTicks()-loading,20)+" с":"Возница с ремкомплектом")+credit;
+            }
             if (!loaded) return returning ? "К складу" : "За грузом";
             return (evacuating?"Вывоз · ":"")+switch (route) {
                 case REINFORCEMENTS -> "Тыловое пополнение";
@@ -281,12 +287,14 @@ public final class Convoys {
         var t=new Trip(allocate(),Route.RECOVERY,network.point(store),true);
         t.destination=store;
         t.refit=true;
+        t.smith=network.availableSmith();
         t.loaded=false;
         t.origin=w.id;
         t.travel(network.map(),new BattleMap.Point((int)w.x,64,(int)w.z),open);
         w.booking=t.id;
         trips.put(t.id,t);
-        return "Возница №"+t.id+" выехал за повозкой №"+w.chassis;
+        return "Возница №"+t.id+" выехал за повозкой №"+w.chassis
+                +(t.smith!=0?" · кузнец Илья подогнал ось, ремонт займёт 10 с вместо 15 с":"");
     }
 
     public String recover(BattleMap map,Depot depot,double x,double z) {
@@ -613,7 +621,7 @@ public final class Convoys {
                         break;
                     }
                     if (!t.returning) {
-                        if (++t.loading<(t.refit?300:40)) continue;
+                        if (++t.loading<t.loadingTicks()) continue;
                         var wreck=debris.get(t.origin);
                         if (wreck==null || wreck.booking!=t.id || Math.hypot(t.x-wreck.x,t.z-wreck.z)>2)
                             throw new IllegalStateException("Нет груза на месте погрузки");
@@ -627,7 +635,8 @@ public final class Convoys {
                     if (!network.open(t.destination) || !t.cargo.goods.isEmpty() && !credit(t,t.cargo.goods,available)) continue;
                     if (t.refit) {
                         network.freight().park(t.cargo.chassis,t.destination);
-                        message.accept("Повозка №"+t.cargo.chassis+" возвращена в строй · склад №"+t.destination);
+                        message.accept("Повозка №"+t.cargo.chassis+" возвращена в строй · склад №"+t.destination
+                                +(t.smith!=0?" · кузнец Илья №"+t.smith+" сэкономил 5 с":""));
                     }
                     message.accept("Доставлен груз из обломков №"+t.origin+" • "+t.cargo.label());
                 }
@@ -757,7 +766,9 @@ public final class Convoys {
                 throw new IllegalArgumentException("Повреждён адрес или состав обоза");
             if (t.route==Route.RECOVERY) {
                 var w=debris.get(t.origin);
-                int duration=t.refit?300:40;
+                int duration=t.loadingTicks();
+                if(t.smith!=0 && (!t.refit || network==null || !network.dischargedSmith(t.smith)))
+                    throw new IllegalArgumentException("Неверный кузнец на ремонте повозки");
                 if (!t.human || t.origin<=0 || t.origin>=t.id || t.returning!=(t.loaded || t.aborted) || t.loaded!=(t.cargo!=null)
                         || t.loading<0 || t.loading>duration || t.loaded!=(t.loading==duration) || t.quantity!=0
                         || t.aborted && (!t.refit || t.loaded || t.loading!=0)
@@ -770,7 +781,7 @@ public final class Convoys {
                     if (t.refit && t.cargo.chassis==0 || t.cargo.chassis>0 && !chassis.add(t.cargo.chassis))
                         throw new IllegalArgumentException("Подмена повозки");
                 }
-            } else if (t.origin!=0 || t.cargo!=null || t.refit || t.aborted)
+            } else if (t.origin!=0 || t.cargo!=null || t.refit || t.aborted || t.smith!=0)
                 throw new IllegalArgumentException("Неожиданный груз обломков");
             if (t.id <= 0 || t.id >= next || trips.get(t.id) != t || t.route == null || t.leg < 0
                 || t.leg > t.path.size() || t.path.isEmpty() || t.path.size() > 6 || t.boxes() > 40

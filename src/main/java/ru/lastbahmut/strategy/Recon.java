@@ -1,6 +1,7 @@
 package ru.lastbahmut.strategy;
 
 import ru.lastbahmut.maps.Grid;
+import ru.lastbahmut.front.Front;
 import java.util.ArrayList;
 import java.util.List;
 import ru.lastbahmut.maps.BattleMap;
@@ -87,25 +88,56 @@ public final class Recon {
         return eta < 30 ? " • у рубежа штаба" : " • к штабу через " + eta*3/4 + "–" + eta*5/4 + " с";
     }
 
+    /** First report the actual observation, its source and age. Concentration is not an attack probability. */
     public String forecast(long time) {
-        double[] votes = {1,1,1};
-        Contact peak = null;
-        double weight = 0;
-        for (Contact c : reports(time)) {
-            double evidence = (1 + Math.sqrt(c.strength)) * (c.expires()-time) / FRESH;
-            votes[lane(c.x)] += evidence;
-            if (evidence > weight) { weight = evidence; peak = c; }
+        Contact peak=null;
+        double weight=0;
+        for(var c:reports(time)) {
+            double evidence=(1+Math.sqrt(c.strength))*(c.expires()-time)/FRESH;
+            if(evidence>weight) { weight=evidence; peak=c; }
         }
-        if (peak == null) return "Данных недостаточно";
-        double sum = votes[0]+votes[1]+votes[2];
-        int west = (int)Math.round(votes[0]*100/sum);
-        int center = (int)Math.round(votes[1]*100/sum);
-        int confidence = (int)((peak.count > 0 ? 80 : 45) * (peak.expires()-time) / FRESH);
+        if(peak==null)return "Данных недостаточно";
         return LANES[lane(peak.x)] + (peak.count == 0 ? " • состав неизвестен"
             : " • " + peak.count + "–" + Math.ceilDiv(peak.count*5,4) + " бойцов • сила ≈" + Math.round(peak.strength))
-            + estimate(peak,time) + " • З " + west + "% Ц " + center + "% В " + (100-west-center)
-            + "% • надёжность " + confidence + "% • "+(peak.count==0?"разведчик":"дозор")
+            + estimate(peak,time) + " • "+(peak.count==0?"разведчик":"дозор")
             +" · "+(time-peak.seen)/20+" с назад";
+    }
+
+    /** Coarse route estimate calibrated on controlled winter openings, never on a hidden enemy order. */
+    public record Outlook(int primary,int alternative,int percent,long issued,long expires) {
+        public String description() {
+            return "Следующий выход по дорогам · "+LANES[primary]+" ("+percent+"% в модели), возможен "+LANES[alternative];
+        }
+        public String result(int actual,long now) {
+            if(now<=issued || now>=expires || actual<0 || actual>2)return "";
+            return "LB-FORECAST issued="+issued+" deployed="+now+" predicted="+primary+" percent="+percent
+                    +" correct="+(actual==primary?1:0);
+        }
+    }
+
+    public Outlook outlook(long time,Front front,BattleMap map) {
+        if(!"long".equals(map.id()))return null;
+        long expires=0;
+        for(var c:reports(time))if(c.count()>0)expires=Math.max(expires,c.expires());
+        if(expires<=time)return null;
+        var start=map.spawn(false);
+        var ford=map.point("westA");
+        int a=-1,b=-1,first=Integer.MAX_VALUE,second=Integer.MAX_VALUE;
+        for(int lane=0;lane<3;lane++) {
+            Front.Point post=null;
+            for(int i=map.sectors()-1;i>=0;i--) {
+                var point=front.flag(i*3+lane);
+                if(point.owner()!=Front.MOB) { post=point;break; }
+            }
+            if(post==null || post.owner()!=Front.HUMAN)return null;
+            boolean detour=!front.bridgeOpen() && post.z<map.point("bridge").z();
+            int via=detour?ford.x():start.x();
+            int cost=Math.abs(start.x()-via)+Math.abs(via-post.x)+Math.abs(start.z()-post.z);
+            if(cost<first) {
+                b=a;second=first;a=lane;first=cost;
+            } else if(cost<second) {b=lane;second=cost;}
+        }
+        return new Outlook(a,b,second-first<Grid.depth(map.length())?70:80,time,expires);
     }
 
     void validate(BattleMap map, long time) {

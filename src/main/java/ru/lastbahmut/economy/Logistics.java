@@ -12,6 +12,8 @@ import ru.lastbahmut.economy.Depot.Recipe;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.logistics.Transport;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.medical.VeteranReserve;
 
 /** One inventory per site. The fortress references Depot's existing balances, never a copy. */
 public final class Logistics {
@@ -39,6 +41,15 @@ public final class Logistics {
     public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     ru.lastbahmut.campaign.Chronicle chronicle(){return chronicle;}
     private transient BattleMap map;
+    private transient Rescue rescue;
+    private transient VeteranReserve veterans;
+    public Logistics repairCrew(Rescue rescue,VeteranReserve veterans) {
+        this.rescue=rescue;
+        this.veterans=veterans;
+        return this;
+    }
+    long availableSmith() { return rescue==null?0:rescue.availableSmith(veterans); }
+    boolean dischargedSmith(long id) { return rescue!=null && rescue.dischargedSmith(id); }
     private transient Integer preferredLane;
     /** Headquarters breaks equal-urgency ties by the destination, never by the sender. */
     public void preferredLane(int lane) {

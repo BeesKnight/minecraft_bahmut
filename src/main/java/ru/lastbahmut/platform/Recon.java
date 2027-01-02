@@ -37,6 +37,8 @@ final class Recon {
     private static final Map<Match,PigeonModels> MODELS = new WeakHashMap<>();
     private record Landmark(String id, String label, int x, int z, int height) {}
     private static final List<Landmark> LANDMARKS = List.of(
+            new Landmark("passWest","Башня перевала",3,3,7),
+            new Landmark("passEast","Башня перевала",3,3,7),
             new Landmark("enemyBunker","Бункер",7,6,5),
             new Landmark("stronghold","Бункер",7,6,5),
             new Landmark("outworks","Бункер",7,6,5),
@@ -116,7 +118,8 @@ final class Recon {
         }
         if (block.getType() != HitResult.Type.BLOCK || m.campaign == null) return null;
         var hit = block.getBlockPos();
-        if (!m.campaign.visible(player.getX(),player.getZ(),hit.getX(),hit.getZ())) return null;
+        // level.clip already hit the nearest collider. A wall is not a walkable unit position.
+        if (!m.campaign.clearAir(eye.x,eye.z,end.x,end.z)) return null;
         var battery = m.campaign.enemyBattery();
         if (Math.abs(hit.getX()-battery.x()) <= 2 && Math.abs(hit.getZ()-battery.z()) <= 2
                 && hit.getY() >= 64 && hit.getY() <= 66 && m.s.works.siege.hostileGun())
@@ -216,7 +219,7 @@ final class Recon {
 
     private static void informCommand(Match m, List<Dispatch.Spot> changes) {
         if (m.campaign != null) for (var s : changes) if (s.expires() > m.time())
-            m.campaign.intelligence(s.x(),s.z(),s.seen());
+            m.campaign.intelligence(m.s.intel,s);
     }
 
     private static Set<Integer> exposed(Match m, Map<String,Point> online) {

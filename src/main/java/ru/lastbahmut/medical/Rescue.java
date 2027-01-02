@@ -114,6 +114,9 @@ public final class Rescue {
     private final Map<Long,Wound> roster = new LinkedHashMap<>();
     private final List<Trip> trips = new ArrayList<>();
     private int saved, lost;
+    // The same veteran can later be recruited, wounded again or dismissed. No extra worker.
+    private long smith;
+    private boolean smithDischarged;
     private transient ru.lastbahmut.campaign.Chronicle chronicle;
     public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     private transient int playerBeds;
@@ -123,6 +126,24 @@ public final class Rescue {
     public int saved() { return saved; }
     public int lost() { return lost; }
     public int wounded() { return roster.size(); }
+    public boolean hasSmith() { return smith!=0; }
+    public boolean dischargedSmith(long id) { return smithDischarged && id==smith; }
+    public long availableSmith(VeteranReserve reserve) {
+        return smithDischarged && reserve.contains(smith)?smith:0;
+    }
+    public String smithStatus(Army army) {
+        if(!hasSmith())return "";
+        String name="Кузнец Илья №"+smith+" · ";
+        var patient=roster.get(smith);
+        if(patient!=null)return name+switch(patient.phase) {
+            case IN_BED -> "лечится";
+            case QUEUED -> "ждёт койку";
+            default -> "снова ранен";
+        };
+        if(availableSmith(army.veterans())!=0)return name+"в резерве. Ремонт повозки 10 с вместо 15 с.";
+        var fighter=army.fighter(smith);
+        return name+(fighter==null?"погиб":"служит в отряде №"+fighter.squad);
+    }
     public boolean veteranLeader(long id) {
         var w=roster.get(id);
         return w!=null && w.leader && w.available() && w.player==null;
@@ -238,10 +259,14 @@ public final class Rescue {
     }
 
     /** Import a stabilised casualty at the hospital. The normal bed, payment and recovery rules follow. */
-    public void queueHamlet(long id,long time) {
+    public void queueHamlet(long id,long time,boolean blacksmith) {
         var wound=roster.get(id);
         if(wound==null || !wound.available() || wound.phase!=Phase.BLEEDING || wound.deadline<=time)
             throw new IllegalStateException("Нет нового раненого у госпиталя");
+        if(blacksmith) {
+            if(hasSmith())throw new IllegalStateException("Кузнец уже зарегистрирован");
+            smith=id;
+        }
         wound.phase=Phase.QUEUED;
         wound.deadline=time+MedicalStation.EVACUATION_TICKS;
     }
@@ -325,7 +350,10 @@ public final class Rescue {
                 depot.release(1,w.arrows);
                 saved++;
                 if(chronicle!=null)chronicle.discharged(now,w.dressedBy,w.id,w.squad);
-                message.accept("✚ №" + w.id + " выписан, вернулся в резерв");
+                if(w.id==smith) {
+                    smithDischarged=true;
+                    message.accept("✚ Кузнец Илья №"+smith+" в резерве · ремонт повозок 10 с вместо 15 с");
+                } else message.accept("✚ №" + w.id + " выписан, вернулся в резерв");
                 iter.remove();
             }
         }
@@ -369,7 +397,7 @@ public final class Rescue {
                 t.aboard.remove(Long.valueOf(w.id));
             }
             lost++;
-            message.accept("№" + w.id + " скончался до госпитализации");
+            message.accept((w.id==smith?"Кузнец Илья №":"№") + w.id + " скончался до госпитализации");
             iter.remove();
         }
     }
@@ -512,6 +540,14 @@ public final class Rescue {
     public void validate(BattleMap map, Army army, long now) {
         require(field==null?!preferField:field.store>0 && inside(map,field.x,field.z));
         require(trips.size() <= FLEET && lost >= 0 && saved >= 0 && (long)lost+roster.size() <= army.losses(true));
+        require(!smithDischarged || hasSmith() && saved>0);
+        if(hasSmith()) {
+            var fighter=army.fighter(smith);
+            boolean serving=fighter!=null && fighter.human && fighter.role.equals("infantry");
+            require(map.id().equals("long") && (army.wasIssued(smith) || serving));
+            if(serving || army.veterans().contains(smith))require(smithDischarged);
+            else if(!roster.containsKey(smith))require(lost>0);
+        }
         Set<Integer> carts = new HashSet<>(), beds = new HashSet<>();
         Set<Long> assigned = new HashSet<>(), helpers = new HashSet<>();
         Set<String> players = new HashSet<>();

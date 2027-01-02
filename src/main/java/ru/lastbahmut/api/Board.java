@@ -46,13 +46,17 @@ public record Board(String phase, String profile, String variant, int difficulty
                            ru.lastbahmut.campaign.Campaign.Capture capture,TransportView transport,
                            String industry,ru.lastbahmut.medical.Triage.Prompt care,Operation operation,
                            ru.lastbahmut.evacuation.Hamlet.View hamlet,boolean respite,List<String> briefing,int number,
-                           boolean casualty,String recommendation,boolean stalled,List<Relief> relief) {}
+                           boolean casualty,String recommendation,boolean stalled,List<Relief> relief,
+                           ru.lastbahmut.campaign.Campaign.MillRepair millRepair,boolean canManage) {}
     public record Relief(String source,int workers,String command) {}
     public record Operation(ru.lastbahmut.solo.WinterGoals.Route target,String summary,List<String> duties,
                             List<String> owners,int duty,boolean ready,int readyCount,int total,int countdown,
                             boolean commander,ru.lastbahmut.solo.WinterGoals.Route defence,
                             ru.lastbahmut.campaign.Campaign.Wing wing,
                             ru.lastbahmut.campaign.FieldRequests.View request) {}
+    public static String done(int target,int duty,List<String> tasks) {
+        return "signal done "+target+" "+duty+" "+tasks.get(duty-1);
+    }
     public static final List<String> KITS = List.of("viking","knight","sniper","archer","engineer","medic","scout","sapper","officer");
     public static final List<String> ROLES = List.of("Викинг","Рыцарь","Снайпер","Арбалетчик","Инженер","Медик","Разведчик","Сапёр","Офицер");
     public static final List<String> DIFFICULTIES = List.of("Новобранец","Ветеран","Кошмар","Последний рубеж");

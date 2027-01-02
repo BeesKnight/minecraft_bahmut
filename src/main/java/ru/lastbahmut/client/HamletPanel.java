@@ -53,7 +53,7 @@ final class HamletPanel {
         String prefix="hamlet "+v.version()+" ";
         if(v.phase()==Phase.FARM && !v.near() && v.version()==0) {
             panel.tile(0,1,"Последний обоз · к руинам",DEFAULT,()->panel.focus(v.x(),v.z()));
-            panel.wrap("За южными воротами идите прямо до Z 419, затем 50 м на запад. Двое раненых, инструменты и зерно. За раз заберите два груза.",SOFT);
+            panel.wrap("За южными воротами идите прямо до Z 419, затем 50 м на запад. Ранены кузнец Илья и Борис. Ещё есть инструменты и зерно. За раз заберите два груза.",SOFT);
             route(panel,v);
             return;
         }
@@ -74,7 +74,9 @@ final class HamletPanel {
                 panel.primary("Сержант · догрузить и отправить",prefix+"help");
                 panel.wrap("Сначала раненые. По 4 с на груз.",SOFT);
             }
-            panel.wrap("Возница займёт 1 человека. В госпитале лечат раненых, зерно идёт на склад. Инструменты вдвое ускорят первый ремонт.",PAPER);
+            if(Cargo.FIRST.in(v.waiting()|v.aboard()))
+                panel.wrap("Вылеченный Илья в резерве сократит ремонт повозок с 15 до 10 с.",SEA);
+            panel.wrap("Возница займёт 1 человека. Раненые едут в госпиталь, зерно на склад. Инструменты вдвое ускорят первый инженерный ремонт.",PAPER);
         } else {
             if(v.aboard()!=0)panel.wrap("На повозке · "+list(v.aboard()),PAPER);
             if(v.waiting()!=0)panel.wrap("У руин · "+list(v.waiting()),SOFT);
@@ -86,7 +88,8 @@ final class HamletPanel {
             if(v.phase()==Phase.FARM && !v.near())panel.wrap("Чтобы грузить, подойдите к повозке.",SOFT);
         }
         if(v.delivered()!=0)panel.wrap("Доставлено · "+list(v.delivered()),SEA);
-        if(Cargo.TOOLS.in(v.delivered()))panel.wrap(v.toolsUsed()?"Инструменты использованы.":"Первый ремонт вдвое быстрее.",SEA);
+        if(!v.specialist().isEmpty())panel.wrap(v.specialist(),PAPER);
+        if(Cargo.TOOLS.in(v.delivered()))panel.wrap(v.toolsUsed()?"Инструменты использованы.":"Первый инженерный ремонт вдвое быстрее.",SEA);
         if(v.lost()!=0)panel.wrap("Утрачено · "+list(v.lost()),GOLD);
         route(panel,v);
     }

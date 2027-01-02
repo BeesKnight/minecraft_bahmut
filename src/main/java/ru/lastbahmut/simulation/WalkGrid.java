@@ -7,6 +7,7 @@ import java.util.Map;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
+import ru.lastbahmut.maps.CityCourtyard;
 
 /**
  * Terrain slice at Y61..66. The low six bits denote collision and the next six
@@ -22,7 +23,7 @@ final class WalkGrid {
     final BattleMap map;
     private final short[] base;
     private short[] cells;
-    private boolean open = true;
+    private boolean open = true, cityGate;
     private int tick,version,worksVersion;
     private Map<Blueprint,Integer> works = Map.of();
     private Map<Blueprint,java.util.List<Blueprint.Cell>> building=Map.of();
@@ -116,10 +117,15 @@ final class WalkGrid {
 
     private void rebuild() {
         worksVersion++;
-        if (works.isEmpty() && bunkers.isEmpty()) cells=base;
+        if (works.isEmpty() && bunkers.isEmpty() && !cityGate) cells=base;
         else {
             if (cells==base) cells=base.clone();
             else System.arraycopy(base,0,cells,0,base.length);
+            if(cityGate) {
+                var gate=CityCourtyard.GATE;
+                for(int dz=-CityCourtyard.RADIUS;dz<=CityCourtyard.RADIUS;dz++)
+                    cells[(gate.z()+dz)*width+gate.x()]&=~(7<<3);
+            }
             for (var entry : bunkers.entrySet()) {
                 if (!map.points().containsKey(entry.getKey()) || entry.getValue()>=1000) continue;
                 for (var b : MapPlan.bunkerChanges(map,entry.getKey(),1000,entry.getValue())) {
@@ -154,6 +160,12 @@ final class WalkGrid {
         version++;
         changes.clear();
         samples.clear();
+    }
+    void cityGate(boolean raised) {
+        if(cityGate==raised)return;
+        if(!map.id().equals("long"))throw new IllegalArgumentException("Нет городских ворот");
+        cityGate=raised;
+        rebuild();
     }
     void bridge(boolean intact) {
         if (open!=intact) {

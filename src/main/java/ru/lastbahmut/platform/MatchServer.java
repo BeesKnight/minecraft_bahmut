@@ -1,6 +1,7 @@
 package ru.lastbahmut.platform;
 
 import ru.lastbahmut.core.Playtest;
+import ru.lastbahmut.core.Requests;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.Commands;
@@ -32,7 +33,7 @@ import java.util.*;
 public final class MatchServer {
     public static final ResourceKey<Level> FRONT = ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
             ResourceLocation.fromNamespaceAndPath(LastBahmut.ID,"front"));
-    private static final Map<ServerPlayer,Integer> LAST_INPUT = new WeakHashMap<>();
+    private static final Map<ServerPlayer,Requests.Window> LAST_INPUT = new WeakHashMap<>();
     private static volatile Map<UUID,String> channels = Map.of();
     static Timings metrics = new Timings();
 
@@ -147,9 +148,22 @@ public final class MatchServer {
             return;
         }
         int now = p.serverLevel().getServer().getTickCount();
-        if (LAST_INPUT.getOrDefault(p,-100) == now) return;
-        LAST_INPUT.put(p,now);
-        run(p,action.command(),action);
+        var window=LAST_INPUT.computeIfAbsent(p,key->new Requests.Window());
+        switch(window.check(now,action.id(),action.command())) {
+            case ACCEPT -> run(p,action.command(),action);
+            case DUPLICATE -> { }
+            case BUSY -> {
+                var level=p.serverLevel().getServer().getLevel(FRONT);
+                if(level==null)return;
+                var m=Match.of(level);
+                String notice="Дождитесь ответа на предыдущее действие. Второе не выполнено.";
+                Link.send(p,Views.forPlayer(p,m),false,notice);
+                var member=m.s.team.get(Match.id(p));
+                if(Playtest.ENABLED && member!=null)
+                    Playtest.log(Playtest.action(new Playtest.Participant(member.number,member.role(),m.s.profile),
+                            m.time(),action.command(),notice,false,0));
+            }
+        }
     }
 
     private static int run(ServerPlayer p, String line, Link.Action action) {

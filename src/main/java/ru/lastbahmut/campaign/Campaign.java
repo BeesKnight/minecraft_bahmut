@@ -82,7 +82,9 @@ public final class Campaign {
     private boolean manualPause, emptyPause;
     private long time, nextBriefing, battleAt;
     private int potential, spentLives, hamletMask;
-    private boolean hamletDriver;
+    private boolean hamletDriver, sawyer;
+    private static final String MILL="largeSawmill";
+    private long sawmillRevision;
     private java.util.Map<String,Integer> captures=new java.util.HashMap<>();
     private transient Chronicle chronicle;
     public void chronicle(Chronicle events) {
@@ -162,9 +164,9 @@ public final class Campaign {
         depot = new Depot(profile, players, difficulty);
         traffic = new Convoys(players);
         traffic.attach(front,true);
-        logistics();
         army = new Army();
         connectMedics();
+        logistics();
         battleAt=profile.preparation;
         general = new General(battleAt);
         general.geography(map);
@@ -232,7 +234,7 @@ public final class Campaign {
         if(finished() || preparationLeft()>0 || livingPlayer || woundedPlayer)return false;
         boolean incoming=traffic.view().stream().anyMatch(t->t.human() && t.boxes()>0);
         return stalled(army.count(true)+army.count(false),rescue.wounded()+guardsOnRoad.active(),reserve(),potential,
-                depot.workers()+depot.drivers()+workersHired()+withdrawal.staff()+rescue.staff()+hamletStaff(),
+                depot.workers()+depot.drivers()+workersHired()+withdrawal.staff()+rescue.staff()+hamletStaff()+millCrew(),
                 incoming || ready("store") || withdrawal.active());
     }
     static boolean stalled(int fighters,int patients,int reserve,int potential,int staff,boolean relief) {
@@ -436,13 +438,15 @@ public final class Campaign {
     }
     public int sightRange(int clearRange) { return march.sight(clearRange); }
     public boolean visible(double x,double z,double tx,double tz) { return march.visible(x,z,tx,tz); }
+    public boolean clearAir(double x,double z,double tx,double tz) { return march.clearAir(x,z,tx,tz); }
     public double movement(double x,double z) { return march.movement(x,z); }
     public void sight(BiPredicate<Long,Long> npc) { sight(npc,null); }
     public void sight(BiPredicate<Long,Long> npc, BiPredicate<Long,String> player) {
         sight = npc;
         general.sight(npc,player);
     }
-    public ru.lastbahmut.economy.Logistics logistics() { return traffic.logistics(map,depot); }
+    public ru.lastbahmut.economy.Logistics logistics() { return traffic.logistics(map,depot).repairCrew(rescue,army.veterans()); }
+    public String hamletSmith() { return rescue.smithStatus(army); }
     public Withdrawal withdrawal() { return withdrawal; }
     public String withdraw(String player,String[] a) {
         return accepting() ? withdrawal.execute(player,a,time,map,front,army,depot,logistics(),rescue,this::message)
@@ -518,7 +522,7 @@ public final class Campaign {
         // Register the same identity in the loss ledger and in triage, without a field rescue alert.
         rescue.down(patient,time,ignored->{});
         army.kill(patient.id,time,ignored->{});
-        rescue.queueHamlet(patient.id,time);
+        rescue.queueHamlet(patient.id,time,index==0);
         hamletMask |= 1<<index;
         return true;
     }
@@ -600,7 +604,77 @@ public final class Campaign {
         return flag.owner()==HUMAN && (!inspected || !flag.contested() && spoils().checked(slot) && flag.supplied());
     }
     public BattleMap.Point enemyBattery() { return map.point("enemyBunker").offset(10,0,0); }
-    public List<Long> enemyGunners() { return command.gunners(); }
+    private long observedYardUntil,crewRecalledAt,crewPaidAt,crewReturnedAt;
+    private boolean yardMapped;
+    private boolean crewAway(){return crewRecalledAt>0 && crewReturnedAt==0;}
+    private long refitDue(){return crewRecalledAt+(yardMapped?2L:1L)*MINUTE;}
+    private int yardSlot() {
+        var site=map.point("siege");
+        return front.slot(site.x(),site.z());
+    }
+    public List<Long> enemyGunners() {
+        return crewAway()?List.of():command.gunners();
+    }
+    private void observeYard(Dispatch.Spot report) {
+        String target=report.target();
+        if(!target.startsWith("site:"))return;
+        String site=target.substring(5);
+        var at=map.points().get(site);
+        if(at==null || at.x()!=report.x() || at.z()!=report.z())return;
+        if(site.equals("passWest") || site.equals("passEast")) {
+            if(!"Башня перевала".equals(report.label()))return;
+            int range=Winter.at(report.seen()).sight(96);
+            long until=Math.min(report.expires(),report.seen()+range*25L);
+            if(general.watchPass(time,until))
+                message("Штаб · перевал под наблюдением ещё "+Math.ceilDiv(until-time,SECOND)
+                        +" с. Резерву врага придётся выходить дальше от перевала.");
+        } else if((site.equals("gunWest") || site.equals("gunEast")) && "Батарея".equals(report.label())) {
+            long until=Math.min(report.expires(),report.seen()+Dispatch.lifetime("Батарея"));
+            if(until<=observedYardUntil)return;
+            observedYardUntil=until;
+            if(crewAway() && crewPaidAt==0 && !yardMapped) {
+                yardMapped=true;
+                message("Штаб сопоставил ведомость с наблюдением. Смена расчёта займёт ещё минуту.");
+            } else if(!spoils().documentsRead(yardSlot())) {
+                message("Позиции осадного двора отмечены. Изымите ведомость после осмотра знамени.");
+            }
+        }
+    }
+    private void disruptBattery() {
+        crewRecalledAt=time;
+        yardMapped=observedYardUntil>time;
+        stationCrew(true);
+        message("Ведомость изъята. Расчёт отозван к казарме. Переоснащение займёт не менее "
+                +(yardMapped?"двух минут.":"минуты."));
+    }
+
+    private void stationCrew(boolean rear) {
+        var site=rear?map.point("enemyBarracks"):enemyBattery();
+        int column=0;
+        for(var id:command.gunners()) {
+            var f=army.fighter(id);
+            int x=site.x()+2+column++,z=site.z()+(rear?-9:3);
+            var team=army.squad(f.squad);
+            if(team.x!=x || team.z!=z)team.issue("hold",x,z,f);
+        }
+    }
+
+    private void returnCrew() {
+        if(!crewAway() || !command.active())return;
+        boolean crewReturning=crewPaidAt>0;
+        stationCrew(!crewReturning);
+        var ids=command.gunners();
+        if(ids.size()<2)return;
+        var target=crewReturning?enemyBattery():map.point("enemyBarracks");
+        for(var id:ids)if(army.fighter(id).distance2(target.x(),target.z())>(crewReturning?36:144))return;
+        if(crewReturning) {
+            crewReturnedAt=time;
+        } else if(time>=refitDue() && ready("enemyBarracks",MOB)
+                && ready("enemyStore",MOB) && traffic.payCrew(2)) {
+            crewPaidAt=time;
+            stationCrew(false);
+        }
+    }
     public int enemyShells() { return traffic.shells(); }
     public List<ru.lastbahmut.siege.FireControl.Contact> breachTargets() {
         return command.active() && accepting() && preparationLeft()==0 ? march.support.targets(army,time) : List.of();
@@ -626,7 +700,13 @@ public final class Campaign {
         return general.friendly().reports(time).stream()
                 .map(r -> new Report(r.x(),r.z(),r.seen(),r.expires(),r.label(),r.count()>0)).toList();
     }
-    public String forecast() { return general.friendly().forecast(time); }
+    private transient Recon.Outlook pendingForecast;
+    public String forecast() {
+        var intel=general.friendly();
+        var report=intel.forecast(time);
+        var outlook=intel.outlook(time,front,map);
+        return outlook==null?report:report+" • "+outlook.description();
+    }
     /** An enemy gate is observable terrain, never a remote report of the garrison's repairs. */
     public boolean showDamage(BattleDamage.Damage d,double x,double z) {
         return !d.gate() || Math.abs(d.z()-map.spawn(true).z())<=38 ||
@@ -696,8 +776,19 @@ public final class Campaign {
         if (time < nextBriefing || general.friendly().reports(time).stream()
                 .noneMatch(r -> r.due() > nextBriefing - MINUTE)) return;
         message("Штаб • " + forecast());
+        if(ru.lastbahmut.core.Playtest.ENABLED)pendingForecast=general.friendly().outlook(time,front,map);
         nextBriefing = time + MINUTE;
     }
+    /** Only a fresh, addressed server publication is evidence for a field objective. */
+    public void intelligence(Dispatch post,Dispatch.Spot report) {
+        if(post==null || report==null || !accepting() || !validPlayer(report.author()) || report.id()<=0
+                || report.seen()<0 || report.arrival()<report.seen() || report.arrival()>time || report.expires()<=time
+                || !inside(report.x(),report.z()) || post.office().lofts().stream().noneMatch(loft->
+                        post.published(loft.id(),time).contains(report)))return;
+        intelligence(report.x(),report.z(),report.seen());
+        if(profile==Profile.LONG && report.seen()>=battleAt)observeYard(report);
+    }
+
     /** Only the adapter that publishes a delivered scout report should call this method. */
     public void intelligence(int x, int z, long seen) {
         if (accepting() && inside(x,z) && seen >= 0 && seen <= time) {
@@ -725,11 +816,17 @@ public final class Campaign {
     }
 
     public ru.lastbahmut.economy.Trophies spoils() { return traffic.trophies(); }
-    public String documents(double x,double z) {
-        if(!accepting() || !inside(x,z))return "Недоступно";
+    public String documents(String actor,double x,double z) {
+        if(!accepting() || !validPlayer(actor) || !inside(x,z) || plan!=null && !plan.member(actor)
+                || observers==null || observers.stream().noneMatch(p->p.active() && actor.equals(p.id())
+                        && Math.hypot(p.x()-x,p.z()-z)<=4))return "Недоступно";
         int i=spoils().recoverDocuments(front,x,z);
         if(i<0)return "Нужен осмотренный склад с оставленными документами";
         var flag=front.flag(i);
+        if(profile==Profile.LONG && i==yardSlot()) {
+            disruptBattery();
+            return "Ведомость расчёта изъята · батарея прервала огонь";
+        }
         intelligence(flag.x,flag.z,time);
         logistics().frontNews(true,time);
         message("Соседний фронт получил документы. К следующему обозу добавлены пайки и стройматериалы.");
@@ -762,6 +859,9 @@ public final class Campaign {
     public String trophies(double x, double z) {
         if (!inside(x,z)) return "";
         String flag=traffic.trophies().status(front,x,z);
+        if(!flag.isEmpty() && profile==Profile.LONG && front.slot((int)x,(int)z)==yardSlot()
+                && spoils().checked(yardSlot()) && spoils().hasCargo(yardSlot()) && !spoils().documentsRead(yardSlot()))
+            return "Ведомость расчёта · /lb documents"+(observedYardUntil>time?" · позиции разведаны":"")+" · "+flag;
         return flag.isEmpty() ? wreckAt(x,z) : flag;
     }
 
@@ -1057,7 +1157,12 @@ public final class Campaign {
         march.tactics.burst(army,x,z,radius+3,time);
         CommandPlan.burst(army,x,z,radius,time);
         if (!humanGun) withdrawal.impact(x,z,radius,time,this::message);
-        if (humanGun) industry.hit(map,x,z,damage,radius);
+        int previous=industry.repairSeconds(MILL);
+        industry.hit(map,x,z,damage,radius,humanGun);
+        if(previous!=industry.repairSeconds(MILL)) {
+            sawmillRevision++;
+            if(supplied(MILL,HUMAN))message("Большая лесопилка повреждена · откройте снабжение для ремонта");
+        }
         for (Fighter f : List.copyOf(army.fighters())) {
             if (f.human == humanGun || f.local || projected.contains(f.id)) continue;
             double distance = Math.sqrt(f.distance2(x,z));
@@ -1099,7 +1204,33 @@ public final class Campaign {
     }
 
     public boolean ready(String site) { return ready(site,HUMAN); }
+    public record MillRepair(int seconds,boolean working,long revision,String lock) {}
+    public MillRepair millRepair() {
+        if(profile!=Profile.LONG || industry.running(MILL) || !supplied(MILL,HUMAN))return null;
+        return new MillRepair(industry.repairSeconds(MILL),sawyer,sawmillRevision,
+                withdrawal.closed(map,MILL)?"Идёт эвакуация":!sawyer && reserve()==0?"Нужен один человек из резерва":"");
+    }
+    public String repairMill(String actor,long revision,boolean operator) {
+        if(!accepting() || !validPlayer(actor) || !operator && !headquarters(actor) && !actor.equals(logistics().officer()))
+            return "Нет полномочий для назначения смены";
+        var job=millRepair();
+        if(job==null || job.revision()!=revision || sawyer)return "Смена недоступна · обновите сведения";
+        if(!job.lock().isEmpty())return job.lock();
+        if(!depot.enlist(1,false))return "Нужен один человек из резерва";
+        sawyer=true;
+        sawmillRevision++;
+        return "Начат ремонт большой лесопилки · 1 человек · "+job.seconds()+" с";
+    }
+    private int millCrew() {return sawyer?1:0;}
+    private boolean repairingMill() {
+        return sawyer && supplied(MILL,HUMAN) && !withdrawal.closed(map,MILL);
+    }
     public String plantLock(String site) {
+        if(MILL.equals(site)) {
+            var job=millRepair();
+            if(job==null)return "";
+            return job.working()?"Ремонт лесопилки · "+job.seconds()+" с":"Нужна смена · Тыл → Снабжение";
+        }
         if(profile!=Profile.LONG || !EnemyIndustry.convertible(site))return "";
         var at=map.point(site);
         int i=front.slot(at.x(),at.z());
@@ -1155,10 +1286,18 @@ public final class Campaign {
     }
 
     private void supplies() {
-        industry.second(site -> supplied(site,MOB) || profile==Profile.LONG && EnemyIndustry.convertible(site)
+        industry.second(site -> MILL.equals(site)?repairingMill():
+                supplied(site,MOB) || profile==Profile.LONG && EnemyIndustry.convertible(site)
                 && supplied(site,HUMAN) && spoils().checked(front.slot(map.point(site).x(),map.point(site).z())));
+        if(sawyer && (industry.running(MILL) || !repairingMill())) {
+            depot.releaseStaff(1);
+            sawyer=false;
+            sawmillRevision++;
+            message(industry.running(MILL)?"Большая лесопилка восстановлена · смена вернулась":
+                    "Прерван ремонт большой лесопилки · смена вернулась в резерв");
+        }
         int before = rations();
-        depot.second(army.count(true) + rescue.staff() + withdrawal.staff() + hamletStaff(), this::ready, true);
+        depot.second(army.count(true) + rescue.staff() + withdrawal.staff() + hamletStaff()+millCrew(), this::ready, true);
         if (before != 0 && rations() == 0) message("Пайки закончились. Отряды движутся медленнее");
         if (time % (30 * MINUTE) == 0) {
             traffic.reinforcement(map,players);
@@ -1271,6 +1410,7 @@ public final class Campaign {
             if(strength!=null)for(int i=0;i<healed;i++)strength.recover();
         }
         command.tick(army,map,front,time);
+        if(time%SECOND==0)returnCrew();
         escort(online);
         if(solo!=null)solo.tick(this,army,map,front,online,this::message);
         substitute(online);
@@ -1341,6 +1481,10 @@ public final class Campaign {
             int allocated = evacuating()?0:general.plan(army, front, map, profile, difficulty, players,
                 depotOpen ? traffic.available(strength==null?potential:strength.available()) : 0, traffic.weapons(), time, seed,
                 command,traffic,workshop,ready("crossingTower2",MOB));
+            if(allocated>0 && pendingForecast!=null) {
+                ru.lastbahmut.core.Playtest.log(pendingForecast.result(general.lane(),time));
+                pendingForecast=null;
+            }
             potential -= allocated;
             general.deployment(null);
             if(strength!=null)strength.deploy(allocated,false);
@@ -1410,6 +1554,8 @@ public final class Campaign {
         march.tactics.validate(army,time);
         command.validate(army,time);
         industry.validate(map);
+        if(sawmillRevision<0 || sawyer && (profile!=Profile.LONG || industry.running(MILL) || sawmillRevision==0))
+            throw new IllegalArgumentException("Неверная смена большой лесопилки");
         if((profile==Profile.LONG)!=(retreat!=null) || secured.stream().anyMatch(i->i<1 || i>=profile.sectors))
             throw new IllegalArgumentException("Неверные рубежи");
         if(retreat!=null)retreat.validate(army);
@@ -1419,17 +1565,26 @@ public final class Campaign {
         depot.validate();
         traffic.attach(front,false);
         traffic.restore(players);
+        logistics(); // Bind the field hospital and veteran roster before validating refit crews.
         traffic.validate(map,depot,front.bridgeOpen());
+        if(crewRecalledAt<0 || crewRecalledAt>time || crewRecalledAt>0 && crewRecalledAt<battleAt
+                || (profile==Profile.LONG && spoils().documentsRead(yardSlot()))!=(crewRecalledAt>0)
+                || observedYardUntil<0 || observedYardUntil>time+Dispatch.lifetime("Батарея")
+                || observedYardUntil>0 && profile!=Profile.LONG
+                || yardMapped && (crewRecalledAt==0 || observedYardUntil<=crewRecalledAt)
+                || crewPaidAt>time || crewPaidAt!=0 && (crewRecalledAt==0 || crewPaidAt<refitDue())
+                || crewReturnedAt>time || crewReturnedAt!=0 && (crewPaidAt==0 || crewReturnedAt<crewPaidAt))
+            throw new IllegalArgumentException("Повреждена ведомость расчёта");
         if(plan!=null)logistics().preferredLane(plan.supplyLane());
         if (withdrawal==null) withdrawal=new Withdrawal();
         withdrawal.validate(time,map,front,army,logistics());
         rescue.validateField(logistics());
         withdrawal.validatePatients(rescue);
         general.validate(map,time);
-        if ((hamletMask & ~3)!=0 || profile!=Profile.LONG && (hamletMask!=0 || hamletDriver)
+        if ((hamletMask & ~3)!=0 || ((hamletMask&1)!=0)!=rescue.hasSmith() || profile!=Profile.LONG && (hamletMask!=0 || hamletDriver)
             || (long)potential + army.count(false) + army.losses(false) != profile.potential(players, difficulty)
             || (long)reserve() + army.count(true) + army.losses(true) + spentLives + depot.workers() + workersHired()
-                + depot.drivers() + depot.lostDrivers() + rescue.staff() + withdrawal.staff() + hamletStaff()
+                + depot.drivers() + depot.lostDrivers() + rescue.staff() + withdrawal.staff() + hamletStaff()+millCrew()
                 != profile.men(players) + depot.delivered() * Profile.scale(5, players) + Integer.bitCount(hamletMask))
             throw new IllegalArgumentException("Не сходится учёт бойцов");
     }

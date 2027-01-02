@@ -29,7 +29,7 @@ final class HamletScene {
     }
     Hamlet.View view(Match m,ServerPlayer p) {
         return available(m) && m.s.team.containsKey(Match.id(p))
-                ?event.view(p.serverLevel().dimension().equals(MatchServer.FRONT) && nearby(m,p)):null;
+                ?event.view(p.serverLevel().dimension().equals(MatchServer.FRONT) && nearby(m,p),m.campaign.hamletSmith()):null;
     }
     boolean takeTools() {return event.takeTools();}
     void validate() {event.validate();}

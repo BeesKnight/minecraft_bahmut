@@ -56,7 +56,7 @@ class HamletGuideTest {
 
     @Test void cartLeavingEndsTheLocalRouteEvenWhenSomeCargoRemains() {
         guide.choose("a",HamletGuide.Choice.CART);
-        var left=new Hamlet.View(2,Hamlet.Phase.OUT,1,14,0,0,451,419,false,"",false);
+        var left=new Hamlet.View(2,Hamlet.Phase.OUT,1,14,0,0,451,419,false,"",false,"");
         assertNull(guide.current("a",left,true,500,false,500,250));
         assertNull(guide.current("a",cart,true,510,false,500,250));
     }

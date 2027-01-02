@@ -613,7 +613,7 @@ final class CommandPanel {
         if(stages>0)wrap("Прямой приказ снимет этапов: "+stages+". Shift сохранит маршрут.",GOLD);
         for(int i=0;i<OrderWheel.ORDERS.size();i++){
             var order=OrderWheel.ORDERS.get(i);
-            boolean missing=screen.map.tx<0 && (order.name().equals("assault") || order.name().equals("patrol"));
+            boolean missing=screen.map.tx<0 && !order.name().equals("follow");
             tile(i%2,2,missing?order.label()+" · цель?":order.label(),missing?LOCKED:DEFAULT,()->issue(net.minecraft.client.gui.screens.Screen.hasShiftDown()
                     ?append(order.name()):order.name(),screen.target()));
         }
@@ -626,7 +626,7 @@ final class CommandPanel {
         var order=OrderWheel.ORDERS.get(stageAction);
         tile(0,2,order.label()+"   ›",ACTIVE,()->stageAction=(stageAction+1)%OrderWheel.ORDERS.size());
         tile(1,2,gate.label+"   ›",ACTIVE,()->gate=Gate.values()[(gate.ordinal()+1)%Gate.values().length]);
-        boolean missing=screen.map.tx<0 && (order.name().equals("assault") || order.name().equals("patrol"));
+        boolean missing=screen.map.tx<0 && !order.name().equals("follow");
         tile(0,2,missing?"Укажите цель":"+ Этап",missing?LOCKED:PRIMARY,()->issue(append(order.name()),screen.target()));
         tile(1,2,"Сигнал",signalling()?PRIMARY:LOCKED,()->issue("signal"));
         tile(0,2,"Снять последний",DEFAULT,()->issue("undo"));
@@ -855,6 +855,16 @@ final class CommandPanel {
     }
     private void supply(){
         relief();
+        var mill=board.field().millRepair();
+        if(mill!=null) {
+            key("Большая лесопилка");
+            wrap((mill.working()?"Смена чинит цех · ":"Работа остановлена · ремонт ")+mill.seconds()+" с",GOLD);
+            if(!mill.working()) {
+                if(!mill.lock().isEmpty())wrap(mill.lock(),SOFT);
+                else if(board.field().canManage())primary("Ремонт · 1 из резерва","sawmill "+mill.revision());
+                else wrap("Запросите смену у командующего или интенданта.",SOFT);
+            }
+        }
         CampaignMenu.supply(this);
         String shift=JOBS[job]+" ";
         key("Производство");
@@ -863,7 +873,7 @@ final class CommandPanel {
         tile(4,5,">",DEFAULT,()->job=(job+1)%JOBS.length);
         label(board.ledger().stream().filter(s->s.startsWith(shift)).findFirst()
                 .map(s->"Смена  "+s.substring(shift.length())).orElse("Смена не назначена"),SEA);
-        if(board.leader())for(int i=0;i<3;i++){
+        if(board.field().canManage())for(int i=0;i<3;i++){
             int count=i*MAX[job]/2;
             cmd(i,3,count+" чел.","work "+JOBS[job]+" "+count);
         }

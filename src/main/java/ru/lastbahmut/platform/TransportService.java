@@ -21,6 +21,8 @@ import ru.lastbahmut.api.TransportView;
 import ru.lastbahmut.api.TransportView.Option;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.maps.Grid;
+import ru.lastbahmut.maps.CityCourtyard;
+import ru.lastbahmut.platform.map.CityPassage;
 import ru.lastbahmut.solo.WinterGoals;
 import ru.lastbahmut.transport.PassengerRoad;
 import ru.lastbahmut.transport.PassengerTrip;
@@ -34,6 +36,9 @@ final class TransportService {
     private final transient WagonModels models=new WagonModels();
     private final transient Map<String,Entity> seats=new HashMap<>();
     private long serial;
+    private final CityCourtyard.Gate cityGate=new CityCourtyard.Gate();
+
+    boolean cityGateOpen() {return cityGate.open();}
 
     private static boolean eligible(Match m,ServerPlayer p) {
         var me=m.s.team.get(Match.id(p));
@@ -55,7 +60,7 @@ final class TransportService {
             String reason=!blocked.isEmpty()?blocked:route==null?"Дорога отрезана":
                     route.metres()<12?"Вы уже на месте":"";
             String detail=reason.isEmpty()?route.metres()+" м · ≈ "+Board.time(route.seconds()*20L)
-                    +(route.ford()?" · брод":""):reason;
+                    +(route.ford()?" · брод":"")+(route.delay()>0?" · метель +"+Math.ceilDiv(route.delay(),20)+" с":""):reason;
             return new Option(action,title,note.isEmpty()?detail:detail+" · "+note,block.isEmpty() && reason.isEmpty(),
                     i(p.getX()),i(p.getZ()),i(stop.x()),i(stop.z()));
         }
@@ -71,7 +76,7 @@ final class TransportService {
         return new PassengerRoad(m.map,p.getX(),p.getZ(),c.bridgeOpen(),preparing(c),slot->{
             var at=flags.get(slot);
             return c.friendlyAt(at.x(),at.z()) && c.roadSafe(at.x(),at.z());
-        },slot->flags.get(slot).owner().equals("neutral") && flags.get(slot).progress()==0);
+        },slot->flags.get(slot).owner().equals("neutral") && flags.get(slot).progress()==0,m.time());
     }
     private static boolean safeRoad(Match m,double x,double z) {
         var c=m.campaign;
@@ -91,9 +96,12 @@ final class TransportService {
         var options=new ArrayList<Trip>();
         if(ambulance!=null) {
             for(var ward:ambulance.wards()) {
-                var stop=new Stop(ward.x()+.5,ward.z()+.5);
-                var route=road.route(stop);
-                options.add(new Trip("ride aid "+ward.id()+" "+ambulance.patient(),ward.title(),stop,route,List.of(),
+                boolean city=ward.id().equals("cityHospital"), raised=m.s.transport.cityGateOpen();
+                var stop=city?road.hospitalStop(raised):new Stop(ward.x()+.5,ward.z()+.5);
+                var route=city?road.hospitalRoute(raised):road.route(stop);
+                String method=city?(raised?" gate":" court"):"";
+                String name=city?(raised?"Городской · ворота":"Городской · дворы"):ward.title();
+                options.add(new Trip("ride aid "+ward.id()+" "+ambulance.patient()+method,name,stop,route,List.of(),
                         "койки "+ward.free()+" · "+ambulance.name()+" "+Board.time(ambulance.remaining())+
                                 (route!=null && route.seconds()*20L>=ambulance.remaining()?" · срок под угрозой":""),ward.blocked()));
             }
@@ -174,8 +182,10 @@ final class TransportService {
             var end=r.destination();
             var exit=new Option("ride leave","Сойти",r.leaving()?r.status(m.map,m.campaign.bridgeOpen()):"У ближайшей обочины",
                     !r.leaving() && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()));
-            return new TransportView(true,true,r.title(),r.status(m.map,m.campaign.bridgeOpen()),
-                    i(r.x()),i(r.z()),i(end.x()),i(end.z()),r.remaining(),r.seconds(),r.guards().size(),List.of(exit));
+            String status=r.slowed(m.time()) && !r.leaving()?"Перевал · метель · скорость 50%":
+                    r.status(m.map,m.campaign.bridgeOpen());
+            return new TransportView(true,true,r.title(),status,
+                    i(r.x()),i(r.z()),i(end.x()),i(end.z()),r.remaining(),r.seconds(m.time()),r.guards().size(),List.of(exit));
         }
         var ambulance=Medics.ambulance(m,p);
         String block=restriction(m,p,ambulance);
@@ -264,6 +274,19 @@ final class TransportService {
         return live;
     }
     void update(ServerLevel level,Match m,List<ServerPlayer> players) {
+        if(!cityGateOpen() && "long".equals(m.map.id()) && !m.s.paused && m.campaign.preparationLeft()==0) {
+            for(var p:players) {
+                if(!CityCourtyard.onPad(p.getX(),p.getY(),p.getZ()))continue;
+                if(cityGate.step(p.getX(),p.getY(),p.getZ(),eligible(m,p) && !aboard(p) && !p.isPassenger(),
+                        ()->CityPassage.raise(level,p.blockPosition()))) {
+                    m.campaign.navigation().cityGate(true);
+                    m.note("Открыты ворота городского госпиталя. Носилки можно подвозить с востока.");
+                    p.displayClientMessage(Component.literal("Ворота подняты · открыта короткая дорога"),true);
+                    m.setDirty();
+                    break;
+                }
+            }
+        }
         if(rides.isEmpty())return;
         var wagons=vehicles(m);
         for(var p:players) {
@@ -276,7 +299,7 @@ final class TransportService {
             var live=wagons.stream().filter(v->v.id()==r.vehicle()).findFirst().orElse(null);
             var result=r.advance(m.map,m.campaign.navigation(),m.campaign.bridgeOpen(),live,
                     (x,z)->clear(level,x,z) && level.noCollision(new AABB(x-.32,65,z-.32,x+.32,67,z+.32)),
-                    (x,z)->safeRoad(m,x,z));
+                    (x,z)->safeRoad(m,x,z),m.time());
             if(result!=Result.MOVING || !mount(level,p,r)) {
                 if(result!=Result.ARRIVED && "long".equals(System.getProperty("lastbahmut.smoke")))
                     System.out.println("LB-ROAD exit "+result+" position "+r.x()+" "+r.z()+" passenger="+p.isPassenger());
@@ -400,7 +423,7 @@ final class TransportService {
     void briefing(Match m,List<String> lines) {
         for(var entry:rides.entrySet()) {
             var r=entry.getValue();
-            lines.add(m.s.team.get(entry.getKey()).name+" → "+r.title()+" · "+r.seconds()+" с");
+            lines.add(m.s.team.get(entry.getKey()).name+" → "+r.title()+" · "+r.seconds(m.time())+" с");
         }
         for(var v:vehicles(m))lines.add(v.title()+" · "+v.status()+" → "+(int)v.endX()+" / "+(int)v.endZ());
     }
@@ -414,6 +437,10 @@ final class TransportService {
         models.clear();
     }
     void validate(Match m) {
+        if(cityGateOpen()) {
+            if(m.campaign==null || !m.map.id().equals("long"))throw new IllegalStateException("Нет городских ворот");
+            m.campaign.navigation().cityGate(true);
+        }
         var assigned=new HashSet<Long>();
         var units=new HashSet<Long>();
         for(var e:rides.entrySet()) {

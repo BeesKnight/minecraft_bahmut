@@ -253,6 +253,10 @@ public final class FrontClient {
             var target=FieldTarget.aimed(mc);
             if(target!=null)return target.show();
         }
+        if(mc.player!=null && board!=null && !board.paused())for(var mark:board.marks()) {
+            if(mark.kind().equals("courtyard") && Math.hypot(mc.player.getX()-mark.x(),mc.player.getZ()-mark.z())<20)
+                return mark.label();
+        }
         var gun=aimedGun(mc);
         if(gun!=null)return ru.lastbahmut.platform.FieldUse.busy(mc.player)?
                 OPEN.getTranslatedKeyMessage().getString()+" · Работы · орудие №"+gun.id():
@@ -296,13 +300,6 @@ public final class FrontClient {
             if(hint==null && showHints && !board.field().mail().hint().isEmpty())
                 hint=SPOT.getTranslatedKeyMessage().getString()+" · "+board.field().mail().hint();
             if(board.station().contains("В ЭФИРЕ"))text(g,fit(board.station(),u-20),14,41,RED);
-            else if(board.desk().until()>board.ticks()) {
-                var d=board.desk();
-                var where="Цель штаба   "+d.x()+" / "+d.z()+"   ·   "+
-                        Math.round(Math.hypot(d.x()-mc.player.getX(),d.z()-mc.player.getZ()))+" м";
-                box(g,7,39,Math.min(u-17,len(where)+18),17,0xec18241c);
-                text(g,fit(where,u-31),15,44,GOLD);
-            }
             SoloHud.draw(g,board);
             OrderWheel.status(g);
             if(hint!=null) {
