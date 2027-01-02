@@ -134,14 +134,14 @@ final class Medics {
         player.setGameMode(GameType.SPECTATOR);
         pin(level, player, wound);
         marker(level, member);
-        var alert=Component.literal(member.name+" ранен у "+player.getBlockX()+", "+player.getBlockZ()
-                +". Подойдите и нажмите ").append(Component.keybind("key.lastbahmut.aid")).append(".");
+        var aid = Component.keybind("key.lastbahmut.aid");
+        var alert = Component.translatable("lastbahmut.04.care.ally_wounded",
+                member.name, player.getBlockX(), player.getBlockZ(), aid);
         for (ServerPlayer ally : level.players()) {
             if (ally != player && match.s.team.containsKey(Match.id(ally))) ally.sendSystemMessage(alert);
         }
-        player.sendSystemMessage(Component.literal("До перевязки 30 с. ")
-                .append(Component.keybind("key.lastbahmut.aid")).append(" — позвать на помощь. ")
-                .append(Component.keybind("key.lastbahmut.hq")).append(" → Медицина — цена отказа и выбор пункта."));
+        player.sendSystemMessage(Component.translatable("lastbahmut.04.care.wounded",
+                Math.ceilDiv(member.down, 20), aid, Component.keybind("key.lastbahmut.hq")));
         match.setDirty();
     }
 
