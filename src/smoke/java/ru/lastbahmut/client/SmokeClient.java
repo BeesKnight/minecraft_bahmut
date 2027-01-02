@@ -1190,7 +1190,10 @@ public final class SmokeClient {
                 if(!(mc.screen instanceof OperationsScreen s) || s.tab!=4)
                     throw new IllegalStateException("B did not open the medical tab");
                 shot(mc,"casualty");
-                if(!press(mc,FrontClient.CARRY.getTranslatedKeyMessage().getString()+" · Вернуться в крепости"))return;
+                if(!board.field().care().carryCommand().equals("carry home"))
+                    throw new IllegalStateException("Missing action to return at the fortress");
+                if(!press(mc,FrontClient.label(FieldAlerts.Offer.care(
+                        FieldAlerts.Key.CARRY,board.field().care(),board.revision()))))return;
                 step(115);return;
             }
             case 115 -> {
