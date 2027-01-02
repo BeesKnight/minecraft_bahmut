@@ -165,6 +165,11 @@ final class Match extends SavedData {
         });
         campaign.chronicle(s.chronicle);
     }
+    private void connectRoutes() {
+        s.transport.terrain(campaign!=null && "long".equals(s.profile)
+                ? ru.lastbahmut.maps.routing.TerrainWagons.provider(campaign.navigation()) : null);
+    }
+
     void start() {
         if (s.profile.equals("mill")) mill = MillSession.create(s.variant, s.mobs);
         else {
@@ -178,6 +183,7 @@ final class Match extends SavedData {
             campaign.commanders(s.leader,s.deputy);
             if(s.team.size()==1)campaign.solo(s.team.keySet().iterator().next());
         }
+        connectRoutes();
         s.phase = Phase.ACTIVE;
         s.paused = false;
     }
@@ -328,6 +334,7 @@ final class Match extends SavedData {
         }
         s.terrain.prepare(map.width(),map.length(),s.resetting);
         s.works.restore(this);
+        connectRoutes();
         s.transport.validate(this);
         s.hamlet.validate();
         if(campaign!=null && s.works.builders()!=campaign.workersHired())
