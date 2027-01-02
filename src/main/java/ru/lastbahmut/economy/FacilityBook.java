@@ -99,7 +99,7 @@ public final class FacilityBook {
                 !access.isEmpty()?access:
                 d.trip()>0?"Обоз №"+d.trip()+" уже назначен":
                 d.waiting()==0 && (!d.reserved() || d.workers()==0)?"Сначала запустите помол":
-                !l.open(d.destination())?"Склад закрыт":c.reserve()==0?"Нужен возница из резерва":"";
+                !l.open(d.destination())?"Склад закрыт":l.depot().readyDrivers()==0?"Нужен возница из резерва":"";
         String status=d.trip()>0?"Обоз №"+d.trip()+" · "+(d.loaded()?"везёт муку":d.eta()==0?"ждёт помол":"идёт за мукой"):
                 d.waiting()>0?"У мельницы "+d.waiting()+" ед. муки":
                 d.reserved() && d.workers()>0?"До конца помола "+ProductionPlan.time(d.left()):"Помол не идёт";
@@ -129,7 +129,7 @@ public final class FacilityBook {
         var l=c.logistics();
         var recipe=Recipe.valueOf(name);
         if(!Logistics.produces(map,site,recipe))return "На месте нет такого производства";
-        if(workers-l.progress(recipe).workers()>c.reserve())return "Не хватает людей в резерве";
+        if(workers-l.progress(recipe).workers()>l.depot().hireable()+l.depot().storekeepers())return "Не хватает людей в резерве";
         if(!l.open(dest))return "Склад закрыт";
         if(!l.productionAt(site,recipe,workers,dest,count,priority))
             return "Проверьте резерв, склад и незавершённую партию";

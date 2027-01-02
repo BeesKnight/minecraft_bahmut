@@ -39,7 +39,7 @@ final class CampaignRescue {
         if(campaign.withdrawal().active())result.addAll(campaign.withdrawal().report(campaign.ticks()));
         for (var p : rescue.patients()) {
             String where = p.cart() != 0 && !Rescue.withdrawalCart(p.cart()) ? " • обоз " + p.cart() : " • " + (int)p.x() + " " + (int)p.z();
-            result.add(label(p,campaign.ticks()) + where);
+            result.add(label(rescue,p,campaign.ticks()) + where);
         }
         return result;
     }
@@ -60,18 +60,20 @@ final class CampaignRescue {
         for (var p : campaign.rescue().patients()) {
             if (marks.size() >= 180) break;
             if (p.phase() == Phase.RIDING || p.phase() == Phase.IN_BED) continue;
-            marks.add(new Board.Mark((int)p.x(),(int)p.z(),label(p,campaign.ticks()),
+            marks.add(new Board.Mark((int)p.x(),(int)p.z(),label(campaign.rescue(),p,campaign.ticks()),
                     p.phase() == Phase.BLEEDING ? 0xffff776e : 0xff81edd5,"care"));
         }
     }
 
-    private static String label(Rescue.Patient p,long tick) {
+    private static String label(Rescue rescue,Rescue.Patient p,long tick) {
+        var care=rescue.careStatus(p.id(),tick);
         String what = switch (p.phase()) {
-            case BLEEDING -> "бинт";
+            case BLEEDING -> care.approaching()?"медик №"+care.helper()+" идёт":
+                    care.helper()!=0 || care.volunteer()!=null?"перевязка "+Board.time(care.remaining()+19):"бинт";
             case STABLE -> "стабилен";
             case CARRIED -> "носилки";
             case RIDING -> "в пути";
-            case QUEUED -> "очередь";
+            case QUEUED -> (care.field()?"лазарет":"госпиталь")+" • очередь №"+care.queuePosition();
             case IN_BED -> p.bed()>=6?"лазарет "+(p.bed()-5):"койка " + (p.bed()+1);
         };
         return "№" + p.id() + " • " + what + " " + Board.time(p.deadline()-tick+19)
@@ -94,19 +96,19 @@ final class CampaignRescue {
         column.withdrawal(level,campaign.withdrawal().wagons(),players);
         seen.clear();
         for (var t : wagons) {
-            if (t.leg() == Leg.OUT || t.leg() == Leg.RETURN || !near(players,t.teamX(),t.teamZ())) continue;
+            if (t.leg() == Leg.OUT || t.leg() == Leg.RETURN || !near(players,t.teamX(),t.teamY(),t.teamZ())) continue;
             for (int direction : new int[]{-1,1}) {
                 boolean aisle = t.leg() == Leg.UNLOAD;
                 double x = t.teamX()+.5+(aisle ? 0 : direction*1.25);
                 double z = t.teamZ()+.5+(aisle ? direction : 0);
-                actor(level,"team"+t.id()+"/"+direction,x,64,z,"§a✚ Санитар",true);
+                actor(level,"team"+t.id()+"/"+direction,x,t.teamY(),z,"§a✚ Санитар",true);
             }
         }
         for (var p : rescue.patients()) {
             if (p.phase() == Phase.RIDING && wagons.stream().noneMatch(w -> w.unloading() == p.id())) continue;
-            if (!near(players,p.x(),p.z())) continue;
+            if (!near(players,p.x(),p.y(),p.z())) continue;
             double x = p.x()+.5, z = p.z()+.5;
-            double y = 64 + switch (p.phase()) {
+            double y = p.y() + switch (p.phase()) {
                 case CARRIED, RIDING -> .82;
                 case IN_BED -> .58;
                 default -> .08;
@@ -114,9 +116,9 @@ final class CampaignRescue {
             if (p.phase() != Phase.IN_BED) actor(level,"pad"+p.id(),x,y,z,null,false);
             if (Rescue.withdrawalCart(p.cart()) && p.phase()==Phase.CARRIED)
                 for(int sign:new int[]{-1,1})
-                    actor(level,"column-"+p.id()+"/"+sign,x+sign*1.25,64,z,"§a✚ Носилки",true);
+                    actor(level,"column-"+p.id()+"/"+sign,x+sign*1.25,p.y(),z,"§a✚ Носилки",true);
             String color = p.phase() == Phase.BLEEDING ? "§c" : "§a";
-            actor(level,"patient"+p.id(),x+.86,y+.31,z,color+"✚ "+label(p,campaign.ticks()),false);
+            actor(level,"patient"+p.id(),x+.86,y+.31,z,color+"✚ "+label(rescue,p,campaign.ticks()),false);
         }
         actors.entrySet().removeIf(entry -> {
             if (seen.contains(entry.getKey()) && entry.getValue().isAlive()) return false;
@@ -125,8 +127,8 @@ final class CampaignRescue {
         });
     }
 
-    private static boolean near(List<ServerPlayer> players, double x, double z) {
-        for (var p : players) if (p.distanceToSqr(x,64,z) <= 80*80) return true;
+    private static boolean near(List<ServerPlayer> players, double x,double y,double z) {
+        for (var p : players) if (p.distanceToSqr(x,y,z) <= 80*80) return true;
         return false;
     }
 

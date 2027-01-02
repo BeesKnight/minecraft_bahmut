@@ -56,7 +56,7 @@ final class Siege {
     boolean captured() { return captured; }
     static Blueprint trophyGun(Campaign c) {
         var pos=c.enemyBattery();
-        return new Blueprint(Kind.GUN,pos.x(),pos.z(),0,1);
+        return new Blueprint(Kind.GUN,pos.x(),pos.z(),0,1).at(c.navigation().map());
     }
     Site claim(ServerLevel level,Match m) {
         if(captured || !deployed || !m.campaign.batteryAccess(true))return null;
@@ -90,7 +90,7 @@ final class Siege {
     }
 
     boolean breach(ServerLevel level,Match m,int x,int z,boolean player) {
-        var pos=new Shell.Position(x+.5,65,z+.5);
+        var pos=new Shell.Position(x+.5,m.map.feet(x,z)+1,z+.5);
         var gate=BattleDamage.gate(m.map,pos.x(),pos.y(),pos.z());
         if (gate!=null && Math.abs(z-m.map.spawn(!player).z())<=38) {
             if (!SiegeTerrain.ready(level,x,z,12)) return false;
@@ -150,7 +150,7 @@ final class Siege {
         if (p==null || !p.isAlive() || p.isSpectator() || p.isPassenger() || m.s.transport.aboard(p)) return false;
         var member=m.s.team.get(Match.id(p));
         return member!=null && member.down==0 && member.respawn==0
-                && p.distanceToSqr(gun.x()+.5,64,gun.z()+.5)<=36;
+                && p.distanceToSqr(gun.x()+.5,gun.feet(),gun.z()+.5)<=36;
     }
 
     record Batteries(List<Board.Gun> guns,List<Integer> allies) {}
@@ -180,16 +180,45 @@ final class Siege {
     }
 
     private boolean confirmed(ServerLevel level,ServerPlayer p,Match m,int x,int z) {
+        return confirmed(level,p,Match.id(p),m,x,z);
+    }
+
+    private boolean confirmed(ServerLevel level,Match m,Order order) {
+        if(order.human()) {
+            var p=level.getServer().getPlayerList().getPlayer(UUID.fromString(order.owner()));
+            return confirmed(level,p,order.owner(),m,order.x(),order.z());
+        }
+        var c=m.campaign;
         long now=m.time();
-        if(FireSafety.reported(m.s.intel.visible(Match.id(p),now),m.campaign.reports(),now,x,z))return true;
-        Vec3 eye=p.getEyePosition(),target=new Vec3(x+.5,65.5,z+.5);
+        return c.breachTargets().stream().anyMatch(r->r.x()==order.x() && r.z()==order.z()
+                && r.delivered()<=now && now<r.expires())
+                || c.enemyTargets().stream().anyMatch(r->r.x()==order.x() && r.z()==order.z()
+                && r.due()<=now && now<r.expires() && (!c.enemyPreparation() || now-r.seen()<=1200));
+    }
+
+    private boolean confirmed(ServerLevel level,ServerPlayer p,String owner,Match m,int x,int z) {
+        long now=m.time();
+        if(FireSafety.reported(m.s.intel.visible(owner,now),m.campaign.reports(),now,x,z))return true;
+        if(p==null || p.serverLevel()!=level || !p.isAlive() || p.isSpectator() || m.s.transport.aboard(p))return false;
+        Vec3 eye=p.getEyePosition(),target=new Vec3(x+.5,m.map.feet(x,z)+1.5,z+.5);
         int sightRange=m.campaign.sightRange(96);
-        if (eye.distanceToSqr(target)>sightRange*sightRange || !m.campaign.visible(eye.x,eye.z,x+.5,z+.5)
+        if (eye.distanceToSqr(target)>sightRange*sightRange || !m.campaign.visible(eye.x,eye.y,eye.z,target.x,target.y,target.z)
                 || Observation.loadedFraction(eye.x,eye.z,target.x-eye.x,target.z-eye.z,
                 (cx,cz)->level.getChunkSource().getChunkNow(cx,cz)!=null)<1) return false;
         var sight=new ClipContext(eye,target,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,p);
         var hit=level.clip(sight);
         return hit.getType()==HitResult.Type.MISS || hit.getLocation().distanceToSqr(target)<=2.25;
+    }
+
+    private static boolean clear(ServerLevel level,Match m,Order order,List<Campaign.Unit> units) {
+        if(!FireSafety.clear(order,units,m.campaign.convoys()))return false;
+        if(!order.human() || order.round()==Round.SMOKE)return true;
+        double margin=order.round().radius+5;
+        for(var player:level.players()) {
+            if(player.isAlive() && !player.isSpectator() && m.s.team.containsKey(Match.id(player))
+                    && player.distanceToSqr(order.x()+.5,order.targetY(),order.z()+.5)<=margin*margin)return false;
+        }
+        return true;
     }
 
     String execute(ServerLevel level,ServerPlayer p,Match m,String[] args,List<Site> sites) {
@@ -241,7 +270,7 @@ final class Siege {
         if (gun==null) return commander ? "Нет батареи с двумя бойцами в нужном секторе. Подойдите к орудию на 6 блоков."
                 : "Подойдите к исправному орудию на 6 блоков.";
         var mount=new Station(gun.plan,gun.ammunition,gun.nextShot,true,true);
-        var o=control.schedule(mount,id,x,z,type,count,delay,m.time(),confirmed(level,p,m,x,z));
+        var o=control.schedule(mount,id,x,z,m.map.feet(x,z),type,count,delay,m.time(),confirmed(level,p,m,x,z));
         m.s.intel.tasked(x,z);
         String text="Огневая задача №"+o.id()+" • "+type.title+" × "+count+" по "+x+" "+z
                 +" • начало через "+Math.ceilDiv(Math.max(o.due(),gun.nextShot)-m.time(),20)+" с.";
@@ -254,7 +283,7 @@ final class Siege {
     }
     private static Blueprint enemyGun(Campaign c) {
         var pos=c.enemyBattery();
-        return new Blueprint(Kind.GUN,pos.x(),pos.z(),0,-1);
+        return new Blueprint(Kind.GUN,pos.x(),pos.z(),0,-1).at(c.navigation().map());
     }
 
     /** Only the enemy staff's delivered sightings are visible here. No reads of player positions. */
@@ -265,9 +294,13 @@ final class Siege {
                 || !FireSafety.gunners(gun,units,new HashSet<>(),c.enemyGunners())) return;
         var reports=c.enemyTargets().stream().filter(r -> inside(m,r.x(),r.z()))
                 .map(r -> new Contact(r.x(),r.z(),r.seen(),r.due(),r.expires(),r.strength())).toList();
-        var target=FireControl.target(gun,c.breachTargets(),now,lastReport);
-        boolean support=target!=null;
-        if(!support)target=FireControl.target(gun,reports,now,lastReport);
+        var target=c.enemyPreparation()?FireControl.target(gun,reports,now,lastReport,true):null;
+        boolean support=false;
+        if(target==null) {
+            target=FireControl.target(gun,c.breachTargets(),now,lastReport);
+            support=target!=null;
+        }
+        if(target==null)target=FireControl.target(gun,reports,now,lastReport);
         if (target==null) return;
         if (enemyAmmo==0) {
             int amount=Math.min(FireControl.MAGAZINE,c.enemyShells());
@@ -277,7 +310,7 @@ final class Siege {
         Round type=support || bunkers.near(m,target.x(),target.z()) ? Round.SIEGE : Round.HE;
         int count=support ? 1 : Math.min(enemyAmmo,target.strength()>=5 ? 3 : 2);
         control.schedule(new Station(gun,enemyAmmo,enemyReload,true,true),FireControl.ENEMY,
-                target.x(),target.z(),type,count,3,now,true);
+                target.x(),target.z(),m.map.feet(target.x(),target.z()),type,count,3,now,true);
         lastReport=target.seen();
     }
 
@@ -351,7 +384,12 @@ final class Siege {
                 } else {
                     mount=new Station(gun,enemyAmmo,enemyReload,FireSafety.gunners(gun,units,taken,c.enemyGunners()),hostileGun());
                 }
-                var shot=control.step(order.id(),mount,now);
+                boolean ready=mount.crew() && mount.intact() && mount.ammunition()>0
+                        && now>=order.due() && now>=mount.reload();
+                boolean fresh=!ready || confirmed(level,m,order);
+                boolean clear=!ready || !fresh || order.human() && c.friendlyFire() || clear(level,m,order,units);
+                var shot=control.step(order.id(),mount,now,fresh,clear);
+                if(!fresh && !order.human())control.retire(order.gun());
                 if (shot==null) continue;
                 if (site!=null) {
                     site.ammunition--;
@@ -374,10 +412,8 @@ final class Siege {
         if (path.arrival()-now==20) SiegeTerrain.ready(level,path.targetX(),path.targetZ(),16);
         while (last<now) {
             var a=path.at(last);
-            var b=path.at(last+1);
-            // Generated arena structures end below y=84. Lower arcs need actual collision shapes.
-            if (Math.min(a.y(),b.y())<=84 && !SiegeTerrain.ready(level,a.x(),a.z(),3)) return;
-            var hit=FireControl.trace(shot,last+1,p -> p.y()<=84 && SiegeEffects.blocked(level,p));
+            if (!SiegeTerrain.ready(level,a.x(),a.z(),3)) return;
+            var hit=FireControl.trace(shot,last+1,p -> SiegeEffects.blocked(level,p),m.map::feet);
             if (hit!=null) {
                 var at=hit.at();
                 if (!SiegeTerrain.ready(level,at.x(),at.z(),16) || !control.claim(hit)) return;
@@ -387,7 +423,7 @@ final class Siege {
                 if (shot.round()!=Round.SMOKE) {
                     bunkers.hit(level,m,at,shot.round().structure);
                     var gun=enemyGun(m.campaign);
-                    if (hostileGun() && Math.abs(at.y()-65)<=5 && Math.hypot(at.x()-gun.x()-.5,at.z()-gun.z()-.5)<=5) {
+                    if (hostileGun() && Math.abs(at.y()-gun.feet()-1)<=5 && Math.hypot(at.x()-gun.x()-.5,at.z()-gun.z()-.5)<=5) {
                         enemyHealth=Math.max(0,enemyHealth-shot.round().structure);
                         if (enemyHealth==0) {
                             control.retire(gun);
@@ -420,6 +456,8 @@ final class Siege {
                 case NO_CREW -> "нет расчёта";
                 case NO_AMMO -> "нет снарядов";
                 case DISABLED -> "неисправно";
+                case NO_REPORT -> "нет свежих сведений";
+                case ALLIES -> "свои в зоне огня";
             };
             lines.add("№"+o.id()+" "+o.round().title+" ×"+o.left()+" • "+o.x()+" "+o.z()+" • "+status);
         }

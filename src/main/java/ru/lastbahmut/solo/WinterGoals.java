@@ -2,12 +2,25 @@ package ru.lastbahmut.solo;
 
 import java.util.ArrayList;
 import java.util.List;
+import ru.lastbahmut.campaign.opening.OpeningBattle;
 import ru.lastbahmut.front.Front;
 
 /** The HQ and the automatic guide both offer objectives bordering supplied ground. */
 public final class WinterGoals {
     private WinterGoals() {}
     public record Route(int index,int x,int z,String title,String benefit) {}
+
+    /** The initial defence takes precedence over a planned advance until the fighting ends. */
+    public static Route opening(OpeningBattle.View battle, Front front) {
+        if (battle == null || !battle.active()) return null;
+        var flags = front.flags();
+        for (int i=0; i<flags.size(); i++) {
+            var flag = flags.get(i);
+            if (flag.x == battle.x() && flag.z == battle.z())
+                return new Route(i, flag.x, flag.z, "Внешний двор", "оборона крепости");
+        }
+        throw new IllegalStateException("Нет знамени внешнего двора");
+    }
 
     public static String name(int index) {
         return switch(index) {
@@ -94,8 +107,9 @@ public final class WinterGoals {
 
     public static List<Route> choices(Front front) {
         var choices=new ArrayList<Route>(3);
+        int count = front.flags().size();
         for(int lane=0;lane<3;lane++) {
-            for(int i=lane;i<30;i+=3) {
+            for(int i=lane;i<count;i+=3) {
                 var f=front.flag(i);
                 if(f.owner()==Front.HUMAN)continue;
                 if(front.connects(i))choices.add(new Route(i,f.x,f.z,name(i),benefit(i)));

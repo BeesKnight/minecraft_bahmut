@@ -55,6 +55,20 @@ class SoloTest {
         }
     }
 
+    @Test void adoptingThePaidEscortNeverRecruitsOrOverwritesItsOrders() {
+        var c=Campaign.start("long",1,1,7);
+        c.recruit(HERO,6);
+        var squad=c.squads(HERO).getFirst();
+        c.order(HERO,squad,"hold",500,100);
+        int reserve=c.reserve();
+        var escort=Solo.adopt(HERO,10,squad);
+        assertTrue(escort.owns(HERO));
+        assertEquals(squad,escort.escort());
+        assertEquals(reserve,c.reserve());
+        assertEquals("hold",c.assignments(HERO).getFirst().action());
+        assertThrows(IllegalArgumentException.class,()->Solo.adopt("@guard",10,squad));
+    }
+
     @Test void helpRequiresTheSameNearbyVisibleMedicAndUsesOneRealDressingEvenAcrossSave() {
         var c=Campaign.start("normal",1,1,21);
         var base=BattleMap.load("normal").spawn(true);
@@ -75,8 +89,35 @@ class SoloTest {
             if(i==90)c=Campaign.load(c.save());
             assertEquals(i==Solo.TREATMENT,c.soloAid(base.x(),base.z(),fighter->true));
         }
+        assertFalse(c.soloAid(base.x(),base.z(),fighter->true));
+        assertEquals(0,c.solo().work());
         assertEquals(2,c.commands(HERO).get(id).bandages());
         assertEquals("follow",c.assignments(HERO).getFirst().action());
+    }
+
+    @Test void dynamicWinterPointsToTheYardBeforeItOffersAnyAdvance() {
+        var c=Campaign.reserveWinter(4,List.of(HERO),1,4107,true);
+        assertTrue(c.land(4));
+        int reserve=c.reserve();
+        var yard=c.openingBattle();
+        var squad=c.solo().escort();
+        assertEquals(yard.x(),c.operation(HERO).target().x());
+        assertEquals(yard.z(),c.arrivalBrief(HERO).target().z());
+        c.tick(at(BattleMap.load("long").spawn(true),true),List.of());
+        var order=c.solo().order();
+        assertEquals("lastbahmut.04.solo.yard",order.key());
+        assertEquals(List.of(),order.args());
+        assertEquals(yard.x(),order.x());
+        assertEquals(yard.z(),order.z());
+        c=Campaign.load(c.save());
+        assertEquals(order,c.solo().order());
+        assertEquals(List.of(squad),c.squads(HERO));
+        assertEquals(reserve,c.reserve());
+        c.roster(List.of(HERO,"late"));
+        assertNull(c.solo());
+        assertEquals(squad,c.operation("late").escort());
+        assertEquals(yard.x(),c.operation("late").target().x());
+        assertEquals(reserve,c.reserve());
     }
 
     @Test void winterPreparationOffersTheFrontWithoutTouringRearFlags() {

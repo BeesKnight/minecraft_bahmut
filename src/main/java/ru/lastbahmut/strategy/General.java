@@ -20,6 +20,10 @@ public final class General {
     public static final int MIN_WAVE=3;
     public record Scout(double x, double z) {}
     public record Witness(String id, double x, double z) {}
+    public enum Character { AGGRESSIVE, CAUTIOUS, MANEUVER, SIEGE }
+    private Character character;
+    private long preparationUntil, diversion, diversionUntil;
+    private int diversionLane;
     private long nextOperation, nextWave, cutSince = -1;
     private int lane = 1, failures, number, committed, startLosses, goal;
     private boolean operating, bridgeAtStart, redirected;
@@ -63,6 +67,12 @@ public final class General {
     // Gson also uses this constructor when reading campaigns from before field reporting.
     private General() {}
     public General(long start) { nextOperation = start; }
+    public Character character(long seed) {
+        if (character == null) character = Character.values()[Math.floorMod(seed,4)];
+        return character;
+    }
+    public boolean preparation(long time) { return operating && time < preparationUntil; }
+    public void observers(EnemyCommand command) { staff.observers(command); }
     public void startAt(long tick) { if(number==0)nextOperation=tick; }
 
     public int operation() { return number; }
@@ -127,7 +137,9 @@ public final class General {
             double threat = enemy.defenders(i,target.z,time) / Math.max(1,available + .5*Math.min(equipment,available));
             double priority = target.magnet ? 18 : target.z >= map.length()-Grid.depth(map.length()) ? 14 : 0;
             // Keep a viable supply corridor. A broken bridge still leaves the western ford.
-            double score = supplySeconds / 20 + 20*threat + recent(i,time)*.2
+            double pressure = character == Character.AGGRESSIVE ? 10 : character == Character.CAUTIOUS ? 32 : 20;
+            double flank = character == Character.MANEUVER && i != 1 ? 8 : 0;
+            double score = supplySeconds / 20 + pressure*threat + recent(i,time)*.2 - flank
                 + (!front.bridgeOpen() && i != 0 ? 4 : 0) - priority;
             if (score < best || (score == best && recent(i,time) < recent(chosen,time))) {
                 best = score;
@@ -139,16 +151,57 @@ public final class General {
 
     private void endOperation(List<Squad> groups, Army army, Front front, BattleMap map, Profile profile,
                               long time, long seed, int losses) {
-        for (Squad s : groups)
-            if (!s.retreating()) staff.withdraw(s,army,map,front,time,false);
+        Squad screen = null;
+        if (character != null && groups.size() > 1) {
+            for (Squad s : groups) {
+                if (!s.assault() || s.members.size() < MIN_WAVE || s.leader == 0) continue;
+                if (screen == null || s.members.size() > screen.members.size()) screen = s;
+            }
+        }
+        for (Squad s : groups) {
+            if (s.retreating()) continue;
+            if (s == screen) {
+                var lead = army.lead(s);
+                s.issue("cover",lead.x,lead.z,lead);
+                staff.state(s).coverUntil = time+300;
+            } else staff.withdraw(s,army,map,front,time,false);
+        }
         cost[lane] = Math.addExact(recent(lane,time),losses);
         lastFailure[lane] = time;
         int spread = profile.maxPause - profile.minPause;
         nextOperation = time + profile.minPause + Math.floorMod(seed + number * 8191L, spread+1)
             + (front.lost(Front.MOB) >= 2 ? 200 : 0);
         operating = false;
+        preparationUntil = diversion = diversionUntil = 0;
         cutSince = -1;
         failures++;
+    }
+
+    /** Intercept only a delivered raid on our supply line. One mobile squad can be detached. */
+    private long intercept(List<Squad> mobile, Army army, Front front, long time, long repair) {
+        if (character == null || mobile.size() < 2) return 0;
+        for (var contact : enemy.reports(time)) {
+            if (time-contact.seen() > 1200) continue;
+            for (var post : front.flags()) {
+                if (post.owner() != Front.MOB || !post.supplied()
+                        || Math.hypot(contact.x()-post.x,contact.z()-post.z) > 48) continue;
+                Squad nearest = null;
+                double best = Double.POSITIVE_INFINITY;
+                for (Squad s : mobile) {
+                    if (s.id == repair || s.retreating() || s.leader == 0 || s.members.size() < MIN_WAVE) continue;
+                    double distance = army.lead(s).distance2(post.x,post.z);
+                    if (distance < best) {
+                        nearest = s;
+                        best = distance;
+                    }
+                }
+                if (nearest == null) continue;
+                if (!nearest.assault() || nearest.x != post.x || nearest.z != post.z)
+                    nearest.issue("assault",post.x,post.z,army.lead(nearest));
+                return nearest.id;
+            }
+        }
+        return 0;
     }
 
     private boolean shouldWithdraw(List<Squad> groups, Front front, int size, int difficulty, long time, int temperament) {
@@ -222,7 +275,8 @@ public final class General {
                     int reserve, int equipment, long time, long seed, EnemyCommand command, Convoys supplies,
                     boolean siege, boolean relay, boolean evacuating) {
         if (command != null && !command.active()) return 0;
-        int temperament = command == null ? 0 : command.temperament(seed);
+        if (command != null) character(seed);
+        int temperament = character == Character.AGGRESSIVE ? 1 : character == Character.CAUTIOUS ? -1 : 0;
         // A defeated force can still break off. Its rest starts now, not when the last cart arrives.
         boolean hold=evacuating || time<nextOperation;
         if (hold && !operating) return 0;
@@ -256,9 +310,15 @@ public final class General {
             bridgeAtStart = front.bridgeOpen();
             redirected = false;
             goal = budget(profile,++number,difficulty,players,equipment);
+            if (character == Character.CAUTIOUS && goal >= 12) goal -= goal/4;
             committed = size;
             startLosses = army.losses(false);
             nextWave = time;
+            if (character == Character.SIEGE && supplies != null && supplies.shells() > 0) {
+                var target = objective(front,lane,profile.sectors);
+                if (target != null && enemy.defenders(lane,target.z,time) > 0)
+                    preparationUntil = time+600;
+            }
         } else {
             Point current = objective(front,lane,profile.sectors);
             boolean resistance = current != null && !current.magnet
@@ -273,7 +333,7 @@ public final class General {
         Point target = objective(front,lane,profile.sectors);
         if (target == null) return 0;
         int spent = 0;
-        if (time >= nextWave && committed < goal) {
+        if (time >= nextWave && committed < goal && (starting || !preparation(time))) {
             int cap = starting ? Math.clamp(goal/4,3,8) : Math.clamp(goal*(5+temperament)/10,4,32);
             int wanted = Math.min(Math.min(reserve,goal-committed),cap);
             // Do not strand the last one or two soldiers in an unusable fragment.
@@ -294,15 +354,37 @@ public final class General {
                 spent += count;
             }
             committed += spent;
-            nextWave = time + (starting ? 600 : 300) + (relay ? 0 : 300)
+            int interval = starting ? 600 : 300;
+            if (character == Character.AGGRESSIVE && starting) interval = 300;
+            if (character == Character.CAUTIOUS) interval += 300;
+            nextWave = time + interval + (relay ? 0 : 300)
                     + (front.lost(Front.MOB)>=2?200:0);
         }
         long repair=crossing.dispatch(mobile,army,front,map,supplies,time);
+        long intercept = intercept(mobile,army,front,time,repair);
+        if (character == Character.MANEUVER && diversion == 0 && mobile.size() >= 2 && !redirected) {
+            for (Squad s : mobile) {
+                if (s.id == repair || s.id == intercept || s.retreating() || s.members.size() > 8) continue;
+                diversionLane = lane == 0 ? 2 : 0;
+                if (objective(front,diversionLane,profile.sectors) == null) break;
+                diversion = s.id;
+                diversionUntil = time+1200;
+                break;
+            }
+        }
         boolean posted = false;
         for (Squad s : mobile) {
             if (!starting && s.retreating()) continue;
             staff.state(s).operation = number;
-            if (s.id==repair) continue;
+            if (s.id==repair || s.id==intercept) continue;
+            if (s.id == diversion && time < diversionUntil && !redirected) {
+                var decoy = objective(front,diversionLane,profile.sectors);
+                if (decoy != null) {
+                    if (!s.assault() || s.x != decoy.x || s.z != decoy.z)
+                        s.issue("assault",decoy.x,decoy.z,army.lead(s));
+                    continue;
+                }
+            }
             if (!starting && s.assault()) {
                 boolean stay=false;
                 for(int index=0;index<profile.sectors*3;index++) {
@@ -352,7 +434,12 @@ public final class General {
         validate();
         if(passWatchedUntil<0 || passWatchedUntil>time+120*20 || passWatchedUntil>0 && !map.id().equals("long"))
             throw new IllegalArgumentException("Неверный срок наблюдения за перевалом");
-        if (cutSince > time || crossing==null) throw new IllegalArgumentException("Повреждены сведения о переправе");
+        if (cutSince > time || crossing==null || preparationUntil < 0 || preparationUntil > time+600
+                || diversion < 0 || diversionUntil < 0 || diversionUntil > time+1200
+                || diversionLane < 0 || diversionLane > 2 || (diversion == 0) != (diversionUntil == 0)
+                || diversion != 0 && character != Character.MANEUVER
+                || preparationUntil != 0 && character != Character.SIEGE)
+            throw new IllegalArgumentException("Повреждены сведения о переправе или план операции");
         crossing.validate(time);
         for (int i=0;i<3;i++) if (lastFailure[i] < -1 || lastFailure[i] > time || cost[i] < 0 || cost[i] > 36000)
             throw new IllegalArgumentException("Потери на направлении");

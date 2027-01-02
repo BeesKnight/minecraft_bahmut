@@ -68,7 +68,12 @@ final class HamletScene {
 
     void tick(ServerLevel level,Match m) {
         if(!available(m) || m.s.paused || m.campaign.paused() || m.campaign.finished())return;
-        if(!event.finished())event.tick(m.time(),route(level,m),m::note);
+        if(!event.finished()) {
+            int prior = event.delivered();
+            event.tick(m.time(),route(level,m),m::note);
+            int received = event.delivered() & ~prior;
+            if (received != 0) m.s.chronicle.evacuation(m.time(), received, 1);
+        }
         if((m.time()&1)==0)project(level,level.players(),m.campaign.preparationLeft()>0);
     }
 
