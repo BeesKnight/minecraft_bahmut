@@ -50,10 +50,12 @@ public record Board(String phase, String profile, String variant, int difficulty
     public record Arrow(long id,int x,int z,int toX,int toZ,String task) {}
     public record Storage(int id,int basic,int steel,int x,int z) {}
     public record Letter(long id,String title,String comment,int action) {}
+    /** A report remains language-neutral until the client paints the action. */
+    public record Report(String targetKey,int x,int z,int available) {}
     public record Post(String status,boolean atDesk,List<Integer> addresses,List<Letter> entries,
-                       long latest,int destination,String hint,boolean clerk,boolean canManage,
+                       long latest,int destination,Report report,boolean clerk,boolean canManage,
                        List<ru.lastbahmut.intelligence.Dispatch.Call> contacts,List<ru.lastbahmut.intelligence.Dispatch.Call> requests,int handDesk) {
-        public static final Post EMPTY=new Post("",false,List.of(),List.of(),0,0,"",false,false,List.of(),List.of(),0);
+        public static final Post EMPTY=new Post("",false,List.of(),List.of(),0,0,null,false,false,List.of(),List.of(),0);
     }
     public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed,
                       boolean canFire,long mission,int remaining,boolean canCancel,int supply,int refill) {}

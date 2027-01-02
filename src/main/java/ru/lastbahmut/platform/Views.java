@@ -237,7 +237,9 @@ final class Views {
             String site=me.injury.returnHome?"Крепость":
                     point.equals(m.campaign.reinforcementPoint())?"Тыл · пост недоступен":"Передовой пост";
             String label=site+" · "+point.x()+" / "+point.z();
-            marks.add(new Mark(point.x(),point.z(),label,0xff75edcd,"return"));
+            String returnKey=me.injury.returnHome?"fort":point.equals(m.campaign.reinforcementPoint())?"rear":"post";
+            marks.add(new Mark(point.x(),point.z(),label,0xff75edcd,"return",false,false,
+                    "lastbahmut.06.return."+returnKey,List.of(""+point.x(),""+point.z())));
             detail=(me.down>0?"Если погибнете · ":"Сбор · ")+label;
         }
         var desk=CommandDesk.view(p,m,marks);

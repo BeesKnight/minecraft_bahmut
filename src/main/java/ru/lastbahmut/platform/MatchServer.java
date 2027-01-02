@@ -249,8 +249,7 @@ public final class MatchServer {
                 case STALE -> message("action.stale");
                 case CHANGED -> message("action.changed");
                 case REPLY -> receipt.key().isEmpty() ? Component.literal(reply.substring(0,Math.min(2048,reply.length())))
-                        : receipt.argumentKey().isEmpty() ? message(receipt.key())
-                        : message(receipt.key(),message(receipt.argumentKey()));
+                        : receiptMessage(receipt);
             };
             response=switch(receipt.status()) {
                 case STALE -> result(m,action,Outcome.STALE,"action.stale","");
@@ -262,6 +261,11 @@ public final class MatchServer {
                     default -> Outcome.REPLY;
                 },receipt.key(),receipt.argumentKey());
             };
+            if(response!=null && !receipt.values().isEmpty()) {
+                var args=new java.util.ArrayList<>(response.args());
+                args.addAll(receipt.values());
+                response=new Reply(response.requestId(),response.campaignId(),response.revision(),response.outcome(),response.key(),args);
+            }
             if(action==null || !m.active())tell(p,notice);
             if(action!=null && !m.active())p.displayClientMessage(notice,true);
         } catch (IllegalArgumentException ex) {
@@ -291,6 +295,13 @@ public final class MatchServer {
         else if(board.profile().equals("long") && board.marks().stream().anyMatch(a->a.kind().equals("friend")))
             tell(player,message("arrival.friend",summary,Component.keybind("key.lastbahmut.hq")));
         else tell(player,summary);
+    }
+
+    private static Component receiptMessage(Requests.Receipt receipt) {
+        var args=new java.util.ArrayList<Object>();
+        if(!receipt.argumentKey().isEmpty())args.add(message(receipt.argumentKey()));
+        args.addAll(receipt.values());
+        return message(receipt.key(),args.toArray());
     }
 
     private static Component message(String key,Object... arguments) {

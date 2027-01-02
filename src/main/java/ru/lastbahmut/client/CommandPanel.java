@@ -1182,7 +1182,7 @@ final class CommandPanel {
                     .findFirst().map(r->" "+r.id()).orElse(""):numbers(outbound);
             if(post.handDesk()>0)tile(0,1,get("desk.label.deliver_in_person_table")+post.handDesk(),ids.isEmpty()?LOCKED:ACTIVE,
                     ()->send("dispatch hand "+post.handDesk()+ids));
-            wrap(post.hint(),SOFT);
+            wrap(ReportText.hint(post),SOFT);
             boolean ready=post.destination()>0 && post.latest()>0 && !ids.isEmpty();
             String selectedIds=outbound.isEmpty()?" "+post.latest():numbers(outbound);
             tile(0,1,get("desk.label.send")+(outbound.isEmpty()?get("desk.label.latest_marker"):" · "+outbound.size()),ready?PRIMARY:LOCKED,()->{

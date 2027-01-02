@@ -256,6 +256,7 @@ final class Orders {
             return s.transport.aboard(player)?translated("offer.boarded","Место занято. Вы в повозке.")
                     : translated("offer.refused","Посадка сейчас недоступна.");
         }
+        if(action.equals("reportmark"))return Recon.report(level,player,m,a);
         return new Receipt(Status.REPLY,field(level,player,m,line,a,lead));
     }
 
@@ -301,7 +302,7 @@ final class Orders {
                 (action.equals("order") || action.equals("disband") || action.equals("work"))))
             return "Вы временно выбыли из боя.";
         if (action.equals("loft") || action.equals("spot") || action.equals("dispatch") || action.equals("publish")
-                || action.equals("reportmark") || action.equals("clerk") || action.equals("support"))
+                || action.equals("clerk") || action.equals("support"))
             return Recon.execute(level,player,m,a);
         if (m.mill != null) {
             if (!lead && !key.equals(s.deputy)) return "Приказ доступен командующему и заместителю.";

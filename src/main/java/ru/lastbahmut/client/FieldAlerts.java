@@ -23,7 +23,7 @@ final class FieldAlerts {
         static Offer report(Board.Post mail,long revision) {
             String command=mail.latest()>0 && mail.destination()>0?
                     "reportmark "+mail.latest()+" "+mail.destination():"";
-            return new Offer(Key.REPORT,revision,command,mail.hint());
+            return new Offer(Key.REPORT,revision,command,ReportText.hint(mail));
         }
     }
 

@@ -12,6 +12,8 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import ru.lastbahmut.api.Board;
+import ru.lastbahmut.core.Requests.Receipt;
+import ru.lastbahmut.core.Requests.Status;
 import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.intelligence.Dispatch;
 import ru.lastbahmut.intelligence.Observation;
@@ -184,11 +186,11 @@ final class Recon {
             if (target == null) continue;
             if (progress.complete()) {
                 var mark = post.record(id,target.key(),target.label(),target.x(),target.z(),now);
-                p.sendSystemMessage(Component.literal("Личная метка №" + mark.id() + " · " + mark.label()
-                        + " " + mark.x() + " " + mark.z() + " · /lb dispatch " + mark.id()));
+                p.sendSystemMessage(Component.translatable("lastbahmut.06.report.personal",mark.id(),
+                        Component.translatable("lastbahmut.06."+targetKey(mark)),mark.x(),mark.z(),mark.id()));
             } else if (progress.held() <= progress.needed() && progress.held() % 4 == 1) {
-                p.displayClientMessage(Component.literal("Опознание · " +
-                        progress.held() * 100 / progress.needed() + "%"),true);
+                p.displayClientMessage(Component.translatable("lastbahmut.06.report.identifying",
+                        progress.held() * 100 / progress.needed()),true);
             }
         }
         post.focus.forgetOffline(now);
@@ -215,12 +217,11 @@ final class Recon {
                 Point point = online.get(key);
                 if (point == null) continue;
                 if (mail.address() == 0) {
-                    if (key.equals(mail.returnTo())) p.sendSystemMessage(Component.literal(
-                            "Голубь вернулся с письмом. Нет действующих голубятен."));
+                    if (key.equals(mail.returnTo())) p.sendSystemMessage(Component.translatable("lastbahmut.06.report.returned"));
                 } else if (office.get(mail.address()).near(point)) {
-                    String text = mail.approved() ? "Обновлена карта" : "Доставлено · /lb publish";
-                    p.sendSystemMessage(Component.literal("Штаб №" + mail.address() + " · " + text
-                            + " · меток " + mail.items().size()));
+                    p.sendSystemMessage(Component.translatable(mail.approved()
+                            ?"lastbahmut.06.report.updated":"lastbahmut.06.report.delivered",
+                            mail.address(),mail.items().size()));
                 }
             }
         }
@@ -267,6 +268,46 @@ final class Recon {
                 new net.minecraft.world.phys.Vec3(table.x(),table.y(),table.z()),ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE,player));
         return hit.getType()==HitResult.Type.MISS;
+    }
+
+    // Dispatch currently uses the canonical observation labels for lifetime and identity.
+    // Only these server-defined types may select a translation. Never evaluate player notes.
+    private static String targetKey(Dispatch.Spot spot) {
+        return "report."+switch(spot.label()) {
+            case "Обоз" -> "wagon";
+            case "Генерал" -> "general";
+            case "Командир" -> "commander";
+            case "Батарея" -> "battery";
+            case "Пехота" -> "infantry";
+            case "Башня перевала" -> "tower";
+            case "Бункер" -> "bunker";
+            case "Лагерь" -> "camp";
+            case "Штаб" -> "hq";
+            case "Со слов" -> "hearsay";
+            default -> "mark";
+        };
+    }
+
+    static Receipt report(ServerLevel level,ServerPlayer player,Match m,String[] a) {
+        String id=Match.id(player);
+        if(!m.active() || m.s.paused || !fit(level,player,m) || !scout(m.s.team.get(id)))
+            return Receipt.translated("report.unavailable","Разведка сейчас недоступна.");
+        Dispatch post=m.s.intel;
+        long now=m.time();
+        var latest=post.latest(id,now);
+        if(a.length!=3 || latest==null || latest.id()!=Long.parseLong(a[1]))
+            return Receipt.translated("report.changed","Метка изменилась или уже отправлена.");
+        int target=destination(level,m,player);
+        if(target==0 || target!=Integer.parseInt(a[2]))
+            return Receipt.translated("report.destination","Адресат изменился. Проверьте голубятню.");
+        try {
+            post.dispatch(id,Set.of(latest.id()),"",now,here(player));
+        } catch(IllegalArgumentException ex) {
+            return Receipt.translated("report.busy","Отправить доклад сейчас нельзя. Проверьте голубятню.");
+        }
+        int birds=post.available(id,now);
+        return new Receipt(Status.REPLY,"Голубь отправлен · "+latest.label()+" → штаб №"+target+" · свободно "+birds+"/4",
+                "report.sent",targetKey(latest),List.of(""+target,""+birds));
     }
 
     static String execute(ServerLevel level, ServerPlayer player, Match m, String[] a) {
@@ -319,15 +360,6 @@ final class Recon {
                 return "Личная пометка со слов на одну минуту. Точность до квадрата 20 × 20.";
             }
             if (!scout(me)) return "Нужен разведчик или снайпер.";
-            if(a[0].equals("reportmark")) {
-                var latest=post.latest(id,now);
-                if(a.length!=3 || latest==null || latest.id()!=Long.parseLong(a[1]))
-                    return "Метка изменилась или уже отправлена.";
-                int target=destination(level,m,player);
-                if(target==0 || target!=Integer.parseInt(a[2]))return "Адресат изменился. Проверьте голубятню.";
-                post.dispatch(id,Set.of(latest.id()),"",now,here(player));
-                return "Голубь отправлен · "+latest.label()+" → штаб №"+target+" · свободно "+post.available(id,now)+"/4";
-            }
             if (a[0].equals("dispatch")) {
                 if(a.length>=2 && a[1].equals("hand")) {
                     var table=office.local(here(player),true);
@@ -491,11 +523,11 @@ final class Recon {
         var latest=scout(me) && fit(front,player,m)?post.latest(id,now):null;
         int to=latest==null?0:destination(front,m,player);
         int birds=post.available(id,now);
-        String hint=latest==null?"":latest.label()+" "+latest.x()+" / "+latest.z()+
-                (to==0?" · штаб закрыт":" → штаб №"+to)+" · голуби "+birds+"/4";
+        var report=latest==null?null:new Board.Report("lastbahmut.06."+targetKey(latest),
+                latest.x(),latest.z(),birds);
         if(clerk(m))status+=onDuty(m)?" · дежурный №1, 20 с и 1 паёк":" · дежурный ждёт паёк или ремонт";
         return new Board.Post(status,here,office.lofts().stream().filter(Loft::active).map(Loft::id).toList(),
-                entries.stream().limit(120).toList(),latest==null || birds==0?0:latest.id(),to,hint,clerk(m),
+                entries.stream().limit(120).toList(),latest==null || birds==0?0:latest.id(),to,report,clerk(m),
                 m.active() && m.campaign!=null && m.campaign.solo()==null && m.lead(player),
                 post.published(bound.id(),now).reversed().stream().filter(s->s.confirmed(now))
                         .map(s->new Dispatch.Call(s.id(),s.x(),s.z(),s.seen(),s.expires(),s.label())).toList(),

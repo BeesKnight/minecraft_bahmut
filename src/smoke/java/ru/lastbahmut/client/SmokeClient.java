@@ -809,10 +809,17 @@ public final class SmokeClient {
             }
             case 95 -> {
                 var mail=board.field().mail();
-                if(mail.latest()<=0 || mail.destination()<=0 || !mail.hint().contains("Батарея")) {
+                if(mail.latest()<=0 || mail.destination()<=0 || mail.report()==null
+                        || !mail.report().targetKey().equals("lastbahmut.06.report.battery")
+                        || mail.report().x()!=230 || mail.report().z()!=166) {
                     if(ticks>wait+60)throw new IllegalStateException("No mark or addressee after identification: "+mail);
                     return;
                 }
+                String report=ReportText.hint(mail);
+                if(report.contains("lastbahmut.") || !report.contains("230 / 166")
+                        || mc.options.languageCode.equals("en_us") && report.codePoints().anyMatch(c->Character.UnicodeScript.of(c)==Character.UnicodeScript.CYRILLIC))
+                    throw new IllegalStateException("Untranslated quick report "+report);
+                System.out.println("LB-REPORT-LOCALE "+mc.options.languageCode+" "+report);
                 shot(mc,"report");
                 radioRevision=board.revision();
                 FrontClient.SPOT.setDown(true);
@@ -1199,7 +1206,7 @@ public final class SmokeClient {
                 step(115);return;
             }
             case 115 -> {
-                if(board.returnPoint()==null || !board.returnPoint().label().startsWith("Крепость"))
+                if(board.returnPoint()==null || !board.returnPoint().labelKey().equals("lastbahmut.06.return.fort"))
                     throw new IllegalStateException("Home choice rejected");
                 refusal=((OperationsScreen)mc.screen).visibleControl(get("desk.label.decline_help"));
                 if(refusal==null) {

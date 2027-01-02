@@ -17,7 +17,7 @@ class FieldAlertsTest {
 
     private static Board.Post mark(long id,int address) {
         return new Board.Post("",false,List.of(),List.of(),id,address,
-                "Батарея 22 / 70 → штаб №"+address+" · голуби 3/4",false,false,List.of(),List.of(),0);
+                new Board.Report("lastbahmut.06.report.battery",22,70,3),false,false,List.of(),List.of(),0);
     }
 
     @Test void visibleAidDoesNotAuthorizePickingUpSomeoneElse() {

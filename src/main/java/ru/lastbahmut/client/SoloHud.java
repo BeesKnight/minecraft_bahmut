@@ -195,7 +195,7 @@ final class SoloHud {
                 return new Hint(get("hud.cart.approach",load.free()),FieldIcon.WAGON,null,false);
             }
         }
-        if(fieldHints && !field.mail().hint().isEmpty()
+        if(fieldHints && field.mail().report()!=null
                 && (handsFree || mc.player.getUseItem().is(Items.SPYGLASS)))
             return offer(FieldAlerts.Offer.report(field.mail(),board.revision()));
         String receipt=alerts.hint(null,null,null,now);

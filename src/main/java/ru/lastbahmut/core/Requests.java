@@ -37,7 +37,11 @@ public final class Requests {
 
     public enum Status { REPLY, STALE, CHANGED }
     /** Retain the reason, so a replay after reconnect can be presented in another language. */
-    public record Receipt(Status status, String reply, String key, String argumentKey) {
+    public record Receipt(Status status, String reply, String key, String argumentKey, java.util.List<String> values) {
+        public Receipt { values=java.util.List.copyOf(values); }
+        public Receipt(Status status,String reply,String key,String argumentKey) {
+            this(status,reply,key,argumentKey,java.util.List.of());
+        }
         public Receipt(Status status, String reply) { this(status, reply, "", ""); }
         public static Receipt translated(String key, String reply) {
             return new Receipt(Status.REPLY,reply,key,"");
