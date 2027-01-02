@@ -19,6 +19,21 @@ final class PlaytestTest {
         assertTrue(Playtest.action(actor,12,"facility private millcart_1_0_Alice",
                 "Действие больше недоступно",false,1).contains("target=- answer=denied reason=stale"));
     }
+    @Test void consequenceReviewNeverRecordsConfirmationNumbersOrReportLines() {
+        var preview=Playtest.action(actor,10,"withdraw base 0 2 120 1","Саша · Подтвердите /lb withdraw confirm 123",false,2);
+        assertTrue(preview.contains("target=base/0/2 answer=preview"));
+        assertFalse(preview.contains("123") || preview.contains("Саша"));
+        assertTrue(Playtest.action(actor,10,"withdraw draft 0 1 120 1","План №0 → №1 сохранён.",false,1)
+                .contains("target=draft/0/1 answer=accepted"));
+        assertTrue(Playtest.action(actor,11,"withdraw confirm 123","Общий отход №0 → №2",false,2)
+                .contains("target=confirm answer=accepted"));
+        assertTrue(Playtest.action(actor,12,"yard disable","Выбор орудия · 12 с",false,1)
+                .contains("target=disable answer=preview"));
+        assertTrue(Playtest.action(actor,13,"yard confirm 123","Обезвреживание · оставайтесь у орудия 12 с",false,1)
+                .contains("target=confirm answer=accepted"));
+        assertTrue(Playtest.action(actor,14,"fire cancel 2","Отменена огневая задача №2.",false,1)
+                .contains("target=cancel/2 answer=accepted"));
+    }
     @Test void noFreeTextEvenForMalformedPacketsAndReplies() {
         var unknown=new Playtest.Participant(2,"Private","Alice");
         assertEquals("",Playtest.action(actor,10,"chat Secret","Secret",false,500));

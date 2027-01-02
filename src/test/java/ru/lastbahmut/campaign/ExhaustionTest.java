@@ -22,9 +22,38 @@ class ExhaustionTest {
     }
 
     private static void redirect(Campaign c,int store) {
-        var answer=c.withdraw("p",new String[]{"withdraw","base","0",Integer.toString(store),"10","0"});
+        c.commanders("p","");
+        c.withdraw("p",new String[]{"withdraw","base","0",Integer.toString(store),"10","0"});
+        var preview=c.withdrawal().preview("p",c.ticks());
+        assertNotNull(preview);
+        assertTrue(c.logistics().open(0));
+        var answer=c.withdraw("p",("withdraw "+preview.confirm()).split(" "));
         assertFalse(c.logistics().open(0),answer);
         assertFalse(c.withdrawal().active(),answer);
+    }
+
+    @Test void baseClosureNeedsPersonalAndUninterruptedAuthority() {
+        var c=battle();
+        c.commanders("p","d");
+        String[] base="withdraw base 0 2 10 0".split(" ");
+        c.withdraw("other",base);
+        assertNull(c.withdrawal().preview("other",c.ticks()));
+        c.withdraw("d",base);
+        var estimate=c.withdrawal().preview("d",c.ticks());
+        assertNotNull(estimate);
+        String[] command=("withdraw "+estimate.confirm()).split(" ");
+        c.withdraw("p",command);
+        assertTrue(c.logistics().open(0));
+        c.commanders("p","");
+        c.withdraw("d",command);
+        c.commanders("p","d");
+        c.withdraw("d",command);
+        assertTrue(c.logistics().open(0));
+        assertNull(c.withdrawal().preview("d",c.ticks()));
+        c.withdraw("d",base);
+        var current=c.withdrawal().preview("d",c.ticks());
+        c.withdraw("d",("withdraw "+current.confirm()).split(" "));
+        assertFalse(c.logistics().open(0));
     }
 
     private static void spendLives(Campaign c) {

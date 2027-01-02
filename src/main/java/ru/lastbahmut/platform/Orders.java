@@ -23,6 +23,21 @@ final class Orders {
         return true;
     }
 
+    static boolean yardEngineer(Match m,ServerPlayer p) {
+        var member=m.s.team.get(Match.id(p));
+        return member!=null && member.role().equals("engineer") && member.down==0 && member.respawn==0
+                && p.isAlive() && !p.isSpectator() && !p.isPassenger() && !m.s.transport.aboard(p)
+                && Math.abs(p.getY()-64)<=2;
+    }
+
+    private static String yard(Match m,ServerPlayer p,String[] a) {
+        if(!yardEngineer(m,p))return "Нужен инженер на земле у западного орудия или знамени.";
+        if(a.length>=2 && (a[1].equals("confirm") || a[1].equals("cancel")) && a.length==3
+                || a.length==2 && (a[1].equals("haul") || a[1].equals("disable")))
+            return m.campaign.yardOrder(Match.id(p),p.getX(),p.getZ(),a[1],a.length==3?Long.parseLong(a[2]):0);
+        return "Укажите /lb yard haul или /lb yard disable, затем подтвердите по номеру.";
+    }
+
     static String execute(ServerLevel level, ServerPlayer player, Match m, String line) {
         String[] a = line.trim().split("\\s+");
         String action = a[0];
@@ -44,6 +59,7 @@ final class Orders {
         }
         if (action.equals("leave")) {
             if (me != null) {
+                if(m.campaign!=null)m.campaign.forgetChoices(key);
                 s.transport.disconnect(level,player,m);
                 if (m.active() && Participants.enrolled(player)) Participants.stash(player,me);
                 if(m.campaign!=null) m.campaign.logistics().dismiss(key);
@@ -134,12 +150,14 @@ final class Orders {
                 if(action.equals("deputy")) {
                     if(entry.getKey().equals(s.leader))return "Командующий уже руководит операцией.";
                     s.deputy=entry.getKey();
+                    if(m.campaign!=null)m.campaign.commanders(s.leader,s.deputy);
                     String text="Заместитель — "+entry.getValue().name;
                     m.note(text);
                     return text;
                 }
                 s.leader = entry.getKey();
                 if(s.leader.equals(s.deputy))s.deputy="";
+                if(m.campaign!=null)m.campaign.commanders(s.leader,s.deputy);
                 String text="Командование передано " + entry.getValue().name;
                 m.note(text);
                 return text;
@@ -336,7 +354,8 @@ final class Orders {
             case "priority" -> CommandDesk.priority(level,player,m,a);
             case "station" -> Stations.set(m,player,arg(a,1));
             case "store","route","request","quartermaster","shipment" -> Quartermaster.execute(level,player,m,a);
-            case "withdraw" -> lead || key.equals(s.deputy) ? c.withdraw(key,a) : "Приказ об отходе доступен ведущему и заместителю";
+            case "withdraw" -> !lead && !key.equals(s.deputy) ? "Приказ об отходе доступен ведущему и заместителю"
+                    : player.isSpectator() || !player.isAlive()?"Вы временно выбыли из боя.":c.withdraw(key,a,lead);
             case "sawmill" -> a.length==2 && Quartermaster.canManage(m,player)
                     ? c.repairMill(key,Long.parseLong(a[1]),lead) : "Нет полномочий.";
             case "work" -> Quartermaster.canManage(m,player) ? c.workforce(arg(a,1),number(a,2,0,64)) : "Нет полномочий.";
@@ -345,6 +364,7 @@ final class Orders {
             case "hamlet" -> s.hamlet.command(level,player,m,a);
             case "plan","build","fire","repair","works" -> s.works.execute(level,player,m,a);
             case "claim" -> !me.basicKit && me.kit.equals("engineer") ? s.works.claim(level,player,m) : "Нужен инженер";
+            case "yard" -> yard(m,player,a);
             case "documents" -> player.isSpectator() || !player.isAlive() || player.isPassenger()
                     || s.transport.aboard(player) || Math.abs(player.getY()-64)>2
                     ? "Осмотрите документы на земле у знамени." : c.documents(key,player.getX(),player.getZ());

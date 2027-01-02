@@ -121,7 +121,7 @@ public final class MatchServer {
                                     "create mill raid","create blitz 1","create normal 1","create long 1","join","ready",
                                     "start","leave","status","save","pause","radio ","aid","carry","giveup","spot","publish","stock",
                                     "wing 1","wing 2","wingpriority 1","wingpriority 2","report","journal","inspect","salvage","rescue","dispatch","works","works join","works cancel","metrics","channel ","order ","recruit 3","lead ","deputy ","loft build","loft list","loft bind","loft train","loft repair","publish all",
-                                    "help","solo next","solo escort","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
+                                    "help","solo next","solo escort","yard haul","yard disable","documents","discard","condemn","claim","recover","close","delegate ","revoke ","kit ","command ","store ","route ","request ","quartermaster ","shipment ","withdraw ","station ",
                                     "plan ","works crew ","works load ","fire status","fire cancel","fire clear","fire "))
                                 if (word.startsWith(b.getRemaining())) b.suggest(word);
                             return b.buildFuture();
@@ -209,8 +209,10 @@ public final class MatchServer {
         try {
             UUID id = action == null ? UUID.randomUUID() : UUID.fromString(action.id());
             replayed=Playtest.ENABLED && m.s.requests.seen(p.getUUID(),id);
-            // A teammate's independent lobby selection cannot invalidate my explicit choice.
-            boolean personal = m.s.phase==Match.Phase.LOBBY &&
+            // A personal refusal consumes only this player's matching offer. Never relax
+            // the revision check for the confirmation, even when it follows the same preview.
+            boolean personal = line.startsWith("withdraw dismiss ") || line.startsWith("yard cancel ")
+                    || m.s.phase==Match.Phase.LOBBY &&
                     (line.equals("join") || line.startsWith("kit ") || line.equals("ready yes") || line.equals("ready no"));
             long rev = action == null || personal ? m.s.revision : action.revision();
             long before = m.s.revision;
@@ -469,6 +471,8 @@ public final class MatchServer {
             m.s.works.tick(level,m);
             for(var p:players)Classes.draw(p,m);
             c.commanders(m.s.leader,m.s.deputy);
+            if(c.spoils().gun()==ru.lastbahmut.economy.Trophies.Gun.DISMANTLING)
+                c.spoils().gunCrew(id->players.stream().anyMatch(p->Match.id(p).equals(id) && Orders.yardEngineer(m,p)));
             c.tick(players.stream().map(p -> new Campaign.Player(Match.id(p),p.getX(),p.getZ(),
                     p.isAlive() && !p.isSpectator() && !m.s.transport.aboard(p))).toList(),m.s.transport.presence(m));
             m.returns.tick(m,players);

@@ -60,6 +60,167 @@ class WithdrawalTest {
     private Withdrawal.Panel panel() {
         return new Gson().fromJson(order.display(stock,time,rescue),Withdrawal.Panel.class);
     }
+    private Withdrawal.Panel panel(String owner,boolean allowed) {
+        return new Gson().fromJson(order.display(stock,time,rescue,owner,allowed,map,front),Withdrawal.Panel.class);
+    }
+    private Withdrawal.Bay bay(int id) {
+        return panel("commander",true).sites().stream().filter(site->site.id()==id).findFirst().orElseThrow();
+    }
+
+    @Test void panelUsesFreeMaterialsAndPeopleForWardRepairAndTowing() {
+        assertTrue(bay(0).ward().contains("местный"));
+        assertTrue(bay(2).ward().contains("8 строймат."));
+        assertTrue(bay(2).reliefIssue(1,false).contains("ремкомпл."));
+        assertTrue(bay(2).reliefIssue(1,true).isEmpty());
+        assertTrue(stock.deposit(2,Map.of(Item.BANDAGE,2,Item.MATERIAL,8,Item.REPAIR,1)));
+        assertTrue(bay(2).ward().isEmpty());
+        assertTrue(bay(2).reliefIssue(1,false).isEmpty());
+        assertTrue(bay(2).reliefIssue(0,true).contains("резерва"));
+        assertTrue(bay(2).reliefIssue(0,false).contains("резерва"));
+        var held=Map.of(Item.BANDAGE,1,Item.REPAIR,1);
+        assertTrue(stock.reserve(2,held));
+        assertTrue(bay(2).ward().contains("2 бинта"));
+        assertFalse(bay(2).reliefIssue(1,false).isEmpty());
+        cmd("ward 2");
+        assertNull(rescue.field());
+        stock.release(2,held);
+        assertTrue(bay(2).ward().isEmpty());
+        cmd("ward 2");
+        assertEquals(2,rescue.field().store());
+    }
+
+    @Test void panelRejectsRiverWardAndIsolatedDestinationLikeServer() {
+        int site=stock.create(63,map.point("bridge").z(),30);
+        assertTrue(site>0);
+        assertTrue(stock.deposit(site,Map.of(Item.BANDAGE,2,Item.MATERIAL,8)));
+        assertTrue(bay(site).ward().contains("берег"));
+        assertFalse(bay(site).destinationIssue(site).isEmpty());
+        assertTrue(bay(site).destinationIssue(0).isEmpty());
+        cmd("ward "+site);
+        assertNull(rescue.field());
+        var isolated=new Front(true,map.point("bridge").z());
+        int i=0;
+        for(var p:map.flags())isolated.addFlag(p.x(),p.z(),i++<3?Front.MOB:Front.HUMAN);
+        isolated.supply();
+        var view=new Gson().fromJson(order.display(stock,time,rescue,"commander",true,map,isolated),Withdrawal.Panel.class);
+        var blocked=view.sites().stream().filter(s->s.id()==site).findFirst().orElseThrow();
+        assertTrue(blocked.destinationIssue(0).contains("снабжения"));
+        assertTrue(blocked.reliefIssue(1,true).contains("снабжения"));
+        int source=stock.create(87,map.point("bridge").z(),30);
+        assertTrue(source>0 && stock.open(source));
+        assertTrue(order.execute("commander",("withdraw base "+source+" "+site+" 90 0").split(" "),time,map,isolated,
+                army,depot,stock,rescue,events::add).contains("назначения закрыт или отрезан"));
+        assertNull(order.preview("commander",time));
+    }
+
+    @Test void onlyTheLastPersonalQuoteCanLaunchAndOnlyOnce() {
+        assertTrue(stock.deposit(1,Map.of(Item.FOOD,33)));
+        var g=army.form(Army.GUARD,4,278,106,true);
+        int people=depot.reserve();
+        var before=Map.copyOf(stock.available(1));
+        String base="base 1 0 90 1 bridge 4 auto";
+        cmd(base);
+        var old=order.preview("commander",time);
+        assertNotNull(old);
+        var message=cmd(base);
+        var current=order.preview("commander",time);
+        assertNotEquals(old.id(),current.id());
+        assertTrue(message.contains("/lb withdraw "+current.confirm()));
+        assertTrue(message.contains("люди из резерва 2"));
+        assertTrue(message.contains("останутся 0"));
+        assertTrue(message.contains("отрядов 1"));
+        assertEquals(current,panel("commander",true).preview());
+        assertNull(panel("commander",false).preview());
+        assertNull(panel("other",true).preview());
+        order.execute("other",("withdraw "+current.confirm()).split(" "),time,map,front,army,depot,stock,rescue,events::add);
+        cmd(old.confirm());
+        cmd(current.confirm()+" extra");
+        assertTrue(stock.open(1));
+        assertEquals("hold",g.action);
+        assertEquals(before,stock.available(1));
+        assertEquals(people,depot.reserve());
+        assertFalse(order.active());
+        assertTrue(events.isEmpty());
+        cmd(current.confirm());
+        assertFalse(stock.open(1));
+        assertEquals("cover",g.action);
+        assertNull(order.preview("commander",time));
+        assertEquals(people-2,depot.reserve());
+        assertTrue(cmd(current.confirm()).contains("Нет вашего расчёта"));
+        assertEquals(people-2,depot.reserve());
+    }
+
+    @Test void dismissInvalidatesOnlyTheIdentifiedPersonalQuote() {
+        cmd("base 1 0 90 0");
+        var first=order.preview("commander",time);
+        cmd("base 1 0 120 0");
+        var next=order.preview("commander",time);
+        cmd(first.dismiss());
+        order.execute("other",("withdraw "+next.dismiss()).split(" "),time,map,front,army,depot,stock,rescue,events::add);
+        assertEquals(next,order.preview("commander",time));
+        assertTrue(cmd(next.dismiss()).contains("отменён"));
+        assertNull(order.preview("commander",time));
+        cmd(next.confirm());
+        assertFalse(order.active());
+        assertTrue(stock.open(1));
+        assertTrue(events.isEmpty());
+    }
+
+    @Test void changedLoadOrCoverRequiresNewQuoteWithoutSpendingAnything() {
+        var guard=army.form("commander",4,278,106,true);
+        int people=depot.reserve();
+        assertTrue(stock.deposit(1,Map.of(Item.FOOD,33)));
+        String base="base 1 0 90 1 bridge 4 auto "+guard.id;
+        cmd(base);
+        var a=order.preview("commander",time);
+        assertNotNull(a);
+        assertTrue(stock.deposit(1,Map.of(Item.IRON,32)));
+        assertTrue(cmd(a.confirm()).contains("изменились"));
+        assertTrue(stock.open(1));
+        assertEquals(32,stock.available(1).get(Item.IRON));
+        assertNull(order.preview("commander",time));
+        cmd(base);
+        var b=order.preview("commander",time);
+        guard.issue("hold",265,99,army.lead(guard));
+        assertTrue(cmd(b.confirm()).contains("изменились"));
+        assertTrue(stock.open(1));
+        assertEquals(people,depot.reserve());
+        assertFalse(order.active());
+        assertNull(order.preview("commander",time));
+    }
+
+    @Test void personalDraftPersistsAcrossReloadButClosureAuthorityExpiresAndIsNeverSaved() {
+        String plan="1 0 120 2 ford 20 arrows 0 244 60";
+        cmd("draft "+plan);
+        var saved=panel("commander",true).drafts().getFirst();
+        assertEquals(new Withdrawal.Draft(1,0,120,2,true,20,Item.ARROWS,0,244,60,false),saved);
+        assertTrue(panel("other",true).drafts().isEmpty());
+        assertTrue(panel("commander",false).drafts().isEmpty());
+        assertTrue(stock.open(1));
+        assertNull(order.preview("commander",time));
+        cmd("base "+saved.options());
+        var first=order.preview("commander",time);
+        assertEquals(saved,first.draft());
+        restore();
+        assertEquals(List.of(saved),panel("commander",true).drafts());
+        assertNull(order.preview("commander",time));
+        cmd(first.confirm());
+        assertTrue(stock.open(1));
+        cmd("base "+saved.options());
+        var second=order.preview("commander",time);
+        assertNotEquals(first.id(),second.id());
+        run(600);
+        assertNull(panel("commander",true).preview());
+        assertTrue(cmd(second.confirm()).contains("истёк"));
+        assertTrue(stock.open(1));
+        cmd("base 1 0 90 0");
+        var walking=order.preview("commander",time);
+        assertTrue(walking.lines().stream().anyMatch(line->line.contains("Пеший")));
+        cmd(walking.confirm());
+        assertFalse(stock.open(1));
+        cmd("base 1 0 90 0");
+        assertNull(order.preview("commander",time));
+    }
     private Withdrawal.Wagon wagon(int id) {
         return order.wagons().stream().filter(c->c.id()==id).findFirst().orElseThrow();
     }
@@ -316,6 +477,8 @@ class WithdrawalTest {
         assertTrue(stock.deposit(1,Map.of(Item.ARROWS,300)));
         int arrows=quantity(0,Item.ARROWS);
         cmd("base 1 0 120 2 ford 20 arrows 0 244 60");
+        assertTrue(stock.open(1));
+        cmd(order.preview("commander",time).confirm());
         assertFalse(stock.open(1));
         assertTrue(order.closed(map,"store"));
         assertTrue(g.action.equals("cover"));
@@ -499,6 +662,8 @@ class WithdrawalTest {
         cmd("base 1 0 90 1");
         assertTrue(stock.open(1));
         cmd("base 1 0 90 0");
+        assertTrue(stock.open(1));
+        cmd(order.preview("commander",time).confirm());
         assertFalse(stock.open(1));
         assertFalse(order.active());
         assertEquals(33,quantity(1,Item.FOOD));

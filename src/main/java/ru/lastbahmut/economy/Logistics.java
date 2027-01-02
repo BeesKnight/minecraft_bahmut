@@ -294,6 +294,12 @@ public final class Logistics {
         return true;
     }
     /** One nearby stock must cover the entire bill. An interrupted supply line does not empty a bunker. */
+    public int accessibleBatch(int x,int z,Item item,int radius) {
+        int max=0;
+        for(var s:sites.values())if(open(s.id) && Math.hypot(s.x-x,s.z-z)<=radius)
+            max=Math.max(max,amount(s.id,item));
+        return max;
+    }
     public boolean takeNear(int x,int z,Item item,int amount,int radius) {
         if (item==null || amount<=0 || radius<0) return false;
         int id=source(x,z,item,amount,radius,false);

@@ -23,6 +23,28 @@ final class CampaignMenu {
         };
     }
 
+    static boolean yard(CommandPanel p) {
+        var yard=board.field().yard();
+        if(yard!=null) {
+            p.key("Осадный двор");
+            p.wrap(yard.detail(),GOLD);
+            if(yard.offer()>0) {
+                p.wrap(yard.hauling()?"1 возница · 20 с погрузки. 50 материалов только на складе.":
+                        "12 с у орудия. Выйдете за 8 блоков — работа прервётся. Груз будет потерян.",SOFT);
+                p.wrap("Ведомость и обычный ящик станут недоступны.",GOLD);
+                p.cmd(0,1,"Отмена","yard cancel "+yard.offer());
+                p.tile(0,1,yard.hauling()?"Подтвердить вывоз":"Обезвредить без груза",CommandPanel.DANGER,
+                        ()->p.send("yard confirm "+yard.offer()));
+                return true;
+            }
+            if(yard.haul())p.cmd(0,1,"Вывезти орудие · 1 возница…","yard haul");
+            if(yard.disable())p.cmd(0,1,"Обезвредить · 12 с…","yard disable");
+        }
+        if(yard!=null && yard.papers())
+            p.cmd(0,1,"Изъять ведомость у знамени","documents");
+        return false;
+    }
+
     static void supply(CommandPanel p) {
         p.key("Управление тылом");
         p.tile(0,2,"Склады и рейсы",CommandPanel.PRIMARY,
@@ -50,8 +72,8 @@ final class CampaignMenu {
         }
         p.key("Трофеи у флага");
         p.wrap(board.field().trophy(),GOLD);
-        p.cmd(0,2,"Осмотреть","inspect");p.cmd(1,2,"Вывезти","salvage");
-        p.cmd(0,1,"Передать путевые листы","documents");
+        p.cmd(0,2,"Осмотреть","inspect");p.cmd(1,2,"Вывезти ящик","salvage");
+        if(board.field().yard()==null)p.cmd(0,1,"Передать путевые листы","documents");
         if(board.kit().equals("officer"))p.cmd(0,1,"Отметить ящик для списания","condemn");
         if(board.kit().equals("engineer")) {
             p.cmd(0,1,"Списать · удерживать "+FrontClient.useKey(),"discard");

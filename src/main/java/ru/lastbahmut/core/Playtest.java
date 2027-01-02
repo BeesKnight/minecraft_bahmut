@@ -12,12 +12,12 @@ public final class Playtest {
     private static final Set<String> ACTIONS=Set.of("join","leave","kit","ready","start","advance","muster","objective",
             "duty","wing","wingpriority","hamlet","pause","recruit","disband","command","order","queue","delegate",
             "ride","aid","carry","giveup","rescue","signal","reportmark","dispatch","publish","clerk","support",
-            "firstshift","sawmill","relief","repair","works","build","plan","facility","interact","request","route","store","withdraw","fire");
+            "firstshift","sawmill","relief","repair","works","build","plan","facility","interact","request","route","store","withdraw","fire","yard");
     private static final Set<String> TARGETS=Set.of("front","squad","board","return","home","leave","bandage","revive",
             "card","work","arrows","lift","join","drop","request","confirm","go","help","hold","back","done","follow","assault","retreat","patrol",
             "cover","cancel","send","mark","clear","signal","undo","yes","no","on","off","unmark","dig","manual","mark-FIRST","mark-GRAIN","mark-TOOLS","mark-SECOND","FIRST","SECOND","GRAIN","TOOLS");
     private static final Set<String> WORKS=Set.of("mark","unmark","dig","load","cancel","join","crew","priority");
-    private static final Set<String> MOVES=Set.of("move","base","rush","cancel","priority","route","send","tow","repair","transfer");
+    private static final Set<String> MOVES=Set.of("move","base","draft","confirm","dismiss","reopen","rush","cancel","priority","route","send","tow","repair","transfer");
     private static final Set<String> SUPPLY=Set.of("refit","once","regular","lead","pause","resume","recall",
             "redirect","auto","bridge","ford","urgent","cancel","add","issue","production","create","batch","policy");
     public enum Activity { FIELD, MENU, PLANNING, RIDE, AID, INACTIVE }
@@ -67,6 +67,19 @@ public final class Playtest {
 
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String action,String reply) {
+        if(action.equals("withdraw")) {
+            if(reply.contains("Подтвердите /lb withdraw confirm "))return "preview reason=confirmation";
+            if(reply.startsWith("Расчёт отменён."))return "accepted reason=-";
+            if(reply.startsWith("План №") && reply.contains("сохранён"))return "accepted reason=-";
+            if(starts(reply,"Срок расчёта истёк","Нет вашего расчёта","Груз, люди, путь или место приёма изменились"))
+                return "denied reason=stale";
+        }
+        if(action.equals("yard")) {
+            if(reply.startsWith("Выбор орудия · "))return "preview reason=confirmation";
+            if(starts(reply,"Выбор орудия отменён.","Обезвреживание · оставайтесь","Обоз №"))return "accepted reason=-";
+        }
+        if(action.equals("fire") && reply.startsWith("Отменена огневая задача №")
+                || action.equals("repair") && reply.startsWith("Пополнение батареи №"))return "accepted reason=-";
         if(action.equals("withdraw") && reply.matches("Попутка №[0-9]+ заберёт до [0-9]+ ящ[.] у №[0-9]+"))
             return "accepted reason=-";
         if(action.equals("facility") && reply.matches("Обоз №[0-9]+ выехал за мукой · прикройте дорогу"))
@@ -133,9 +146,16 @@ public final class Playtest {
             case "kit": return ROLES.contains(arg)?arg:"-";
             case "plan","build": return option(arg,ru.lastbahmut.engineering.Blueprint.Kind.values());
             case "works": return WORKS.contains(arg)?arg+(arg.equals("mark") || arg.equals("unmark")?"":id):"-";
+            case "yard": return Set.of("haul","disable","confirm","cancel").contains(arg)?arg:"-";
+            case "fire":
+                if(arg.equals("cancel"))return "cancel"+id;
+                if(arg.equals("clear") || arg.equals("status"))return arg;
+                return number(arg) && !id.isEmpty()?arg+id:"-";
+            case "repair": return arg.equals("gun")?"gun"+id:"-";
             case "withdraw":
+                if(arg.equals("confirm") || arg.equals("dismiss"))return arg;
                 if(!MOVES.contains(arg))return "-";
-                if((arg.equals("move") || arg.equals("base") || arg.equals("transfer")) && !id.isEmpty() && p.length>3 && number(p[3]))
+                if((arg.equals("move") || arg.equals("base") || arg.equals("draft") || arg.equals("transfer")) && !id.isEmpty() && p.length>3 && number(p[3]))
                     return arg+id+"/"+p[3];
                 return arg+id;
             case "route","request","store":

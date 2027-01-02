@@ -77,6 +77,9 @@ record FieldTarget(String hint,String quick,String card,long revision) {
             }
             return new FieldTarget((busy || shift?open:useKey())+" · "+name,"",busy || shift?card:"",board.revision());
         }
+        var yard=board.field().yard();
+        if(yard!=null && yard.aimed(x,y,z))
+            return new FieldTarget(open+" · Осадный двор · западное орудие","","yard",board.revision());
         var job=workshop.nearby().at(workshop.plots(),x,y,z);
         if(job==null || shift) {
             if(hand.is(Items.IRON_SHOVEL) && !busy && y==63 && hit.getDirection()==net.minecraft.core.Direction.UP

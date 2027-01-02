@@ -47,6 +47,20 @@ public final class SmokeClient {
         if((ticks-wait)%4==0)screen.mouseScrolled(screen.width-20,screen.height/2.,0,-1);
         return false;
     }
+    private static boolean layerSites;
+    private static int focusX,focusZ;
+    private static void tap(net.minecraft.client.gui.screens.Screen screen,int key) {
+        screen.keyPressed(key,0,0);
+        screen.keyReleased(key,0,0);
+    }
+    private static ru.lastbahmut.evacuation.Withdrawal.Panel retreat() {
+        return new com.google.gson.Gson().fromJson(FrontClient.board.withdrawal(),
+                ru.lastbahmut.evacuation.Withdrawal.Panel.class);
+    }
+    private static boolean withdrawClick(WithdrawalScreen s,int x,int y) {
+        float scale=(float)Math.min(s.width/710.,s.height/388.);
+        return s.mouseClicked((s.width-704*scale)*.5+x*scale,(s.height-382*scale)*.5+y*scale,0);
+    }
     private static void facilityClick(Minecraft mc,int x,int y) {
         if(!(mc.screen instanceof FacilityScreen s))throw new IllegalStateException("Missing facility window");
         double pixel=mc.getWindow().getGuiScale();
@@ -601,6 +615,48 @@ public final class SmokeClient {
                 s.map.lens.all();
                 s.select(0);
                 if(!PROFILE.equals("mill"))s.panel.squad=1;
+                step(PROFILE.equals("blitz")?150:24);return;
+            }
+            case 150 -> {
+                if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Missing map");
+                layerSites=TacticalMap.sites;
+                var layers=s.visibleControl("Настроить слои карты");
+                if(layers==null || !s.mouseClicked(layers.x(),layers.y(),0))throw new IllegalStateException("Missing layers");
+                wheelVersion=board.revision();
+                step(151);return;
+            }
+            case 151 -> {
+                if(!(mc.screen instanceof OperationsScreen s) || s.visibleControl("Закрыть штаб")!=null ||
+                        s.visibleControl("Объекты")==null)throw new IllegalStateException("Layer focus reached the map");
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
+                s.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
+                s.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
+                s.keyReleased(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
+                if(TacticalMap.sites==layerSites)throw new IllegalStateException("Held Enter toggled layer twice");
+                step(144);return;
+            }
+            case 144 -> {
+                if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Lost keyboard focus");
+                shot(mc,"layers");
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE);
+                s.map.lens.near(250,300,460);
+                s.map.tx=250;s.map.tz=300;
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT);
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE);
+                if(TacticalMap.sites!=layerSites || s.map.tx!=250)throw new IllegalStateException("Keyboard preview committed early");
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT);
+                focusX=240;focusZ=300;
+                step(145);return;
+            }
+            case 145 -> {
+                if(!(mc.screen instanceof OperationsScreen s))throw new IllegalStateException("Map closed by Esc");
+                shot(mc,"key-target");
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+                if(s.map.tx!=focusX || s.map.tz!=focusZ || wheelVersion!=board.revision())
+                    throw new IllegalStateException("Local target committed as order or moved: "+s.target());
+                System.out.println("LB-MAP-KEYS PASS modal layers, held Enter, arrow preview, Esc, target "+s.target());
+                s.map.lens.all();
                 step(24);return;
             }
             case 24 -> {
@@ -618,7 +674,7 @@ public final class SmokeClient {
                     s.select(3);
                     s.panel.editing=true;
                     for(char ch:"Западная переправа".toCharArray())s.charTyped(ch,0);
-                    s.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER,0,0);
+                    tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
                     if(!s.panel.comment.equals("Западная переправа") || s.panel.editing)
                         throw new IllegalStateException("Cannot enter letter text");
                     Link.command(board.revision(),"spot word 73 323");
@@ -810,7 +866,10 @@ public final class SmokeClient {
             case 42 -> {
                 if(!(mc.screen instanceof LogisticsScreen s))throw new IllegalStateException("Missing logistics screen");
                 shot(mc,"logistics");
-                s.onClose();
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER);
+                if(mc.screen==s)throw new IllegalStateException("First keyboard control did not return to headquarters");
+                System.out.println("LB-STORES-KEYS PASS Tab and Enter returned to headquarters");
                 step(43);return;
             }
             case 43 -> {
@@ -821,6 +880,46 @@ public final class SmokeClient {
             case 44 -> {
                 if(!(mc.screen instanceof WithdrawalScreen s))throw new IllegalStateException("Missing withdrawal screen");
                 shot(mc,"withdrawal");
+                if(!withdrawClick(s,95,332))throw new IllegalStateException("Could not save withdrawal plan");
+                step(146);return;
+            }
+            case 146 -> {
+                if(!(mc.screen instanceof WithdrawalScreen s))throw new IllegalStateException("Lost plan");
+                if(retreat().drafts().isEmpty()) {
+                    if(ticks>wait+80)throw new IllegalStateException("Draft not saved: "+retreat());
+                    return;
+                }
+                s.onClose();
+                if(!(mc.screen instanceof OperationsScreen desk))throw new IllegalStateException("Missing headquarters");
+                mc.setScreen(new WithdrawalScreen(desk));
+                step(147);return;
+            }
+            case 147 -> {
+                if(!(mc.screen instanceof WithdrawalScreen s) || !withdrawClick(s,250,307))
+                    throw new IllegalStateException("Missing departure preview button");
+                step(148);return;
+            }
+            case 148 -> {
+                if(!(mc.screen instanceof WithdrawalScreen s))throw new IllegalStateException("Lost preview");
+                var panel=retreat();
+                if(panel.preview()==null) {
+                    if(ticks>wait+80)throw new IllegalStateException("No departure preview: "+panel);
+                    return;
+                }
+                if(!panel.preview().draft().equals(panel.drafts().getFirst()) || panel.active() || withdrawClick(s,250,307))
+                    throw new IllegalStateException("Second click reached a hidden action");
+                shot(mc,"consequences");
+                tap(s,org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER); // Default is cancel
+                step(149);return;
+            }
+            case 149 -> {
+                if(retreat().preview()!=null) {
+                    if(ticks>wait+80)throw new IllegalStateException("Server kept a cancelled proposal");
+                    return;
+                }
+                if(!(mc.screen instanceof WithdrawalScreen) || retreat().active() || retreat().sites().stream()
+                        .noneMatch(site->site.id()==0 && site.open()))throw new IllegalStateException("Accidental base closure");
+                System.out.println("LB-BASE-CLIENT PASS save, reopen, preview, repeated click and cancellation");
                 Link.command(board.revision(),"withdraw move 0 1 120 1 bridge 4 food");
                 step(45);return;
             }

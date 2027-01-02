@@ -8,7 +8,7 @@ import ru.lastbahmut.maps.BattleMap;
 
 /** Damage is scoped to a finite set of original arena cells, never to arbitrary saved block data. */
 public final class BattleDamage {
-    public static final int REPAIR_TICKS = 200, DUTY_TICKS = 3*REPAIR_TICKS, SMOKE_TICKS = 300;
+    public static final int REPAIR_TICKS = 200, DUTY_TICKS = 3*REPAIR_TICKS, SMOKE_TICKS = 300, SMOKE_RADIUS = 8;
     private static final int MAX_SITES = 256;
     public enum Surface { ROAD, RUT, COBBLESTONE, STONE_BRICKS, DEEPSLATE, COBBLED_DEEPSLATE, BARS }
     public record Cell(int x,int y,int z,Surface original) {}
@@ -42,7 +42,7 @@ public final class BattleDamage {
     public boolean smoke(double x,double z) {
         for (var c : clouds) {
             double dx=x-c.x,dz=z-c.z;
-            if (c.y<=71 && dx*dx+dz*dz<=64) return true;
+            if (c.y<=71 && dx*dx+dz*dz<=SMOKE_RADIUS*SMOKE_RADIUS) return true;
         }
         return false;
     }
