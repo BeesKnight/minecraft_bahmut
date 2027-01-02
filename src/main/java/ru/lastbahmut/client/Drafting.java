@@ -1,7 +1,8 @@
 package ru.lastbahmut.client;
 
 import ru.lastbahmut.maps.Grid;
-import ru.lastbahmut.client.cartography.MapSurvey.Point;
+import ru.lastbahmut.api.FieldExchange.Cell;
+import ru.lastbahmut.api.WorkOffer;
 import ru.lastbahmut.client.planning.WorkPreview;
 import net.minecraft.client.gui.GuiGraphics;
 import ru.lastbahmut.api.Board;
@@ -35,7 +36,7 @@ final class Drafting {
         tool=kind;
         if(map.lens.scale()<3)map.lens.near(map.lens.x(),map.lens.z(),100);
     }
-    void clear(){drawing=false;stroke=null;quote=null;points.clear();}
+    void clear(){drawing=false;stroke=null;quote=null;points.clear();debrisId="";}
     void stop(){clear();tool=null;work=null;}
     boolean placed(){return stroke!=null;}
     String facing(){return tr(FACING[turn]);}
@@ -83,21 +84,21 @@ final class Drafting {
                 +" · ≈ "+Board.time(work.seconds()*20L);
     }
     // No controls are exposed until the recipient has a server-provided capability and survey.
-    private WorkPreview.Kind work;
-    private final java.util.List<Point> points=new java.util.ArrayList<>();
-    private WorkPreview.Selection selection() {return new WorkPreview.Selection(work,points);}
+    private WorkOffer.Kind work;
+    private final java.util.List<Cell> points=new java.util.ArrayList<>();
+    private String debrisId="";
+    private WorkPreview.Selection selection() {return new WorkPreview.Selection(work,points,debrisId);}
     boolean drawingWork(){return work!=null;}
 
     private void inspect(WorkPreview source,WorkPreview.Selection selected,WorkPreview.Action action) {
         if(!active || work==null || !selected.equals(selection()))return;
-        String line=source.command(board,selected,action);
-        if(line!=null)ru.lastbahmut.network.Link.command(board.revision(),line);
+        source.request(board,selected,action,ru.lastbahmut.network.Link::request);
     }
     private static String time(long ticks){return ticks<0?tr("works.unknown"):Board.time(ticks);}
     void workPanel(CommandPanel p) {
         var source=WorkPreview.current(board);
         if(!active || source==null || map.survey()==null || map.survey().empty())return;
-        for(var kind:WorkPreview.Kind.values())if(source.supports(kind)) {
+        for(var kind:WorkOffer.Kind.values())if(source.supports(kind)) {
             p.tile(0,1,tr("works."+kind.name().toLowerCase(java.util.Locale.ROOT)),
                     work==kind?CommandPanel.ACTIVE:CommandPanel.DEFAULT,()->{
                 boolean picked=kind==work;
@@ -106,43 +107,63 @@ final class Drafting {
             });
         }
         if(work==null || !source.supports(work))return;
+        if(work==WorkOffer.Kind.SECTOR && !points.isEmpty())
+            p.label(ru.lastbahmut.client.ui.Texts.get("map.sector",points.getFirst().z()+1),GOLD);
+        if(source.waiting()) {
+            p.wrap(tr("works.waiting"),SOFT);
+            return;
+        }
         var selected=selection();
         var offer=source.offer(selected);
         if(offer==null) {
             p.wrap(tr(switch(work) {
                 case AREA -> "works.rectangle";
                 case ROAD -> "works.bends";
+                case DEBRIS -> "works.debrisHint";
                 default -> "works.choose";
             }),SOFT);
-            p.tile(0,1,tr("works.inspect"),selected.complete() && !drawing?CommandPanel.PRIMARY:CommandPanel.LOCKED,
+            boolean fits=WorkPreview.fits(selected);
+            if(!fits)p.wrap(tr("works.tooLong"),GOLD);
+            p.tile(0,1,tr("works.inspect"),fits && selected.complete() && !drawing?CommandPanel.PRIMARY:CommandPanel.LOCKED,
                     ()->inspect(source,selected,WorkPreview.Action.INSPECT));
         } else {
             p.key(tr("works."+offer.stage().name().toLowerCase(java.util.Locale.ROOT)));
-            if(offer.stage()!=WorkPreview.Stage.QUOTE)p.progress(offer.progress(),100,SEA);
-            if(offer.firstBlocked()!=0)p.wrap(tr("works.section",offer.firstBlocked()),RED);
+            if(offer.stage()==WorkOffer.Stage.QUOTE) {
+                p.line(tr("works.valid"),Board.time(offer.validUntilTick()-board.ticks()+19),SOFT);
+            } else {
+                if(offer.workId()>0)p.line(tr("works.job",offer.workId()),offer.progress()+"%",SEA);
+                p.progress(offer.progress(),100,SEA);
+            }
+            if(!offer.reasonKey().isBlank())p.wrap(net.minecraft.network.chat.Component.translatable(
+                    offer.reasonKey(),offer.reasonArgs().toArray()).getString(),RED);
+            var blocked=offer.blockedAt();
+            if(blocked!=null)p.wrap(tr("works.obstacle",blocked.x(),blocked.y(),blocked.z()),RED);
+            int section=WorkPreview.firstBlocked(offer);
+            if(section!=0)p.wrap(tr("works.section",section),RED);
             p.wrap(tr("works.details",offer.cost(),offer.available(),offer.reserved()),PAPER);
             p.wrap(tr("works.crew",offer.crew(),time(offer.ticks())),PAPER);
             if(offer.trip()!=null) {
                 var trip=offer.trip();
-                p.wrap(tr("works.length",trip.length(),offer.sections().stream().filter(WorkPreview.Section::junction).count(),
-                        offer.sections().stream().filter(WorkPreview.Section::bridge).count()),SOFT);
+                p.wrap(tr("works.length",trip.length(),offer.sections().stream().filter(WorkOffer.Section::junction).count(),
+                        offer.sections().stream().filter(WorkOffer.Section::bridge).count()),SOFT);
                 p.wrap(tr("works.time",time(trip.before()),time(trip.after()),time(trip.detour())),PAPER);
-                if(!trip.savesTime())p.wrap(tr("works.no_gain"),GOLD);
+                if(!WorkPreview.savesTime(trip))p.wrap(tr("works.no_gain"),GOLD);
             }
             if(offer.objects()>0) {
                 p.wrap(tr("works.objects",offer.objects()),PAPER);
                 var estimate=offer.expected();
                 var credited=offer.credited();
-                p.wrap(tr("works.expected",estimate.wood(),estimate.stone(),estimate.iron()),SOFT);
-                p.wrap(tr("works.credited",credited.wood(),credited.stone(),credited.iron()),SEA);
+                if(estimate!=null)p.wrap(tr("works.expected",estimate.wood(),estimate.stone(),estimate.iron()),SOFT);
+                if(credited!=null && offer.stage()!=WorkOffer.Stage.QUOTE)
+                    p.wrap(tr("works.credited",credited.wood(),credited.stone(),credited.iron()),SEA);
             }
             if(WorkPreview.allowed(WorkPreview.Action.ACCEPT,selected,offer,board.ticks())) {
                 p.wrap(tr("works.refund"),SOFT);
-                p.tile(0,1,tr("works.accept",offer.id()),CommandPanel.PRIMARY,
+                p.tile(0,1,tr("works.accept",offer.offerId()),CommandPanel.PRIMARY,
                         ()->inspect(source,selected,WorkPreview.Action.ACCEPT));
             } else if(WorkPreview.allowed(WorkPreview.Action.CANCEL,selected,offer,board.ticks())) {
                 p.wrap(tr("works.refund"),SOFT);
-                p.tile(0,1,tr("works.stop",offer.id()),CommandPanel.DANGER,
+                p.tile(0,1,tr("works.stop",offer.workId()),CommandPanel.DANGER,
                         ()->inspect(source,selected,WorkPreview.Action.CANCEL));
             }
         }
@@ -154,13 +175,29 @@ final class Drafting {
         var cell=survey==null?null:survey.at(x,z,map.floor());
         if(cell==null)return false;
         var column=survey.column(x,z);
-        if(column!=null && column.feet()==0 && work!=WorkPreview.Kind.DEBRIS && work!=WorkPreview.Kind.AREA
-                && work!=WorkPreview.Kind.SECTOR)return false;
-        var point=new Point(x,cell.y(),z);
-        if(drag && work==WorkPreview.Kind.AREA) {
+        if(column!=null && column.feet()==0 && work!=WorkOffer.Kind.DEBRIS && work!=WorkOffer.Kind.AREA
+                && work!=WorkOffer.Kind.SECTOR)return false;
+        if(work==WorkOffer.Kind.DEBRIS) {
+            if(column==null || column.debrisId().isBlank()) {
+                points.clear();
+                debrisId="";
+                return false;
+            }
+            debrisId=column.debrisId();
+        }
+        var point=work==WorkOffer.Kind.SECTOR?new Cell(0,0,Grid.sector(z,map.chart.map.length())):
+                new Cell(x,cell.y(),z);
+        if(drag && work==WorkOffer.Kind.AREA) {
             if(points.size()==2)points.removeLast();
-        } else if(work!=WorkPreview.Kind.ROAD)points.clear();
-        if(points.isEmpty() || !points.getLast().equals(point))points.add(point);
+        } else if(work!=WorkOffer.Kind.ROAD)points.clear();
+        if(points.isEmpty() || !points.getLast().equals(point)) {
+            points.add(point);
+            if(!WorkPreview.fits(selection())) {
+                points.removeLast();
+                if(map.panel!=null)map.panel.screen.feedback(tr("works.tooLong"));
+                return false;
+            }
+        }
         return true;
     }
 
@@ -172,16 +209,30 @@ final class Drafting {
             if(part.blocked())mid(g,"!",x,y-4,RED);
             else box(g,x-1,y-1,3,3,part.bridge()?BLUE:part.junction()?SEA:GOLD);
         }
-        if(work==WorkPreview.Kind.AREA && points.size()==2) {
+        if(work==WorkOffer.Kind.AREA && points.size()==2) {
             int x=map.sx(points.getFirst().x()),y=map.sy(points.getFirst().z());
             int u=map.sx(points.getLast().x()),v=map.sy(points.getLast().z());
             frame(g,Math.min(x,u),Math.min(y,v),Math.abs(u-x)+1,Math.abs(v-y)+1,GOLD);
         }
+        if(work==WorkOffer.Kind.SECTOR && !points.isEmpty()) {
+            int depth=Grid.depth(map.chart.map.length());
+            int top=map.sy(points.getFirst().z()*depth);
+            int bottom=map.sy((points.getFirst().z()+1)*depth);
+            frame(g,map.sx(0),top,map.sx(map.chart.map.width())-map.sx(0),bottom-top,GOLD);
+        }
         int i=0;
         for(var point:points) {
+            if(work==WorkOffer.Kind.SECTOR)break;
             int x=map.sx(point.x()),y=map.sy(point.z());
             badge(g,x,y,6,INK,GOLD);
             mid(g,""+(++i),x,y-4,GOLD);
+        }
+        if(offer!=null && offer.blockedAt()!=null) {
+            int x=map.sx(offer.blockedAt().x()),y=map.sy(offer.blockedAt().z());
+            if(map.inside(x,y)) {
+                badge(g,x,y,6,INK,RED);
+                mid(g,"!",x,y-4,RED);
+            }
         }
     }
 
@@ -192,7 +243,8 @@ final class Drafting {
         if(work!=null) {
             if(key==1) {
                 if(points.isEmpty())stop();else points.removeLast();
-            } else drawing=markPoint(x,z,false) && work==WorkPreview.Kind.AREA;
+                if(points.isEmpty())debrisId="";
+            } else drawing=markPoint(x,z,false) && work==WorkOffer.Kind.AREA;
             return true;
         }
         quote=null;
@@ -214,7 +266,7 @@ final class Drafting {
     }
     boolean drag(double u,double v) {
         if(!drawing || !active)return false;
-        if(work==WorkPreview.Kind.AREA) {
+        if(work==WorkOffer.Kind.AREA) {
             if(map.inside(u,v) && !map.overOverview(u,v))markPoint(map.wx(u),map.wz(v),true);
             return true;
         }
@@ -350,7 +402,7 @@ final class Drafting {
         }
         if(work!=null) {
             var source=WorkPreview.current(board);
-            if(!active || source==null || !source.supports(work))stop();
+            if(!active || source==null || !source.supports(work) || map.survey()==null || map.survey().empty())stop();
             else showWork(g,source);
             return;
         }

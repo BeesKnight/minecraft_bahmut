@@ -23,6 +23,7 @@ import ru.lastbahmut.network.ArrivalLink;
 import ru.lastbahmut.client.arrival.ArrivalClient;
 import ru.lastbahmut.network.SurveyLink;
 import ru.lastbahmut.client.cartography.MapSurvey;
+import ru.lastbahmut.client.planning.WorkPreview;
 import ru.lastbahmut.client.desk.FrontHistory;
 import ru.lastbahmut.client.ui.ArrivalGate;
 import ru.lastbahmut.client.ui.FieldEvents;
@@ -287,6 +288,7 @@ public final class FrontClient {
         // Link dispatches receive, optional reply and optional notice in that order on the client thread.
         Link.reply = reply -> {
             events.reply(reply);
+            WorkPreview.reply(reply);
             if(arriving() || board==null || !board.campaignId().equals(reply.campaignId()))return;
             if(Minecraft.getInstance().screen instanceof RideScreen screen)screen.reply(reply);
         };
@@ -305,6 +307,7 @@ public final class FrontClient {
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> tick(Minecraft.getInstance()));
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             OrderWheel.reset();
+            WorkPreview.bind(null,null,null,null);
             FieldTarget.reset();
             discardActions();
             FrontHistory.clear();
@@ -526,6 +529,7 @@ public final class FrontClient {
     }
 
     private static void clearSession(Minecraft mc) {
+        WorkPreview.bind(null,null,null,null);
         events.reset();
         cancelInput(mc,true);
         SoloHud.clear();

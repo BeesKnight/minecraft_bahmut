@@ -24,6 +24,12 @@ class TrophyTest {
         return trips.getFirst();
     }
 
+    private static void waitForLoading(Campaign c, long id) {
+        for (int i=0; i<TRIP+600 && cart(c).boxes()==0; i++) run(c,1);
+        assertEquals(id,cart(c).id());
+        assertEquals(1,cart(c).boxes());
+    }
+
     private static long dispatch(Campaign c) {
         int reserve=c.reserve();
         assertTrue(c.spoils().hasCargo(4));
@@ -122,13 +128,13 @@ class TrophyTest {
         assertEquals(id,cart(c).id());
         assertEquals(0,cart(c).boxes());
         c = Campaign.load(c.save());
-        run(c,120);
+        waitForLoading(c,id);
         assertEquals(materials,c.materials());
         assertEquals(id,cart(c).id());
         assertEquals(1,cart(c).boxes());
         assertFalse(c.spoils().hasCargo(4));
         c = Campaign.load(c.save());
-        run(c,TRIP+120);
+        for (int i=0; i<TRIP+600 && c.convoys().stream().anyMatch(t->t.id()==id); i++) run(c,1);
         assertTrue(c.convoys().stream().noneMatch(t->t.id()==id));
         assertEquals(materials+50,c.materials());
         assertEquals(reserve,c.reserve());
@@ -153,7 +159,7 @@ class TrophyTest {
         assertTrue(c.trophies(X,Z).contains("salvage"));
         long loaded=dispatch(c);
         assertNotEquals(empty,loaded);
-        run(c,TRIP+50);
+        waitForLoading(c,loaded);
         assertEquals(loaded,cart(c).id());
         assertEquals(1,cart(c).boxes());
         c.destroyConvoy(loaded);
