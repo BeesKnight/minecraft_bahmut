@@ -12,8 +12,14 @@ import ru.lastbahmut.maps.BattleMap;
  * even when a later shift changes workshops or arrives at another store first. */
 public final class FirstDelivery {
     public enum Phase { PRODUCTION, WAITING, PICKUP, HAUL, RECEIVED, LOST }
+    public enum Motion { NONE, CALCULATING, NO_PATH, READY, ARRIVED }
     public record View(String site,Recipe type,Phase phase,int x,int z,long trip,int destination,
-                       int seconds,int freeAfter,String status) {}
+                       int seconds,int freeAfter,String status,Motion motion) {
+        public View(String site,Recipe type,Phase phase,int x,int z,long trip,int destination,
+                    int seconds,int freeAfter,String status) {
+            this(site,type,phase,x,z,trip,destination,seconds,freeAfter,status,Motion.NONE);
+        }
+    }
     private record Load(String site,long trip,Phase phase,int x,int z,int destination,int freeAfter) {}
     private final Map<Recipe,Load> shipments=new EnumMap<>(Recipe.class);
     private static final List<Recipe> LINE=List.of(Recipe.LUMBER,Recipe.FARM);
@@ -56,7 +62,7 @@ public final class FirstDelivery {
                         ?"Путь перекрыт":cart.eta()<0?"Прокладывает путь":cart.loaded() && cart.eta()==0?"Ждёт приёмки на складе":
                         !cart.loaded() && !ready.test(site)?"Погрузка под угрозой · нет доступа":"";
                 result.add(new View(site,type,cart.loaded()?Phase.HAUL:Phase.PICKUP,cart.x(),cart.z(),cart.id(),
-                        cart.destination(),cart.eta(),0,status));
+                        cart.destination(),cart.eta(),0,status,timber==null?Motion.NONE:Motion.valueOf(timber.status().name())));
             } else {
                 var point=map.point(site);
                 result.add(new View(site,type,p.waiting()>0?Phase.WAITING:Phase.PRODUCTION,point.x(),point.z(),

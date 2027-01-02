@@ -19,6 +19,7 @@ final class Views {
         List<String> jobs = new ArrayList<>();
         List<Mark> marks = new ArrayList<>();
         List<Long> squads = List.of();
+        Map<UUID,Long> visibleSquads=Map.of();
         var wagons=new ArrayList<Board.Load>();
         var cards=new LinkedHashMap<Long,List<String>>();
         var arrows=new ArrayList<Board.Arrow>();
@@ -165,7 +166,9 @@ final class Views {
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
             s.works.marks(marks,p.getBlockX(),p.getBlockZ(),m.campaign,workshop);
             var plotted = new HashSet<Long>();
-            for (var unit : c.units()) if (unit.human() && plotted.size()<40 && plotted.add(unit.squad()))
+            var units=c.units();
+            visibleSquads=InteractionSquads.visible(p,m,units);
+            for (var unit : units) if (unit.human() && plotted.size()<40 && plotted.add(unit.squad()))
                 marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff68cdec,"squad"));
             for (var cart : c.convoys().stream().filter(t->t.human()).limit(24).toList())
                 marks.add(new Mark((int)cart.x(),(int)cart.z(),"Обоз · "+cart.boxes()+" ящ.",0xffffc45d,"wagon"));
@@ -267,7 +270,11 @@ final class Views {
                 s.campaignId,member ? Stations.status(m,p) : "",
                 member && m.campaign!=null ? "Комплекты "+m.campaign.kits()+" · стрелы "+m.campaign.arrows()+
                     (me.basicKit?" · запасной меч":""):"",
-                member && m.campaign!=null && Classes.near(p,m),desk);
+                member && m.campaign!=null && Classes.near(p,m),desk,
+                member && Stations.broadcasting(m,p),member ? List.copyOf(me.events) : List.of(),visibleSquads,
+                member ? me.offers().publish(s.campaignId,s.revision,m.time(),
+                        enabled && !s.paused && !s.stalled && !p.isUsingItem()?transport.options():List.of(),
+                        (x,z)->(int)m.campaign.navigation().floor(x+.5,z+.5)) : List.of());
     }
     /** Reuse the recipient's board, including its fog-of-war and group assignment. */
     static String arrival(Board board) {

@@ -239,6 +239,17 @@ final class Orders {
             return translated("lobby.sent","Передано в эфир.");
         }
         if (!m.active() || s.paused) return translated("lobby.inactive","Операция не идёт.");
+        if (action.equals("offer")) {
+            if (a.length!=2 || me.needsRestore || player.isUsingItem() || player.isSpectator()
+                    || player.serverLevel()!=level || !player.isAlive() || m.campaign==null || s.stalled)
+                return translated("offer.refused","Посадка сейчас недоступна.");
+            var booking=me.offers().consume(java.util.UUID.fromString(a[1]),s.campaignId,s.revision,m.time());
+            if (booking.isEmpty())return translated("offer.expired","Выберите рейс заново.");
+            if (s.transport.aboard(player))return translated("offer.refused","Посадка сейчас недоступна.");
+            TransportService.command(level,player,m,booking.get().split(" "));
+            return s.transport.aboard(player)?translated("offer.boarded","Место занято. Вы в повозке.")
+                    : translated("offer.refused","Посадка сейчас недоступна.");
+        }
         return new Receipt(Status.REPLY,field(level,player,m,line,a,lead));
     }
 

@@ -32,6 +32,12 @@ final class Match extends SavedData {
         int sparePaper, spareMedicine, spareCharges;
         long rageEnd, nextRage;
         transient long aimedAt = -1;
+        private transient ru.lastbahmut.core.FieldOffers offers;
+        ru.lastbahmut.core.FieldOffers offers() {
+            if(offers==null) offers=new ru.lastbahmut.core.FieldOffers();
+            return offers;
+        }
+        List<ru.lastbahmut.api.Board.Event> events=new ArrayList<>();
         int kills, orders, falls;
         ru.lastbahmut.core.ReturnWatch returnWatch;
         Chronicle.Contribution service=new Chronicle.Contribution();
@@ -70,7 +76,7 @@ final class Match extends SavedData {
         boolean checkAttendance;
         boolean paused, mobs, broken, combat, backupClerk;
         MillScene.State scene = new MillScene.State();
-        long revision, generation;
+        long revision, generation, lastEvent;
         Map<Integer,Stations.Receiver> receivers=new HashMap<>();
         Map<String,Member> team = new LinkedHashMap<>();
         Map<String,Member> departed = new LinkedHashMap<>();
@@ -139,6 +145,10 @@ final class Match extends SavedData {
     }
     boolean active() { return s.phase == Phase.ACTIVE; }
     long time() { return mill != null ? mill.view().tick() : campaign == null ? 0 : campaign.ticks(); }
+    void event(Member recipient,ru.lastbahmut.api.Board.Kind kind,String key,String... args) {
+        if(recipient.events.size()>=16) recipient.events.removeFirst();
+        recipient.events.add(new ru.lastbahmut.api.Board.Event(++s.lastEvent,time(),kind,key,List.of(args)));
+    }
     void note(String text) {
         if (s.history.size() >= 12) s.history.removeFirst();
         s.history.add(text);

@@ -1,4 +1,8 @@
 {
+  "lastbahmut.06.offer.refused": "Boarding unavailable.",
+  "lastbahmut.06.offer.expired": "Select the journey again.",
+  "lastbahmut.06.offer.boarded": "You are aboard.",
+  "lastbahmut.06.event.order": "Order accepted.",
   "lastbahmut.06.radio.release_voice": "Radio · Release push-to-talk",
   "lastbahmut.06.radio.ended": "Radio · Transmission ended",
   "lastbahmut.06.radio.release_key": "Radio · Release %s",
