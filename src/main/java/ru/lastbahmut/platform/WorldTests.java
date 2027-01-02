@@ -894,8 +894,7 @@ public final class WorldTests {
             }
             test.assertTrue(found==1,"Missing or duplicated "+tag+" at the fort");
         }
-        var cab=Views.forPlayer(chief,m).field().transport().options().stream()
-                .filter(o->o.action().equals("ride front -1")).findFirst().orElseThrow();
+        var cab=readyRide(m,chief,"ride front -1");
         test.assertTrue(cab.enabled() && cab.destinationX()==500 && cab.destinationZ()==410,"No ride to the turn");
         String boarded=Orders.execute(world,chief,m,cab.action());
         test.assertTrue(TransportService.mounted(chief),"Could not board the preparation wagon: "+boarded);
@@ -1031,6 +1030,18 @@ public final class WorldTests {
         System.out.println("LB-COURTYARD PASS closed outside + inside pad + pause + reload");
     }
 
+    /** Poll the same read-only preview while the terrain search yields between slices. */
+    private static ru.lastbahmut.api.TransportView.Option readyRide(Match m,
+            net.minecraft.server.level.ServerPlayer rider,String action) {
+        var options=TransportService.view(m,rider).options();
+        for(int i=0;i<64;i++) {
+            for(var option:options) if(option.enabled() && option.action().startsWith(action))return option;
+            m.campaign.navigation().advance();
+            options=TransportService.view(m,rider).options();
+        }
+        throw new IllegalStateException("No enabled "+action+" at "+rider.position()+" after 64 polls: "+options);
+    }
+
     private static void winterTrip(GameTestHelper test) {
         var world=test.getLevel();
         var player=passenger(test,"Passenger");
@@ -1067,7 +1078,7 @@ public final class WorldTests {
         Orders.execute(world,player,m,"ride front");
         test.assertTrue(!m.s.transport.aboard(player),"Passenger escaped the middle of a hit");
         player.hurtTime=0;
-        var offered=TransportService.view(m,player).options().stream().filter(o->o.action().startsWith("ride front ")).findFirst().orElseThrow();
+        var offered=readyRide(m,player,"ride front ");
         test.assertTrue(!offered.terms().isEmpty() && Orders.execute(world,player,m,offered.booking()+"/old").startsWith("Рейс изменился")
                 && !m.s.transport.aboard(player),"Stale ride terms accepted");
         var msg=Orders.execute(world,player,m,offered.booking());
@@ -1160,6 +1171,7 @@ public final class WorldTests {
         shot.setOwner(rider);
         var bow=new ItemStack(Items.BOW);
         var glass=new ItemStack(Items.SPYGLASS);
+        readyRide(m,rider,"ride front ");
         String action=Orders.execute(world,rider,m,"ride front");
         test.assertTrue(TransportService.mounted(rider),"No protected seat: "+action);
         for(int i=0;i<2;i++) {
@@ -1212,6 +1224,7 @@ public final class WorldTests {
         test.assertTrue(ready.guns().getFirst().staffed() && ru.lastbahmut.siege.FireSafety.near(ready.allies(),x,z,2),
                 "Missing crew or friendly fire warning");
         rider.setPos(x+4.5,64,z+.5);
+        readyRide(m,rider,"ride squad "+squad+" -1");
         var seats=Orders.execute(world,rider,m,"ride squad "+squad+" -1");
         test.assertTrue(TransportService.mounted(rider) && guards.stream().allMatch(m.s.transport::embarked)
                 && rider.distanceToSqr(x+.5,64,z+.5)<36 && !m.s.works.workshop(rider,m).guns().getFirst().staffed(),
@@ -1287,8 +1300,7 @@ public final class WorldTests {
         long squad=m.campaign.squads(Match.id(rider)).getFirst();
         var squadIds=m.campaign.units().stream().filter(u->u.squad()==squad).map(Campaign.Unit::id).toList();
         squadIds.stream().skip(6).forEach(m.campaign::killed);
-        var offer=TransportService.view(m,rider).options().stream()
-                .filter(o->o.action().startsWith("ride squad "+squad+" ")).findFirst().orElseThrow();
+        var offer=readyRide(m,rider,"ride squad "+squad+" ");
         test.assertTrue(offer.enabled() && offer.detail().contains("6 едут · 2 ранены"),"Escort: "+offer.detail());
         Orders.execute(world,rider,m,offer.action());
         test.assertTrue(m.s.transport.aboard(rider) && squadIds.stream().filter(m.s.transport::embarked).count()==6,
@@ -1429,8 +1441,7 @@ public final class WorldTests {
                 && wounded.injury.care.helper()==null,"Stale soldier ID silently changed patients");
         var carry=Medics.prompt(world,second,m).carryCommand();
         Orders.execute(world,second,m,carry);
-        var ward=TransportService.view(m,second).options().stream()
-                .filter(o->o.action().equals("ride aid hospital "+Match.id(patient))).findFirst().orElseThrow();
+        var ward=readyRide(m,second,"ride aid hospital "+Match.id(patient));
         test.assertTrue(ward.enabled() && ward.detail().contains("койки 6"),"Missing ambulance capacity: "+ward.detail());
         // A ward can fill after the route was shown, before the carrier confirms the ride.
         var admissions=m.campaign.units().stream().filter(Campaign.Unit::human).limit(6).map(Campaign.Unit::id).toList();
