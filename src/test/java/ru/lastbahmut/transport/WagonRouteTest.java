@@ -75,14 +75,42 @@ final class WagonRouteTest {
             }
         };
         var first = new PassengerRoad(MAP,500.5,100.5,true,false,k->k<3,k->k>=3,0,(a,b)->true,pending);
-        assertTrue(first.calculating());
         assertEquals(-1,first.front(null,4));
+        assertTrue(first.calculating());
         assertNull(first.route(first.stop(4)));
         pending.waiting = false;
         var ready = new PassengerRoad(MAP,500.5,100.5,true,false,k->k<3,k->k>=3,0,(a,b)->true,pending);
         assertEquals(4,ready.front(null,4));
         assertFalse(ready.calculating());
         assertNotNull(ready.route(ready.stop(4)));
+    }
+
+    @Test void neighbouringFordDoesNotWaitForSearchesAtUnrelatedPosts() {
+        var start = new Stop(140.5,2195.5);
+        var end = new Stop(140.5,2695.5);
+        var network = new Roads() {
+            int calls;
+            boolean waiting;
+            @Override public boolean calculating() { return waiting; }
+            @Override public List<Segment> fastest(Stop from, Stop to, long tick, Profile profile) {
+                calls++;
+                waiting = !to.equals(end);
+                if (waiting) return List.of();
+                return List.of(new Segment(new Point(end.x(),64,end.z()),603));
+            }
+        };
+        var road = new PassengerRoad(MAP,start.x(),start.z(),true,false,k->true,k->false,0,(a,b)->true,network);
+        assertEquals(0,network.calls);
+        assertNull(road.route(road.stop(28)));
+        assertTrue(road.pending());
+        var route = road.route(end);
+        assertNotNull(route);
+        assertTrue(route.ford());
+        assertEquals(603,route.ticks());
+        assertFalse(road.pending());
+        assertTrue(road.calculating());
+        assertSame(route,road.route(end));
+        assertEquals(2,network.calls);
     }
 
     @Test void coachFacesTheFirstTurnBeforeBoardingAndKeepsThatHeadingOnDeparture() {

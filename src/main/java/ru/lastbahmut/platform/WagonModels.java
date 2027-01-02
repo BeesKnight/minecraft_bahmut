@@ -107,7 +107,7 @@ final class WagonModels {
 
     void hamlet(ServerLevel level,ru.lastbahmut.evacuation.Hamlet event,double nearest) {
         var cart=carts.computeIfAbsent("hamlet",key->new Cart(true));
-        cart.update(level,campaign(level,event.x(),event.z(),event.yaw()),nearest,Kind.FREIGHT,
+        cart.update(level,CarriageScene.frame(level,event.x(),event.y(),event.z(),event.yaw()),nearest,Kind.FREIGHT,
                 event.passengers(),event.boxes(),0,label("hamlet",event.boxes(),event.passengers()),false);
         if(cart.horse!=null)cart.horse.addTag("lb.hamlet");
     }
@@ -120,7 +120,7 @@ final class WagonModels {
         }
         var cart=carts.computeIfAbsent("works",k->new Cart(false));
         int boxes=Math.ceilDiv(wagon.load(),4);
-        cart.update(level,campaign(level,wagon.x(),wagon.z(),wagon.yaw()),nearest,Kind.FREIGHT,
+        cart.update(level,CarriageScene.frame(level,wagon.x(),wagon.y(),wagon.z(),wagon.yaw()),nearest,Kind.FREIGHT,
                 0,boxes,0,label("construction",wagon.passengers(),boxes),false);
         cart.boarding(level,"lbRide",wagon.passengerVehicle().id());
     }
@@ -129,8 +129,13 @@ final class WagonModels {
                     Map<String,PassengerTrip> rides) {
         Set<String> seen=new HashSet<>();
         Map<Long,Transport> freight=new HashMap<>();
-        if(!wagons.isEmpty())
+        Map<Long,Long> drivers=new HashMap<>();
+        if(!wagons.isEmpty()) {
             for(var trip:m.campaign.logistics().trips())freight.put(trip.id(),trip.type());
+            m.campaign.driverTrips().forEach((person,trip)->{
+                if(trip>0)drivers.merge(trip,person,Math::min);
+            });
+        }
         for(var v:wagons) {
             if(v.id()<=0 || freight.get(v.id())==Transport.TRAIN)continue;
             Entity pack=m.actors.mule(v.id());
@@ -142,7 +147,9 @@ final class WagonModels {
             var cart=carts.computeIfAbsent(key,k->new Cart(false));
             cart.mule=pack;
             Kind kind=freight.get(v.id())==Transport.SLED?Kind.SLED:Kind.FREIGHT;
-            cart.update(level,campaign(level,m,v.x(),v.z(),v.yaw()),nearest,kind,0,v.boxes(),0,null,false);
+            cart.update(level,CarriageScene.frame(level,v.x(),v.y(),v.z(),v.yaw()),nearest,kind,0,v.boxes(),0,null,false);
+            var driver=drivers.get(v.id());
+            if(driver!=null)cart.identify(-1,new Convoy.Crew(driver,Convoy.Role.DRIVER));
             if(!pack.getTags().contains(Actors.ENEMY))cart.boarding(level,"lbRide",v.id());
             else cart.hideBoarding();
         }
@@ -157,7 +164,7 @@ final class WagonModels {
             int guards=0;
             while(guards<r.guards().size() && guards<6 && !r.occupied(LAST_SEAT-guards))guards++;
             cart.humanDriver=r.seats().driver()!=null;
-            cart.update(level,campaign(level,m,r.x(),r.z(),r.yaw()),nearest,
+            cart.update(level,CarriageScene.frame(level,r.x(),r.y(),r.z(),r.yaw()),nearest,
                     r.ambulance()?Kind.MEDICAL:Kind.PASSENGER,r.ambulance()?1:0,0,guards,
                     guards==0?null:label("passenger",r.guards().size()),false);
             if(!r.ambulance())cart.boarding(level,"lbPassenger",r.id());

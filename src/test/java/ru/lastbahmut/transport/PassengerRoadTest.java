@@ -201,8 +201,8 @@ class PassengerRoadTest {
 
     @Test void aSurroundedWagonLosesItsProtectionWithoutSkippingTheCordon() {
         var nav=new Navigation(MAP);
-        var ride=PassengerTrip.board(new PassengerTrip.Vehicle(88,"Попутка","",X,Z,X,695.5,0,1,.6),List.of(4L),-15);
-        var live=new PassengerTrip.Vehicle(88,"Попутка","",X,Z+.6,X,695.5,0,1,.6);
+        var ride=PassengerTrip.board(new PassengerTrip.Vehicle(88,"Попутка","",X,64,Z,X,695.5,0,1,.6),List.of(4L),-15);
+        var live=new PassengerTrip.Vehicle(88,"Попутка","",X,64,Z+.6,X,695.5,0,1,.6);
         assertEquals(Result.THREAT,ride.advance(MAP,nav,true,live,(x,z)->true,(x,z)->z>Z));
         assertEquals(Result.THREAT,ride.advance(MAP,nav,true,live,(x,z)->true,(x,z)->false));
         var stops=ride.exits(MAP,nav,(x,z)->true,(x,z)->false);

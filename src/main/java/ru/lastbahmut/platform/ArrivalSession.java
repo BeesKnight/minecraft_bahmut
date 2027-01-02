@@ -2,6 +2,7 @@ package ru.lastbahmut.platform;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
@@ -14,7 +15,9 @@ import ru.lastbahmut.arrival.session.Reinforcements;
 import ru.lastbahmut.arrival.session.Reinforcements.Group;
 import ru.lastbahmut.arrival.session.Reinforcements.Offer;
 import ru.lastbahmut.arrival.session.Reinforcements.Terms;
+import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.maps.BattleMap.Point;
+import ru.lastbahmut.transport.TripText;
 
 import java.util.List;
 import java.util.UUID;
@@ -254,7 +257,35 @@ final class ArrivalSession {
         if (m.campaign != null) Classes.reissue(p, m, member);
         Participants.capture(p, member);
         roll.complete(id);
+        if (m.campaign != null) brief(p, m.campaign);
         return "";
+    }
+
+    /** Read the new member's own wing only after the roster has assigned it. */
+    private static void brief(ServerPlayer player, Campaign campaign) {
+        var brief = campaign.arrivalBrief(Match.id(player));
+        if (brief == null) return;
+        var target = brief.target();
+        var opening = campaign.openingBattle();
+        boolean yard = opening != null && opening.active();
+        Component objective;
+        if (yard) objective = Component.translatable("lastbahmut.04.solo.yard");
+        else if (target.index() < 0) objective = Component.translatable(PREFIX + "sergeant");
+        else {
+            var language = TripText.forLanguage(player.clientInformation().language());
+            objective = Component.literal(language.destination(target.index()));
+        }
+        player.sendSystemMessage(Component.translatable(PREFIX + "brief",
+                brief.wing(), objective, target.x(), target.z()));
+        if (brief.vacancies().isEmpty()) return;
+        String phase = yard ? "yard" : campaign.preparationLeft() > 0 ? "preparation" :
+                campaign.friendlyAt(target.x(), target.z()) ? "defence" : "assault";
+        var duties = Component.empty();
+        for (int vacancy : brief.vacancies()) {
+            if (!duties.getSiblings().isEmpty()) duties.append(" · ");
+            duties.append(Component.translatable("lastbahmut.04.duty." + phase + "." + vacancy));
+        }
+        player.sendSystemMessage(Component.translatable(PREFIX + "vacancies", duties));
     }
 
     private static boolean supported(ServerLevel level, ServerPlayer p, Participants.FieldState saved) {

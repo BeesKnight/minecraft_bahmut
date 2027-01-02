@@ -566,7 +566,7 @@ public final class Convoys {
             if (t.timber!=null) yaw=t.timber.view(t.x,t.z).yaw();
             else if(t.haul.y()!=0)yaw=t.haul.yaw();
             result.add(new ru.lastbahmut.transport.PassengerTrip.Vehicle(t.id,"Обоз №"+t.id,label(t),
-                    t.x,t.z,end.x,end.z,yaw,t.boxes(),t.timber!=null?TimberRoute.CART.road():t.boxes()>20?.2:.3));
+                    t.x,t.height(navigation),t.z,end.x,end.z,yaw,t.boxes(),t.timber!=null?TimberRoute.CART.road():t.boxes()>20?.2:.3));
         }
         if(network!=null)network.freight().passengers(result,navigation);
         return result;
