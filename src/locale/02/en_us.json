@@ -288,6 +288,7 @@
   "lastbahmut.02.transport.space": "Not enough space for a wagon. Find a wider road.",
   "lastbahmut.02.transport.squad": "%s aboard · %s wounded",
   "lastbahmut.02.transport.squad_alone": "To squad · no escort",
+  "lastbahmut.02.transport.stop_first": "Stop the wagon on safe ground first.",
   "lastbahmut.02.transport.stop": "Halt",
   "lastbahmut.02.transport.storm": "blizzard +%s s",
   "lastbahmut.02.transport.stuck": "Road blocked · waiting for passage",

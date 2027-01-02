@@ -288,6 +288,7 @@
   "lastbahmut.02.transport.space": "Не хватает места для повозки. Выйдите на широкую дорогу.",
   "lastbahmut.02.transport.squad": "%s едут · %s ранены",
   "lastbahmut.02.transport.squad_alone": "К отряду · без охранения",
+  "lastbahmut.02.transport.stop_first": "Сначала останови повозку на безопасном участке.",
   "lastbahmut.02.transport.stop": "Остановить",
   "lastbahmut.02.transport.storm": "метель +%s с",
   "lastbahmut.02.transport.stuck": "Путь перекрыт · ждём проезда",

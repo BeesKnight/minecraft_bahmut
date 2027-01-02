@@ -50,7 +50,7 @@ final class ArrivalSession {
         ServerLevel station = p.serverLevel().getServer().getLevel(ArrivalStation.STATION);
         if (station == null) return false;
         ArrivalStation.ensure(station);
-        BlockPos at = ArrivalStation.spawn(Math.floorMod(slot, Contract.CAPACITY));
+        BlockPos at = null;
         for (int i = 0; i < Contract.CAPACITY; i++) {
             BlockPos candidate = ArrivalStation.spawn(Math.floorMod(slot + i, Contract.CAPACITY));
             if (station.players().stream().noneMatch(other -> other != p
@@ -59,6 +59,7 @@ final class ArrivalSession {
                 break;
             }
         }
+        if (at == null) return false;
         boolean fresh = !Participants.enrolled(p);
         Participants.preserve(p);
         Participants.scene(p, false);

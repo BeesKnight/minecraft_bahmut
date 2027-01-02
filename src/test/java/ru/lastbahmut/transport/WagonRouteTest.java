@@ -68,6 +68,18 @@ final class WagonRouteTest {
         for(int i=115;i<285;i++)assertEquals(i==284?Result.ARRIVED:Result.MOVING,tick(ride,i,true));
     }
 
+    @Test void blockedTailOrHarnessCannotMoveTheCoachOrConsumeJourneyTime() {
+        var trip = ride();
+        for (int tick = 0; tick < 10; tick++) {
+            double before = trip.z();
+            double obstruction = before + .25 + (tick % 2 == 0 ? -1.9 : 4.3);
+            assertEquals(Result.MOVING, trip.advance(MAP,nav,true,null,
+                    (x,z) -> Math.abs(z-obstruction) > .01, (x,z) -> true,tick,roads));
+            assertEquals(before,trip.z());
+            assertEquals(440,trip.remainingTicks(tick));
+        }
+    }
+
     @Test void alternateRoadCannotCrossHostileLineOrAcceleratePastVehicleLimit() {
         assertNull(roads.plan(START,List.of(END),200,(a,b)->false));
         var ride=ride();

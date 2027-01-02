@@ -16,6 +16,8 @@ public final class PassengerTrip {
     public record Stop(double x,double z) {}
     public enum Result { MOVING, ARRIVED, MISSING, BLOCKED, BRIDGE, EXIT, THREAT }
     public static final double SPEED=.83;
+    private static final double[] TAIL = {-1.9};
+    private static final double[] FULL_LENGTH = {-1.9, 2.7, 4.3};
     private PassengerSeats seats;
     private WagonRoute.Plan plan;
     private int progress,elapsed;
@@ -110,9 +112,21 @@ public final class PassengerTrip {
     public long id(){return pathId;}
     public PassengerSeats seats(){return seats;}
     public boolean occupied(int slot){return seats.occupied(slot);}
+    /** The coach seats seven plus the driver. An escort retains its physical seats. */
+    public int freeSeats() {
+        return vehicle == 0 && !ambulance() ? Math.min(seats.free(), Math.max(0, 7 - guards.size() - seats.size()))
+                : seats.free();
+    }
+
+    public boolean canBoard() {
+        return !leaving && freeSeats() > 0 && (vehicle != 0 || !ambulance());
+    }
     public int occupants(){return seats.size();}
     public boolean ambulance(){return seats.owner()==PassengerSeats.Owner.MEDICAL;}
     public boolean stopped(){return !movedLastTick;}
+    public boolean stopped(long tick) {
+        return stopped() && (!seats.manual() || seats.throttle(tick) == 0 && seats.turn(tick) == 0);
+    }
     public long vehicle(){return vehicle;}
     private void install(WagonRoute.Plan route) {
         plan=route;
@@ -226,13 +240,14 @@ public final class PassengerTrip {
             var route=terrain.plan(new Stop(x,z),List.of(destination()),tick,(a,end)->true);
             if(!reroute(route))return ++stalled>60?Result.BLOCKED:Result.MOVING;
         }
+        Stop nextDestination = null;
         if(vehicle!=0) {
             if(live==null || live.id!=vehicle || Math.hypot(live.x-x,live.z-z)>3)return Result.MISSING;
             nx=live.x;nz=live.z;
             // Do not be taken on a return leg when the driver unloads and turns around.
             if(Math.hypot(x-destination().x,z-destination().z)<5 &&
                     Math.hypot(live.endX-destination().x,live.endZ-destination().z)>6)return Result.ARRIVED;
-            path=List.of(new Stop(live.endX,live.endZ));
+            nextDestination = new Stop(live.endX, live.endZ);
         } else if(seats.manual()) {
             double throttle=seats.throttle(tick);
             if(throttle==0)return Result.MOVING;
@@ -278,13 +293,25 @@ public final class PassengerTrip {
             if(!passable.test(a,bz) || Math.abs(nav.floor(a,bz)-nav.floor(nx,nz))>1)
                 return vehicle==0 && ++stalled<=60?Result.MOVING:Result.BLOCKED;
         }
+        // Include the tail and the harness in the sweep. A rejected frame must
+        // leave the previous dispatch and all its passengers at the same point.
+        // Older map junctions describe a stopping point for the front bench.
+        // On a graded route the complete vehicle must fit beyond that point.
+        double[] limits = terrain == null ? TAIL : FULL_LENGTH;
+        for (double offset : limits) {
+            double a = nx - sin * offset, bz = nz + cos * offset;
+            if (!safeRoad.test(a, bz)) return Result.THREAT;
+            if (!passable.test(a, bz) || Math.abs(nav.floor(a,bz) - nav.floor(nx,nz)) > 1)
+                return vehicle == 0 && ++stalled <= 60 ? Result.MOVING : Result.BLOCKED;
+        }
+        if (nextDestination != null) path = List.of(nextDestination);
         movedLastTick=moved;
         if(moved) {
             yaw=heading;
             stalled=0;
         } else stalled++;
         x=nx;z=nz;
-        if(!crossing(map,x,z) && nav.free(x,z)) {safeX=x;safeZ=z;}
+        if(!crossing(map,x,z) && nav.free(x,z) && safeRoad.test(x,z)) {safeX=x;safeZ=z;}
         if(seats.manual()) {
             if(plan!=null || path.size()>1)invalidateRoute();
             return Math.hypot(x-destination().x,z-destination().z)<.95?Result.ARRIVED:Result.MOVING;
@@ -337,9 +364,14 @@ public final class PassengerTrip {
                 if(stops.size()>=guards.size()+1)return stops;
             }
         if(!stops.isEmpty())return stops;
-        // If surrounded, drop protection at the last traversed bank instead of advancing
-        // through a cordon in search of a safe shoulder.
-        boolean surrounded=!safeRoad.test(safeX,safeZ);
+        // A cordon that closes around a vehicle must not grant invulnerability.
+        // Only the exact last bank may be used, never a point beyond that line.
+        if (!safeRoad.test(safeX, safeZ)) {
+            var last = new Stop(Math.floor(safeX)+.5, Math.floor(safeZ)+.5);
+            if (inside(map,last.x,last.z) && !crossing(map,last.x,last.z) && nav.free(last.x,last.z)
+                    && clear.test(last.x,last.z)) return List.of(last);
+            return List.of();
+        }
         // Even a completely blocked berth must never put the party in a wall, river or crater.
         // Widen the search only around the last bank which the moving wagon actually traversed.
         for(int radius=0;radius<=16;radius++)for(int dx2=-radius;dx2<=radius;dx2++)
@@ -347,11 +379,7 @@ public final class PassengerTrip {
                 if(Math.max(Math.abs(dx2),Math.abs(dz2))!=radius)continue;
                 double a=Math.floor(safeX)+dx2+.5,b=Math.floor(safeZ)+dz2+.5;
                 if(!inside(map,a,b) || crossing(map,a,b) || !nav.free(a,b) || Math.abs(nav.floor(a,b)-nav.floor(u,v))>1
-                        || !clear.test(a,b) || !surrounded && !safeRoad.test(a,b))continue;
-                if(surrounded) {
-                    if(radius!=0)continue;
-                    return List.of(new Stop(a,b));
-                }
+                        || !clear.test(a,b) || !safeRoad.test(a,b))continue;
                 if(!nav.clear(safeX,safeZ,a,b) || !safeSegment(safeX,safeZ,a,b,safeRoad))continue;
                 stops.add(new Stop(a,b));
                 if(stops.size()>=guards.size()+1)return stops;

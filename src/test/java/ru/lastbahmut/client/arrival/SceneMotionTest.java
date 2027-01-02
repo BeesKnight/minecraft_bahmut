@@ -26,6 +26,17 @@ class SceneMotionTest {
         assertFalse(motion.moving());
     }
 
+    @Test void delayedPacketsCannotReopenAnEarlierDepartureOrRecovery() {
+        var motion = new SceneMotion();
+        motion.accept(frame(120, true), 0);
+        motion.accept(new ArrivalFrame(77, 120, true, false, true, true, 2, false), 20);
+        assertFalse(motion.accept(frame(120, true), 40));
+        assertTrue(motion.moving());
+        motion.accept(new ArrivalFrame(78, 4, false, false, false, true, 1, false), 60);
+        assertFalse(motion.accept(frame(900, false), 80));
+        assertEquals(4, motion.tick(80));
+    }
+
     @Test void quietCameraOnRequestAtStopsAndInTheShortScene() {
         var motion = new SceneMotion();
         motion.accept(frame(754, false), 0);

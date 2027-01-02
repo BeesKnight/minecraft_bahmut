@@ -98,7 +98,7 @@ public final class PassengerSeats {
                 case LEFT -> steer=-1;
                 case RIGHT -> steer=1;
                 case RELEASE,AUTO -> {
-                    if(!stopped || !safe)return false;
+                    if(!stopped || !safe || throttle(tick) != 0 || turn(tick) != 0)return false;
                     automatic();
                     manual=action==Control.RELEASE;
                 }

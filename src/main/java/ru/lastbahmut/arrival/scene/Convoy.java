@@ -71,6 +71,8 @@ public final class Convoy {
         List<Point> yard();
         boolean safe(Point point);
         boolean accept(Delivery delivery);
+        /** Persist the completed frame before its one-shot effects reach any recipient. */
+        default void beforeCue(Cue cue) {}
         void cue(Cue cue, Set<UUID> present);
     }
 
@@ -217,19 +219,24 @@ public final class Convoy {
         waitTicks = 0;
         tick = next;
         if (full) switch (tick) {
-            case 286, 373, 514 -> world.cue(Cue.CANNON, present);
-            case BLAST -> world.cue(Cue.BURST, present);
-            case BLAST+2 -> world.cue(Cue.THUNDER, present);
-            case ORDER -> world.cue(Cue.RADIO, present);
+            case 286, 373, 514 -> emit(world, Cue.CANNON, present);
+            case BLAST -> emit(world, Cue.BURST, present);
+            case BLAST+2 -> emit(world, Cue.THUNDER, present);
+            case ORDER -> emit(world, Cue.RADIO, present);
         }
     }
 
-    private void hold(World world, Set<UUID> present) {
-        if (++waitTicks == 1) world.cue(Cue.WAIT, present);
-        if (blocked()) world.cue(Cue.BLOCKED, present);
+    private static void emit(World world, Cue cue, Set<UUID> present) {
+        world.beforeCue(cue);
+        world.cue(cue, present);
     }
 
-    private static boolean separate(List<Point> positions, Point candidate) {
+    private void hold(World world, Set<UUID> present) {
+        if (++waitTicks == 1) emit(world, Cue.WAIT, present);
+        if (blocked()) emit(world, Cue.BLOCKED, present);
+    }
+
+    static boolean separate(List<Point> positions, Point candidate) {
         return positions.stream().noneMatch(q ->
                 Math.hypot(q.x()-candidate.x(), q.z()-candidate.z()) < .9);
     }

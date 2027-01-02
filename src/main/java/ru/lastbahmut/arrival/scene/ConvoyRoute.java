@@ -1,5 +1,6 @@
 package ru.lastbahmut.arrival.scene;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -54,6 +55,31 @@ public final class ConvoyRoute {
 
     public List<Point> yard() { return yard; }
     public double length() { return length.length == 0 ? 0 : length[length.length-1]; }
+
+    /** Count the same distinct landing positions that the final handover can reserve. */
+    public int capacity() {
+        var places = new ArrayList<Point>();
+        for (var candidate : yard) {
+            if (Convoy.separate(places, candidate)) places.add(candidate);
+        }
+        return places.size();
+    }
+
+    /** Test the geometry before charging the reserve. The platform rechecks the live blocks. */
+    public boolean fits(int wagons) {
+        if (wagons < 1 || length() < SPACING * (wagons - 1) + 32) return false;
+        // A folded road can place two carts on top of one another despite adequate arc length.
+        for (double head = SPACING * (wagons-1); head <= length(); head += 1) {
+            for (int i = 0; i < wagons; i++) {
+                Point a = point(head - i * SPACING);
+                for (int j = 0; j < i; j++) {
+                    Point b = point(head - j * SPACING);
+                    if (Math.hypot(a.x - b.x, a.z - b.z) < 6.6) return false;
+                }
+            }
+        }
+        return true;
+    }
 
     public Point point(double distance) {
         if (distance <= 0) return road.getFirst();

@@ -15,8 +15,10 @@ final class SceneMotion {
     void reset() { frame = null; }
 
     boolean accept(ArrivalFrame next, long now) {
+        if (frame != null && next.departure() < frame.departure()) return false;
         if (frame != null && frame.departure() == next.departure()) {
-            if (next.tick() < frame.tick() || !frame.active() && next.active()) return false;
+            if (next.version() < frame.version() || next.tick() < frame.tick()
+                    || !frame.active() && next.active()) return false;
             if (frame.equals(next)) return false;
             from = tick(now);
             duration = (int)Math.round(50 * (next.tick() - from));

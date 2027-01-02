@@ -40,6 +40,7 @@ public final class ArrivalScene implements Convoy.World {
             Comparator.comparingLong(ChunkPos::toLong), 80);
     private final Convoy convoy;
     private final Front front;
+    private final Runnable saveBeforeCue;
     private final CarriageScene carts = new CarriageScene();
     private final ArrivalSceneDecor decor = new ArrivalSceneDecor();
     private final Map<UUID,ServerPlayer> present = new LinkedHashMap<>();
@@ -48,6 +49,11 @@ public final class ArrivalScene implements Convoy.World {
     private boolean projected;
 
     public ArrivalScene(Convoy convoy, Front front) {
+        this(convoy, front, () -> {});
+    }
+
+    ArrivalScene(Convoy convoy, Front front, Runnable saveBeforeCue) {
+        this.saveBeforeCue = saveBeforeCue;
         this.convoy = convoy;
         this.front = front;
     }
@@ -214,7 +220,7 @@ public final class ArrivalScene implements Convoy.World {
         // Survey both ruts on the same deck. A half-slab rise is negotiable, a
         // full step, excessive crossfall or a hole under the bench is not.
         double previous = Double.NaN;
-        for (double offset = -1.5; offset <= 4; offset += .75) {
+        for (double offset = -1.9; offset <= 4.31; offset += .775) {
             double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
             for (double side = -.8; side <= .8; side += .8) {
                 var p = pose.offset(side, offset);
@@ -244,6 +250,10 @@ public final class ArrivalScene implements Convoy.World {
                 || spot.is(Blocks.FIRE) || spot.is(Blocks.SOUL_FIRE)) return false;
         var box = new AABB(p.x()-.35,p.y()+.01,p.z()-.35,p.x()+.35,p.y()+2,p.z()+.35);
         return level.noCollision(box) && !level.containsAnyLiquid(box);
+    }
+
+    @Override public void beforeCue(Convoy.Cue cue) {
+        if (cue != Convoy.Cue.WAIT) saveBeforeCue.run();
     }
 
     @Override public void cue(Convoy.Cue cue, Set<UUID> recipients) {
