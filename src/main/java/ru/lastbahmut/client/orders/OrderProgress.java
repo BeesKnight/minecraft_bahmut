@@ -19,7 +19,7 @@ public final class OrderProgress {
         }
 
         public String location() {
-            return Texts.get("orders.location",(int)Math.floor(x),(int)Math.floor(y),(int)Math.floor(z));
+            return Texts.get(progress==Progress.BLOCKED?"orders.obstacle":"orders.location",(int)Math.floor(x),(int)Math.floor(y),(int)Math.floor(z));
         }
 
         public String reason() {
@@ -37,10 +37,10 @@ public final class OrderProgress {
     }
 
     /** Called with the statuses belonging to this snapshot, on the client thread. */
-    public void bind(Board incoming,List<Status> snapshot) {
+    public void bind(Board incoming,Map<Long,Long> squadRevisions,List<Status> snapshot) {
         clear();
         if(incoming==null || !incoming.member() || !incoming.phase().equals("ACTIVE"))return;
-        statuses=select(incoming.revision(),Set.copyOf(incoming.squads()),snapshot);
+        statuses=select(Set.copyOf(incoming.squads()),squadRevisions,snapshot);
         frame=incoming;
     }
 
@@ -48,11 +48,12 @@ public final class OrderProgress {
         return current==frame?statuses.get(squad):null;
     }
 
-    static Map<Long,Status> select(long revision,Set<Long> owned,List<Status> snapshot) {
+    static Map<Long,Status> select(Set<Long> owned,Map<Long,Long> squadRevisions,List<Status> snapshot) {
         var result=new HashMap<Long,Status>();
         var ambiguous=new java.util.HashSet<Long>();
         for(var status:snapshot) {
-            if(status.squad<=0 || status.revision!=revision || !owned.contains(status.squad)
+            if(status.squad<=0 || !owned.contains(status.squad)
+                    || !Long.valueOf(status.revision).equals(squadRevisions.get(status.squad))
                     || status.progress==null || status.reasonKey==null || status.total<0
                     || status.arrived<0 || status.arrived>status.total
                     || !Double.isFinite(status.x) || !Double.isFinite(status.y) || !Double.isFinite(status.z))continue;

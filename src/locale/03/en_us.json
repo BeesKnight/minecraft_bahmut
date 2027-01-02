@@ -869,6 +869,7 @@
   "lastbahmut.03.orders.people": "In ranks · %s/%s",
   "lastbahmut.03.orders.player": "To you",
   "lastbahmut.03.orders.preview": "Preview · %s",
+  "lastbahmut.03.orders.obstacle": "Obstacle · X %s   Y %s   Z %s",
   "lastbahmut.03.orders.progress.accepted": "Order accepted · %s/%s",
   "lastbahmut.03.orders.progress.advancing": "En route · %s/%s",
   "lastbahmut.03.orders.progress.blocked": "Route blocked · %s/%s",

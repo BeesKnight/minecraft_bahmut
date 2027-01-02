@@ -869,6 +869,7 @@
   "lastbahmut.03.orders.people": "В строю · %s/%s",
   "lastbahmut.03.orders.player": "К вам",
   "lastbahmut.03.orders.preview": "Схема · %s",
+  "lastbahmut.03.orders.obstacle": "Препятствие · X %s   Y %s   Z %s",
   "lastbahmut.03.orders.progress.accepted": "Приказ принят · %s/%s",
   "lastbahmut.03.orders.progress.advancing": "В пути · %s/%s",
   "lastbahmut.03.orders.progress.blocked": "Путь закрыт · %s/%s",
