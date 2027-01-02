@@ -73,7 +73,7 @@ public final class Trophies {
                 || !gunAvailable(front,map,x,z,haul))
             return "Проверьте осмотр, контроль двора и свободную площадку";
         if(haul) {
-            if(!depot.driver())return "Для вывоза орудия нужен свободный возница";
+            if(!depot.driver(traffic.nextTrip()))return "Для вывоза орудия нужен свободный возница";
             var c=sites.get(YARD);
             c.booking=traffic.collectGun(map);
             gun=Gun.RESERVED;
@@ -206,7 +206,7 @@ public final class Trophies {
         if (!c.inspected() || c.booking != 0 || c.emptied || i==YARD && gun==Gun.DISMANTLING) return describe(i);
         if (c.marked) return "Офицер должен снять отметку списания";
         if (!front.flag(i).supplied()) return "Путь к складу потерян";
-        if (!depot.driver()) return "Для вывоза нужен свободный возница";
+        if (!depot.driver(traffic.nextTrip())) return "Для вывоза нужен свободный возница";
         c.booking = traffic.collect(map,i,true);
         return describe(i);
     }

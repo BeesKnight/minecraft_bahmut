@@ -128,7 +128,7 @@ public final class Freight {
                     if (v.booked) {
                         l.release(v.source,Map.of(v.item,v.count));
                         if (v.chassis>0) park(v.chassis,v.source);
-                        for (int i=0;i<v.crew;i++) l.depot().releaseDriver(true);
+                        for (int i=0;i<v.crew;i++) l.depot().releaseDriver(v.id,true);
                         vehicles.remove(v.id);
                     } else v.order=0;
                 }
@@ -314,11 +314,11 @@ public final class Freight {
         }
         int guards=o.guards<0?(best.risk?2:0):o.guards;
         int crew=(vehicle==Transport.HEAVY_WAGON?2:1)+guards;
-        if (l.depot().reserve()<crew) { o.status="Нужен экипаж · "+crew; return; }
+        if (l.depot().readyDrivers()<crew) { o.status="Нужен экипаж · "+crew; return; }
         if (!l.reserve(from,Map.of(o.item,qty))) { o.status="Груз зарезервирован"; return; }
-        for (int i=0;i<crew;i++) l.depot().driver();
         var t=new Trip();
         t.id=l.traffic().allocate(); t.order=o.id; t.source=t.home=from; t.target=o.target;
+        for (int i=0;i<crew;i++) l.depot().driver(t.id);
         t.crew=crew; t.guards=guards; t.type=vehicle; t.item=o.item; t.back=o.back; t.count=qty;
         if (vehicle==Transport.WAGON) t.chassis=take(from);
         t.x=l.point(from).x()+.5; t.z=l.point(from).z()+.5; t.route=best.way; t.path=o.path;
@@ -341,7 +341,7 @@ public final class Freight {
         var t=vehicles.remove(id);
         if (t==null) return false;
         reopen(t);
-        for (int i=0;i<t.crew;i++) l.depot().releaseDriver(false);
+        for (int i=0;i<t.crew;i++) l.depot().releaseDriver(t.id,false);
         if (t.booked) l.release(t.source,Map.of(t.item,t.count));
         long chassis=t.chassis>0?t.chassis:!t.booked && t.type==Transport.WAGON?t.id:0;
         l.traffic().lostFreight(t.id,t.x,t.z,t.item,t.booked?0:t.count,chassis);
@@ -432,7 +432,7 @@ public final class Freight {
         } else {
             vehicles.remove(t.id);
             if (t.chassis>0) park(t.chassis,t.target);
-            for (int i=0;i<t.crew;i++) l.depot().releaseDriver(true);
+            for (int i=0;i<t.crew;i++) l.depot().releaseDriver(t.id,true);
         }
     }
 
@@ -453,7 +453,7 @@ public final class Freight {
                     reopen(t);
                     if (t.chassis>0) park(t.chassis,t.source);
                     vehicles.remove(t.id);
-                    for (int i=0;i<t.crew;i++) l.depot().releaseDriver(true);
+                    for (int i=0;i<t.crew;i++) l.depot().releaseDriver(t.id,true);
                     continue;
                 }
             }

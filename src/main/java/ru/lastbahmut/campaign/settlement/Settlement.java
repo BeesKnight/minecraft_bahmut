@@ -1,0 +1,445 @@
+package ru.lastbahmut.campaign.settlement;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.campaign.Chronicle;
+import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.campaign.Winter;
+import ru.lastbahmut.campaign.opening.Muster.Position;
+import ru.lastbahmut.economy.Depot;
+import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.evacuation.Withdrawal;
+import ru.lastbahmut.front.Front;
+import ru.lastbahmut.intelligence.Dispatch;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.maps.BattleMap.Point;
+import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.military.Army;
+import ru.lastbahmut.siege.BattleDamage;
+import ru.lastbahmut.simulation.Navigation;
+
+/** Positions and work in progress for paid staff. Army issues IDs and Depot owns headcounts. */
+public final class Settlement {
+    public enum Activity { IDLE, WALK, WORK, SHELTER, WAITING, REST }
+    public record Assignment(long id, String duty, String site) {}
+    public record Person(long id, double x, double y, double z, String duty, boolean active,
+                         Activity activity, String site) {}
+    public record Signal(long id, long tick, boolean alarm, int x, int y, int z) {}
+    public record Repair(long damage, int done, int total, int material, int timber, boolean blocked) {}
+    public record Hospital(int queued, int occupied, boolean shortage) {}
+    private static final int SECOND = Profile.SECOND;
+    private static final int FRAME = 15 * SECOND;
+    private static final int TOTAL = 45 * SECOND;
+    private static final int CALM = 5 * SECOND;
+    private static final int REST = 6 * SECOND;
+    private static final int SHIFT = 4 * Profile.MINUTE;
+
+    private static final class Staff {
+        final long id;
+        final String duty;
+        String site;
+        double x, y, z;
+        Activity activity = Activity.IDLE;
+        int worked;
+        long returnAt, restUntil;
+        boolean active = true;
+        Staff(Assignment assignment, Position start) {
+            id = assignment.id();
+            duty = assignment.duty();
+            site = assignment.site();
+            x = start.x();
+            y = start.y();
+            z = start.z();
+        }
+        Person view() { return new Person(id, x, y, z, duty, active, activity, site); }
+    }
+
+    private static final class Job {
+        final long damage;
+        int done, material, timber;
+        boolean blocked;
+        Job(long damage) { this.damage = damage; }
+        Repair view() { return new Repair(damage, done, TOTAL, material, timber, blocked); }
+    }
+
+    private final Map<Long,Staff> people = new LinkedHashMap<>();
+    private final Map<Long,Job> repairs = new LinkedHashMap<>();
+    private boolean opened, alarm;
+    private long lastTick, lastThreat, signals;
+    private Signal lastSignal;
+    private Hospital hospital = new Hospital(0, 0, false);
+    private long guard, relief, nextShift;
+    private final Incidents incidents = new Incidents();
+    private final Map<Long,Incidents.Cause> patrols = new LinkedHashMap<>();
+    private final Map<Long,Long> missing = new LinkedHashMap<>();
+    private transient Chronicle chronicle;
+
+    public List<Person> staff() { return people.values().stream().map(Staff::view).toList(); }
+    public List<Repair> repairs() { return repairs.values().stream().map(Job::view).toList(); }
+    public Hospital hospital() { return hospital; }
+    public Signal lastSignal() { return lastSignal; }
+    public boolean alarm() { return alarm; }
+    public Incidents incidents() { return incidents; }
+
+    public void observe(long time, BattleMap map, Army army, Front front, Depot depot, Rescue rescue,
+                        Logistics stores, Withdrawal withdrawal, Dispatch mail, List<Campaign.Wreck> wrecks,
+                        Chronicle chronicle) {
+        if (!opened) return;
+        this.chronicle = chronicle;
+        var causes = new ArrayList<Incidents.Cause>();
+        patrols.entrySet().removeIf(entry -> {
+            if (army.squad(entry.getKey()) != null) return true;
+            missing.putIfAbsent(entry.getKey(), time + 90L * SECOND);
+            return false;
+        });
+        missing.entrySet().removeIf(entry -> {
+            if (entry.getValue() > time) {
+                causes.add(patrols.get(entry.getKey()));
+                return false;
+            }
+            patrols.remove(entry.getKey());
+            return true;
+        });
+        for (var squad : army.squads()) {
+            if (!squad.human || squad.leader == 0) continue;
+            var lead = army.lead(squad);
+            int x = (int)lead.x, z = (int)lead.z;
+            if (squad.action.equals("patrol"))
+                patrols.put(squad.id, new Incidents.Cause(Incidents.Kind.PATROL, squad.id, x, z));
+            if (!squad.guard() && !front.flag(front.slot(x, z)).supplied()
+                    && !squad.retreating() && !squad.demobilizing)
+                causes.add(new Incidents.Cause(Incidents.Kind.ISOLATED, squad.id, x, z));
+        }
+        if (mail != null) for (var post : mail.office().lofts()) {
+            if (mail.office().damaged(post.id()))
+                causes.add(new Incidents.Cause(Incidents.Kind.LINK, post.id(),
+                        (int)post.at().x(), (int)post.at().z()));
+        }
+        for (var cart : withdrawal.breakdowns(stores))
+            causes.add(new Incidents.Cause(Incidents.Kind.CART, cart.incident(), cart.x(), cart.z()));
+        var ward = map.point("hospital");
+        if (hospital.shortage())
+            causes.add(new Incidents.Cause(Incidents.Kind.BANDAGES, 1, ward.x(), ward.z()));
+        for (var cargo : wrecks) if (cargo.human() && cargo.boxes() > 0)
+            causes.add(new Incidents.Cause(Incidents.Kind.CARGO, cargo.id(), (int)cargo.x(), (int)cargo.z()));
+        if (map.id().equals("long") && Winter.at(time).now() == Winter.Weather.BLIZZARD) {
+            var home = map.spawn(true);
+            causes.add(new Incidents.Cause(Incidents.Kind.BLIZZARD, 1, home.x(), home.z()));
+        }
+        for (var shift : depot.shiftsView(site -> true)) {
+            if (shift.workers() == 0 || !withdrawal.closed(map, shift.site())) continue;
+            var plant = map.point(shift.site());
+            causes.add(new Incidents.Cause(Incidents.Kind.WORKSHOP, shift.recipe().ordinal() + 1,
+                    plant.x(), plant.z()));
+        }
+        incidents.observe(time, causes);
+    }
+
+    /** Commit the paid manifest once. All people enter at the actual unloading positions. */
+    public void open(BattleMap map, List<Assignment> staff, Map<Long,Position> positions) {
+        if (opened) throw new IllegalStateException("Settlement already opened");
+        var roster = new LinkedHashMap<Long,Staff>();
+        for (var assignment : staff) {
+            var start = positions.get(assignment.id());
+            if (!validAssignment(map, assignment) || !inside(map, start)
+                    || roster.putIfAbsent(assignment.id(), new Staff(assignment, start)) != null)
+                throw new IllegalArgumentException("Invalid settlement manifest");
+        }
+        people.putAll(roster);
+        opened = true;
+    }
+
+    private static boolean inside(BattleMap map, Position p) {
+        return p != null && p.x() > 0 && p.z() > 0 && p.x() < map.width()
+                && p.z() < map.length() && p.y() > 0 && p.y() < 320;
+    }
+
+    private static boolean validAssignment(BattleMap map, Assignment a) {
+        if (a.id() <= 0 || a.duty() == null || a.site() == null) return false;
+        return switch (a.duty()) {
+            case "builder" -> a.site().equals("gate");
+            case "driver" -> a.site().equals("store");
+            case "worker" -> map.points().containsKey(a.site());
+            default -> false;
+        };
+    }
+
+    /** A paid shift may consume inputs only after its people reach the workplace. */
+    public boolean available(String site) {
+        for (var person : people.values()) {
+            if (person.duty.equals("worker") && person.site.equals(site)
+                    && person.activity != Activity.WORK) return false;
+        }
+        return true;
+    }
+
+    public void tick(long time, BattleMap map, Army army, Depot depot, Rescue rescue,
+                     Logistics stores, boolean yardThreat, BattleDamage damage, Navigation navigation,
+                     Consumer<String> message) {
+        if (!opened || time <= lastTick) return;
+        lastTick = time;
+        var gate = gate(map);
+        if (time % SECOND == 0 || time == 1) {
+            reconcile(map, army, depot);
+            boolean threat = yardThreat || hostile(army, gate, 36);
+            if (threat) lastThreat = time;
+            if (threat != alarm && (threat || time - lastThreat >= CALM)) {
+                alarm = threat;
+                lastSignal = new Signal(++signals, time, alarm, gate.x(), gate.y(), gate.z());
+                message.accept(alarm ? "Тревога у ворот · строители уходят в укрытие"
+                        : "Отбой у ворот · бригада возвращается");
+                int delay = 0;
+                for (var p : people.values()) if (p.duty.equals("builder")) {
+                    p.returnAt = alarm ? 0 : time + delay;
+                    delay += SECOND;
+                }
+            }
+            updateHospital(map, rescue, stores);
+            rotateWatch(map, army, time);
+            if (damage != null) syncRepairs(map, damage);
+        }
+        long smith = rescue.availableSmith(army.veterans());
+        for (var person : people.values()) {
+            if (person.duty.equals("driver")) {
+                person.active = depot.driverTrips().getOrDefault(person.id, -1L) == 0;
+                if (!person.active) {
+                    person.activity = Activity.IDLE;
+                    continue;
+                }
+            }
+            var destination = target(map, person, damage);
+            boolean danger = person.duty.equals("builder") && (alarm || time < person.returnAt);
+            if (!person.duty.equals("builder") && time % SECOND == 0
+                    && hostile(army, destination, 18)) person.returnAt = time + CALM;
+            boolean shelter = danger || time < person.returnAt;
+            if (!shelter && person.worked >= SHIFT) {
+                person.restUntil = time + REST;
+                person.worked = 0;
+            }
+            boolean resting = time < person.restUntil;
+            if (shelter || resting) destination = map.spawn(true).offset(0, 0, 4);
+            walk(person, navigation, destination, shelter ? Activity.SHELTER
+                    : resting ? Activity.REST : Activity.WORK);
+            if (person.activity == Activity.WORK) person.worked++;
+        }
+        if (!alarm && damage != null && !repairs.isEmpty())
+            repair(depot, damage, smith != 0);
+    }
+
+    private static Point gate(BattleMap map) {
+        var home = map.spawn(true);
+        var yard = map.flags().stream().min(java.util.Comparator.comparingInt(home::distance)).orElseThrow();
+        int dx = yard.x() - home.x(), dz = yard.z() - home.z();
+        int scale = Math.max(Math.abs(dx), Math.abs(dz));
+        int x = home.x() + 34 * dx / scale;
+        int z = home.z() + 34 * dz / scale;
+        return new Point(x, map.feet(x, z), z);
+    }
+
+    private static boolean hostile(Army army, Point point, int radius) {
+        for (var f : army.fighters())
+            if (!f.human && f.distance2(point.x(), point.z()) <= radius * radius) return true;
+        return false;
+    }
+
+    private void updateHospital(BattleMap map, Rescue rescue, Logistics stores) {
+        int waiting = 0, beds = 0;
+        for (var patient : rescue.patients()) {
+            if (patient.phase() == Rescue.Phase.QUEUED) waiting++;
+            if (patient.phase() == Rescue.Phase.IN_BED) beds++;
+        }
+        hospital = new Hospital(waiting, beds, waiting > 0 && !Rescue.stocked(map.point("hospital"), stores));
+    }
+
+    private void reconcile(BattleMap map, Army army, Depot depot) {
+        var required = new LinkedHashMap<String,Integer>();
+        required.put("store", depot.storekeepers());
+        for (var shift : depot.shiftsView(site -> true))
+            if (shift.workers() > 0) required.merge(shift.site(), shift.workers(), Integer::sum);
+        int builders = depot.builders();
+        var retired = new ArrayList<Long>();
+        for (var person : people.values()) {
+            if (person.duty.equals("driver")) {
+                if (!depot.driverTrips().containsKey(person.id)) retired.add(person.id);
+                continue;
+            }
+            if (person.duty.equals("builder") && builders > 0) {
+                builders--;
+            } else if (person.duty.equals("worker") && required.getOrDefault(person.site, 0) > 0) {
+                required.merge(person.site, -1, Integer::sum);
+            } else {
+                retired.add(person.id);
+                army.releaseStaff(person.id);
+            }
+        }
+        retired.forEach(people::remove);
+        for (int i = 0; i < builders; i++) hire(map, army, "builder", "gate");
+        for (var entry : required.entrySet())
+            for (int i = 0; i < entry.getValue(); i++) hire(map, army, "worker", entry.getKey());
+    }
+
+    private void hire(BattleMap map, Army army, String role, String site) {
+        long id = army.issueStaff(role);
+        var home = map.spawn(true);
+        people.put(id, new Staff(new Assignment(id, role, site),
+                new Position(home.x() + .5, home.y(), home.z() + .5)));
+    }
+
+    private Point target(BattleMap map, Staff person, BattleDamage damage) {
+        if (!person.duty.equals("builder")) {
+            var site = map.point(person.site);
+            return site.offset(0, 0, 8);
+        }
+        if (damage != null) for (var job : repairs.values()) {
+            var d = damage.damage(job.damage);
+            if (d != null && job.done < TOTAL)
+                return new Point(d.x(), map.feet(d.x(), d.z()), d.z()).offset(0, 0, -4);
+        }
+        return gate(map).offset(0, 0, -5);
+    }
+
+    private static void walk(Staff person, Navigation navigation, Point destination, Activity arrival) {
+        int offset = (int)(person.id % 5) - 2;
+        double tx = destination.x() + .5 + offset, tz = destination.z() + .5;
+        if (Math.hypot(person.x - tx, person.z - tz) < 1.5
+                && navigation.canProject("worker", person.x, person.y, person.z)) {
+            person.activity = arrival;
+            return;
+        }
+        var goal = navigation.nearestFree(tx, tz);
+        if (goal == null) {
+            person.activity = Activity.WAITING;
+            return;
+        }
+        var step = navigation.step(person.id, person.x, person.y, person.z, goal.x(), goal.y(),
+                goal.z(), .17, "worker");
+        if (step.y() > 0 && navigation.canProject("worker", step.x(), step.y(), step.z())) {
+            person.x = step.x();
+            person.y = step.y();
+            person.z = step.z();
+        }
+        person.activity = step.arrived() ? arrival : Activity.WALK;
+    }
+
+    private void syncRepairs(BattleMap map, BattleDamage damage) {
+        repairs.keySet().removeIf(id -> damage.damage(id) == null);
+        var home = map.spawn(true);
+        for (var d : damage.damage()) {
+            if (d.gate() && Math.hypot(d.x() - home.x(), d.z() - home.z()) < 40)
+                repairs.computeIfAbsent(d.id(), Job::new);
+        }
+    }
+
+    private void repair(Depot depot, BattleDamage damage, boolean smith) {
+        for (var job : repairs.values()) {
+            var site = damage.damage(job.damage);
+            if (site == null || job.done >= TOTAL || damage.repairs().stream().anyMatch(r -> r.damage() == job.damage))
+                continue;
+            int workers = 0;
+            for (var person : people.values())
+                if (person.duty.equals("builder") && person.activity == Activity.WORK
+                        && site.distance2(person.x, person.z) <= 64) workers++;
+            if (workers == 0) return;
+            if (job.material == 0) {
+                job.blocked = !depot.fundRepair(2, 0);
+                if (job.blocked) return;
+                job.material = 2;
+            }
+            if (job.done >= FRAME && job.timber == 0) {
+                job.blocked = !depot.fundRepair(0, 4);
+                if (job.blocked) return;
+                job.timber = 4;
+            }
+            int limit = job.timber == 0 ? FRAME : TOTAL;
+            job.done = Math.min(limit, job.done + Math.min(workers, 3) + (smith ? 1 : 0));
+            return;
+        }
+    }
+
+    public boolean canRestoreGate(long id) {
+        var job = repairs.get(id);
+        return !alarm && job != null && job.done == TOTAL;
+    }
+
+    public boolean prepaidGate(long id) {
+        var job = repairs.get(id);
+        return job != null && job.material != 0;
+    }
+
+    /** The world adapter confirms the original cells are clear before consuming the completed job. */
+    public boolean restoreGate(BattleDamage damage, long id, boolean clear) {
+        if (!canRestoreGate(id) || !damage.restoreGate(id, clear)) return false;
+        repairs.remove(id);
+        if (chronicle != null) chronicle.construction(lastTick, id);
+        return true;
+    }
+
+    private static boolean autonomous(Army.Squad group) {
+        return group != null && Army.SERGEANT.equals(group.controller()) && group.leader != 0
+                && group.pinned() && !group.demobilizing && group.members.size() >= 2;
+    }
+
+    private void rotateWatch(BattleMap map, Army army, long time) {
+        if (!autonomous(army.squad(guard))) {
+            guard = relief = 0;
+            nextShift = time + SHIFT;
+            for (var s : army.squads()) if (autonomous(s)) {
+                guard = s.id;
+                break;
+            }
+        }
+        if (guard == 0 || time < nextShift) return;
+        var watch = army.squad(guard);
+        var replacement = army.squad(relief);
+        if (!autonomous(replacement)) {
+            relief = 0;
+            for (var s : army.squads()) if (s.id != guard && autonomous(s)) {
+                relief = s.id;
+                s.issue("hold", watch.x, watch.z, army.lead(s));
+                return;
+            }
+            return;
+        }
+        for (long id : replacement.members)
+            if (army.fighter(id).distance2(watch.x, watch.z) > 16 * 16) return;
+        var home = map.spawn(true);
+        watch.issue("hold", home.x(), home.z(), army.lead(watch));
+        guard = relief;
+        relief = 0;
+        nextShift = time + SHIFT;
+    }
+
+    public void validate(long time) {
+        if (lastTick < 0 || lastTick > time || lastThreat < 0 || lastThreat > lastTick
+                || signals < 0 || (lastSignal == null) != (signals == 0)
+                || lastSignal != null && (lastSignal.id() != signals || lastSignal.tick() > lastTick
+                    || lastSignal.alarm() != alarm)
+                || hospital == null || hospital.queued() < 0 || hospital.occupied() < 0
+                || !opened && (!people.isEmpty() || !repairs.isEmpty() || lastTick != 0)
+                || guard < 0 || relief < 0 || guard > 0 && guard == relief || nextShift < 0)
+            throw new IllegalArgumentException("Invalid settlement clock");
+        var ids = new HashSet<Long>();
+        for (var entry : people.entrySet()) {
+            var person = entry.getValue();
+            if (person == null || person.id <= 0 || entry.getKey() != person.id || !ids.add(person.id)
+                    || !Double.isFinite(person.x) || !Double.isFinite(person.y) || !Double.isFinite(person.z)
+                    || person.x <= 0 || person.z <= 0 || person.y <= 0 || person.y >= 320
+                    || person.duty == null || person.site == null || person.activity == null
+                    || person.worked < 0 || person.worked > SHIFT || person.restUntil < 0 || person.returnAt < 0)
+                throw new IllegalArgumentException("Invalid settlement staff");
+        }
+        for (var entry : repairs.entrySet()) {
+            var job = entry.getValue();
+            if (job == null || job.damage <= 0 || entry.getKey() != job.damage
+                    || job.done < 0 || job.done > TOTAL || job.material != (job.done == 0 ? 0 : 2)
+                    || job.timber != (job.done <= FRAME ? 0 : 4))
+                throw new IllegalArgumentException("Invalid settlement repair");
+        }
+        incidents.validate(time);
+    }
+}

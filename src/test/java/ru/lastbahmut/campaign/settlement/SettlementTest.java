@@ -1,0 +1,137 @@
+package ru.lastbahmut.campaign.settlement;
+
+import com.google.gson.Gson;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import ru.lastbahmut.campaign.Campaign;
+import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.campaign.opening.Muster.Position;
+import ru.lastbahmut.economy.Convoys;
+import ru.lastbahmut.economy.Depot;
+import ru.lastbahmut.economy.Depot.Item;
+import ru.lastbahmut.economy.Logistics;
+import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.medical.Rescue;
+import ru.lastbahmut.military.Army;
+import ru.lastbahmut.siege.BattleDamage;
+import ru.lastbahmut.simulation.Navigation;
+import static org.junit.jupiter.api.Assertions.*;
+
+class SettlementTest {
+    private static final Gson JSON = new Gson();
+    private static final BattleMap MAP = BattleMap.load("long");
+
+    private static final class Scene {
+        final Army army = new Army();
+        final Depot depot = new Depot(Profile.LONG, 1, 3);
+        final Rescue rescue = new Rescue();
+        final Logistics stores = new Convoys(1).logistics(MAP, depot);
+        Navigation navigation = new Navigation(MAP);
+        BattleDamage damage = new BattleDamage();
+        Settlement town = new Settlement();
+        final List<String> alarms = new ArrayList<>();
+        long tick;
+
+        Scene() {
+            depot.staff(army);
+            assertTrue(depot.opening(2, 0, 4, 4, 1, 20));
+            var home = MAP.spawn(true);
+            int x = home.x() + 7, z = home.z() + 34;
+            assertTrue(damage.mark(x, z, true, List.of(new BattleDamage.Cell(
+                    x, MAP.feet(x,z), z, BattleDamage.Surface.STONE_BRICKS))));
+            var staff = new ArrayList<Settlement.Assignment>();
+            var positions = new LinkedHashMap<Long, Position>();
+            for (int i = 0; i < 6; i++) {
+                boolean builder = i < 2;
+                String duty = builder ? "builder" : "worker";
+                String site = builder ? "gate" : "store";
+                long id = army.issueStaff(duty);
+                staff.add(new Settlement.Assignment(id, duty, site));
+                var store = MAP.point("store");
+                var start = navigation.nearestFree((builder ? x : store.x()) + .5 + id % 5 - 2,
+                        (builder ? z - 4 : store.z() + 8) + .5);
+                assertNotNull(start);
+                positions.put(id, new Position(start.x(), start.y(), start.z()));
+            }
+            town.open(MAP, staff, positions);
+        }
+
+        void advance(int count, boolean threat) {
+            for (int i = 0; i < count; i++) {
+                navigation.advance();
+                town.tick(++tick, MAP, army, depot, rescue, stores, threat, damage, navigation, alarms::add);
+            }
+            town.validate(tick);
+        }
+        Settlement.Repair repair() { return town.repairs().getFirst(); }
+    }
+
+    @Test void interruptionPreservesTheInvoiceAndTheWorkAcrossReload() {
+        var continuous = new Scene();
+        var restored = new Scene();
+        for (var scene : List.of(continuous, restored)) {
+            int material = scene.depot.get(Item.MATERIAL);
+            scene.advance(60, false);
+            assertEquals(material - 2, scene.depot.get(Item.MATERIAL));
+            assertTrue(scene.town.prepaidGate(1));
+            int progress = scene.repair().done();
+            scene.advance(50, true);
+            assertEquals(progress, scene.repair().done());
+            assertTrue(scene.town.alarm());
+            assertEquals(1, scene.alarms.size());
+            assertTrue(scene.town.staff().stream().filter(p -> p.duty().equals("worker"))
+                    .allMatch(p -> p.activity() == Settlement.Activity.WORK));
+        }
+        restored.town = JSON.fromJson(JSON.toJson(restored.town), Settlement.class);
+        restored.damage = JSON.fromJson(JSON.toJson(restored.damage), BattleDamage.class);
+        restored.navigation = new Navigation(MAP);
+        for (var scene : List.of(continuous, restored)) {
+            scene.advance(60, false);
+            scene.advance(20, true);
+            assertEquals(1, scene.alarms.size());
+            scene.advance(1000, false);
+            assertEquals(2, scene.alarms.size());
+            assertEquals(4, scene.repair().timber());
+            assertTrue(scene.town.canRestoreGate(1));
+            assertFalse(scene.town.restoreGate(scene.damage, 1, false));
+            assertTrue(scene.town.restoreGate(scene.damage, 1, true));
+            assertFalse(scene.town.restoreGate(scene.damage, 1, true));
+        }
+        assertEquals(continuous.town.staff(), restored.town.staff());
+        assertEquals(continuous.alarms, restored.alarms);
+        assertEquals(continuous.depot.get(Item.TIMBER), restored.depot.get(Item.TIMBER));
+    }
+
+    @Test void timberShortageStopsOnlyTheSecondStageAndAnEngineerTakesPriority() {
+        var scene = new Scene();
+        assertTrue(scene.depot.spend(Item.TIMBER, scene.depot.get(Item.TIMBER)));
+        scene.advance(300, false);
+        assertEquals(300, scene.repair().done());
+        assertTrue(scene.repair().blocked());
+        assertEquals(0, scene.repair().timber());
+        var task = scene.damage.assign(1, "engineer", scene.tick, false);
+        assertTrue(scene.stores.deposit(0, java.util.Map.of(Item.TIMBER, 4)));
+        scene.advance(100, false);
+        assertEquals(300, scene.repair().done());
+        assertEquals(4, scene.depot.get(Item.TIMBER));
+        scene.damage.interrupt(task);
+        scene.advance(400, false);
+        assertEquals(0, scene.depot.get(Item.TIMBER));
+        assertEquals(900, scene.repair().done());
+        assertTrue(scene.town.restoreGate(scene.damage, 1, true));
+    }
+
+    @Test void manifestIsUniqueAndSurvivesCampaignCheckpoint() {
+        var campaign = Campaign.reserveWinter(9, List.of("player"), 3, 42, true);
+        assertTrue(campaign.land(9));
+        var roster = campaign.settlement().staff();
+        assertEquals(7, roster.size());
+        assertEquals(roster.size(), roster.stream().map(Settlement.Person::id).distinct().count());
+        var saved = Campaign.load(campaign.save());
+        assertEquals(roster, saved.settlement().staff());
+        assertTrue(saved.land(9));
+        assertEquals(roster, saved.settlement().staff());
+    }
+}

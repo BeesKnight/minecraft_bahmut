@@ -31,25 +31,36 @@ public final class Solo {
 
     private Solo() {}
     public static Solo start(Campaign c,String owner,int sectors) {
-        if(owner==null || owner.isBlank() || owner.startsWith("@"))throw new IllegalArgumentException("Нет командира");
-        Solo mode=new Solo();
-        mode.objectives.winter(sectors==10);
-        mode.owner=owner;
-        mode.size=sectors==3?3:6;
+        Solo mode = adopt(owner, sectors, 0);
         mode.call(c);
         return mode;
     }
 
+    /** The departure manifest already paid for this squad. Its orders and equipment stay with it. */
+    public static Solo adopt(String owner, int sectors, long squad) {
+        if (owner == null || owner.isBlank() || owner.length() > 128 || owner.startsWith("@") || squad < 0)
+            throw new IllegalArgumentException("Неверное охранение");
+        Solo mode = new Solo();
+        mode.objectives.winter(sectors == 10);
+        mode.owner = owner;
+        mode.size = sectors == 3 ? 3 : 6;
+        mode.escort = squad;
+        return mode;
+    }
+
+    public boolean treating(long id) { return work > 0 && orderly == id; }
     public boolean owns(String id) { return owner.equals(id); }
     public long escort() { return escort; }
     public int work() { return work; }
     public boolean medic() { return medic; }
     public int completed() { return objectives.completed(); }
-    public record Order(int x,int z,String caption,String status) {}
+    public record Order(int x, int z, String caption, String status, String key, List<String> args) {
+        public Order { args = List.copyOf(args); }
+    }
     public Order order() {
         var target=objectives.current();
         if(target==null)return null;
-        return new Order(target.x(),target.z(),objectives.caption(),status);
+        return new Order(target.x(), target.z(), objectives.caption(), status, objectives.key(), objectives.args());
     }
     public String skip(long now) { return objectives.skip(now); }
     public void openFront(int index,Front.Point flag,long tick,Consumer<String> log) {
@@ -82,9 +93,17 @@ public final class Solo {
 
     public void tick(Campaign c,Army army,BattleMap map,Front front,List<Campaign.Player> online,Consumer<String> log) {
         following=false;
-        if(online.size()!=1 || !owns(online.getFirst().id()))return;
+        if (online.size()!=1 || !owns(online.getFirst().id())) {
+            interrupt();
+            medic = false;
+            return;
+        }
         var p=online.getFirst();
-        if(!(p.x()>0 && p.x()<map.width() && p.z()>0 && p.z()<map.length()))return;
+        if (!(p.x()>0 && p.x()<map.width() && p.z()>0 && p.z()<map.length())) {
+            interrupt();
+            medic = false;
+            return;
+        }
         var s=army.squad(escort);
         long now=c.ticks();
         if(now-treatedAt>1 || p.active())interrupt();
@@ -108,7 +127,11 @@ public final class Solo {
             var lead=army.lead(s);
             int bandages=0;
             for(long id:s.members)bandages+=army.fighter(id).dressings;
-            medic=following && bandages>0;
+            medic=following && s.members.stream().anyMatch(id -> {
+                var fighter = army.fighter(id);
+                return "medic".equals(fighter.duty) && fighter.dressings > 0
+                        && fighter.shelterUntil <= now && c.rescue().medicTarget(id) == null;
+            });
             status=(following?"Охрана":"Отряд")+" №"+s.id+"   "+s.members.size()+" чел. · "+
                     (int)Math.sqrt(lead.distance2(p.x(),p.z()))+" м"+(bandages>0?" · бинты "+bandages:"");
         }
@@ -135,7 +158,7 @@ public final class Solo {
     /** One uninterrupted six-second dressing. The platform checks the actual medic's line of sight. */
     public boolean aid(Campaign c,Army army,double x,double z,LongPredicate reachable) {
         long now=c.ticks();
-        if(work>0 && treatedAt==now)return false;
+        if (treatedAt == now) return false;
         var s=army.squad(escort);
         if(s==null || !s.action.equals("follow") || !owns(s.controller())) { interrupt();return false; }
         for(var f:army.fighters()) if(!f.human && f.distance2(x,z)<25 && c.visible(f.x,f.z,x,z)) {
@@ -144,7 +167,7 @@ public final class Solo {
         }
         for(long id:s.members) {
             var f=army.fighter(id);
-            if(!"medic".equals(f.duty) || f.dressings==0 || f.distance2(x,z)>16 || f.shelterUntil>now
+            if(c.rescue().medicTarget(id)!=null || !"medic".equals(f.duty) || f.dressings==0 || f.distance2(x,z)>16 || f.shelterUntil>now
                     || !c.visible(f.x,f.z,x,z) || !reachable.test(id))continue;
             if(id!=orderly || treatedAt!=now-1)work=0;
             treatedAt=now;orderly=id;

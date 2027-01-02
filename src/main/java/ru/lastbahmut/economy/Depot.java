@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 import ru.lastbahmut.campaign.Profile;
+import ru.lastbahmut.military.Army;
 
 /** The rear ledger. All assignments (including production shifts) draw from one pool. */
 public final class Depot {
@@ -68,6 +69,12 @@ public final class Depot {
     }
 
     private int reserve, rationSeconds, drivers, lostDrivers, builders;
+    private int availableDrivers, storekeepers;
+    private final Map<Long,Long> driverTrips=new java.util.LinkedHashMap<>();
+    private final java.util.Set<Long> permanentDrivers=new java.util.LinkedHashSet<>();
+    private transient Army staff;
+    private boolean openingPaid;
+    private int protectedPeople, protectedBandages, protectedMaterials;
     private boolean winterStarted, winterActive;
     private long consumed, delivered;
     private final Map<Item,Integer> items = new EnumMap<>(Item.class);
@@ -95,6 +102,63 @@ public final class Depot {
     }
 
     public int reserve() { return reserve; }
+    /** The emergency reserve remains available for casualties, even when automatic orders compete. */
+    public int hireable() { return Math.max(0,reserve-protectedPeople); }
+    public int storekeepers() { return storekeepers; }
+    public int availableDrivers() { return availableDrivers; }
+    public int readyDrivers() { return availableDrivers+hireable(); }
+    public int protectedStock(Item item) {
+        return switch(item) {
+            case BANDAGE -> protectedBandages;
+            case MATERIAL -> protectedMaterials;
+            default -> 0;
+        };
+    }
+
+    /** Assign only shifts the rear workshop can actually start. Other workers receive stores. */
+    public Map<Recipe,Integer> openingShifts(int workers) {
+        if(workers<0 || workers>16)throw new IllegalArgumentException("Число рабочих");
+        var costs=new EnumMap<Item,Integer>(Item.class);
+        for(var item:Item.values())costs.put(item,get(item));
+        var result=new EnumMap<Recipe,Integer>(Recipe.class);
+        for(var recipe:List.of(Recipe.WORKSHOP,Recipe.SMITH,Recipe.ARROWS,Recipe.REPAIR)) {
+            if(workers==0)break;
+            if(recipe.inputs.entrySet().stream().anyMatch(e->costs.get(e.getKey())<e.getValue()))continue;
+            int count=Math.min(workers,recipe.team);
+            result.put(recipe,count);
+            workers-=count;
+            recipe.inputs.forEach((item,amount)->costs.merge(item,-amount,Integer::sum));
+        }
+        return Map.copyOf(result);
+    }
+
+    public boolean canOpen(int builders,int drivers,int workers,int people,int bandages,int materials) {
+        return !openingPaid && builders>=0 && drivers>=0 && workers>=0 && workers<=16
+                && people>=0 && bandages>=0 && materials>=0
+                && (long)builders+drivers+workers+people<=reserve
+                && jobs.values().stream().allMatch(j->j.team==0 && !j.reserved && j.waiting==0);
+    }
+
+    public boolean opening(int builders,int drivers,int workers,int people,int bandages,int materials) {
+        if(!canOpen(builders,drivers,workers,people,bandages,materials))return false;
+        var shifts=openingShifts(workers);
+        reserve-=builders+drivers+workers;
+        this.builders+=builders;
+        this.drivers+=drivers;
+        availableDrivers=drivers;
+        storekeepers=workers;
+        shifts.forEach((recipe,count)->{
+            var job=jobs.get(recipe);
+            job.team=count;
+            job.limit=1;
+            storekeepers-=count;
+        });
+        protectedPeople=people;
+        protectedBandages=Math.min(bandages,get(Item.BANDAGE));
+        protectedMaterials=Math.min(materials,get(Item.MATERIAL));
+        openingPaid=true;
+        return true;
+    }
     void winterStart() {
         if(winterStarted)return;
         winterStarted=winterActive=true;
@@ -110,7 +174,7 @@ public final class Depot {
     }
     public int builders() { return builders; }
     public boolean hire(int count) {
-        if (!enlist(count,false)) return false;
+        if (count>hireable() || !enlist(count,false)) return false;
         builders += count;
         return true;
     }
@@ -125,6 +189,12 @@ public final class Depot {
         if (basic < 0 || reinforced < 0 || basic > get(Item.MATERIAL) || reinforced > get(Item.REINFORCED)) return false;
         items.merge(Item.MATERIAL,-basic,Integer::sum);
         items.merge(Item.REINFORCED,-reinforced,Integer::sum);
+        return true;
+    }
+    public boolean fundRepair(int material,int timber) {
+        if(material<0 || timber<0 || material>get(Item.MATERIAL) || timber>get(Item.TIMBER))return false;
+        items.merge(Item.MATERIAL,-material,Integer::sum);
+        items.merge(Item.TIMBER,-timber,Integer::sum);
         return true;
     }
     public void refund(int basic, int reinforced) {
@@ -150,13 +220,43 @@ public final class Depot {
     }
     public int drivers() { return drivers; }
     public int lostDrivers() { return lostDrivers; }
-    public boolean driver() {
-        if (!enlist(1, false)) return false;
+    public void staff(Army staff) { this.staff=java.util.Objects.requireNonNull(staff); }
+    public Map<Long,Long> driverTrips() { return Map.copyOf(driverTrips); }
+    public void bindDrivers(List<Long> ids) {
+        if(!openingPaid || !driverTrips.isEmpty() || ids.size()!=availableDrivers
+                || ids.stream().distinct().count()!=ids.size()
+                || ids.stream().anyMatch(id->id<=0 || staff!=null && !staff.staff(id,"driver")))
+            throw new IllegalArgumentException("Неверный состав возниц");
+        permanentDrivers.addAll(ids);
+        ids.forEach(id->driverTrips.put(id,0L));
+    }
+
+    boolean driver(long trip) {
+        if(trip<=0)throw new IllegalArgumentException("Номер рейса");
+        if(availableDrivers>0) {
+            driverTrips.entrySet().stream().filter(e->e.getValue()==0).findFirst().ifPresent(e->e.setValue(trip));
+            availableDrivers--;
+            return true;
+        }
+        if (hireable()==0 || !enlist(1, false)) return false;
+        if(staff!=null)driverTrips.put(staff.issueStaff("driver"),trip);
         drivers++;
         return true;
     }
-    public void releaseDriver(boolean alive) {
-        if (drivers == 0) throw new IllegalStateException("Нет возницы");
+    void releaseDriver(long trip,boolean alive) {
+        if (drivers == availableDrivers) throw new IllegalStateException("Нет возницы");
+        var id=driverTrips.entrySet().stream().filter(e->e.getValue()==trip).map(Map.Entry::getKey).findFirst();
+        if(id.isPresent()) {
+            long person=id.get();
+            if(alive && permanentDrivers.contains(person)) {
+                driverTrips.put(person,0L);
+                availableDrivers++;
+                return;
+            }
+            permanentDrivers.remove(person);
+            driverTrips.remove(person);
+            if(staff!=null)staff.releaseStaff(person);
+        } else if(staff!=null)throw new IllegalStateException("Нет возницы на рейсе "+trip);
         drivers--;
         if (alive) reserve++; else lostDrivers++;
     }
@@ -165,7 +265,7 @@ public final class Depot {
     public long consumed() { return consumed; }
     public long delivered() { return delivered; }
     public int workers() {
-        int sum = 0;
+        int sum = storekeepers;
         for (Job job : jobs.values()) sum += job.team;
         return sum;
     }
@@ -209,8 +309,11 @@ public final class Depot {
         catch (IllegalArgumentException ex) { return "Неизвестный вид производства"; }
         Job job = jobs.get(type);
         if (number < 0 || number > type.team) return "Мест на предприятии: " + type.team;
-        if (number - job.team > reserve) return "Не хватает людей в резерве";
-        reserve -= number - job.team;
+        int change=number-job.team;
+        if (change > hireable()+storekeepers) return "Не хватает людей в резерве";
+        int moved=Math.min(Math.max(0,change),storekeepers);
+        storekeepers-=moved;
+        reserve-=change-moved;
         job.team = number;
         if (number>0 && job.limit>0 && job.completed>=job.limit) job.completed=0;
         return recipe + " • рабочих " + number + "/" + type.team + ", резерв " + reserve;
@@ -286,9 +389,35 @@ public final class Depot {
         return 0;
     }
 
+    int scheduled(Recipe type) {
+        var job=jobs.get(type);
+        if(job.recipient!=0)return 0;
+        if(job.team==0)return job.reserved?type.quantity:0;
+        return type.quantity*(job.limit==0?1:Math.max(0,job.limit-job.completed));
+    }
+
+    /** A planner approval books the first batch immediately, before the next order can use its inputs. */
+    boolean schedule(Recipe type,int batches,int priority) {
+        var job=jobs.get(type);
+        if(job.team!=0 || job.waiting!=0 || job.reserved || !canProduce(type)
+                || !room(type,job) || !affordable(type))return false;
+        if(!order(type,type.team,0,batches,priority))return false;
+        pay(type,job);
+        return true;
+    }
+
+    private boolean affordable(Recipe type) {
+        return type.inputs.entrySet().stream().allMatch(e->get(e.getKey())-protectedStock(e.getKey())>=e.getValue());
+    }
+
+    private void pay(Recipe type,Job job) {
+        type.inputs.forEach(this::spend);
+        job.reserved=true;
+    }
+
     boolean order(Recipe type,int workers,int recipient,int limit,int priority) {
         Job job=jobs.get(type);
-        if (workers<0 || workers>type.team || workers-job.team>reserve || limit<0 || limit>999
+        if (workers<0 || workers>type.team || workers-job.team>hireable()+storekeepers || limit<0 || limit>999
                 || priority<1 || priority>5 || (job.waiting!=0 || job.reserved) && recipient!=job.recipient) return false;
         assign(type.name(),workers);
         job.recipient=recipient;
@@ -312,7 +441,7 @@ public final class Depot {
         if(job.waiting>0) {
             if(!available.test(location(type)))return "нет доступа для вывоза";
             if(network!=null && network.traffic().collecting(type))return "обоз едет за грузом";
-            return reserve==0?"нужен возница из резерва":"ожидает вывоза";
+            return readyDrivers()==0?"нужен возница из резерва":"ожидает вывоза";
         }
         if (job.limit>0 && job.completed>=job.limit) return "заказ выполнен";
         if (job.remaining<type.quantity) return "истощено";
@@ -352,8 +481,7 @@ public final class Depot {
             if (job.waiting > 0 || job.limit>0 && job.completed>=job.limit || !room(type,job)) continue;
             if (!job.reserved) {
                 if (type.inputs.entrySet().stream().anyMatch(e -> get(e.getKey()) < e.getValue())) continue;
-                type.inputs.forEach(this::spend);
-                job.reserved = true;
+                pay(type,job);
             }
             job.work += job.team*rate(type,job);
             if (job.work >= CYCLE * type.team) {
@@ -443,6 +571,17 @@ public final class Depot {
 
     public void validate() {
         upgradeShifts();
+        if(availableDrivers<0 || availableDrivers>drivers || storekeepers<0 || storekeepers>16
+                || protectedPeople<0 || protectedBandages<0 || protectedMaterials<0
+                || !openingPaid && (availableDrivers+storekeepers+protectedPeople+protectedBandages+protectedMaterials)!=0)
+            throw new IllegalArgumentException("Повреждён стартовый состав");
+        if(!driverTrips.keySet().containsAll(permanentDrivers)
+                || staff!=null && driverTrips.size()!=drivers
+                || !driverTrips.isEmpty() && driverTrips.values().stream().filter(v->v==0).count()!=availableDrivers
+                || driverTrips.entrySet().stream().anyMatch(e->e.getKey()<=0 || e.getValue()<0
+                    || e.getValue()==0 && !permanentDrivers.contains(e.getKey())
+                    || staff!=null && !staff.staff(e.getKey(),"driver")))
+            throw new IllegalArgumentException("Повреждён список возниц");
         if (winterActive && !winterStarted || reserve < 0 || builders < 0 || drivers < 0 || lostDrivers < 0 || rationSeconds < 0 || rationSeconds >= 900 || consumed < 0 || delivered < 0)
             throw new IllegalArgumentException("Повреждён резерв");
         for (Item i : Item.values()) if (items.get(i) < 0 || items.get(i) > CAPACITY ||

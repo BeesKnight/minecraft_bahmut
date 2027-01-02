@@ -37,6 +37,8 @@ public final class Logistics {
     private boolean bonus;
     private long newsAt=-1;
     private final Freight freight=new Freight();
+    private final RearPlanner planner=new RearPlanner();
+    public RearPlanner planner() { return planner; }
     private transient ru.lastbahmut.campaign.Chronicle chronicle;
     public void chronicle(ru.lastbahmut.campaign.Chronicle observer){chronicle=observer;}
     ru.lastbahmut.campaign.Chronicle chronicle(){return chronicle;}
@@ -434,6 +436,7 @@ public final class Logistics {
     Set<Integer> ids() { return sites.keySet(); }
 
     void validate() {
+        planner.validate();
         if (sites.size()>576 || nextStore<3 || nextStore>64 || !sites.containsKey(0)
                 || officer==null || officer.length()>64 || shipment==null)
             throw new IllegalArgumentException("Повреждён реестр складов");
