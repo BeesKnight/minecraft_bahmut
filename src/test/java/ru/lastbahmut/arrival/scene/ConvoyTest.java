@@ -219,6 +219,18 @@ final class ConvoyTest {
                 6,List.of(FIRST),true,RESERVE,1499,0,true,unsigned,Set.of())));
     }
 
+    @Test void foldedRoadsAndOverlappingLandingPointsFailBeforeDeparture() {
+        Point first = new Point(0, 64, 0), second = new Point(0, 64, 50);
+        var yard = List.of(first, new Point(.5, 65, 0), new Point(2, 64, 0));
+        var approach = new ConvoyRoute(List.of(first, second), yard);
+        assertEquals(2, approach.capacity());
+        assertTrue(approach.fits(3));
+        assertFalse(approach.fits(4));
+        var folded = new ConvoyRoute(List.of(first,second,new Point(1,64,0)),yard);
+        assertFalse(folded.fits(2));
+        assertFalse(new ConvoyRoute(List.of(),yard).fits(1));
+    }
+
     @Test void allAxlesTravelContinuouslyAndStopOnTheSuppliedDeck() {
         var end = new Point(-30,84,200);
         var road = new ConvoyRoute(List.of(new Point(-30,72,0), new Point(-30,84,70),end),List.of(end));

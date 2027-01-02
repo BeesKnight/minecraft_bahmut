@@ -92,17 +92,46 @@ final class ArrivalStationProps {
                 : view.remaining() > 0 ? Component.translatable(prefix+"countdown", (view.remaining()+19)/20)
                 : Component.translatable(prefix+"count", count, view.members().size())
                         .append(" · ").append(Component.translatable(prefix+key));
-        var json = Component.Serializer.toJson(line, level.registryAccess());
+        if (!view.departed() && ready.all() && count < view.members().size())
+            line = line.copy().append(" · ").append(Component.translatable(prefix+"wait"));
         for (var point : StationPlan.POINTS) {
             if (point.kind() != StationPlan.Kind.BOARD) continue;
-            var display = scene.label("status/"+point.x(), point.x()+.5, 68.25,
-                    point.z()+.5, line, .85f);
-            if (display == null || json.equals(display.getPersistentData().getString("lbDeparture"))) continue;
-            var data = display.saveWithoutId(new CompoundTag());
-            data.putString("text", json);
-            display.load(data);
-            display.getPersistentData().putString("lbDeparture", json);
+            scene.updateLabel("status/"+point.x(), point.x()+.5, 68.25, point.z()+.5, line, .85f);
+            // Put the roll on the face of the board. The two columns have a fixed
+            // reading order and do not move when an individual signs.
+            for (int column = 0; column < 2; column++) {
+                var names = Component.empty();
+                int start = column * 6;
+                for (int i = start; !view.departed() && i < Math.min(start+6, view.members().size()); i++) {
+                    var member = view.members().get(i);
+                    if (i > start) names.append("\n");
+                    names.append(Component.literal(member.signed() ? "✓ " : "· ")
+                            .withStyle(member.signed() ? ChatFormatting.GREEN : ChatFormatting.GOLD));
+                    names.append(Component.literal(member.name())).append("  ");
+                    names.append(Component.translatable(member.kit().isEmpty() ? prefix+"unassigned"
+                            : "lastbahmut.02.kit."+member.kit()));
+                }
+                scene.updateLabel("roll/"+point.x()+"/"+column, point.x()+.5+(column==0?-.92:.92),
+                        65.05, point.z()+1.09, names, .32f);
+            }
         }
+    }
+
+    private void updateLabel(String key, double x, double y, double z, Component title, float size) {
+        var display = label(key, x, y, z, title, size);
+        if (display == null) return;
+        var json = Component.Serializer.toJson(title, level.registryAccess());
+        if (json.equals(display.getPersistentData().getString("lbDeparture"))) return;
+        var data = display.saveWithoutId(new CompoundTag());
+        data.putString("text", json);
+        if (key.startsWith("roll/")) {
+            data.putString("billboard", "fixed");
+            data.putInt("line_width", 212);
+            data.putInt("background", 0xD3211B14);
+            data.putFloat("view_range", .14f);
+        }
+        display.load(data);
+        display.getPersistentData().putString("lbDeparture", json);
     }
 
     private static ListTag scale(float width, float height, float depth) {
@@ -143,7 +172,7 @@ final class ArrivalStationProps {
             if (uniform) mannequin(p);
             if (board) {
                 for (int side : new int[]{-1,1})
-                    item(id+side,Items.PAPER,p.x()+.5+side,65.5,p.z()+1.04,0,0,.81f);
+                    item(id+side,Items.PAPER,p.x()+.5+side,64.54,p.z()+1.04,0,0,.53f);
             }
         }
     }

@@ -26,7 +26,7 @@ class DepartureFlowTest {
     private static final List<Point> YARD = IntStream.range(0, 16)
             .mapToObj(i -> new Point(40.5 + i * 2, 87.5, 396.5)).toList();
 
-    static final class Front implements DepartureFlow.Front, Convoy.World {
+    static class Front implements DepartureFlow.Front, Convoy.World {
         int charges, handovers, gates, radios;
         boolean stale, available = true, loaded = true, unloading = true;
         Convoy.Delivery received;
@@ -130,6 +130,31 @@ class DepartureFlowTest {
         assertTrue(f.station().view(FIRST).canSkip());
         sign(f.station(), SECOND, 1);
         assertFalse(f.station().view(FIRST).canSkip());
+    }
+
+    @Test void crashImmediatelyAfterBroadcastCannotReplayTheOrder() {
+        var front = new Front() {
+            DepartureFlow flow;
+            String saved;
+            @Override public void beforeCue(Convoy.Cue cue) {
+                if (cue == Convoy.Cue.RADIO) {
+                    flow.checkpoint();
+                    saved = JSON.toJson(flow);
+                }
+            }
+        };
+        front.flow = countdown(front, 2);
+        front.flow.tick(front);
+        var online = Set.of(FIRST, SECOND);
+        for (int tick = 0; tick < Convoy.ORDER; tick++) front.flow.convoy().advance(online, front);
+        assertEquals(2, front.radios);
+        var resumed = JSON.fromJson(front.saved, DepartureFlow.class);
+        assertEquals(Convoy.ORDER, resumed.convoy().tick());
+        for (int tick = Convoy.ORDER; tick < Convoy.LENGTH; tick++) resumed.convoy().advance(online, front);
+        resumed.checkpoint();
+        assertTrue(resumed.landed());
+        assertEquals(2, front.radios);
+        assertEquals(1, front.handovers);
     }
 
     @Test void recoveryCannotAuthorizeTheNextStopOrSpendTwice() {

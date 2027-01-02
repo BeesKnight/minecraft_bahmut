@@ -126,7 +126,7 @@ public final class Contract {
 
     /** Explicit replay of a finished operation in the same world. No signatures or countdown survive. */
     public Contract next(long operation, Rules rules) {
-        if (operation == this.operation || fixedProfile != null && !fixedProfile.equals(rules.profile))
+        if (operation <= this.operation || fixedProfile != null && !fixedProfile.equals(rules.profile))
             throw new IllegalArgumentException("operation / world");
         Contract next = new Contract(operation, rules);
         next.plan = Math.incrementExact(plan);

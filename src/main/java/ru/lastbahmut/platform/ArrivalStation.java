@@ -35,6 +35,7 @@ public final class ArrivalStation {
     public static final String TAG = "lb.station";
     public static final float YAW = 180f;
     private static final Map<ServerLevel,Integer> gates = new WeakHashMap<>();
+    private static final Map<ServerLevel,Boolean> departureSignal = new WeakHashMap<>();
     private static final AABB EXIT = new AABB(-32,63,-42,30,78,-30);
     // Merely comparing dimension keys in a vanilla game must not build the railhead.
     private static final class Layout {
@@ -79,6 +80,15 @@ public final class ArrivalStation {
         if (!STATION.equals(station.dimension()) || station.players().isEmpty()) return;
         ensure(station);
         long now = station.getGameTime();
+        // Keep the locomotive alive at the platform. Steam first escapes from
+        // the cylinders, then rises from the stack as the departure signal comes in.
+        boolean previous = Boolean.TRUE.equals(departureSignal.put(station, departureGateOpen));
+        if (departureGateOpen && !previous) {
+            for (double x : new double[]{16.9,22.1})
+                station.sendParticles(ParticleTypes.CLOUD,x,64.75,6.1,14,.32,.12,.4,.046);
+        }
+        if (departureGateOpen && now%5==0)
+            station.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE,19.5,73.6,5.5,4,.2,.3,.2,.041);
         if (now%4==0) {
             int open = gates.get(station);
             if (departureGateOpen && open<5) {

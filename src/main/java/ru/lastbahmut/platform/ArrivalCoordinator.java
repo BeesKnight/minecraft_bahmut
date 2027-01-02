@@ -13,6 +13,8 @@ import ru.lastbahmut.arrival.contract.Contract.Action;
 import ru.lastbahmut.arrival.contract.Contract.Request;
 import ru.lastbahmut.arrival.contract.Contract.Result;
 import ru.lastbahmut.arrival.station.StationPlan;
+import ru.lastbahmut.arrival.scene.Convoy;
+import ru.lastbahmut.arrival.scene.ConvoyRoute;
 import ru.lastbahmut.core.Requests;
 
 import java.util.*;
@@ -44,6 +46,11 @@ final class ArrivalCoordinator {
     private transient boolean seating;
     private transient boolean stopping;
     private transient boolean journalledCommand;
+    private transient Preparation preparation;
+    private transient ConvoyRoute checkedRoute;
+    private transient int checkedWagons;
+    private transient boolean routeFits;
+    private transient int yardCapacity;
 
     private record Document(Page page, String kit, ArrivalView sent) {}
 
@@ -55,10 +62,44 @@ final class ArrivalCoordinator {
         this.match = Objects.requireNonNull(match);
         this.port = Objects.requireNonNull(port);
         stopping = false;
+        preparation = new Preparation();
+        checkedRoute = null;
         rejoinTicks = 0;
         readers = new HashMap<>();
         drills = new ArrivalDrills();
-        if (flow.convoy() != null && !flow.landed()) scene = new ArrivalScene(flow.convoy(), port);
+        if (flow.convoy() != null && !flow.landed()) scene = new ArrivalScene(flow.convoy(), port, this::saveScene);
+    }
+
+    /** The provider owns map and terrain readiness. Check the actual geometry of its
+     * immutable route too. A replacement route gets its own check even for the same plan. */
+    private final class Preparation implements DepartureFlow.Front {
+        @Override public DepartureFlow.Preparation prepare(Contract.View party) {
+            var result = port.prepare(party);
+            var ready = result.ready();
+            if (!ready.all() || result.operation() != party.operation() || result.plan() != party.plan())
+                return result;
+            var route = port.route();
+            int seats = party.members().size();
+            int wagons = Math.ceilDiv(seats, 4);
+            boolean full = party.rules().profile().equals("long") && !(party.canSkip() && party.rules().fast());
+            if (checkedRoute != route || checkedWagons != wagons) {
+                checkedRoute = route;
+                checkedWagons = wagons;
+                yardCapacity = route == null ? 0 : route.capacity();
+                routeFits = route != null && route.fits(wagons);
+            }
+            return new DepartureFlow.Preparation(result.operation(), result.plan(),
+                    new Contract.Ready(true, yardCapacity >= seats, !full || routeFits, true));
+        }
+
+        @Override public Optional<Convoy.Manifest> reserve(Contract.Departure departure) {
+            return port.reserve(departure);
+        }
+    }
+
+    private void saveScene() {
+        flow.checkpoint();
+        match.checkpoint();
     }
 
     ArrivalDrills drills() { return drills; }
@@ -106,6 +147,7 @@ final class ArrivalCoordinator {
         UUID id = p.getUUID();
         if (protectedPlayer(p)) {
             Participants.preserve(p);
+            Participants.clearLoadout(p);
             Participants.scene(p, true);
             if (flow.landed()) {
                 if (deploy(p)) match.checkpoint();
@@ -443,8 +485,9 @@ final class ArrivalCoordinator {
             }
             return true;
         }
-        var event = flow.tick(port);
+        var event = flow.tick(preparation);
         if (event == DepartureFlow.Event.BELL) {
+            match.checkpoint();
             for (var id : ids) port.cue(online(id), Cue.BELL, party.operation(), server.getTickCount());
         }
         if (event == DepartureFlow.Event.BLOCKED || event == DepartureFlow.Event.DEPARTURE) {
@@ -455,14 +498,17 @@ final class ArrivalCoordinator {
                 ArrivalKits.clear(p);
                 Participants.scene(p, true);
             }
-            if (event == DepartureFlow.Event.DEPARTURE) scene = new ArrivalScene(flow.convoy(), port);
+            if (event == DepartureFlow.Event.DEPARTURE) scene = new ArrivalScene(flow.convoy(), port, this::saveScene);
             else port.stalled(party.operation());
         }
         if (scene != null) {
+            int before = flow.convoy().tick();
             seating = true;
             try { scene.tick(); }
             finally { seating = false; }
             flow.checkpoint();
+            if (before != flow.convoy().tick() && flow.convoy().tick() % 100 == 0
+                    && flow.convoy().tick() != Convoy.ORDER && !flow.landed()) match.checkpoint();
         }
         if (flow.left()) {
             for (var id : ids) {
@@ -474,8 +520,8 @@ final class ArrivalCoordinator {
             if (flow.landed()) scene = null;
         }
         match.setDirty();
-        if (event != DepartureFlow.Event.NONE || flow.landed() ||
-                scene != null && flow.convoy().tick() % 100 == 0 && !flow.convoy().waiting()) match.checkpoint();
+        if (event == DepartureFlow.Event.BLOCKED || event == DepartureFlow.Event.DEPARTURE || flow.landed())
+            match.checkpoint();
         return true;
     }
 

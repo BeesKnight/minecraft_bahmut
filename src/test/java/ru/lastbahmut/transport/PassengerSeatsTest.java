@@ -59,6 +59,21 @@ final class PassengerSeatsTest {
         assertEquals(List.of(731L),copy.guards());
     }
 
+    @Test void aFullEscortCannotLoseSoldiersWhenAnotherPassengerRequestsASeat() {
+        var trip = PassengerTrip.board(new PassengerTrip.Vehicle(0,"A","",500.5,100.5,500.5,200.5,0,0,.83),
+                List.of(1L,2L,3L,4L,5L,6L),-99);
+        assertEquals(1,trip.freeSeats());
+        assertTrue(trip.seats().reserve(FIRST,null,0));
+        assertFalse(trip.canBoard());
+        assertEquals(6,trip.guards().size());
+        assertTrue(trip.seats().control(FIRST,1,TAKE,5,true,true));
+        assertTrue(trip.seats().control(FIRST,2,TROT,6,true,true));
+        assertFalse(trip.stopped(7));
+        assertFalse(trip.seats().control(FIRST,3,RELEASE,7,true,true));
+        assertTrue(trip.stopped(19));
+        assertTrue(trip.seats().control(FIRST,3,RELEASE,19,true,true));
+    }
+
     @Test void onlyStoppedSafeHandoverAcceptsTheNewDriverAndOldInputExpires() {
         var seats=new PassengerSeats(0);
         seats.reserve(FIRST,null,0);

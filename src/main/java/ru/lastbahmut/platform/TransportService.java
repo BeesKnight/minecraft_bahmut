@@ -206,7 +206,7 @@ final class TransportService {
     }
     private static boolean near(Match m,ServerPlayer p,PassengerTrip r) {
         var nav=m.campaign.navigation();
-        return r.vehicle()==0 && !r.ambulance() && !r.leaving() && r.seats().free()>0
+        return r.vehicle()==0 && r.canBoard()
                 && p.distanceToSqr(r.x(),nav.floor(r.x(),r.z()),r.z())<=25
                 && !PassengerTrip.crossing(m.map,r.x(),r.z()) && safeRoad(m,r.x(),r.z())
                 && nav.clear(p.getX(),p.getZ(),r.x(),r.z());
@@ -226,10 +226,10 @@ final class TransportService {
         boolean own=p.getUUID().equals(driver);
         for(var action:Control.values()) {
             boolean allowed=switch(action) {
-                case TAKE -> driver==null && r.stopped() && stopAllowed(m,r);
+                case TAKE -> driver==null && r.stopped(m.time()) && stopAllowed(m,r);
                 case STOP -> own || driver==null && !seats.manual() && stopAllowed(m,r)
                         && seats.riders().getFirst().equals(p.getUUID());
-                case AUTO,RELEASE -> own && r.stopped() && stopAllowed(m,r);
+                case AUTO,RELEASE -> own && r.stopped(m.time()) && stopAllowed(m,r);
                 default -> own;
             };
             if(!allowed)continue;
@@ -257,8 +257,11 @@ final class TransportService {
         if(r!=null) {
             var end=r.destination();
             boolean leaving=r.leaving() || r.seats().leaving(p.getUUID());
-            var exit=new Option("ride leave",text(p,"down"),leaving?text(p,"waiting"):text(p,"shoulder"),
-                    !leaving && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()),Long.toString(r.id()));
+            boolean driving = p.getUUID().equals(r.seats().driver())
+                    && (!r.stopped(m.time()) || !stopAllowed(m,r));
+            var exit=new Option("ride leave",text(p,"down"),leaving?text(p,"waiting"):
+                    driving?text(p,"stop_first"):text(p,"shoulder"),
+                    !driving && !leaving && !m.s.paused,i(r.x()),i(r.z()),i(end.x()),i(end.z()),Long.toString(r.id()));
             String status=r.slowed(m.time()) && !r.leaving()?text(p,"pass"):
                     text(p,r.status(m.map,m.campaign.bridgeOpen()));
             return new TransportView(true,true,language(p).title(r),status,
@@ -271,7 +274,7 @@ final class TransportService {
         for(var choice:choices)options.add(choice.option(p,block));
         if(ambulance==null)for(var ride:service.rides.values())if(near(m,p,ride)) {
             var end=ride.destination();
-            options.add(new Option("ride join "+ride.id(),language(p).title(ride),text(p,"seats",ride.seats().free()),
+            options.add(new Option("ride join "+ride.id(),language(p).title(ride),text(p,"seats",ride.freeSeats()),
                     block.isEmpty(),i(ride.x()),i(ride.z()),i(end.x()),i(end.z()),Long.toString(ride.seats().revision())));
         }
         if(ambulance==null)vehicles(m).stream().filter(v->distance(p,v)<=96).sorted(Comparator.comparingDouble(v->distance(p,v)))
@@ -294,6 +297,9 @@ final class TransportService {
         var s=m.s.transport;
         String id=Match.id(p);
         var current=s.ride(id);
+        if (current != null && current.seats().driver() != null
+                && current.seats().driver().equals(p.getUUID()) && args[1].equals("leave")
+                && (!current.stopped(m.time()) || !stopAllowed(m,current))) return text(p, "stop_first");
         boolean booking=args[args.length-1].startsWith("@");
         long shown=-1;
         if(booking) {
@@ -314,7 +320,7 @@ final class TransportService {
         if(args[1].equals("drive") && booking && args.length==4 && current!=null && mounted(p)) {
             // The booking matched a server-produced action above, including the trip ID and seat revision.
             return current.seats().control(p.getUUID(),shown,Control.valueOf(args[3]),m.time(),
-                    current.stopped(),stopAllowed(m,current))?text(p,"accepted"):text(p,"no_reins");
+                    current.stopped(m.time()),stopAllowed(m,current))?text(p,"accepted"):text(p,"no_reins");
         }
         if(s.reserved(p.getUUID()))return text(p,"get_off");
         var ambulance=Medics.ambulance(m,p);
@@ -351,6 +357,7 @@ final class TransportService {
                 || !passable(level,m,r.x(),r.z()) || !passable(level,m,bench.x(),bench.z()))
             return text(p,"clearance");
         var patient=ambulance==null?null:UUID.fromString(ambulance.patient());
+        if (r.freeSeats() == 0) return text(p,"taken");
         if(patient!=null && s.reserved(patient) || !r.seats().reserve(p.getUUID(),patient,join?shown:0))return text(p,"taken");
         if(!s.mount(level,p,r,m)) {
             r.seats().remove(p.getUUID());
@@ -412,8 +419,11 @@ final class TransportService {
                 if(player==null)continue;
                 projected=true;
                 var seat=seats.get(rider.toString());
-                if(!eligible(m,player) || seat!=null && seat.isAlive() && player.getVehicle()!=seat)
-                    r.seats().requestExit(rider);
+                if (!eligible(m,player)) r.seats().requestExit(rider);
+                else if (seat != null && seat.isAlive() && player.getVehicle() != seat) {
+                    if (rider.equals(r.seats().driver()) && !r.stopped(m.time())) mount(level, player, r, m);
+                    else r.seats().requestExit(rider);
+                }
             }
             // The timetable belongs to a physical vehicle. Advance it once, even with four riders.
             var live=wagons.stream().filter(v->v.id()==r.vehicle()).findFirst().orElse(null);
