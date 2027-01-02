@@ -1,6 +1,7 @@
 package ru.lastbahmut.arrival.drill;
 
 import org.junit.jupiter.api.Test;
+import ru.lastbahmut.arrival.drill.DrillRound.Advice;
 import ru.lastbahmut.arrival.drill.DrillRound.Lane;
 import ru.lastbahmut.arrival.drill.DrillRound.Point;
 import ru.lastbahmut.arrival.drill.DrillRound.Result;
@@ -36,7 +37,8 @@ class DrillRoundTest {
         assertNull(yard.start(player, "medic", Lane.BANDAGE));
         assertNull(yard.start(neighbour, "scout", Lane.MELEE));
         var parallel = yard.start(neighbour, "scout", Lane.BANDAGE);
-        parallel.round().bandage();
+        assertTrue(parallel.round().bandage());
+        for (int tick = 0; tick < 30; tick++) parallel.round().tick(true);
         assertEquals(Result.HIT, parallel.round().result());
         assertEquals(Result.ACTIVE, lease.round().result());
         assertTrue(yard.release(lease));
@@ -47,6 +49,55 @@ class DrillRoundTest {
         assertSame(parallel, yard.current(neighbour));
         assertTrue(yard.release(parallel));
         assertNull(yard.current(neighbour));
+    }
+
+    @Test void previousEquipmentCannotDriveARetryEvenForTheSamePlayerAndLane() {
+        var yard = new DrillYard();
+        var player = UUID.randomUUID();
+        var first = yard.start(player, "officer", Lane.CANNON);
+        assertTrue(first.accepts(player, first.ticket()));
+        assertFalse(first.accepts(UUID.randomUUID(), first.ticket()));
+        assertFalse(first.accepts(player, null));
+        assertTrue(first.round().shoot(STAND, LEVEL, 0));
+        assertTrue(first.round().inFlight());
+        assertTrue(yard.release(first));
+        assertFalse(first.round().inFlight());
+        assertNull(first.round().tick(false));
+        assertEquals(Result.CANCELLED, first.round().result());
+        assertFalse(first.accepts(player, first.ticket()));
+        var next = yard.start(player, "officer", Lane.CANNON);
+        assertFalse(next.accepts(player, first.ticket()));
+        assertTrue(next.accepts(player, next.ticket()));
+        assertFalse(yard.release(first));
+        assertSame(next, yard.current(player));
+        assertTrue(next.round().shoot(STAND, LEVEL, 0));
+        for (int i = 0; i < 60 && next.round().inFlight(); i++) next.round().tick(false);
+        assertEquals(Result.HIT, next.round().result());
+        assertFalse(next.accepts(player, next.ticket()));
+        assertTrue(yard.release(next));
+        assertEquals(Result.HIT, next.round().result());
+    }
+
+    @Test void dressingRequiresThirtyUninterruptedTicksAndCannotBeSpedUpByRepeatedUse() {
+        var round = new DrillRound(Lane.BANDAGE);
+        assertTrue(round.bandage());
+        for (int i = 0; i < 10; i++) {
+            assertFalse(round.bandage());
+            round.tick(true);
+        }
+        assertEquals(2, round.wraps());
+        round.tick(false);
+        assertEquals(0, round.wraps());
+        for (int i = 0; i < 30; i++) round.tick(true);
+        assertEquals(Result.ACTIVE, round.result());
+        assertTrue(round.bandage());
+        for (int i = 0; i < 29; i++) round.tick(true);
+        assertEquals(3, round.wraps());
+        assertEquals(Result.ACTIVE, round.result());
+        round.tick(true);
+        assertEquals(Result.HIT, round.result());
+        assertFalse(round.bandage());
+        assertNull(round.advice());
     }
 
     private static Result flight(Lane lane, Point direction, int draw) {
@@ -71,6 +122,18 @@ class DrillRoundTest {
         assertEquals(Result.HIT, flight(Lane.GRENADE, new Point(Math.cos(.21), Math.sin(.21), 0), 0));
     }
 
+    @Test void arrowsOutsideTheWoodenFaceAreNotCountedAsHits() {
+        for (double offset : new double[]{-.51, -.49, .49, .51}) {
+            var round = new DrillRound(Lane.BOW);
+            assertTrue(round.shoot(new Point(-1, 1.62, offset), LEVEL, 20));
+            Point last = null;
+            for (int tick = 0; tick < 10 && round.inFlight(); tick++) last = round.tick(false);
+            assertNotNull(last);
+            assertEquals(14.5, last.forward(), 1e-8);
+            assertEquals(Math.abs(offset) < .5 ? Result.HIT : Result.MISS, round.result());
+        }
+    }
+
     @Test void strayShotsNeverReachAnotherLane() {
         for (var lane : new Lane[]{Lane.BOW, Lane.CANNON, Lane.GRENADE}) {
             for (int degrees = -180; degrees <= 180; degrees += 5) {
@@ -90,6 +153,7 @@ class DrillRoundTest {
         var early = new DrillRound(Lane.MELEE);
         early.strike();
         assertEquals(Result.MISS, early.result());
+        assertEquals(Advice.BLOCK, early.advice());
         for (boolean timely : new boolean[]{true, false}) {
             var drill = new DrillRound(Lane.MELEE);
             for (int i = 0; i < 39; i++) drill.tick(true);
@@ -99,6 +163,7 @@ class DrillRoundTest {
             if (!timely) for (int i = 0; i < 40; i++) drill.tick(false);
             drill.strike();
             assertEquals(timely ? Result.HIT : Result.MISS, drill.result());
+            assertEquals(timely ? null : Advice.RIPOSTE, drill.advice());
         }
     }
 
@@ -108,6 +173,7 @@ class DrillRoundTest {
             for (int i = 0; i < ticks; i++) drill.tick(false);
             drill.hold();
             assertEquals(ticks == 65 ? Result.HIT : Result.MISS, drill.result());
+            assertEquals(ticks == 65 ? null : ticks == 5 ? Advice.EARLY : Advice.LATE, drill.advice());
         }
     }
 
@@ -117,6 +183,7 @@ class DrillRoundTest {
         assertFalse(drill.dig(1));
         assertFalse(drill.dig(2));
         assertFalse(drill.dig(-2));
+        assertEquals(1, drill.sections());
         assertTrue(drill.dig(-1));
         assertEquals(Result.ACTIVE, drill.result());
         assertTrue(drill.dig(0));
@@ -126,5 +193,18 @@ class DrillRoundTest {
         for (int i = 0; i < 900; i++) idle.tick(false);
         idle.bandage();
         assertEquals(Result.CANCELLED, idle.result());
+    }
+
+    @Test void firingAdviceDescribesTheActualMissAndDoesNotChangeAfterReplay() {
+        var high = new Point(Math.cos(.2), Math.sin(.2), 0);
+        var wide = new Point(Math.cos(.15), 0, Math.sin(.15));
+        for (Point aim : new Point[]{LEVEL, high, wide}) {
+            var drill = new DrillRound(Lane.BOW);
+            assertTrue(drill.shoot(STAND, aim, aim == LEVEL ? 5 : 20));
+            for (int i = 0; i < 60 && drill.inFlight(); i++) drill.tick(false);
+            assertEquals(Result.MISS, drill.result());
+            assertFalse(drill.shoot(STAND, LEVEL, 20));
+            assertEquals(aim == LEVEL ? Advice.LOW : aim == high ? Advice.HIGH : Advice.SIDE, drill.advice());
+        }
     }
 }

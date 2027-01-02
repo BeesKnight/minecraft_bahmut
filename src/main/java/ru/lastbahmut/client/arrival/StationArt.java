@@ -1,25 +1,13 @@
 package ru.lastbahmut.client.arrival;
 
 import net.minecraft.client.gui.GuiGraphics;
+import static ru.lastbahmut.client.arrival.DocumentLayout.*;
 
 /** Original logical-pixel artwork. The same tower cut into the cover is pressed into the wax. */
 final class StationArt {
-    static final int W = 372, H = 237;
     static final int INK = 0xff322f27, FADED = 0xff6c5034, WINE = 0xff862f20, PAPER = 0xfff4e3bb,
             CHALK = 0xfff8ecd5, GOLD = 0xfff1c780, MINT = 0xffbde6bf, SLATE = 0xff253c35;
     private StationArt() {}
-
-    record Layout(int x, int y, float scale) {}
-
-    static Layout layout(int width, int height, int reserved) {
-        double limit = Math.min(1.45, width / (W + 12.));
-        // A wide window can fit the whole page to the left of the notification column.
-        int top = (width - limit * W) / 2 >= 160 ? 0 : reserved;
-        float scale = (float)Math.min(limit, Math.max(1, height - top) / (H + 14.));
-        int x = Math.round((width - scale * W) / 2);
-        int y = Math.max(top, Math.round((height - scale * H) / 2));
-        return new Layout(x, y, scale);
-    }
 
     static void page(GuiGraphics g, boolean board) {
         g.fill(-3, 5, W+4, H+5, 0x660d0e08);
@@ -44,6 +32,12 @@ final class StationArt {
         tower(g, 27, 21, rule);
         g.fill(18, 33, W-18, 34, rule);
         g.fill(18, 35, W-18, 36, board ? 0x689eae91 : 0x68653a1a);
+    }
+
+    static void countdown(GuiGraphics g, int remaining, int total, boolean board) {
+        g.fill(21, 199, W-21, 200, board ? 0x6068917d : 0x50482f18);
+        int edge = 21 + Math.round((W - 42) * (1f - (float)remaining / total));
+        g.fill(21, 198, edge, 200, board ? GOLD : WINE);
     }
 
     private static void tower(GuiGraphics g, int x, int y, int c) {

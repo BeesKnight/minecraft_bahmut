@@ -561,4 +561,95 @@ class NavigationTest {
             assertEquals(Navigation.Blockage.MISSING_BRIDGE,route.support(x,p.y(),z,x,z,profile).blockage());
         }
     }
+
+    @Test void samplingTheStreetCannotOpenALiveBarrierAboveIt() {
+        nav.changes("gallery",List.of(new MapPlan.Change(250,72,176,SPRUCE_PLANKS)));
+        nav.probe3d((x,y,z)->x==250 && z==176 && y==74?1:-1);
+        assertFalse(nav.canProject("worker",250.5,73,176.5));
+        int revision=nav.revision();
+        assertTrue(nav.canProject("worker",250.5,64,176.5));
+        assertEquals(revision,nav.revision());
+        assertFalse(nav.fits(250.5,73,176.5,.3,2));
+        assertFalse(nav.visible(250.5,74.5,175.5,250.5,74.5,177.5));
+    }
+
+    @Test void anAscendingLocalWaypointChecksTheCeilingOnTheLanding() {
+        var winter=new Navigation(BattleMap.load("long"));
+        winter.probe3d((x,y,z)->x==534 && y==72 && z==127?1:-1);
+        var stop=winter.waypoint(71,"worker",534.5,64,119.5,534.5,71,127.5);
+        assertFalse(stop.arrived());
+        assertFalse(winter.fits(534.5,71,127.5,.3,2));
+        winter.probe3d(null);
+        assertTrue(winter.canProject("worker",534.5,71,127.5));
+    }
+
+    @Test void aSavedMidRungPoseContinuesInBothDirectionsWithoutSkippingARung() {
+        var ladder=new ArrayList<MapPlan.Change>();
+        for(int y=64;y<69;y++)ladder.add(new MapPlan.Change(250,y,176,LADDER_EAST));
+        nav.changes("ladder",ladder);
+        assertTrue(nav.canProject("infantry",250.5,64.7,176.5));
+        assertFalse(nav.canProject("ravager",250.5,64.7,176.5));
+        assertFalse(nav.canProject("infantry",251.5,64.7,176.5));
+        var up=nav.step(19,250.5,64.7,176.5,250.5,69,176.5,.17,"infantry");
+        assertEquals(64.87,up.y(),1e-6);
+        var down=nav.step(20,250.5,68.3,176.5,250.5,64,176.5,.17,"infantry");
+        assertEquals(68.13,down.y(),1e-6);
+        reach(nav,up,250.5,69,176.5);
+        reach(nav,down,250.5,64,176.5);
+    }
+
+    @Test void afterACollapseAStationaryFighterLandsOnTheNextDeckOnly() {
+        var army=new Army();
+        var f=army.lead(army.form("a",List.of("infantry"),250.5,176.5));
+        f.x=250.5; f.y=73; f.z=176.5;
+        army.bind(nav);
+        var lower=new MapPlan.Change(250,68,176,SPRUCE_PLANKS);
+        var upper=new MapPlan.Change(250,72,176,SPRUCE_PLANKS);
+        nav.changes("tower",List.of(lower,upper));
+        nav.settle(f);
+        assertEquals(73,f.y);
+        nav.changes("tower",List.of(lower));
+        f.local=true;
+        nav.settle(f);
+        assertEquals(73,f.y);
+        f.local=false;
+        for(int y=72;y>=69;y--) {
+            nav.settle(f);
+            assertEquals(y,f.y);
+        }
+        nav.settle(f);
+        assertEquals(69,f.y);
+        assertTrue(nav.canProject(f.role,f.x,f.y,f.z));
+        assertFalse(nav.visible(f.x,f.y+1.5,f.z,f.x,65.5,f.z));
+    }
+
+    @Test void movementStraightUpALadderDoesNotTriggerAHalt() {
+        var army=new Army();
+        var f=army.lead(army.form("a",List.of("infantry"),250.5,176.5));
+        f.targetX=f.x=250.5; f.targetZ=f.z=176.5; f.targetY=77;
+        army.bind(nav);
+        for(int tick=0;tick<100;tick++) {
+            f.y=64+tick*.1;
+            nav.observe(f);
+            assertEquals("",nav.haltKey(f));
+        }
+    }
+
+    @Test void siegeRayTraversesOpenSkyBeforeStrikingTheUpperDeck() {
+        nav.changes("deck",List.of(new MapPlan.Change(250,72,176,SPRUCE_PLANKS)));
+        assertNull(nav.hit(250.5,130,176.5,250.5,105,176.5));
+        var impact=nav.hit(250.5,130,176.5,250.5,60,176.5);
+        assertNotNull(impact);
+        assertEquals(73,impact.y(),1e-6);
+        assertEquals(57./70,impact.fraction(),1e-6);
+    }
+
+    @Test void aFlatEdgeStillChecksBothAdjacentColumnsAndTheWholeVehicle() {
+        assertTrue(nav.clear(250.5,64,175.5,251.5,64,176.5,.3,2));
+        nav.changes("corner",List.of(new MapPlan.Change(251,65,175,STONE_BRICKS)));
+        assertFalse(nav.clear(250.5,64,175.5,251.5,64,176.5,.3,2));
+        nav.changes("corner",List.of(new MapPlan.Change(251,66,176,STONE_BRICKS)));
+        assertTrue(nav.clear(250.5,64,175.5,250.5,64,176.5,.3,2));
+        assertFalse(nav.clear(250.5,64,175.5,250.5,64,176.5,.975,3));
+    }
 }

@@ -150,6 +150,23 @@ class RoutingTest {
         assertEquals(760,search.advance(1000,Long.MAX_VALUE).ticks(),1e-8);
     }
 
+    @Test void fractionalReloadRetainsTheGridBoundAfterTheFirstEdge() {
+        var g=new Grid(241,81);
+        for (int z=0;z<g.length();z++) g.row(z,SNOW);
+        for (int x=0;x<g.width();x++) g.set(x,20+Math.max(0,x-200),ROAD);
+        var goal=new Position(240.5,64,60.5);
+        var from=new Position(.5,64,20.3);
+        // A fresh planner has no route cache. The test bounds work, not machine speed.
+        var router=new Routing(g);
+        var result=router.search(from,goal,0,Profile.wagon(.3,.15),Conditions.OPEN)
+                .advance(500,Long.MAX_VALUE);
+        assertEquals(Status.READY,result.status());
+        assertEquals(Math.hypot(1,.2)+199+40*Math.sqrt(2),result.length(),1e-8);
+        assertEquals(result.length()/.3,result.ticks(),1e-8);
+        assertEquals(from,result.start());
+        assertEquals(goal,result.at(result.ticks()));
+    }
+
     @Test void resumedDiagonalAccountsForTheShortIntermediateSurface() {
         var g=new Grid(2,2);
         g.row(0,ROAD);

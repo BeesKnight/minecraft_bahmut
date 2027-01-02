@@ -18,23 +18,55 @@ final class StationDraft {
     long signedAt = -1;
     long sent;
     String notice;
+    private long noticeUntil;
 
     StationDraft(ArrivalView initial) {
+        this(initial, 0);
+    }
+
+    StationDraft(ArrivalView initial, long now) {
         sheet = initial;
         draft = view().rules();
-        notice = sheet.noticeKey();
+        feedback(sheet.noticeKey(), now);
     }
 
     View view() { return sheet.contract(); }
-    boolean lead() { return sheet.self().equals(view().leader()); }
+    boolean lead() { return !sheet.late() && sheet.self().equals(view().leader()); }
     Member self() { return view().member(sheet.self()).orElseThrow(); }
+    int signed() { return (int)view().members().stream().filter(Member::signed).count(); }
+
+    String readiness() {
+        if (sheet.late()) return "reserve";
+        if (!sheet.locked()) return "choose";
+        Ready r = view().ready();
+        if (!r.map()) return "map";
+        if (!r.yard()) return "yard";
+        if (!r.route()) return "road";
+        return r.seats() ? "front" : "seats";
+    }
+
+    /** One next action, even while the world is being prepared or a different recruit signs. */
+    String guide() {
+        if (view().remaining() > 0) return "ready";
+        if (self().kit().isEmpty()) return "kit";
+        if (sheet.late()) return "late";
+        return self().signed() ? "board" : "contract";
+    }
+
+    private void feedback(String key, long now) {
+        notice = key;
+        noticeUntil = now + 3200;
+    }
+
+    String feedback(long now) { return now < noticeUntil ? notice : ""; }
 
     boolean refresh(ArrivalView next, long now) {
         if (next.page() != sheet.page() || !next.self().equals(sheet.self())
                 || next.contract().operation() != view().operation() || next.contract().departed()
                 || next.contract().member(sheet.self()).isEmpty()) return false;
         if (next.contract().version() < view().version()) return true;
-        if (view().plan() != next.contract().plan() || !next.self().equals(next.contract().leader())
+        boolean revised = view().plan() != next.contract().plan();
+        if (revised || !next.self().equals(next.contract().leader())
                 || !sheet.locked() && next.locked() || draft.fast() && !next.contract().canSkip()
                 || draft.commander() != null && next.contract().member(draft.commander()).isEmpty()
                 || draft.deputy() != null && next.contract().member(draft.deputy()).isEmpty()) {
@@ -46,16 +78,20 @@ final class StationDraft {
             if (pending.action() == Action.SIGN && self().signed() && Result.SIGNED.key().equals(sheet.noticeKey()))
                 signedAt = now;
             pending = null;
-            notice = sheet.noticeKey();
+            feedback(sheet.noticeKey(), now);
+        } else if (revised) {
+            // A response for the superseded sheet can no longer authorize this plan.
+            pending = null;
+            feedback(Result.STALE.key(), now);
         } else if (wasSigned && !self().signed()) {
-            notice = "";
+            feedback(Result.REVOKED.key(), now);
         } else if (next.requestId() == null && !next.noticeKey().isBlank()) {
-            notice = next.noticeKey();
+            feedback(next.noticeKey(), now);
         }
         if (!self().signed()) signedAt = -1;
         if (route != null && selected().isEmpty()) {
             route = null;
-            notice = "lastbahmut.02.session.changed";
+            feedback("lastbahmut.02.session.changed", now);
         }
         return true;
     }
@@ -64,10 +100,13 @@ final class StationDraft {
         return sheet.options().stream().filter(o -> o.id().equals(route) && o.available() > 0).findFirst();
     }
 
-    void chooseRoute() {
+    void chooseRoute() { chooseRoute(1); }
+
+    void chooseRoute(int step) {
+        if (pending != null) return;
         var ids = sheet.options().stream().filter(o -> o.available() > 0).map(ArrivalView.Option::id).toList();
         if (!ids.isEmpty()) {
-            route = route == null ? ids.getFirst() : next(ids, route);
+            route = route == null ? (step < 0 ? ids.getLast() : ids.getFirst()) : next(ids, route, step);
             notice = "";
         }
     }
@@ -96,8 +135,8 @@ final class StationDraft {
         return pending;
     }
 
-    private static <T> T next(List<T> values, T current) {
-        return values.get((values.indexOf(current) + 1) % values.size());
+    private static <T> T next(List<T> values, T current, int step) {
+        return values.get(Math.floorMod(values.indexOf(current) + step, values.size()));
     }
 
     boolean editable(Field field) {
@@ -110,11 +149,13 @@ final class StationDraft {
         };
     }
 
-    void cycle(Field field) {
+    void cycle(Field field) { cycle(field, 1); }
+
+    void cycle(Field field, int step) {
         if (!editable(field)) return;
         notice = "";
         Rules r = draft;
-        String profile = field == Field.PROFILE ? next(Rules.PROFILES, r.profile()) : r.profile();
+        String profile = field == Field.PROFILE ? next(Rules.PROFILES, r.profile(), step) : r.profile();
         UUID commander = r.commander(), deputy = r.deputy();
         if (field == Field.COMMANDER || field == Field.DEPUTY) {
             var choices = new ArrayList<UUID>();
@@ -123,17 +164,17 @@ final class StationDraft {
             UUID excluded = field == Field.COMMANDER ? view().leader() : leader;
             for (var member : view().members()) if (!member.id().equals(excluded)) choices.add(member.id());
             if (field == Field.COMMANDER) {
-                commander = next(choices, commander);
+                commander = next(choices, commander, step);
                 if (deputy != null && deputy.equals(commander == null ? view().leader() : commander)) deputy = null;
-            } else deputy = next(choices, deputy);
+            } else deputy = next(choices, deputy, step);
         }
         draft = new Rules(profile,
-                !profile.equals("mill") ? "normal" : field == Field.VARIANT ? next(Rules.VARIANTS, r.variant()) : r.variant(),
-                field == Field.DIFFICULTY ? (r.difficulty() + 1) % 4 : r.difficulty(),
-                field == Field.PREPARATION ? next(Rules.PREPARATION, r.preparation()) : r.preparation(),
-                field == Field.QUARTERMASTER ? next(Rules.QUARTERMASTER, r.quartermaster()) : r.quartermaster(),
-                field == Field.WEATHER ? next(Rules.WEATHER, r.weather()) : r.weather(),
-                field == Field.FIRE ? next(Rules.FIRE, r.fire()) : r.fire(),
+                !profile.equals("mill") ? "normal" : field == Field.VARIANT ? next(Rules.VARIANTS, r.variant(), step) : r.variant(),
+                field == Field.DIFFICULTY ? Math.floorMod(r.difficulty() + step, 4) : r.difficulty(),
+                field == Field.PREPARATION ? next(Rules.PREPARATION, r.preparation(), step) : r.preparation(),
+                field == Field.QUARTERMASTER ? next(Rules.QUARTERMASTER, r.quartermaster(), step) : r.quartermaster(),
+                field == Field.WEATHER ? next(Rules.WEATHER, r.weather(), step) : r.weather(),
+                field == Field.FIRE ? next(Rules.FIRE, r.fire(), step) : r.fire(),
                 commander, deputy, profile.equals("long") && (field == Field.TRAVEL ? !r.fast() : r.fast()));
     }
 }

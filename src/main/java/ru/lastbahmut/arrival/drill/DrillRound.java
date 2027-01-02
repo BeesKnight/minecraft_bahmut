@@ -23,13 +23,17 @@ public final class DrillRound {
     }
 
     public enum Result { ACTIVE, HIT, MISS, CANCELLED }
+    public enum Advice { LOW, HIGH, SIDE, EARLY, LATE, BLOCK, RIPOSTE }
 
     private static final int TIMEOUT = 20 * 45;
+    private static final int WRAP_TICKS = 30;
     private final Lane lane;
     private Result result = Result.ACTIVE;
+    private Advice advice;
     private int age;
     private int counterUntil;
     private int trench;
+    private int wrapping;
     private List<Point> path = List.of();
     private int cursor;
     private boolean accurate;
@@ -37,48 +41,86 @@ public final class DrillRound {
     public DrillRound(Lane lane) { this.lane = java.util.Objects.requireNonNull(lane); }
     public Lane lane() { return lane; }
     public Result result() { return result; }
+    public Advice advice() { return advice; }
     public int age() { return age; }
     public boolean counter() { return counterUntil > age; }
     public double formation() { return 3 + age * .085; }
+    public boolean betweenFlags() { return formation() >= 8 && formation() <= 11; }
+    public int sections() { return Integer.bitCount(trench); }
+    public int wraps() { return (wrapping + 9) / 10; }
+    public boolean inFlight() { return cursor < path.size() && result == Result.ACTIVE; }
     public boolean dug(int side) { return side >= -1 && side <= 1 && (trench & (1 << (side + 1))) != 0; }
 
-    /** Test one step of an incoming strike, then move the harmless projectile by one time slice. */
-    public Point tick(boolean shielding) {
+    public void cancel() {
+        if (result == Result.ACTIVE) result = Result.CANCELLED;
+    }
+
+    /** The server samples the shield or dressing position continuously, including after the initial click. */
+    public Point tick(boolean inPosition) {
         if (result != Result.ACTIVE) return null;
         age++;
-        if (age >= TIMEOUT) result = Result.CANCELLED;
-        if (lane == Lane.MELEE) {
-            if (counterUntil != 0 && !counter()) result = Result.MISS;
-            if (counterUntil == 0 && age % 40 == 0 && shielding) counterUntil = age + 40;
+        if (age >= TIMEOUT) {
+            cancel();
+            return null;
         }
-        if (lane == Lane.HOLD && formation() > 12) result = Result.MISS;
+        if (lane == Lane.BANDAGE && wrapping > 0) {
+            if (!inPosition) wrapping = 0;
+            else if (wrapping == WRAP_TICKS) hit();
+            else wrapping++;
+        }
+        if (lane == Lane.MELEE) {
+            if (counterUntil != 0 && !counter()) miss(Advice.RIPOSTE);
+            if (counterUntil == 0 && age % 40 == 0 && inPosition) counterUntil = age + 40;
+        }
+        if (lane == Lane.HOLD && formation() > 12) miss(Advice.LATE);
         if (cursor >= path.size()) return null;
         Point next = path.get(cursor++);
-        if (cursor == path.size()) finish(accurate);
+        if (cursor == path.size()) {
+            if (accurate) hit();
+            else miss(aimAdvice(next));
+        }
         return next;
     }
 
     public void strike() {
-        if (lane == Lane.MELEE) finish(counter());
+        if (lane != Lane.MELEE) return;
+        if (counter()) hit();
+        else miss(Advice.BLOCK);
     }
 
     public void hold() {
-        if (lane == Lane.HOLD) finish(formation() >= 8 && formation() <= 11);
+        if (lane != Lane.HOLD) return;
+        if (betweenFlags()) hit();
+        else miss(formation() < 8 ? Advice.EARLY : Advice.LATE);
     }
 
-    public void bandage() {
-        if (lane == Lane.BANDAGE) finish(true);
+    public boolean bandage() {
+        if (lane != Lane.BANDAGE || result != Result.ACTIVE || wrapping > 0) return false;
+        wrapping = 1;
+        return true;
     }
 
     public boolean dig(int side) {
         if (result != Result.ACTIVE || lane != Lane.TRENCH || side < -1 || side > 1 || dug(side)) return false;
         trench |= 1 << (side + 1);
-        if (trench == 7) finish(true);
+        if (trench == 7) hit();
         return true;
     }
 
-    private void finish(boolean success) {
-        if (result == Result.ACTIVE) result = success ? Result.HIT : Result.MISS;
+    private void miss(Advice reason) {
+        if (result != Result.ACTIVE) return;
+        advice = reason;
+        result = Result.MISS;
+    }
+
+    private void hit() {
+        if (result == Result.ACTIVE) result = Result.HIT;
+    }
+
+    private Advice aimAdvice(Point impact) {
+        double error = lane == Lane.GRENADE ? impact.forward() - 11 : impact.height() - 1.5;
+        if (Math.abs(impact.side()) > Math.abs(error)) return Advice.SIDE;
+        return error > 0 ? Advice.HIGH : Advice.LOW;
     }
 
     /** The trajectory is clipped to this lane, including misses. It never spawns a combat entity. */
@@ -92,7 +134,7 @@ public final class DrillRound {
             case BOW -> {
                 double draw = Math.clamp(drawTicks, 0, 20) / 20.0;
                 speed = draw * (draw + 2);
-                gravity = .05;
+                gravity = .035;
             }
             case GRENADE -> { speed = .91; gravity = .045; }
             case CANNON -> {
@@ -103,7 +145,8 @@ public final class DrillRound {
             }
             default -> { return false; }
         }
-        double target = lane == Lane.BOW ? 15 : 20;
+        // The near face of a one-block target, not a tolerance circle beyond the edges.
+        double target = lane == Lane.BOW ? 14.5 : 19.5;
         List<Point> flight = new ArrayList<>();
         Point position = origin;
         for (int tick = 0; tick < 60 && speed > 0 && direction.forward() > 0; tick++) {
@@ -122,13 +165,13 @@ public final class DrillRound {
                 break;
             }
             if (lane != Lane.GRENADE && next.forward() >= target - .001) {
-                accurate = Math.hypot(next.height() - 1.5, next.side()) <= .85;
+                accurate = Math.abs(next.height() - 1.5) <= .5 && Math.abs(next.side()) <= .5;
                 break;
             }
             position = next;
         }
         path = List.copyOf(flight);
-        if (path.isEmpty()) finish(false);
+        if (path.isEmpty()) miss(speed == 0 ? Advice.LOW : Advice.SIDE);
         return true;
     }
 }

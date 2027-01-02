@@ -46,6 +46,7 @@ public final class Navigation {
         int cursor,used;
         boolean complete;
         double lastX,lastZ;
+        int lastY;
         Path(double tx,int ty,double tz,int version,Body body) {
             this.ty=ty;
             this.tx=tx;this.tz=tz;
@@ -83,6 +84,7 @@ public final class Navigation {
         void moved(Fighter fighter,double feet);
     }
     private Elevation elevation;
+    private final Map<Fighter,Double> progressY=new java.util.WeakHashMap<>();
     public void elevation(Elevation source) { elevation=source; }
     double feet(Fighter fighter) {
         return elevation==null?floor(fighter.x,fighter.z):elevation.feet(fighter);
@@ -93,6 +95,32 @@ public final class Navigation {
     void moved(Fighter fighter,double y) {
         if(elevation!=null)elevation.moved(fighter,y);
     }
+    /** Also update a stationary fighter after a collapse. A live actor falls in Minecraft. */
+    void settle(Fighter f) {
+        if(elevation==null || f.local)return;
+        double feet=feet(f);
+        int y=(int)Math.round(feet);
+        Body body=shape(f.role);
+        if(grid.fits(f.x,y,f.z,body.radius,body.height)) {
+            // Actors adds the thin carpet offset on projection. Do not retain it a second time.
+            if(feet!=y && Math.abs(feet-y)<=.125
+                    && !grid.climb((int)f.x,(int)Math.floor(feet),(int)f.z,(int)Math.ceil(feet),body.height))
+                moved(f,y);
+            return;
+        }
+        int next=adjustFloor(f.x,y,f.z,body);
+        if(next!=0) {
+            paths.remove(f.id);
+            moved(f,next);
+        }
+    }
+
+    private int adjustFloor(double x,int y,double z,Body body) {
+        int near=grid.near((int)x,y,(int)z,body.height);
+        if(near!=0 && near!=y && grid.fits(x,near,z,body.radius,body.height))return near;
+        return grid.canDrop(x,y,z,body.radius,body.height)?y-1:0;
+    }
+
     private List<BattleDamage.Cloud> clouds;
     public void clouds(List<BattleDamage.Cloud> current) { clouds=List.copyOf(current); }
     List<BattleDamage.Cloud> clouds() { return clouds; }
@@ -153,7 +181,7 @@ public final class Navigation {
         return y==Math.rint(y) && grid.fits(x,(int)y,z,radius,height);
     }
     public boolean clear(double x,double y,double z,double tx,double ty,double tz,double radius,int height) {
-        return ty>0 && fits(x,y,z,radius,height) && grid.walk(x,(int)y,z,tx,tz,radius,height)==ty;
+        return ty>0 && y==Math.rint(y) && grid.clear(x,(int)y,z,tx,ty,tz,radius,height);
     }
     public void checkAhead(double x,double z,double tx,double tz,double radius) {
         grid.checkAhead(x,z,tx,tz,radius);
@@ -238,7 +266,10 @@ public final class Navigation {
         return f.distance2(f.targetX,f.targetZ)<=2.25 && (target(f)==0 || Math.abs(target(f)-feet(f))<1);
     }
     void observe(Fighter f) {
-        if(atTarget(f) || f.distance2(f.progressX,f.progressZ)>.36) {
+        double y=feet(f);
+        Double previous=progressY.get(f);
+        if(previous==null || atTarget(f) || f.distance2(f.progressX,f.progressZ)+(y-previous)*(y-previous)>.36) {
+            progressY.put(f,y);
             f.stationary=0;
             f.progressX=f.x;
             f.progressZ=f.z;
@@ -254,7 +285,7 @@ public final class Navigation {
         var path=paths.get(lead.id);
         if(path==null || path.version!=grid.version() || grid.tick()-path.used>40
                 || Math.hypot(path.tx-lead.targetX,path.tz-lead.targetZ)>1.5) {
-            waypoint(lead.id,lead.role,lead.x,lead.z,lead.targetX,lead.targetZ);
+            waypoint(lead.id,lead.role,lead.x,feet(lead),lead.z,lead.targetX,target(lead),lead.targetZ);
             path=paths.get(lead.id);
         }
         // A frame budget exhausted by another squad is not evidence that the route is blocked.
@@ -310,15 +341,22 @@ public final class Navigation {
     }
     public double cartTicks(long id) { return routing.cartTicks(id); }
     public Step step(long id,double x,double y,double z,double tx,double ty,double tz,double speed,String role) {
+        if(!Double.isFinite(ty) || !Double.isFinite(y))return new Step(x,y,z,false);
         return travel(id,x,y,z,tx,(int)Math.round(ty),tz,speed,shape(role),false);
     }
     public Step waypoint(long id,String role,double x,double y,double z,double tx,double ty,double tz) {
+        if(!Double.isFinite(ty) || !Double.isFinite(y))return new Step(x,y,z,false);
         return travel(id,x,y,z,tx,(int)Math.round(ty),tz,12,shape(role),true);
     }
     public boolean canProject(String role,double x,double y,double z) {
         Body b=shape(role);
         grid.checkAhead(x,z,x,z,b.radius,(int)y);
-        return fits(x,y,z,b.radius,b.height);
+        if(y==Math.rint(y))return fits(x,y,z,b.radius,b.height);
+        // A saved ladder pose can be between rungs. Do not accept arbitrary
+        // fractional Y on a roof, in the air or inside a low ceiling.
+        int lower=(int)Math.floor(y);
+        return b.radius<=.5 && grid.climb((int)x,lower,(int)z,lower+1,b.height)
+                && grid.fits(x,lower,z,b.radius,b.height) && grid.fits(x,lower+1,z,b.radius,b.height);
     }
 
     Step step(long id,double x,double z,double tx,double tz,double speed,String role) {
@@ -379,11 +417,13 @@ public final class Navigation {
         grid.checkAhead(x,z,x,z,b.radius,y);
         if (!grid.fits(x,y,z,b.radius,b.height)) {
             paths.remove(id);
-            // The support can move one step under a stationary actor (crater, earthworks).
-            int support=grid.near((int)x,y,(int)z,b.height);
-            if(support!=0 && support!=y && grid.fits(x,support,z,b.radius,b.height))
-                return new Step(x,support,z,false);
-            return ty!=0?waiting:backOut(x,z,speed,b);
+            int support=adjustFloor(x,y,z,b);
+            if(support!=0)return new Step(x,support,z,false);
+            // Backing away from a thin object at street level cannot take a unit
+            // from a gallery or a destroyed bridge to a different layer.
+            if(ty!=0 || grid.closed((int)x,(int)z))return waiting;
+            Step escape=backOut(x,z,speed,b);
+            return y!=0 && Math.abs(escape.y-y)>1?waiting:escape;
         }
         Path path=paths.get(id);
         // A leader running several sectors away can move every tick. Retain the current corner
@@ -392,7 +432,7 @@ public final class Navigation {
                 && (Math.hypot(path.tx-tx,path.tz-tz)>1.5 || Math.hypot(tx-x,tz-z)<speed+3
                 || path.cursor>=path.steps.size());
         if (path==null || path.body!=b || path.version!=grid.version() || path.ty!=ty || retarget
-                || Math.abs(path.lastX-x)>5 || Math.abs(path.lastZ-z)>5) {
+                || Math.abs(path.lastX-x)>5 || Math.abs(path.lastZ-z)>5 || Math.abs(path.lastY-y)>1) {
             boolean distant=Math.max(Math.abs(x-tx),Math.abs(z-tz))>32;
             reserved.remove(id);
             if(grid.tick()>0 && (expanded>=FRAME_LIMIT || distant && longPlans+reserved.size()>=LONG_PLANS)) {
@@ -410,6 +450,7 @@ public final class Navigation {
         if(!waitingSince.isEmpty())waitingSince.remove(id);
         path.used=grid.tick();
         path.lastX=x;
+        path.lastY=y;
         path.lastZ=z;
         while (path.cursor<path.steps.size()) {
             Point next=path.steps.get(path.cursor);
@@ -417,11 +458,15 @@ public final class Navigation {
             if (distance<1e-6) {
                 if(Math.abs(next.y-feet)<1e-6){path.cursor++;continue;}
                 int from=next.y>feet?(int)Math.floor(feet):(int)Math.ceil(feet);
-                if(b.radius>.5 || !grid.climb((int)x,from,(int)z,next.y,b.height)) {
+                // Replanning from a saved 64.7 can produce a path starting at 65
+                // with waypoint 66. Finish the current rung before moving on.
+                int rung=from+Integer.signum(next.y-from);
+                if(b.radius>.5 || !grid.climb((int)x,from,(int)z,rung,b.height)
+                        || !grid.fits(x,rung,z,b.radius,b.height)) {
                     paths.remove(id);
                     return waiting;
                 }
-                double dy=Math.clamp(next.y-feet,-speed,speed);
+                double dy=Math.clamp(rung-feet,-speed,speed);
                 return new Step(x,feet+dy,z,path.complete && path.cursor+1==path.steps.size() && feet+dy==next.y);
             }
             if (local && distance<=1.15 && path.cursor+1<path.steps.size()) {
