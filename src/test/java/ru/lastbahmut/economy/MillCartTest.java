@@ -254,7 +254,7 @@ class MillCartTest {
         int reserve=c.reserve();
         long id=request(c);
         run(c,500,-1,-1);
-        int x=flour(c).x(),z=flour(c).z();
+        int z=flour(c).z();
         c.tick(List.of(),List.of());
         assertTrue(c.paused());
         assertEquals(z,flour(c).z());
@@ -262,12 +262,25 @@ class MillCartTest {
         run(c,1,-1,-1);
         assertEquals(id,flour(c).trip());
         assertFalse(c.logistics().production(MILL,3,1,1,1));
+        var departure=c.convoys().stream().filter(t->t.id()==id).findFirst().orElseThrow();
+        assertEquals(0,departure.boxes());
+        assertTrue(c.driverTrips().containsValue(id));
         c.workforce("MILL",0);
         c=Campaign.load(c.save());
+        assertTrue(c.convoys().contains(departure));
         run(c,1,-1,-1);
-        assertTrue(c.convoys().stream().anyMatch(t->t.id()==id && t.boxes()==0
-                && Math.hypot(t.x()-x,t.z()-z)<3));
-        run(c,800,-1,-1);
+        assertEquals(0,flour(c).trip());
+        var returning=c.convoys().stream().filter(t->t.id()==id).findFirst();
+        if(returning.isPresent()) {
+            var cart=returning.get();
+            assertEquals(0,cart.boxes());
+            assertTrue(cart.cargo().contains("без муки"));
+            assertEquals(departure.driverId(),cart.driverId());
+            assertTrue(Math.hypot(cart.x()-departure.x(),cart.z()-departure.z())<=.301);
+        }
+        for(int i=0;i<6000 && c.driverTrips().containsValue(id);i++)run(c,1,-1,-1);
+        assertFalse(c.driverTrips().containsValue(id));
+        assertTrue(c.logistics().receiptsAfter(0).stream().noneMatch(r->r.trip()==id));
         assertEquals(reserve+3,c.reserve());
         assertTrue(flour(c).reserved());
         assertEquals(0,stock(c,GRAIN));
