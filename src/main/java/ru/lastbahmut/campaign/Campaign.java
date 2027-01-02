@@ -57,7 +57,11 @@ public final class Campaign {
         public Presence(long id, double x, double z, double health) { this(id,x,0,z,health); }
     }
     public record Report(int x, int z, long seen, long expires, String label, boolean patrol) {}
-    public record Convoy(long id, boolean human, double x, double z, int boxes, String cargo) {}
+    public record Convoy(long id, boolean human, double x, double y, double z, int boxes, String cargo) {
+        public Convoy(long id, boolean human, double x, double z, int boxes, String cargo) {
+            this(id,human,x,0,z,boxes,cargo);
+        }
+    }
     public record Wreck(long id, boolean human, double x, double z, int boxes, String cargo) {}
     public record Unit(long id, boolean human, String role, long squad, double x, double y, double z,
                        double health, double targetX, double targetY, double targetZ) {
@@ -113,6 +117,7 @@ public final class Campaign {
         if (chronicle != null && !waitingForLanding()) chronicle.snapshot(time,objectives(),units());
         logistics().chronicle(events);
         rescue.chronicle(events);
+        withdrawal.chronicle(events);
     }
     private ru.lastbahmut.solo.Solo solo;
     private OperationPlan plan;
@@ -178,7 +183,7 @@ public final class Campaign {
     public int captures(String id) { return captures.getOrDefault(id,0); }
     public void magnetAccess(Front.Access access) { front.access(access); }
 
-    private Campaign(Profile profile, int difficulty, int players, long seed) {
+    private Campaign(Profile profile, int difficulty, int players, long seed, boolean dynamic) {
         this.schema = SCHEMA;
         this.profile = profile;
         this.difficulty = difficulty;
@@ -216,7 +221,7 @@ public final class Campaign {
         if(profile==Profile.LONG) {
             plan=new OperationPlan();
             patrols=new long[3];
-            deployPatrols();
+            deployPatrols(dynamic ? 5 + difficulty / 2 : 0);
         }
         message("При равном времени захвата приоритет у " + ((seed & 1) == 0 ? "людей" : "мобов"));
     }
@@ -256,13 +261,13 @@ public final class Campaign {
 
     public static Campaign start(String profile, int difficulty, int players, long seed) {
         Profile.validate(players, difficulty);
-        return new Campaign(Profile.find(profile), difficulty, players, seed);
+        return new Campaign(Profile.find(profile), difficulty, players, seed, false);
     }
 
     public static Campaign reserveWinter(long departure, List<String> roster, int difficulty, long seed, boolean dynamic) {
         Profile.validate(roster.size(), difficulty);
         if (roster.stream().anyMatch(id -> !validPlayer(id))) throw new IllegalArgumentException("Invalid roster");
-        var c = new Campaign(Profile.LONG, difficulty, roster.size(), seed);
+        var c = new Campaign(Profile.LONG, difficulty, roster.size(), seed, dynamic);
         c.muster = Muster.quote(departure, roster, dynamic, c.depot, c.army.nextId());
         return c;
     }
@@ -327,7 +332,7 @@ public final class Campaign {
         roster(muster.roster());
         if (muster.dynamic()) {
             battleAt = 1;
-            opening = new OpeningBattle(map,front);
+            opening = new OpeningBattle(map,front,general.character(seed));
             general.startAt(4 * MINUTE);
         }
         var yard = OpeningBattle.yard(map,front);
@@ -345,6 +350,7 @@ public final class Campaign {
             if (players == 1) {
                 squad.issue("follow",spawn.x(),spawn.z(),army.lead(squad));
                 solo = ru.lastbahmut.solo.Solo.adopt(squad.owner,map.sectors(),squad.id);
+                if (opening != null) solo.defendUntilOrdered(squad.revision());
                 logistics().winterStart();
             } else {
                 squad.issue("hold",yard.x,yard.z,army.lead(squad));
@@ -481,6 +487,7 @@ public final class Campaign {
     public TeamSignals teamSignals() { return signals; }
     public int operationWing(String id) { return plan!=null && plan.connected(id)?plan.number(id):0; }
     boolean signalLive() { return accepting(); }
+    boolean canAssist(String id) { return plan!=null && plan.active(id); }
     boolean signalTarget(BattleMap.Point p) { return inside(p.x(),p.z()) && p.y()>=-64 && p.y()<320; }
     public boolean mayPlan(String id) {
         if(plan==null || !plan.connected(id) || plan.split() && !plan.active(id))return false;
@@ -521,7 +528,9 @@ public final class Campaign {
         return released || withdrew || senior;
     }
     public boolean reconnected(String id) {
-        return plan!=null && plan.reconnected(id);
+        if (plan == null || !plan.reconnected(id)) return false;
+        if (postWatch!=null && plan.watchPost()<3) postWatch.recall(army,map);
+        return true;
     }
 
     public record Capture(int x,int z,int radius,String title,String action,int progress,int total,boolean blocked) {
@@ -589,7 +598,7 @@ public final class Campaign {
         return plan!=null && plan.member(player)?WinterGoals.choices(front):List.of();
     }
     public boolean redirect(String player,int index) {
-        if(!accepting() || !mayPlan(player) || time<battleAt ||
+        if(!accepting() || !mayPlan(player) || time<battleAt || opening != null && opening.active() ||
                 directions(player).stream().noneMatch(r->r.index()==index))return false;
         setObjective(player,index);
         return true;
@@ -689,7 +698,7 @@ public final class Campaign {
         sight = npc;
         general.sight(npc,player);
     }
-    public ru.lastbahmut.economy.Logistics logistics() { return traffic.logistics(map,depot).repairCrew(rescue,army.veterans()); }
+    public ru.lastbahmut.economy.Logistics logistics() { return traffic.logistics(map,depot).repairCrew(rescue,army.veterans(),settlement::smithAvailable); }
     public String hamletSmith() { return rescue.smithStatus(army,ready("hospital"),map.point("hospital"),logistics()); }
     public Withdrawal withdrawal() { return withdrawal; }
     public String withdrawalDisplay(String player,boolean canCommand) {
@@ -825,6 +834,7 @@ public final class Campaign {
     private void connectMedics() {
         army.bind(navigation());
         depot.staff(army);
+        rescue.bind(army);
         army.medicalTargets(rescue::medicTarget);
         rescue.navigation(navigation());
         rescue.visibility(march::visible);
@@ -848,7 +858,8 @@ public final class Campaign {
     public boolean isOfficer(long fighterId) { return command.officer(fighterId); }
     public List<ru.lastbahmut.engineering.FortGarrison.Guard> guardsAtWorks() {
         return army.fighters().stream().filter(f->f.human && f.health>0 && f.post!=null
-                && f.shelterUntil<=time && army.squad(f.squad).pinned()
+                && !sheltering(f.id) && army.squad(f.squad).pinned()
+                && army.medicTarget(f.id)==null && Math.abs(f.y-f.postY)<1
                 && (passengers==null || !passengers.contains(f.id)))
                 .map(f->new ru.lastbahmut.engineering.FortGarrison.Guard(f.id,f.squad,f.dutyX,f.dutyZ,
                         f.post.x(),f.post.z(),f.post.role(),f.x,f.z)).toList();
@@ -875,7 +886,8 @@ public final class Campaign {
     }
     public boolean sheltering(long fighter) {
         Fighter f=army.fighter(fighter);
-        return f!=null && f.shelterUntil>time && !army.squad(f.squad).retreating();
+        return f!=null && !army.squad(f.squad).retreating()
+                && (f.shelterUntil>time || "shelter".equals(army.squad(f.squad).action));
     }
     public boolean anchored(long fighter) {
         Fighter f=army.fighter(fighter);
@@ -1130,7 +1142,9 @@ public final class Campaign {
         return stretcherFrame>0 && stretcherFrame>=time || hamletDriver || withdrawal.active()
                 || rescue.wagons().stream().anyMatch(w->w.aboard()>0 || w.reserved()>0);
     }
-    public boolean respite() {return !finished() && time>=battleAt && general.pauseLeft(time)>0;}
+    public boolean respite() {
+        return !finished() && time>=battleAt && (opening == null || !opening.active()) && general.pauseLeft(time)>0;
+    }
     public List<String> council() {
         var rows=new ArrayList<String>();
         if(!finished() && time>=battleAt) {
@@ -1186,7 +1200,7 @@ public final class Campaign {
     public void intelligence(Dispatch post,Dispatch.Spot report) {
         if(post==null || report==null || !accepting() || !validPlayer(report.author()) || report.id()<=0
                 || report.seen()<0 || report.arrival()<report.seen() || report.arrival()>time || report.expires()<=time
-                || !inside(report.x(),report.z()) || post.office().lofts().stream().noneMatch(loft->
+                || !report.confirmed(time) || !inside(report.x(),report.z()) || post.office().lofts().stream().noneMatch(loft->
                         post.published(loft.id(),time).contains(report)))return;
         intelligence(report.x(),report.z(),report.seen());
         if(profile==Profile.LONG && report.seen()>=battleAt)observeYard(report);
@@ -1206,8 +1220,9 @@ public final class Campaign {
             + depot.shifts(this::ready);
     }
 
+    public Map<Long,Long> driverTrips() { return depot.driverTrips(); }
     public List<Convoy> convoys() {
-        return traffic.view().stream().map(t -> new Convoy(t.id(), t.human(), t.x(), t.z(), t.boxes(), t.cargo())).toList();
+        return traffic.view().stream().map(t -> new Convoy(t.id(), t.human(), t.x(), t.y(), t.z(), t.boxes(), t.cargo())).toList();
     }
 
     public void destroyConvoy(long id) { if (accepting()) traffic.destroy(id,depot,this::message); }
@@ -1489,6 +1504,8 @@ public final class Campaign {
 
     public String order(String player, long squad, String action, int x, int z) {
         if (!accepting() || !validPlayer(player)) return "Приём приказов закрыт";
+        if ("shelter".equals(action) || "gather".equals(action))
+            return command(player,Long.toString(squad),action,x,z);
         boolean doctrine = General.isDoctrine(action);
         if (!doctrine && !Army.ORDERS.contains(action)) return "Неизвестный приказ";
         if (!inside(x,z)) return "Цель за пределами карты";
@@ -1768,13 +1785,13 @@ public final class Campaign {
     }
 
     /** Muster once, before anyone chooses a target. The west road has a distant reserve and can be bypassed. */
-    private void deployPatrols() {
+    private void deployPatrols(int forwardReserve) {
         for(int lane=0;lane<3;lane++) {
             var rear=front.flag(lane+6);
             var post=front.flag(lane+3);
             if(rear.owner()!=MOB || !rear.ready(time) || post.owner()!=NEUTRAL)continue;
             int count=lane==0?2:lane==1?3:4;
-            count=Math.min(traffic.available(strength.available()),Math.clamp(count+difficulty-1,2,5));
+            count=Math.min(traffic.available(strength.available())-forwardReserve,Math.clamp(count+difficulty-1,2,5));
             if(count<2)continue;
             int x=Grid.laneX(lane,map.width());
             for(int z=post.z+(lane==0?280:140);z<=rear.z;z+=12) {
@@ -1821,7 +1838,7 @@ public final class Campaign {
         synchronize(visible);
         signals.update(this);
         settlement.tick(time,map,army,depot,rescue,logistics(),opening != null && opening.threat(),
-                fieldDamage,navigation(),this::message);
+                fieldDamage,navigation(),this::ready,this::message);
         withdrawal.tick(time,map,front,army,depot,logistics(),rescue,this::message);
         rescue.tick(time,map,front.bridgeOpen(),ready("hospital"),army,depot,logistics(),this::message);
         army.successors(time, this::message);
@@ -1865,7 +1882,7 @@ public final class Campaign {
                 navigation(),difficulty,players,command.active(),ready("enemyStore",MOB),general,this::message);
         if (opening != null) potential = strength.total();
         if(postWatch!=null && time%SECOND==0)
-            postWatch.update(army,map,front,time,withdrawal.active()?-1:plan.watchPost());
+            postWatch.update(army,map,front,time,withdrawal.active() || opening != null && opening.active() ? -1 : plan.watchPost());
         if(plan!=null)for(int i=3;i<map.flags().size();i++) {
             var f=front.flag(i);
             if(f.owner()==HUMAN && f.capturedAt()>0 && f.ready(time) && !f.disputed()
@@ -1901,7 +1918,8 @@ public final class Campaign {
         }
         if(plan!=null && time%SECOND==0) {
             var signals=new FieldSignals(this,map,army,front,mail,fieldDamage,bandages,repairers,general);
-            requests.update(time,signals.near(online,plan,1),plan.split()?signals.near(online,plan,2):List.of());
+            requests.updateWithIncidents(time,signals.near(online,plan,1),
+                    plan.split()?signals.near(online,plan,2):List.of(),online,plan,this);
             settlement.observe(time,map,army,front,depot,rescue,logistics(),withdrawal,mail,wrecks(),chronicle);
         }
         if (time % 300 == 0) {

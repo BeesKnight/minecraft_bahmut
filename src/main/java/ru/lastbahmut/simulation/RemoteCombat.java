@@ -49,6 +49,7 @@ public final class RemoteCombat {
                 continue;
             }
             field.tactics.contact(squad,now);
+            state.stand(now);
             double dx=target.x-f.x,dz=target.z-f.z;
             float damage;
             boolean axe=false;
@@ -115,7 +116,7 @@ public final class RemoteCombat {
     }
 
     /** Iron/chain helmet and, for the shield bearer, an iron chestplate. */
-    private static float armor(Fighter defender,float damage) {
+    static float armor(Fighter defender,float damage) {
         float points=defender.role.equals("heavy")?8:2;
         return damage*(1-Math.max(points*.2f,points-damage*.5f)/25);
     }

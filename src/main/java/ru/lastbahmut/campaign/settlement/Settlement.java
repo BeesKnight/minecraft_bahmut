@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.campaign.Chronicle;
 import ru.lastbahmut.campaign.Profile;
@@ -79,12 +80,21 @@ public final class Settlement {
     private final Map<Long,Long> missing = new LinkedHashMap<>();
     private transient Chronicle chronicle;
 
-    public List<Person> staff() { return people.values().stream().map(Staff::view).toList(); }
+    private Staff smith;
+    public List<Person> staff() {
+        var result = new ArrayList<Person>();
+        for (var person : people.values()) result.add(person.view());
+        if (smith != null) result.add(smith.view());
+        return List.copyOf(result);
+    }
     public List<Repair> repairs() { return repairs.values().stream().map(Job::view).toList(); }
     public Hospital hospital() { return hospital; }
     public Signal lastSignal() { return lastSignal; }
     public boolean alarm() { return alarm; }
     public Incidents incidents() { return incidents; }
+    public boolean smithAvailable(long id) {
+        return !opened || smith != null && smith.id == id && smith.activity == Activity.WORK;
+    }
 
     public void observe(long time, BattleMap map, Army army, Front front, Depot depot, Rescue rescue,
                         Logistics stores, Withdrawal withdrawal, Dispatch mail, List<Campaign.Wreck> wrecks,
@@ -180,15 +190,15 @@ public final class Settlement {
 
     public void tick(long time, BattleMap map, Army army, Depot depot, Rescue rescue,
                      Logistics stores, boolean yardThreat, BattleDamage damage, Navigation navigation,
-                     Consumer<String> message) {
+                     Predicate<String> supplied, Consumer<String> message) {
         if (!opened || time <= lastTick) return;
         lastTick = time;
-        var gate = gate(map);
-        if (time % SECOND == 0 || time == 1) {
-            reconcile(map, army, depot);
-            boolean threat = yardThreat || hostile(army, gate, 36);
-            if (threat) lastThreat = time;
-            if (threat != alarm && (threat || time - lastThreat >= CALM)) {
+        boolean sample = time % SECOND == 0 || time == 1;
+        if (sample || yardThreat) {
+            var gate = gate(map);
+            if (yardThreat || hostile(army, gate, 36)) lastThreat = time;
+            boolean threat = lastThreat != 0 && time - lastThreat < CALM;
+            if (threat != alarm) {
                 alarm = threat;
                 lastSignal = new Signal(++signals, time, alarm, gate.x(), gate.y(), gate.z());
                 message.accept(alarm ? "Тревога у ворот · строители уходят в укрытие"
@@ -199,14 +209,32 @@ public final class Settlement {
                     delay += SECOND;
                 }
             }
-            updateHospital(map, rescue, stores);
+        }
+        if (sample) {
+            reconcile(map, army, depot);
+            updateHospital(map, rescue, stores, supplied);
             rotateWatch(map, army, time);
             if (damage != null) syncRepairs(map, damage);
         }
-        long smith = rescue.availableSmith(army.veterans());
+        long smithId = rescue.availableSmith(army.veterans());
+        if (smithId == 0) smith = null;
+        if (smithId != 0 && smith == null) {
+            var ward = map.point("hospital");
+            var start = navigation.nearestFree(ward.x() + .5, ward.z() + 8.5);
+            if (start != null) smith = new Staff(new Assignment(smithId, "smith", "workshop"),
+                    new Position(start.x(), start.y(), start.z()));
+        }
+        if (smith != null) {
+            var goal = map.point("workshop").offset(0, 0, 8);
+            if (sample && (!supplied.test("workshop") || hostile(army, goal, 18))) smith.returnAt = time + CALM;
+            boolean shelter = time < smith.returnAt;
+            walk(smith, navigation, shelter ? map.spawn(true).offset(0, 0, 4) : goal,
+                    shelter ? Activity.SHELTER : Activity.WORK);
+        }
+        var trips = depot.driverTrips();
         for (var person : people.values()) {
             if (person.duty.equals("driver")) {
-                person.active = depot.driverTrips().getOrDefault(person.id, -1L) == 0;
+                person.active = trips.getOrDefault(person.id, -1L) == 0;
                 if (!person.active) {
                     person.activity = Activity.IDLE;
                     continue;
@@ -214,8 +242,8 @@ public final class Settlement {
             }
             var destination = target(map, person, damage);
             boolean danger = person.duty.equals("builder") && (alarm || time < person.returnAt);
-            if (!person.duty.equals("builder") && time % SECOND == 0
-                    && hostile(army, destination, 18)) person.returnAt = time + CALM;
+            if (!person.duty.equals("builder") && sample
+                    && (!supplied.test(person.site) || hostile(army, destination, 18))) person.returnAt = time + CALM;
             boolean shelter = danger || time < person.returnAt;
             if (!shelter && person.worked >= SHIFT) {
                 person.restUntil = time + REST;
@@ -228,14 +256,14 @@ public final class Settlement {
             if (person.activity == Activity.WORK) person.worked++;
         }
         if (!alarm && damage != null && !repairs.isEmpty())
-            repair(depot, damage, smith != 0);
+            repair(depot, damage, smith != null && smith.activity == Activity.WORK && !stores.smithBusy(smithId));
     }
 
     private static Point gate(BattleMap map) {
         var home = map.spawn(true);
         var yard = map.flags().stream().min(java.util.Comparator.comparingInt(home::distance)).orElseThrow();
         int dx = yard.x() - home.x(), dz = yard.z() - home.z();
-        int scale = Math.max(Math.abs(dx), Math.abs(dz));
+        int scale = Math.max(1, Math.max(Math.abs(dx), Math.abs(dz)));
         int x = home.x() + 34 * dx / scale;
         int z = home.z() + 34 * dz / scale;
         return new Point(x, map.feet(x, z), z);
@@ -247,25 +275,36 @@ public final class Settlement {
         return false;
     }
 
-    private void updateHospital(BattleMap map, Rescue rescue, Logistics stores) {
+    private void updateHospital(BattleMap map, Rescue rescue, Logistics stores, Predicate<String> supplied) {
         int waiting = 0, beds = 0;
+        boolean shortage = false;
         for (var patient : rescue.patients()) {
-            if (patient.phase() == Rescue.Phase.QUEUED) waiting++;
+            if (patient.phase() == Rescue.Phase.QUEUED) {
+                waiting++;
+                var care = rescue.careStatus(patient.id(), lastTick);
+                if (care != null && !care.field() && supplied.test("hospital")
+                        && !Rescue.stocked(map.point("hospital"), stores)) shortage = true;
+            }
             if (patient.phase() == Rescue.Phase.IN_BED) beds++;
         }
-        hospital = new Hospital(waiting, beds, waiting > 0 && !Rescue.stocked(map.point("hospital"), stores));
+        hospital = new Hospital(waiting, beds, shortage);
     }
 
     private void reconcile(BattleMap map, Army army, Depot depot) {
         var required = new LinkedHashMap<String,Integer>();
+        var trips = depot.driverTrips();
         required.put("store", depot.storekeepers());
         for (var shift : depot.shiftsView(site -> true))
-            if (shift.workers() > 0) required.merge(shift.site(), shift.workers(), Integer::sum);
+            if (shift.workers() > 0) {
+                String site = shift.site();
+                if (site.equals("coal") && !map.points().containsKey(site)) site = "mine";
+                required.merge(site, shift.workers(), Integer::sum);
+            }
         int builders = depot.builders();
         var retired = new ArrayList<Long>();
         for (var person : people.values()) {
             if (person.duty.equals("driver")) {
-                if (!depot.driverTrips().containsKey(person.id)) retired.add(person.id);
+                if (!trips.containsKey(person.id)) retired.add(person.id);
                 continue;
             }
             if (person.duty.equals("builder") && builders > 0) {
@@ -440,6 +479,10 @@ public final class Settlement {
                     || job.timber != (job.done <= FRAME ? 0 : 4))
                 throw new IllegalArgumentException("Invalid settlement repair");
         }
+        if (smith != null && (smith.id <= 0 || !ids.add(smith.id) || !("smith".equals(smith.duty))
+                || !("workshop".equals(smith.site)) || !Double.isFinite(smith.x)
+                || !Double.isFinite(smith.y) || !Double.isFinite(smith.z)))
+            throw new IllegalArgumentException("Invalid smith");
         incidents.validate(time);
     }
 }

@@ -179,7 +179,7 @@ public final class General {
 
     /** Intercept only a delivered raid on our supply line. One mobile squad can be detached. */
     private long intercept(List<Squad> mobile, Army army, Front front, long time, long repair) {
-        if (character == null || mobile.size() < 2) return 0;
+        if (character == null || mobile.size() < (repair == 0 ? 2 : 3)) return 0;
         for (var contact : enemy.reports(time)) {
             if (time-contact.seen() > 1200) continue;
             for (var post : front.flags()) {
@@ -362,7 +362,8 @@ public final class General {
         }
         long repair=crossing.dispatch(mobile,army,front,map,supplies,time);
         long intercept = intercept(mobile,army,front,time,repair);
-        if (character == Character.MANEUVER && diversion == 0 && mobile.size() >= 2 && !redirected) {
+        int free = mobile.size() - (repair == 0 ? 0 : 1) - (intercept == 0 ? 0 : 1);
+        if (character == Character.MANEUVER && diversion == 0 && free >= 2 && !redirected) {
             for (Squad s : mobile) {
                 if (s.id == repair || s.id == intercept || s.retreating() || s.members.size() > 8) continue;
                 diversionLane = lane == 0 ? 2 : 0;
@@ -377,7 +378,7 @@ public final class General {
             if (!starting && s.retreating()) continue;
             staff.state(s).operation = number;
             if (s.id==repair || s.id==intercept) continue;
-            if (s.id == diversion && time < diversionUntil && !redirected) {
+            if (s.id == diversion && time < diversionUntil && !redirected && free >= 2) {
                 var decoy = objective(front,diversionLane,profile.sectors);
                 if (decoy != null) {
                     if (!s.assault() || s.x != decoy.x || s.z != decoy.z)

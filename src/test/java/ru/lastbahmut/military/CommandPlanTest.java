@@ -124,6 +124,13 @@ class CommandPlanTest {
         cmd(""+fort.id,"add_SIGNAL_cover",270,168);
         for(var order:Army.ORDERS) {
             cmd(""+moving.id,"follow",250,160);
+            if (order.equals("shelter")) {
+                assertEquals("Нет свободного укрытия",cmd("0",order,200,198));
+                assertEquals("follow",moving.action);
+                assertEquals("hold",fort.action);
+                assertEquals(1,view(fort.id).queue().size());
+                continue;
+            }
             assertTrue(cmd("0",order,200,198).contains("отрядов 1"));
             assertEquals(order,moving.action);
             assertEquals(169,fort.z);

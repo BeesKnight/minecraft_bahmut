@@ -112,6 +112,20 @@ class BattleDamageTest {
         assertTrue(damage.crater(250.5,160.5));
     }
 
+    @Test void paidSettlementRepairWaitsForClearCellsAndManualWorkHasPriority() {
+        assertTrue(damage.mark(257,84,true,List.of(new Cell(256,64,84,Surface.COBBLESTONE))));
+        assertFalse(damage.restoreGate(1,false));
+        var order=damage.assign(1,"engineer",10,false);
+        assertFalse(damage.restoreGate(1,true));
+        damage.interrupt(order);
+        var gson=new Gson();
+        var restored=gson.fromJson(gson.toJson(damage),BattleDamage.class);
+        restored.validate(map,10);
+        assertTrue(restored.restoreGate(1,true));
+        assertFalse(restored.restoreGate(1,true));
+        assertTrue(restored.damage().isEmpty());
+    }
+
     @Test void gatesAndCraterEditsCannotWriteToUnrelatedBlocks() {
         assertTrue(damage.mark(257,84,true,List.of(new Cell(256,64,84,Surface.COBBLESTONE))));
         damage.validate(map,0);

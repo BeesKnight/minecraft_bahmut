@@ -138,7 +138,7 @@ final class OperationPlan {
 
     void attendance(List<Campaign.Player> online) {
         inactive.clear();
-        if (split()) inactive.addAll(members);
+        inactive.addAll(members);
         for (var player : online) {
             if (disconnected.contains(player.id())) reconnected(player.id());
             if (player.active()) inactive.remove(player.id());
@@ -246,7 +246,7 @@ final class OperationPlan {
         escort=solo.escort();
         report=solo.lastMessage();
         var goal=solo.order();
-        if(goal==null)return;
+        if(goal==null || solo.defendingYard())return;
         for(int i=0;i<front.flags().size();i++) {
             var f=front.flag(i);
             if(f.x==goal.x() && f.z==goal.z()) {

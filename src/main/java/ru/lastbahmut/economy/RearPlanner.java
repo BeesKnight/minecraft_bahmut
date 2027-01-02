@@ -135,7 +135,10 @@ public final class RearPlanner {
         else if(!site.equals("workshop") && l.depot().readyDrivers()==0)status=Status.DRIVER;
         int seconds=progress.workers()>0?progress.left():progress.seconds();
         int eta=progress.trip()!=0?progress.eta():site.equals("workshop")?0:-1;
-        return new Quote(request,revision,available,reserved,incoming,need,batches,output,output-need,
+        long version=31*revision+java.util.Objects.hash(request,available,reserved,incoming,recipe,
+                progress.made(),site,status,l.depot().hireable(),l.depot().storekeepers(),l.depot().readyDrivers(),
+                l.space(0,recipe.product),recipe.inputs().keySet().stream().map(l.depot()::get).toList());
+        return new Quote(request,version,available,reserved,incoming,need,batches,output,output-need,
                 recipe,progress.made(),recipe.inputs(),recipe.team,site,point.x(),point.z(),flag.x,flag.z,
                 seconds,eta,status,reason);
     }
@@ -150,9 +153,9 @@ public final class RearPlanner {
 
     public boolean approve(Campaign c,Goal goal,long expectedRevision,int made) {
         var request=requests.get(goal);
-        if(request==null || expectedRevision!=revision)return false;
+        if(request==null)return false;
         var quote=quote(c,request);
-        return quote.made==made && start(c,quote);
+        return quote.revision==expectedRevision && quote.made==made && start(c,quote);
     }
 
     public void tick(Campaign c) {

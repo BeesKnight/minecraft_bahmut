@@ -9,6 +9,7 @@ public final class Engagement {
 
     private long aim=-1,previous=-1;
     private long release,ready,openUntil,hitAt,lastStrike=-20;
+    private long standUntil;
     private double aimX,aimZ,fromX,fromZ;
 
     public boolean aiming() { return aim!=-1; }
@@ -58,6 +59,9 @@ public final class Engagement {
         return lastStrike!=tick && canBlock(tick) && (tick/10+id)%3!=0;
     }
 
+    void stand(long tick) { standUntil=tick+10; }
+    public boolean standing(long tick) { return standUntil>0 && standUntil>=tick; }
+
     /** Predict a fraction of the last half-second of motion. A sharp turn still dodges the shot. */
     public double leadX(double x,double distance) { return predict(x-aimX,distance); }
     public double leadZ(double z,double distance) { return predict(z-aimZ,distance); }
@@ -86,7 +90,8 @@ public final class Engagement {
     void validate(long tick) {
         if(aim==0 || previous==0 || release<0 || release>tick+DRAW || ready<0 || ready>tick+RELOAD
                 || openUntil<0 || openUntil>tick+OPENING || hitAt<0 || hitAt>tick
-                || lastStrike < -20 || lastStrike>tick || !Double.isFinite(aimX) || !Double.isFinite(aimZ)
+                || standUntil<0 || standUntil>tick+10 || lastStrike < -20 || lastStrike>tick
+                || !Double.isFinite(aimX) || !Double.isFinite(aimZ)
                 || !Double.isFinite(fromX) || !Double.isFinite(fromZ))
             throw new IllegalArgumentException("Повреждено состояние боя");
     }

@@ -42,6 +42,7 @@ final class Objectives {
     void winter(boolean active){winter=active;}
 
     Target current() { return target; }
+    boolean defendingYard() { return target != null && target.task == Duty.YARD; }
     int completed() { return paid.size(); }
     private String pushKey() {
         if (!winter) return "push";

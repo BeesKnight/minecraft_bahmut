@@ -88,7 +88,8 @@ public final class CommandPlan {
         var plan = squad.plan;
         for (long id : squad.members) {
             var f = army.fighter(id);
-            if (plan != null && plan.assigned && f.distance2(f.targetX,f.targetZ) <= 2.25
+            if (plan != null && plan.assigned && (f.local || !f.engagement.standing(time))
+                    && f.distance2(f.targetX,f.targetZ) <= 2.25
                     && (f.targetY == 0 || Math.abs(f.targetY-f.y) < 1)
                     && f.shelterUntil <= time && army.medicTarget(id) == null) present++;
             if (blocked != null) continue;
@@ -317,6 +318,10 @@ public final class CommandPlan {
             double distance=f.distance2(squad.x,squad.z);
             // A long column can have its rear well outside the capture circle. Compare to the assigned
             // slot as well, but never trust a stale waypoint from another order on the first tick.
+            if (!f.local && f.engagement.standing(time)) {
+                if (everyone || id==squad.leader) return false;
+                continue;
+            }
             if (squad.action.equals("gather") || squad.action.equals("shelter")) {
                 if (!squad.plan.assigned || f.distance2(f.targetX,f.targetZ)>2.25
                         || f.targetY!=0 && Math.abs(f.targetY-f.y)>=1 || army.medicTarget(id)!=null) return false;
