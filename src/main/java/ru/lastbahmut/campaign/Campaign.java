@@ -116,6 +116,10 @@ public final class Campaign {
     private OpeningBattle opening;
     private final Settlement settlement = new Settlement();
     private final TeamSignals signals = new TeamSignals();
+    // Short campaigns have one team and no winter operation plan.
+    private final Set<String> signalTeam = new HashSet<>();
+    private final Set<String> signalAbsent = new HashSet<>();
+    private final Set<String> signalInactive = new HashSet<>();
     private final Army army;
     private final Depot depot;
     private final Convoys traffic;
@@ -572,8 +576,13 @@ public final class Campaign {
             if(postWatch!=null && plan.watchPost()<3)postWatch.recall(army,map);
             if(!plan.split())requests.merge();
             logistics().preferredLane(plan.supplyLane());
-            signals.update(this);
+        } else {
+            signalTeam.clear();
+            team.stream().filter(Campaign::validPlayer).forEach(signalTeam::add);
+            signalAbsent.retainAll(signalTeam);
+            signalInactive.retainAll(signalTeam);
         }
+        signals.update(this);
     }
     boolean headquarters(String id) {return id.equals(chief) || id.equals(deputy);}
     public Wing wing(String id) {
@@ -609,9 +618,14 @@ public final class Campaign {
         return plan==null || !plan.member(id) || finished() ? null : plan.brief(id,operation(id),front);
     }
     public TeamSignals teamSignals() { return signals; }
-    public int operationWing(String id) { return plan!=null && plan.connected(id)?plan.number(id):0; }
+    public int operationWing(String id) {
+        if(plan!=null)return plan.connected(id)?plan.number(id):0;
+        return signalTeam.contains(id) && !signalAbsent.contains(id)?1:0;
+    }
     boolean signalLive() { return accepting(); }
-    boolean canAssist(String id) { return plan!=null && plan.active(id); }
+    boolean canAssist(String id) {
+        return plan!=null?plan.active(id):operationWing(id)!=0 && !signalInactive.contains(id);
+    }
     boolean signalTarget(BattleMap.Point p) { return inside(p.x(),p.z()) && p.y()>=-64 && p.y()<320; }
     public boolean mayPlan(String id) {
         if(plan==null || !plan.connected(id) || plan.split() && !plan.active(id))return false;
@@ -643,7 +657,12 @@ public final class Campaign {
     }
     public boolean disconnected(String id) {
         forgetChoices(id);
-        if(plan==null || !plan.member(id))return false;
+        if(plan==null) {
+            if(!signalTeam.contains(id) || !signalAbsent.add(id))return false;
+            signals.update(this);
+            return true;
+        }
+        if(!plan.member(id))return false;
         boolean senior=plan.split() && mayPlan(id);
         boolean withdrew=plan.ready(id,false,time,battleAt);
         plan.absent(id);
@@ -652,7 +671,8 @@ public final class Campaign {
         return released || withdrew || senior;
     }
     public boolean reconnected(String id) {
-        if (plan == null || !plan.reconnected(id)) return false;
+        if (plan == null) return signalAbsent.remove(id);
+        if (!plan.reconnected(id)) return false;
         if (postWatch!=null && plan.watchPost()<3) postWatch.recall(army,map);
         return true;
     }
@@ -1985,6 +2005,13 @@ public final class Campaign {
             }
             if(time==battleAt)plan.cancel();
             if(time>=battleAt && time%SECOND==0)reinforcePosts();
+        } else if(!signalTeam.isEmpty()) {
+            signalInactive.clear();
+            signalInactive.addAll(signalTeam);
+            for(var player:online) {
+                signalAbsent.remove(player.id());
+                if(player.active())signalInactive.remove(player.id());
+            }
         }
         applyWeather();
         traffic.witnesses(online,navigation());
@@ -2196,6 +2223,10 @@ public final class Campaign {
         rescue.validateField(logistics());
         withdrawal.validatePatients(rescue);
         general.validate(map,time);
+        if(!participants.containsAll(signalTeam) || signalTeam.size()>12
+                || !signalTeam.containsAll(signalAbsent) || !signalTeam.containsAll(signalInactive)
+                || plan!=null && !signalTeam.isEmpty())
+            throw new IllegalArgumentException("Повреждён состав связи");
         signals.validate(map,time);
         settlement.validate(time,map,army);
         if (participants.stream().anyMatch(id -> !validPlayer(id))

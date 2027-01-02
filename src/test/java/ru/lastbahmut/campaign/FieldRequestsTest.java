@@ -228,6 +228,19 @@ class FieldRequestsTest {
         second(copy,500,100);
         assertNull(copy.request("a"));
     }
+    private static void disableFirstWagon(Campaign c) {
+        var column=c.withdrawal();
+        var wagon=column.wagons().getFirst();
+        assertTrue(wagon.staging());
+        column.impact(wagon.x(),wagon.z(),5,c.ticks(),t->{});
+        assertFalse(column.wagons().getFirst().broken());
+        for(int i=0;i<60 && column.wagons().getFirst().staging();i++)second(c,500,100);
+        wagon=column.wagons().getFirst();
+        assertFalse(wagon.staging(),wagon.toString());
+        column.impact(wagon.x(),wagon.z(),5,c.ticks(),t->{});
+        assertTrue(column.wagons().getFirst().broken());
+    }
+
     @Test void activeEvacuationHasOneOfferAndManualTowCancelsTheCall() {
         var c=winter();
         second(c,500,100);
@@ -235,8 +248,8 @@ class FieldRequestsTest {
         assertTrue(target>0);
         c.withdraw("a",("withdraw move 0 "+target+" 180 1 bridge 1 food").split(" "));
         assertTrue(c.evacuating());
+        disableFirstWagon(c);
         var wagon=c.withdrawal().wagons().getFirst();
-        c.withdrawal().impact(wagon.x(),wagon.z(),5,c.ticks(),t->{});
         second(c,(int)wagon.x(),(int)wagon.z());
         var cause=c.withdrawal().breakdowns(c.logistics()).getFirst();
         var v=c.request("a");
@@ -263,8 +276,8 @@ class FieldRequestsTest {
         second(c,500,100);
         int target=c.logistics().create(540,125,100);
         c.withdraw("a",("withdraw move 0 "+target+" 180 1 bridge 1 food").split(" "));
+        disableFirstWagon(c);
         var wagon=c.withdrawal().wagons().getFirst();
-        c.withdrawal().impact(wagon.x(),wagon.z(),5,c.ticks(),t->{});
         c.commanders("b","c");
         second(c,(int)wagon.x(),(int)wagon.z());
         assertNull(c.request("a"));
