@@ -142,7 +142,10 @@ public final class March {
                 if(controlled) navigation.observe(f);
                 if (f.local) continue; // the platform alone moves an active entity
                 double ty=navigation.target(f);
-                if (f.distance2(f.targetX,f.targetZ)==0 && (ty==0 || navigation.feet(f)==ty))continue;
+                if (f.distance2(f.targetX,f.targetZ)==0 && (ty==0 || navigation.feet(f)==ty)) {
+                    navigation.settle(f);
+                    continue;
+                }
                 double pace = f.role.equals("spider") ? .16 : f.heavy() ? .126 : .139;
                 if(solo!=null && s.action.equals("follow"))pace*=solo.pace(s.id,f.x,f.z);
                 double speed = pace * (f.human && hungry ? .7 : 1) * movement(f.x,f.z);

@@ -1,6 +1,7 @@
 package ru.lastbahmut.simulation;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -10,6 +11,7 @@ import ru.lastbahmut.engineering.Blueprint;
 import ru.lastbahmut.maps.BattleMap;
 import ru.lastbahmut.maps.MapPlan;
 import ru.lastbahmut.maps.CityCourtyard;
+import ru.lastbahmut.maps.relief.Relief;
 
 /**
  * Collision, floor and ladder masks indexed by column. A shared palette keeps even a
@@ -54,7 +56,7 @@ final class WalkGrid {
     }
     private static final Map<MapPlan,Layout> BASES=new java.util.WeakHashMap<>();
     private static final Column OUTSIDE=new Column(-1L,0,0,0);
-    private record Sample(int until,int y) {}
+    private record Sample(int until,int low,int high) {}
     final int width,length,bridge,river,ford,bank,deck;
     final BattleMap map;
     private final MapPlan plan;
@@ -66,7 +68,9 @@ final class WalkGrid {
     private Map<String,Integer> bunkers = Map.of();
     private final Map<String,List<MapPlan.Change>> layers=new LinkedHashMap<>();
     private Map<Integer,Column> edits=new HashMap<>();
-    private final java.util.BitSet changedColumns=new java.util.BitSet();
+    private final BitSet changedColumns=new BitSet();
+    // Almost all path requests miss both sparse maps. Avoid boxing a key on every footprint lookup.
+    private final BitSet edited=new BitSet(),observed=new BitSet();
     private final Map<Integer,MapPlan.Tile> tiles=new HashMap<>();
     private Navigation.Probe probe;
     private Navigation.Probe3D volume;
@@ -158,6 +162,7 @@ final class WalkGrid {
         if(!inside(x,z) || y<LOW || y>=HIGH)return;
         int n=z*width+x;
         edits.put(n,fixed(n).paint(bit(y),flags));
+        edited.set(n);
         tiles.put(n*64+y-LOW,tile);
     }
     private void paint(MapPlan.Change b) {
@@ -188,6 +193,7 @@ final class WalkGrid {
         worksVersion++;
         var old=edits;
         edits=new HashMap<>();
+        edited.clear();
         tiles.clear();
         if(cityGate) {
             var gate=CityCourtyard.GATE;
@@ -232,10 +238,11 @@ final class WalkGrid {
         return changed;
     }
 
-    private Column fixed(int n) { return edits.isEmpty()?base.get(n):edits.getOrDefault(n,base.get(n)); }
+    private Column fixed(int n) { return edited.get(n)?edits.get(n):base.get(n); }
     void invalidate() {
         version++;
         observations.clear();
+        observed.clear();
         samples.clear();
     }
     void cityGate(boolean raised) {
@@ -266,10 +273,12 @@ final class WalkGrid {
 
     void advance() {
         tick++;
-        if(tick%40==0)samples.entrySet().removeIf(e->e.getValue().until<tick && !observations.containsKey(e.getKey()));
+        if(tick%40==0)samples.entrySet().removeIf(e->e.getValue().until<tick && !observed.get(e.getKey()));
         if(tick%20==0 && !observations.isEmpty()) {
-            for(int n:observations.keySet().stream().mapToInt(Integer::intValue).toArray())
-                inspect(n%width,n/width,samples.get(n).y);
+            for(int n=observed.nextSetBit(0);n>=0;n=observed.nextSetBit(n+1)) {
+                Sample recent=samples.get(n);
+                if(recent.until<tick)inspect(n%width,n/width,recent.low,recent.high);
+            }
         }
     }
 
@@ -277,15 +286,26 @@ final class WalkGrid {
     private void inspect(int x,int z,int y) {
         if(!inside(x,z))return;
         if(y==0)y=map.feet(x,z);
+        if(y<LOW || y>=HIGH)return;
         int n=z*width+x;
         Sample recent=samples.get(n);
-        if(recent!=null && recent.until>=tick && recent.y==y)return;
-        samples.put(n,new Sample(tick+5,y));
+        int low=volume==null?61:Math.max(LOW,y-4),high=volume==null?67:Math.min(HIGH,y+5);
+        // Two actors can stand below and above the same gallery. Sampling the
+        // courtyard must not erase a live obstruction on the upper floor.
+        if(recent!=null && (recent.until>=tick || observed.get(n))) {
+            if(recent.until>=tick && recent.low<=low && recent.high>=high)return;
+            low=Math.min(low,recent.low);
+            high=Math.max(high,recent.high);
+        }
+        inspect(x,z,low,high);
+    }
+
+    private void inspect(int x,int z,int low,int high) {
+        int n=z*width+x;
+        samples.put(n,new Sample(tick+5,low,high));
         Column fixed=fixed(n),effective=fixed;
-        // The 2D adapter is needed by Actors until it supplies the full-height probe.
         int old=volume==null?probe.column(x,z):-1;
         if(volume!=null || old>=0) {
-            int low=volume==null?61:Math.max(LOW,y-4),high=volume==null?67:Math.min(HIGH,y+5);
             long solid=fixed.solid,support=fixed.support,ladder=fixed.ladder;
             for(int h=low;h<high;h++) {
                 int state=volume!=null?volume.block(x,h,z):(old&(1<<(h-61)))==0?0:
@@ -301,8 +321,14 @@ final class WalkGrid {
             effective=new Column(solid,support,ladder,fixed.stairs);
         }
         if(effective.equals(fixed)) {
-            if(observations.remove(n)!=null)version++;
-        } else if(!effective.equals(observations.put(n,effective)))version++;
+            if(observations.remove(n)!=null) {
+                observed.clear(n);
+                version++;
+            }
+        } else if(!effective.equals(observations.put(n,effective))) {
+            observed.set(n);
+            version++;
+        }
     }
 
     void checkAhead(double x,double z,double tx,double tz,double r,int feet) {
@@ -315,6 +341,11 @@ final class WalkGrid {
             double nx=x+dx*i/count,nz=z+dz*i/count;
             int a=(int)Math.floor(Math.min(px,nx)-r),b=(int)Math.floor(Math.max(px,nx)+r);
             int c=(int)Math.floor(Math.min(pz,nz)-r),d=(int)Math.floor(Math.max(pz,nz)+r);
+            // Follow the reachable level as the local waypoint crosses a flight of stairs.
+            if(feet!=0) {
+                int next=near((int)nx,feet,(int)nz,2);
+                if(next!=0)feet=next;
+            }
             for(int v=c;v<=d;v++)for(int u=a;u<=b;u++)inspect(u,v,feet);
             px=nx;pz=nz;
         }
@@ -334,7 +365,7 @@ final class WalkGrid {
     private Column column(int x,int z) {
         if(x<=0 || z<=0 || x>=width-1 || z>=length-1)return OUTSIDE;
         int n=z*width+x;
-        return observations.isEmpty()?fixed(n):observations.getOrDefault(n,fixed(n));
+        return observed.get(n)?observations.get(n):fixed(n);
     }
 
     boolean closed(int x,int z) {
@@ -439,6 +470,42 @@ final class WalkGrid {
                 && span(x,z,x,z,radius,height,y)==y;
     }
 
+    /** An unsupported remote unit drops by at most one block a tick. The entire
+     * sweep must be empty. Never sink through a ledge, a rung or the river deck. */
+    boolean canDrop(double x,int y,double z,double radius,int height) {
+        if(!(x>0 && x<width && z>0 && z<length && y>LOW+1 && y<HIGH-height))return false;
+        int left=(int)Math.floor(x-radius+EPS),right=(int)Math.floor(x+radius-EPS);
+        int north=(int)Math.floor(z-radius+EPS),south=(int)Math.floor(z+radius-EPS);
+        long sweep=range(y-1,y+height);
+        for(int v=north;v<=south;v++)for(int u=left;u<=right;u++) {
+            Column c=column(u,v);
+            if(closed(u,v) || (c.solid&sweep)!=0 || ladder(c,y,height))return false;
+        }
+        return true;
+    }
+
+    /** Adjacent routing edges dominate wagon search. A flat swept rectangle is
+     * sufficient for a positive result only. At a corner, slope or ladder, fall back
+     * to the exact substeps so that an unused outer corner cannot veto the path. */
+    boolean clear(double x,int y,double z,double tx,double ty,double tz,double radius,int height) {
+        if(!(y>LOW && y<HIGH-height && x>0 && x<width && z>0 && z<length
+                && tx>0 && tx<width && tz>0 && tz<length && radius>0 && radius<=16 && height>0 && height<=16))
+            return false;
+        if(y==ty && Math.abs(tx-x)<=1 && Math.abs(tz-z)<=1) {
+            int minX=(int)Math.floor(Math.min(x,tx)-radius+EPS),maxX=(int)Math.floor(Math.max(x,tx)+radius-EPS);
+            int minZ=(int)Math.floor(Math.min(z,tz)-radius+EPS),maxZ=(int)Math.floor(Math.max(z,tz)+radius-EPS);
+            boolean flat=true;
+            for(int j=minZ;flat && j<=maxZ;j++)for(int i=minX;i<=maxX;i++) {
+                if((floors(i,j,height,column(i,j))&bit(y))==0) {
+                    flat=false;
+                    break;
+                }
+            }
+            if(flat)return true;
+        }
+        return fits(x,y,z,radius,height) && walk(x,y,z,tx,tz,radius,height)==ty;
+    }
+
     /** Conservative swept boxes, not just endpoint tests. Corner contacts cannot clip a wall. */
     int walk(double x,int y,double z,double tx,double tz,double radius,int height) {
         if(!(y>LOW && y<HIGH-height && x>0 && x<width && z>0 && z<length
@@ -465,30 +532,39 @@ final class WalkGrid {
         return y!=0 && target!=0 && hit(x,y+1.5,z,tx,target+1.5,tz)==null;
     }
 
+    private boolean opaque(int x,int y,int z) {
+        // A shell may be above the highest occupied voxel for most of its flight.
+        // Never wrap a shift around the collision mask or treat open sky as a hit.
+        if(y>=HIGH)return false;
+        return y<LOW || (column(x,z).solid&bit(y))!=0;
+    }
+
     /** Voxel traversal. A single tangent edge does not occlude the ray. A seam
      * between two walls does, even when the next diagonal cell is empty. */
     Navigation.Hit hit(double x,double y,double z,double tx,double ty,double tz) {
         if(!(x>=0 && x<width && z>=0 && z<length && tx>=0 && tx<width && tz>=0 && tz<length
-                && y>=LOW && y<HIGH && ty>=LOW && ty<HIGH))return new Navigation.Hit(x,y,z,0);
-        int u=(int)x,v=(int)y,w=(int)z;
+                && y>=Relief.MIN_Y && y<Relief.MAX_Y_EXCLUSIVE
+                && ty>=Relief.MIN_Y && ty<Relief.MAX_Y_EXCLUSIVE))return new Navigation.Hit(x,y,z,0);
+        if(y>=HIGH && ty>=HIGH)return null;
+        int u=(int)x,v=(int)Math.floor(y),w=(int)z;
         double dx=tx-x,dy=ty-y,dz=tz-z;
         int sx=(int)Math.signum(dx),sy=(int)Math.signum(dy),sz=(int)Math.signum(dz);
         double ax=dx==0?Double.POSITIVE_INFINITY:(u+(sx>0?1:0)-x)/dx;
         double ay=dy==0?Double.POSITIVE_INFINITY:(v+(sy>0?1:0)-y)/dy;
         double az=dz==0?Double.POSITIVE_INFINITY:(w+(sz>0?1:0)-z)/dz;
-        if((column(u,w).solid&bit(v))!=0)return new Navigation.Hit(x,y,z,0);
+        if(opaque(u,v,w))return new Navigation.Hit(x,y,z,0);
         while(true) {
             double t=Math.min(ax,Math.min(ay,az));
             if(t>1-1e-10)return null;
             int faces=(ax==t?1:0)|(ay==t?2:0)|(az==t?4:0);
-            if(Integer.bitCount(faces)>1 && (ax!=t || (column(u+sx,w).solid&bit(v))!=0)
-                    && (ay!=t || (column(u,w).solid&bit(v+sy))!=0)
-                    && (az!=t || (column(u,w+sz).solid&bit(v))!=0))
+            if(Integer.bitCount(faces)>1 && (ax!=t || opaque(u+sx,v,w))
+                    && (ay!=t || opaque(u,v+sy,w))
+                    && (az!=t || opaque(u,v,w+sz)))
                 return new Navigation.Hit(x+t*dx,y+t*dy,z+t*dz,t);
             if(ax==t){u+=sx;ax+=Math.abs(1/dx);}
             if(ay==t){v+=sy;ay+=Math.abs(1/dy);}
             if(az==t){w+=sz;az+=Math.abs(1/dz);}
-            if((column(u,w).solid&bit(v))!=0)return new Navigation.Hit(x+t*dx,y+t*dy,z+t*dz,t);
+            if(opaque(u,v,w))return new Navigation.Hit(x+t*dx,y+t*dy,z+t*dz,t);
         }
     }
 }
