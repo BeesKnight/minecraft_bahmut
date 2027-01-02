@@ -17,6 +17,14 @@ final class PlaytestTest {
         assertFalse(Playtest.action(actor,120,"aid bandage p00000000-0000-0000-0000-000000000001",
                 "Перевязка • Alice",false,1).contains("Alice"));
     }
+    @Test void hamletManifestDistinguishesSelectionAndConfirmation() {
+        var mark=Playtest.action(actor,10,"hamlet 5 mark-GRAIN","Выбрано мест · 4/4",false,1);
+        assertTrue(mark.contains("target=5/mark-GRAIN answer=accepted"));
+        var help=Playtest.action(actor,11,"hamlet 6 help","Сержант грузит · 4/4",false,1);
+        assertTrue(help.contains("target=6/help answer=accepted"));
+        assertTrue(Playtest.action(actor,12,"hamlet 6 mark-Alice","Обоз изменился",false,1)
+                .contains("target=6 answer=denied reason=stale"));
+    }
     @Test void acceptedRejectedAndReplayedAreSeparate() {
         var ok=Playtest.action(actor,5,"command 47 follow","Приказ принят",false,7);
         assertTrue(ok.contains("event=command target=47/follow answer=accepted reason=- ms=7"));

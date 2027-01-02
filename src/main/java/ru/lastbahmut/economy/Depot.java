@@ -307,6 +307,7 @@ public final class Depot {
         return network==null ? get(type.product)+type.quantity<=10000
             : network.room(job.recipient,type.product,type.quantity,job.reserved);
     }
+    String status(Recipe type,Predicate<String> available) { return status(type,jobs.get(type),available); }
     private String status(Recipe type,Job job,Predicate<String> available) {
         if(job.waiting>0) {
             if(!available.test(location(type)))return "нет доступа для вывоза";

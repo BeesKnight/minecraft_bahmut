@@ -2,6 +2,9 @@ package ru.lastbahmut.client;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
+import ru.lastbahmut.economy.FirstDelivery;
+import ru.lastbahmut.economy.Logistics;
 
 /** Brief local receipts. A danger or a nearby casualty always takes the only hint slot. */
 final class FieldAlerts {
@@ -10,6 +13,18 @@ final class FieldAlerts {
     private final Deque<Alert> recent=new ArrayDeque<>();
 
     void clear() {recent.clear();}
+
+    void deliveries(List<FirstDelivery.View> previous,List<FirstDelivery.View> current,long now) {
+        for(var batch:current) {
+            boolean lost=batch.phase()==FirstDelivery.Phase.LOST;
+            if(!lost && batch.phase()!=FirstDelivery.Phase.RECEIVED)continue;
+            if(previous.stream().noneMatch(p->p.type()==batch.type() && p.trip()==batch.trip()
+                    && (p.phase()==FirstDelivery.Phase.HAUL || p.phase()==FirstDelivery.Phase.PICKUP)))continue;
+            String name=Logistics.name(batch.type().product);
+            String result=lost?"потерян · "+name:name+" +"+batch.type().quantity+" → склад №"+batch.destination();
+            post(Priority.DELIVERY,"Обоз №"+batch.trip()+" · "+result,now);
+        }
+    }
 
     void post(Priority priority,String text,long now) {
         if(text==null || text.isBlank())return;

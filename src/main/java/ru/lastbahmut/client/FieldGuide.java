@@ -35,6 +35,32 @@ final class FieldGuide {
         p.wrap("После начала боя удерживайте круг у знамени 65 с.",SOFT);
     }
 
+    private void firstDelivery(ru.lastbahmut.economy.FirstDelivery.View batch) {
+        String name=switch(batch.site()) {
+            case "sawmill" -> "Деревня";
+            case "farmEast" -> "Восточная ферма";
+            default -> "Западная ферма";
+        };
+        String cargo=Logistics.name(batch.type().product)+" × "+batch.type().quantity;
+        String trip="Обоз №"+batch.trip();
+        String stock="склад №"+batch.destination();
+        boolean loss=batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.LOST;
+        p.key("Первая партия · "+name);
+        p.tile(0,1,cargo+" · "+batch.x()+" / "+batch.z(),loss?DANGER:ACTIVE,()->p.focus(batch.x(),batch.z()));
+        String eta=ru.lastbahmut.economy.ProductionPlan.time(batch.seconds());
+        String status=switch(batch.phase()) {
+            case PRODUCTION -> batch.status()+(batch.seconds()>0?" · работы "+eta:"");
+            case WAITING -> "Готово · "+batch.status();
+            case PICKUP -> trip+" за грузом · "+eta;
+            case HAUL -> trip+" → "+stock+" · "+eta;
+            case RECEIVED -> trip+" → "+stock+" · принято +"+batch.type().quantity+
+                    " · свободно после приёмки "+batch.freeAfter();
+            case LOST -> trip+" потерян с грузом · осмотрите место перехвата";
+        };
+        p.wrap(status,loss?RED:PAPER);
+        if(batch.trip()!=0 && !batch.status().isEmpty())p.wrap(batch.status(),GOLD);
+    }
+
     private void shared(Board.Operation plan,boolean preparing) {
         var target=plan.target();
         var wing=plan.wing();
@@ -52,6 +78,17 @@ final class FieldGuide {
             boolean mine=plan.duty()==task;
             p.tile(0,1,plan.duties().get(i)+" · "+(mine?"Отпустить":owner.isEmpty()?"Беру":owner),
                     mine?ACTIVE:owner.isEmpty()?DEFAULT:LOCKED,()->p.send("duty "+(mine?0:task)));
+            var cart=board.field().hamlet();
+            if(i==1 && cart!=null && HamletGuide.standby(false,preparing,plan.total(),plan.owners())) {
+                switch(cart.phase()) {
+                    case LOADING -> p.wrap(cart.status(),SEA);
+                    case FARM -> {
+                        if(cart.marked()!=0)p.wrap("Сержант ждёт подтверждения",GOLD);
+                        else if(cart.aboard()==0)p.wrap("Сержант ждёт ваш выбор у повозки",SOFT);
+                    }
+                    default -> {}
+                }
+            }
         }
         if(plan.duty()>0) {
             p.cmd(0,2,"Нужна помощь","signal help");
@@ -90,7 +127,7 @@ final class FieldGuide {
         var alarm=plan.defence();
         var request=plan.request();
         if(alarm!=null)p.tile(0,1,alarm.benefit()+" · "+alarm.title(),DANGER,()->p.focus(alarm.x(),alarm.z()));
-        else if(request!=null) {
+        if(request!=null) {
             p.key("Рядом · просьба №"+request.id());
             p.tile(0,1,request.title(),ACTIVE,()->p.focus(request.x(),request.z()));
             p.wrap(request.action(),PAPER);
@@ -127,6 +164,7 @@ final class FieldGuide {
                     p.primary("Заказать партию · "+recipe.team+" чел.","firstshift "+shift.lane());
                 else p.tile(0,1,shift.blocked(),LOCKED,null);
             }
+            for(var batch:field.deliveries())firstDelivery(batch);
             var ride=field.transport();
             if(ride.available()) {
                 if(ride.aboard())p.wrap(ride.title()+" · "+ride.status(),SEA);

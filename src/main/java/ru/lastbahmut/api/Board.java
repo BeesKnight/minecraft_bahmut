@@ -33,15 +33,15 @@ public record Board(String phase, String profile, String variant, int difficulty
     public record Gun(int id,ru.lastbahmut.engineering.Blueprint plan,int ammo,long ready,boolean staffed) {}
     public record Workshop(List<ru.lastbahmut.engineering.Planner.Plot> plots, List<Storage> stores,
                            int crew, int reserve, int control, boolean canPlan, boolean preparation,List<String> battery,
-                           List<Gun> guns,FieldActions nearby) {
-        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE);
+                           List<Gun> guns,FieldActions nearby,ru.lastbahmut.engineering.Planner.Stake stake) {
+        public static final Workshop EMPTY=new Workshop(List.of(),List.of(new Storage(0,0,0,0,0)),0,0,0,false,false,List.of(),List.of(),FieldActions.NONE,null);
     }
     public record Briefing(boolean broken, boolean closed, int limit, List<Load> wagons, String forecast,
                            Post mail,List<String> rescue,java.util.Map<Long,List<String>> squads,
                            List<Arrow> arrows,List<String> roster,String leader,String deputy,Workshop workshop,
                            java.util.Map<Long,ru.lastbahmut.military.CommandPlan.View> commands,
                            ru.lastbahmut.campaign.Campaign.Recruitment recruitment,boolean canOpenFront,
-                           ru.lastbahmut.campaign.Campaign.FirstShift firstShift,
+                           ru.lastbahmut.campaign.Campaign.FirstShift firstShift,List<ru.lastbahmut.economy.FirstDelivery.View> deliveries,
                            boolean solo,List<ru.lastbahmut.solo.WinterGoals.Route> directions,
                            ru.lastbahmut.campaign.Campaign.Capture capture,TransportView transport,
                            String industry,ru.lastbahmut.medical.Triage.Prompt care,Operation operation,

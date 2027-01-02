@@ -100,6 +100,9 @@ public final class FrontClient {
                 else if(latest.startsWith("Наступление началось"))
                     alerts.post(FieldAlerts.Priority.NEWS,latest,net.minecraft.Util.getMillis());
             }
+            if(old!=null && old.member() && update.member() && old.campaignId().equals(update.campaignId())
+                    && old.phase().equals("ACTIVE") && update.phase().equals("ACTIVE"))
+                alerts.deliveries(old.field().deliveries(),update.field().deliveries(),net.minecraft.Util.getMillis());
             if(!update.profile().isBlank() && (old==null || !old.profile().equals(update.profile())))
                 Chart.preload(update.profile());
             board = update;

@@ -103,12 +103,9 @@ public final class MatchServer {
             if(event.getEntity() instanceof ServerPlayer p && event.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND) {
                 var level=p.serverLevel();
                 var m=Match.of(level);
-                if(m.active() && m.campaign!=null && p.isShiftKeyDown() && !p.isUsingItem()
-                        && p.getMainHandItem().is(net.minecraft.world.item.Items.IRON_SHOVEL)
-                        && event.getFace()==net.minecraft.core.Direction.UP) {
-                    var pos=event.getPos();
-                    run(p,"works mark "+pos.getX()+" "+pos.getY()+" "+pos.getZ(),null);
-                } else if(!CommandDesk.open(level,p,m,event.getPos()))Facilities.open(level,p,m,event.getPos());
+                // A shovel stake requires the field snapshot and request ID. A repeated vanilla
+                // use packet must not turn a first mark into an immediate trench.
+                if(!CommandDesk.open(level,p,m,event.getPos()))Facilities.open(level,p,m,event.getPos());
             }
             event.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
             event.setCanceled(true);

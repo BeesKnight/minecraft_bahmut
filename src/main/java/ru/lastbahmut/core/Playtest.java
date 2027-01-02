@@ -15,7 +15,7 @@ public final class Playtest {
             "firstshift","sawmill","relief","repair","works","build","plan","facility","interact","request","route","store","withdraw","fire");
     private static final Set<String> TARGETS=Set.of("front","squad","board","return","home","leave","bandage","revive",
             "card","work","arrows","lift","join","drop","request","confirm","go","help","hold","back","done","follow","assault","retreat","patrol",
-            "cover","cancel","send","mark","clear","yes","no","on","off","FIRST","SECOND","GRAIN","TOOLS");
+            "cover","cancel","send","mark","clear","yes","no","on","off","unmark","dig","manual","mark-FIRST","mark-GRAIN","mark-TOOLS","mark-SECOND","FIRST","SECOND","GRAIN","TOOLS");
     public enum Activity { FIELD, MENU, PLANNING, RIDE, AID, INACTIVE }
     private Playtest() {}
     public record Participant(int number,String role,String profile) {
@@ -63,6 +63,7 @@ public final class Playtest {
 
     // Only classify known outcomes. An unfamiliar server answer is not evidence of success.
     private static String outcome(String action,String reply) {
+        if(action.equals("works") && reply.matches("Начало [0-9]+ / [0-9]+ · .*"))return "accepted reason=-";
         if(action.equals("facility") && reply.matches(".+ · рабочих [0-9]+/[0-9]+ · склад №[0-9]+( · .*)?"))
             return "accepted reason=-";
         if(starts(reply,"План уже изменён","Кампания сменилась","Запрос с таким номером",
@@ -71,9 +72,9 @@ public final class Playtest {
         if(starts(reply,"Приказ принят","Приказ получен","Этап добавлен","В пути","Вы вышли","Вы готовы",
                 "Готовность","Добро пожаловать","Выбран класс","Операция началась","Перевязка","Полевой подъём",
                 "Дело принято","Свободные действия","Перерыв ·","Кампания продолжается","Голубь отправлен",
-                "У руин · занято ","Сержант грузит · ","Едем в госпиталь","Едем на склад","За оставшимся грузом",
+                "У руин · занято ","Выбрано мест · ","Сержант крепит груз · ","Сержант грузит · ","Едем в госпиталь","Едем на склад","За оставшимся грузом",
                 "Цель отмечена","Рубеж предложен","Подготовка завершена","Первая партия заказана",
-                "Вывоз №","Общий отход №","Строители в бригаде","Начат ремонт большой лесопилки","Освобождён один человек","Заявка на минуту","Принято секций","Передано ·","Группа изменена","Группа снабжается","Огневая задача"))return "accepted reason=-";
+                "Начало окопа снято","Укрытие готово · ","Вывоз №","Общий отход №","Строители в бригаде","Начат ремонт большой лесопилки","Освобождён один человек","Заявка на минуту","Принято секций","Передано ·","Группа изменена","Группа снабжается","Огневая задача"))return "accepted reason=-";
         var s=reply.toLowerCase(Locale.ROOT);
         if(s.contains("полномочи") || s.contains("доступен команд") || s.contains("ведущ") || s.contains("нет прав"))
             return "denied reason=authority";

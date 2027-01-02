@@ -94,6 +94,7 @@ public final class Withdrawal {
         return result;
     }
     public boolean active(){for(var c:carts)if(c.active())return true;return false;}
+    public boolean covers(long squad) {return active() && guards.contains(squad);}
     public boolean movingCasualties() {
         for(var c:carts)if(c.active() && !c.riders.isEmpty())return true;
         return false;

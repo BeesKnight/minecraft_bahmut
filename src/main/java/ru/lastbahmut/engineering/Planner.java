@@ -12,6 +12,7 @@ import static ru.lastbahmut.engineering.Blueprint.Kind;
 public final class Planner {
     private static final int[] DX={0,1,0,-1}, DZ={-1,0,1,0};
     public static final int MAX=64;
+    private static final String DUPLICATE="Уже в плане";
     public record Stroke(Kind kind,int x,int z,int turn,int blocks,int removed) {
         public Stroke {
             if(kind==null || turn<0 || turn>3 || blocks<1 || blocks>MAX || (!kind.line() && blocks!=1)
@@ -26,6 +27,11 @@ public final class Planner {
                 plans.add(new Blueprint(kind,x+middle*DZ[turn],z-middle*DX[turn],DX[turn],DZ[turn],kind.line()?n:0));
             }
             return List.copyOf(plans);
+        }
+        public boolean accessible(java.util.function.BiPredicate<Integer,Integer> open) {
+            for(var part:plans())for(int u=part.minX();u<=part.maxX();u++)
+                for(int v=part.minZ();v<=part.maxZ();v++)if(!open.test(u,v))return false;
+            return true;
         }
         public Stroke rotate() {return new Stroke(kind,x,z,(turn+1)%4,blocks,removed);}
         public Stroke toggle(int i) {
@@ -51,12 +57,36 @@ public final class Planner {
                     Integer.parseInt(args[3]),Integer.parseInt(args[4]),Integer.parseInt(args[5]),Integer.parseInt(args[6]));
         } catch(IllegalArgumentException ex) {throw new IllegalArgumentException("Проверьте параметры чертежа.");}
     }
-    public record Plot(Blueprint plan,int id,int health,int progress, boolean ready) {}
+    public record Plot(Blueprint plan,int id,int health,int progress,boolean ready,String garrison) {
+        public Plot(Blueprint plan,int id,int health,int progress,boolean ready) {
+            this(plan,id,health,progress,ready,"");
+        }
+    }
+    public record Stake(int x,int z,long expires) {
+        public String hint(int endX,int endZ,boolean designer,int builders) {
+            int dx=Math.abs(endX-x),dz=Math.abs(endZ-z);
+            if(dx+dz==0)return "Выкопать укрытие · 2 блока";
+            if(dx!=0 && dz!=0 || Math.max(dx,dz)>=MAX)return "От "+x+" / "+z+" · нужна прямая до 64 блоков";
+            if(!designer)return "Нужен командир, офицер или инженер";
+            if(builders==0)return "Назначьте строителя в штабе";
+            return "Поручить бригаде · от "+x+" / "+z+" · "+(dx+dz+1)+" м";
+        }
+    }
     public record Part(Blueprint plan,int cost,int reinforced,int ticks,String error) {
         public boolean allowed() {return error.isEmpty();}
         public boolean missing() {return error.equals("Нет материалов");}
     }
     public record Quote(List<Part> parts,int basic,int steel,int missingBasic,int missingSteel,int ticks,int accepted) {
+        /** Field stakes request one continuous line, with no gaps except cells already covered. */
+        public String fieldError() {
+            return parts.stream().map(Part::error).filter(s->!s.isEmpty() && !s.equals(DUPLICATE)).findFirst().orElse("");
+        }
+        public String refusal(boolean field) {
+            String error=field?fieldError():"";
+            if(error.isEmpty() && accepted>0)return "";
+            if(error.isEmpty())error=reason();
+            return error+(error.endsWith(".")?" ":". ")+(field?"Линия не принята.":"Секции не приняты.");
+        }
         public String reason() {
             return parts.stream().map(Part::error).filter(s->!s.isEmpty() && !s.equals("Пропуск"))
                     .findFirst().orElse(accepted==0?"Все секции сняты":"");
@@ -100,7 +130,7 @@ public final class Planner {
         int full=b.size()*b.depth(), units=full;
         if(b.kind()==Kind.ROOF && common.size()!=full)return deny(b,"Нужна готовая траншея");
         if(b.kind().cut())units-=common.size();
-        if(units==0)return deny(b,"Уже в плане");
+        if(units==0)return deny(b,DUPLICATE);
         String blocked=check.apply(b);
         if(blocked!=null && !blocked.isEmpty())return deny(b,blocked);
         int per=b.kind().line()?4*b.depth():full;

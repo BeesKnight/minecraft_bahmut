@@ -24,6 +24,16 @@ public final class SmokeClient {
     private static boolean sprint;
     private static int beforeCrew;
     private static long requested,orderedStart,radioRevision;
+    private static int beforeDeparture;
+    private static boolean firstOnBoard;
+    private static boolean press(Minecraft mc,String label) {
+        if(!(mc.screen instanceof OperationsScreen screen))throw new IllegalStateException("Missing field table");
+        var button=screen.visibleControl(label);
+        if(button!=null && screen.mouseClicked(button.x(),button.y(),0))return true;
+        if(ticks>wait+120)throw new IllegalStateException("Missing control "+label+" at "+screen.scroll+"/"+screen.scrollMax);
+        if((ticks-wait)%4==0)screen.mouseScrolled(screen.width-20,screen.height/2.,0,-1);
+        return false;
+    }
     private static void facilityClick(Minecraft mc,int x,int y) {
         if(!(mc.screen instanceof FacilityScreen s))throw new IllegalStateException("Missing facility window");
         double pixel=mc.getWindow().getGuiScale();
@@ -290,28 +300,40 @@ public final class SmokeClient {
                     throw new IllegalStateException("Hamlet panel unavailable");
                 var cart=board.field().hamlet();
                 if(cart.waiting()!=15 || cart.aboard()!=0)throw new IllegalStateException("Initial wagon state "+cart);
-                s.send("hamlet "+cart.version()+" FIRST");
+                if(!press(mc,"Отметить · Кузнец Илья"))return;
                 step(102);return;
             }
             case 102 -> {
                 var cart=board.field().hamlet();
-                if(cart.aboard()!=1)throw new IllegalStateException("Could not load wounded villager "+cart);
-                Link.command(board.revision(),"hamlet "+cart.version()+" GRAIN");
+                if(cart.aboard()!=0 || cart.marked()!=1)throw new IllegalStateException("Cannot mark smith "+cart);
+                if(!press(mc,"Отметить · Зерно · 80"))return;
                 step(103);return;
             }
             case 103 -> {
                 var cart=board.field().hamlet();
-                if(cart.aboard()!=9 || cart.waiting()!=6)throw new IllegalStateException("Cargo differs from selection "+cart);
+                if(cart.marked()!=9 || cart.aboard()!=0 || cart.waiting()!=15)
+                    throw new IllegalStateException("Cargo differs from selection "+cart);
+                beforeDeparture=board.field().workshop().reserve();
+                if(!press(mc,"Сержант · отправить"))return;
                 shot(mc,"hamlet-load");
-                Link.command(board.revision(),"hamlet "+cart.version()+" send");
                 step(104);return;
             }
             case 104 -> {
                 var cart=board.field().hamlet();
-                if(cart.phase()!=ru.lastbahmut.evacuation.Hamlet.Phase.OUT)
-                    throw new IllegalStateException("Wagon did not leave "+cart);
+                if(board.field().workshop().reserve()!=beforeDeparture-1)
+                    throw new IllegalStateException("Unexpected driver cost "+cart);
+                if(cart.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.LOADING && ticks<=wait+260) {
+                    if(!firstOnBoard && cart.aboard()==1 && cart.marked()==8) {
+                        shot(mc,"hamlet-progress");
+                        firstOnBoard=true;
+                    }
+                    return;
+                }
+                if(!firstOnBoard || cart.phase()!=ru.lastbahmut.evacuation.Hamlet.Phase.OUT ||
+                        cart.aboard()!=9 || cart.waiting()!=6 || cart.marked()!=0)
+                    throw new IllegalStateException("Wrong departure "+cart);
                 mc.setScreen(null);
-                System.out.println("LB-HAMLET-CLIENT PASS wounded + grain departed, tools + second villager remain");
+                System.out.println("LB-HAMLET-CLIENT PASS click smith + grain, one driver, two loads, tools + Boris remain");
                 var server=mc.getSingleplayerServer();
                 if(Boolean.getBoolean("lastbahmut.fastCheck")) {
                     int advance=(int)(6610-board.ticks());
@@ -477,6 +499,46 @@ public final class SmokeClient {
                 System.out.println("LB-HAMLET-CLIENT PASS hospital + warehouse delivery + discharged smith");
                 shot(mc,"blizzard");
                 System.out.println("LB-STORM PASS weather cycle");
+                visit(mc,406.5,64,279.5,0,23);
+                step(108);return;
+            }
+            case 108 -> {
+                if(!mc.player.onGround() || mc.player.getBlockX()!=406) {
+                    if(ticks>wait+120)throw new IllegalStateException("Cannot reach building site "+mc.player.position());
+                    return;
+                }
+                var bag=mc.player.getInventory();
+                for(int i=0;i<9;i++)if(bag.getItem(i).is(net.minecraft.world.item.Items.IRON_SHOVEL))bag.selected=i;
+                mc.options.keyShift.setDown(true);
+                step(109);return;
+            }
+            case 109,110 -> {
+                var target=FieldTarget.aimed(mc);
+                var first=board.field().workshop().stake();
+                if(target==null || !target.quick().startsWith("works mark 406 63 282 ") ||
+                        (stage==110 && (first==null || !target.hint().contains("2 блока")))) {
+                    if(ticks>wait+100)throw new IllegalStateException("Bad shovel target "+target+" at "+mc.hitResult+
+                            " focus="+mc.isWindowActive()+" shift="+mc.player.isShiftKeyDown()+" first="+first);
+                    return;
+                }
+                if(stage==110)shot(mc,"shovel");
+                net.minecraft.client.KeyMapping.click(mc.options.keyUse.getKey());
+                step(stage+1);
+                // The receipt for the first stake owns the hint until it expires.
+                if(stage==110)wait+=40;
+                return;
+            }
+            case 111 -> {
+                var pos=new net.minecraft.core.BlockPos(406,63,282);
+                if(board.field().workshop().stake()!=null || !mc.level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.LADDER)
+                        || !mc.level.getBlockState(pos.east()).isAir()) {
+                    if(ticks>wait+100)throw new IllegalStateException("Missing physical trench "+mc.level.getBlockState(pos)
+                            +" "+mc.level.getBlockState(pos.east())+" first="+board.field().workshop().stake());
+                    return;
+                }
+                mc.options.keyShift.setDown(false);
+                System.out.println("LB-STAKE-CLIENT PASS Shift + use twice, ladder and cover at "+pos);
+                shot(mc,"shelter");
                 step(8);return;
             }
             case 6 -> {

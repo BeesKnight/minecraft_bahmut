@@ -62,8 +62,12 @@ class HamletTest implements Hamlet.Services {
         act("cancel");
         assertEquals(15,state().waiting());
         assertTrue(act("send").contains("Сначала"));
+        assertTrue(act("help").contains("Сначала"));
+        act("mark-GRAIN");
         empty=true;
+        var before=state();
         assertTrue(act("help").contains("резерва"));
+        assertEquals(before,state());
         assertFalse(wagon.staffed());
     }
 
@@ -79,6 +83,7 @@ class HamletTest implements Hamlet.Services {
         act("cancel");
         assertEquals(0,state().aboard());
         act("GRAIN");
+        act("mark-FIRST");
         act("help");
         run(80);
         assertEquals(Phase.OUT,state().phase());
@@ -95,6 +100,8 @@ class HamletTest implements Hamlet.Services {
         run(900);
         assertEquals(Phase.FARM,state().phase());
         assertTrue(act("FIRST").contains("нет"));
+        act("mark-SECOND");
+        act("mark-TOOLS");
         act("help");
         run(1600);
         assertEquals(Phase.DONE,state().phase());
@@ -103,6 +110,126 @@ class HamletTest implements Hamlet.Services {
         assertTrue(wagon.takeTools());
         reload();
         assertFalse(wagon.takeTools());
+    }
+
+    @Test void aManuallyLoadedWagonNeverPicksUpAnUnmarkedPassenger() {
+        act("GRAIN");
+        assertEquals(4,state().loadingSeconds());
+        assertTrue(act("mark-GRAIN").contains("уже"));
+        act("help");
+        var before=state();
+        assertEquals(2,before.version());
+        assertEquals(Cargo.GRAIN.bit(),before.aboard());
+        assertTrue(hired);
+        reload();
+        run(79);
+        assertEquals(Phase.LOADING,state().phase());
+        run(1);
+        assertEquals(Phase.OUT,state().phase());
+        assertTrue(wagon.command(before.version(),"cancel",true,this).contains("изменился"));
+        assertEquals(0,wagon.passengers());
+        run(1200);
+        assertEquals(List.of(Cargo.GRAIN),received);
+        assertEquals(7,state().waiting());
+        assertFalse(hired);
+    }
+
+    @Test void marksReserveSharedSeatsButNeitherMoveTheLoadNorSendTheWagon() {
+        assertTrue(wagon.command(0,"mark-GRAIN",false,this).contains("Подойдите"));
+        assertEquals(0,state().version());
+        act("mark-GRAIN");
+        int seen=state().version();
+        act("mark-TOOLS");
+        assertTrue(wagon.command(seen,"help",true,this).contains("изменился"));
+        assertTrue(act("mark-FIRST").contains("свободных"));
+        assertTrue(act("FIRST").contains("свободных"));
+        assertTrue(act("GRAIN").contains("Я сам"));
+        assertTrue(act("send").contains("Подтвердите"));
+        assertEquals(8,state().loadingSeconds());
+        run(1200);
+        reload();
+        assertEquals(Phase.FARM,state().phase());
+        assertEquals(0,wagon.boxes());
+        assertEquals(15,state().waiting());
+        assertEquals(12,state().marked());
+        assertFalse(hired);
+        act("mark-TOOLS");
+        act("help");
+        run(79);
+        assertEquals(0,state().aboard());
+        assertTrue(hired);
+        run(1);
+        assertEquals(Phase.OUT,state().phase());
+        assertEquals(Cargo.GRAIN.bit(),state().aboard());
+        assertEquals(0,state().marked());
+        run(1300);
+        assertEquals(List.of(Cargo.GRAIN),received);
+        assertEquals(7,state().waiting());
+        assertFalse(hired);
+    }
+
+    @Test void takeoverPreservesOnlyCompletedLoadsAndCancelReturnsEverything() {
+        act("mark-GRAIN");
+        act("manual");
+        assertEquals(0,state().chosen());
+        assertFalse(hired);
+        for(String action:List.of("cancel","manual")) {
+            act("mark-TOOLS");
+            act("mark-GRAIN");
+            act("help");
+            assertEquals(Phase.LOADING,state().phase());
+            var started=state();
+            assertTrue(act("mark-FIRST").contains("остановите"));
+            assertTrue(act("help").contains("остановите"));
+            assertEquals(started,state());
+            run(79);
+            reload();
+            run(1);
+            assertEquals(Cargo.TOOLS.bit(),state().aboard());
+            assertEquals(Cargo.GRAIN.bit(),state().marked());
+            assertEquals(1,wagon.boxes());
+            assertTrue(hired);
+            reload();
+            assertTrue(wagon.command(state().version(),action,false,this).contains("Подойдите"));
+            act(action);
+            assertFalse(hired);
+            assertEquals(Phase.FARM,state().phase());
+            assertEquals(0,state().marked());
+            assertEquals(action.equals("manual")?Cargo.TOOLS.bit():0,state().aboard());
+        }
+        act("GRAIN");
+        act("send");
+        run(1300);
+        assertEquals(List.of(Cargo.TOOLS,Cargo.GRAIN),received);
+    }
+
+    @Test void interceptionDuringLoadingReleasesTheOnlyDriverAndClearsAllMarks() {
+        act("mark-FIRST");
+        act("mark-SECOND");
+        act("help");
+        run(80);
+        ambush=true;
+        run(200);
+        reload();
+        assertEquals(Phase.LOST,state().phase());
+        assertEquals(15,state().lost());
+        assertEquals(0,state().chosen());
+        assertTrue(received.isEmpty());
+        assertFalse(hired);
+    }
+
+    @Test void corruptMarksCannotReuseSeatsOrSurviveDeparture() {
+        act("GRAIN");
+        var gson=new Gson();
+        var save=gson.toJsonTree(wagon).getAsJsonObject();
+        for(int mask:new int[]{8,3,16,-1}) {
+            save.addProperty("marked",mask);
+            assertThrows(IllegalArgumentException.class,()->gson.fromJson(save,Hamlet.class).validate());
+        }
+        act("send");
+        var moving=gson.toJsonTree(wagon).getAsJsonObject();
+        moving.addProperty("marked",Cargo.FIRST.bit());
+        assertThrows(IllegalArgumentException.class,()->gson.fromJson(moving,Hamlet.class).validate());
     }
 
     @Test void waitsForTheRoadAndTheReceivingWarehouse() {

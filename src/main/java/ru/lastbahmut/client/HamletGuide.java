@@ -10,6 +10,29 @@ import ru.lastbahmut.maps.FarmTrail.Point;
 /** Temporary, local wayfinding. A preview never changes a squad order or the shared target. */
 final class HamletGuide {
     enum Choice { AUTO, OFF, CART, TRAIL }
+
+    static boolean standby(boolean solo,boolean preparing,int total,List<String> owners) {
+        return solo || preparing && total>=3 && total<=6 && owners.size()>=2 && owners.get(1).isEmpty();
+    }
+
+    /** Input preference is local. The selected loads and seats always come from the server. */
+    static final class Loader {
+        private String match="";
+        private Boolean assist;
+        void choose(String campaign,boolean help) {
+            match=campaign;
+            assist=help;
+        }
+        boolean assisted(String campaign,Hamlet.View cart,boolean defaultHelp) {
+            if(!campaign.equals(match)) {
+                match=campaign;
+                assist=null;
+            }
+            if(cart.marked()!=0 || cart.phase()==Hamlet.Phase.LOADING)return true;
+            if(assist!=null)return assist;
+            return defaultHelp && cart.aboard()==0;
+        }
+    }
     private static final List<Point> ROUTE;
     static {
         var path=new ArrayList<Point>();

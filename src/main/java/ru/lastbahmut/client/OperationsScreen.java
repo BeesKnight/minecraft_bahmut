@@ -17,7 +17,17 @@ final class OperationsScreen extends Screen {
     private static final List<String> WINTER=List.of("Отряды","Работы","Снабжение","Разведка","Медицина","Связь","Журнал","Штаб","Дорога");
     private static final List<String> MILL=List.of("Эвакуация","Груз","Маршрут","Медицина","Связь","Журнал");
     private static final List<String> END=List.of("Итоги","Журнал");
-    private record Area(int x,int y,int w,int h,Runnable action) {}
+    private record Area(int x,int y,int w,int h,String label,Runnable action) {
+        boolean same(Area other) {
+            return other!=null && x==other.x && y==other.y && w==other.w && h==other.h
+                    && java.util.Objects.equals(label,other.label);
+        }
+    }
+    record Control(double x,double y) {}
+    Control visibleControl(String label) {
+        for(var a:areas.reversed())if(label.equals(a.label))return new Control((a.x+a.w*.5)*scale,(a.y+a.h*.5)*scale);
+        return null;
+    }
     private final List<Area> areas=new ArrayList<>();
     final TacticalMap map=new TacticalMap(false);
     final CommandPanel panel=new CommandPanel(this);
@@ -96,8 +106,11 @@ final class OperationsScreen extends Screen {
     boolean hot(int x,int y,int width,int height){return hit(mx,my,x,y,width,height);}
     void tooltip(String s){tip=s;}
     boolean area(int x,int y,int width,int height,String desc,Runnable action) {
+        return area(x,y,width,height,desc,desc,action);
+    }
+    boolean area(int x,int y,int width,int height,String desc,String label,Runnable action) {
         int n=areas.size();
-        if(action!=null)areas.add(new Area(x,y,width,height,action));
+        if(action!=null)areas.add(new Area(x,y,width,height,label,action));
         boolean over=hot(x,y,width,height) && !(layers && x<split && hit(mx,my,17,top+6,150,119));
         if(over && desc!=null && !desc.isBlank())tip=desc;
         return over || (focus==n && action!=null);
@@ -210,7 +223,7 @@ final class OperationsScreen extends Screen {
         boolean[] active={TacticalMap.sites,TacticalMap.forces,TacticalMap.intel,TacticalMap.routes,TacticalMap.grid};
         for(int i=0;i<5;i++){
             int y=v+5+22*i;int j=i;
-            areas.add(new Area(u+4,y,142,21,()->{
+            areas.add(new Area(u+4,y,142,21,names[i],()->{
                 switch(j) {
                     case 0->TacticalMap.sites=!TacticalMap.sites;
                     case 1->TacticalMap.forces=!TacticalMap.forces;
@@ -262,6 +275,7 @@ final class OperationsScreen extends Screen {
     @Override public void render(GuiGraphics graphics,int mouseX,int mouseY,float delta) {
         if(board==null || minecraft.player==null)return;
         g=graphics;mx=(int)(mouseX/scale);my=(int)(mouseY/scale);
+        var last=focus>=0 && focus<areas.size()?areas.get(focus):null;
         areas.clear();tip="";
         g.pose().pushPose();g.pose().scale(scale,scale,1);
         g.drawManaged(()->{
@@ -292,6 +306,8 @@ final class OperationsScreen extends Screen {
             }
         });
         g.pose().popPose();
+        // A live update can move an unrelated action under a keyboard selection.
+        if(focus>=0 && (focus>=areas.size() || !areas.get(focus).same(last)))focus=-1;
     }
     @Override public boolean mouseClicked(double x,double y,int key) {
         panel.editing=false;

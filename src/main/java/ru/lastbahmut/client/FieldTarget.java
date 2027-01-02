@@ -61,7 +61,19 @@ record FieldTarget(String hint,String quick,String card,long revision) {
             return new FieldTarget((busy || shift?open:useKey())+" · "+name,"",busy || shift?card:"",board.revision());
         }
         var job=workshop.nearby().at(workshop.plots(),x,y,z);
-        if(job==null || shift)return null;
+        if(job==null || shift) {
+            if(hand.is(Items.IRON_SHOVEL) && !busy && y==63 && hit.getDirection()==net.minecraft.core.Direction.UP
+                    && mc.player.onGround() && Math.abs(mc.player.getY()-64)<=.5) {
+                var stake=workshop.stake();
+                String hint=stake==null?"Отметить начало окопа":stake.hint(x,z,workshop.canPlan(),workshop.crew());
+                String key=shift?useKey():mc.options.keyShift.getTranslatedKeyMessage().getString()+" + "+useKey();
+                return new FieldTarget(key+" · "+hint,shift?"works mark "+x+" "+y+" "+z+" "+(stake==null?0:stake.expires()):"","",board.revision());
+            }
+            if(y>=61 && y<=68)for(var plot:workshop.plots())
+                if(plot.ready() && !plot.garrison().isEmpty() && plot.plan().covers(x,z))
+                    return new FieldTarget(plot.plan().kind().title+" · "+plot.garrison(),"","",board.revision());
+            return null;
+        }
         boolean suitable=hand.is(job.shovel()?Items.IRON_SHOVEL:Items.IRON_AXE);
         String action=job.allowed() && !busy && suitable && !job.joined()?
                 "interact work "+x+" "+y+" "+z+" "+job.id():"";

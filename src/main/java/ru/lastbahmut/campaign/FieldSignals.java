@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import ru.lastbahmut.campaign.Campaign.Player;
 import ru.lastbahmut.campaign.FieldRequests.Need;
+import ru.lastbahmut.economy.Depot.Item;
 import ru.lastbahmut.front.Front;
 import ru.lastbahmut.intelligence.Dispatch;
 import ru.lastbahmut.maps.BattleMap;
@@ -27,7 +28,8 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
                 p.x()>=0 && p.x()<map.width() && p.z()>=0 && p.z()<map.length()).toList();
         if(team.isEmpty())return List.of();
         var result=new ArrayList<Need>();
-        if(c.reserve()>0)for(var cart:c.withdrawal().breakdowns(c.logistics())) {
+        boolean command=online.stream().anyMatch(p->p.active() && plan.member(p.id()) && c.headquarters(p.id()));
+        if(command && c.reserve()>0)for(var cart:c.withdrawal().breakdowns(c.logistics())) {
             if(!c.friendlyAt(cart.x(),cart.z()) || team.stream().noneMatch(p->near(p,cart.x(),cart.z(),128)))continue;
             var destination=c.logistics().store(cart.store());
             if(!front.flag(front.slot(destination.x(),destination.z())).ready(c.ticks()))continue;
@@ -42,11 +44,12 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
         if(c.rescue().wounded()>0)for(var w:c.rescue().patients()) {
             if(!c.rescue().veteranLeader(w.id()))continue;
             var unit=army.squad(w.squad());
-            if(unit==null || !unit.retreating() && !c.withdrawal().active())continue;
+            if(unit==null || !unit.retreating() && !c.withdrawal().covers(unit.id))continue;
             boolean bleeding=w.phase()==Rescue.Phase.BLEEDING;
             boolean possible=bleeding?bandages!=null && team.stream().anyMatch(p->bandages.contains(p.id())
                     && !c.rescue().busy(p.id()) && near(p,w.x(),w.z(),Math.min(48,(w.deadline()-c.ticks()-100)/5.0))):
-                    c.reserve()>=3 && c.rescue().wagons().size()<2 && team.stream().anyMatch(p->near(p,w.x(),w.z(),80));
+                    c.reserve()>=3 && team.stream().anyMatch(p->near(p,w.x(),w.z(),80))
+                            && c.rescue().canEvacuate(w.id(),c.ticks(),map,c.bridgeOpen(),c.ready("hospital"),c.logistics());
             if(possible)result.add(new Need(SERGEANT,w.id(),(int)w.x(),(int)w.z(),"Ранен сержант №"+w.id(),
                     bleeding?"Перевяжите сержанта или помогите другим раненым у дороги.":
                             "Вызовите санитарную повозку для сержанта или спасите других раненых.",
@@ -62,13 +65,16 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
             for(long id:s.members) {
                 var f=army.fighter(id);
                 if(!f.archer() || f.arrows>=6 || team.stream().noneMatch(p->near(p,f.x,f.z,96)))continue;
+                String action=arrowAction(team,s,f);
+                if(action==null)break;
                 result.add(new Need(ARROWS,s.id,(int)f.x,(int)f.z,"Отряд №"+s.id+" · у лучника "+f.arrows+" стрел",
-                        "Смените лучника у бойницы или прикройте подвоз.",
+                        action,
                         "Когда стрелы кончатся, лучник отойдёт от бойницы. Для подвоза нужны стрелы и возница."));
                 break;
             }
         }
-        for(var seen:general.friendly().reports(c.ticks())) {
+        var outlook=general.friendly().outlook(c.ticks(),front,map);
+        if(outlook==null || outlook.primary()==0)for(var seen:general.friendly().reports(c.ticks())) {
             if(seen.count()<=0 || Grid.lane(seen.x(),map.width())!=0)continue;
             if(team.stream().anyMatch(p->near(p,seen.x(),seen.z(),200)))
                 result.add(new Need(PATROL,seen.seen()+1,seen.x(),seen.z(),"Запад · донесение дозора",
@@ -76,7 +82,7 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
                         "Противник продолжит свой манёвр. Донесение может устареть."));
         }
         long rest=general.pauseLeft(c.ticks());
-        if(rest>=60L*Profile.SECOND && !c.evacuating())for(var p:team) {
+        if(rest>=60L*Profile.SECOND && !c.evacuating() && c.defence()==null)for(var p:team) {
             var f=front.flag(front.slot((int)p.x(),(int)p.z()));
             if(f.owner()!=Front.HUMAN || !f.ready(c.ticks()) || !c.roadSafe(p.x(),p.z()) || !near(p,f.x,f.z,128))continue;
             result.add(new Need(REST,c.ticks()+rest,f.x,f.z,"Передышка у знамени",
@@ -85,6 +91,27 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
             break;
         }
         return result;
+    }
+
+    private String arrowAction(List<Player> team,Army.Squad target,Army.Fighter archer) {
+        if(c.arrowDelivery(target.id))return "Прикройте обоз со стрелами. Он уже вышел к отряду.";
+        int need=0;
+        for(long id:target.members) {
+            var f=army.fighter(id);
+            if(f.archer() && f.arrows<6)need+=24-f.arrows;
+        }
+        var stock=c.logistics();
+        if(c.reserve()>0)for(var site:stock.stores()) {
+            if(stock.supplied(site.id()) && stock.available(site.id()).getOrDefault(Item.ARROWS,0)>=need)
+                return "Прикройте путь к отряду. На складе №"+site.id()+" есть стрелы на всю заявку.";
+        }
+        for(var s:army.squads())if(s.human && !s.guard() && !s.demobilizing && s.id!=target.id
+                && team.stream().anyMatch(p->s.controller().equals(p.id())))for(long id:s.members) {
+            var guard=army.fighter(id);
+            if(guard.heavy() && guard.distance2(archer.x,archer.z)<=128*128)
+                return "Прикажите отряду №"+s.id+" прикрыть лучников щитами. Подвоза пока нет.";
+        }
+        return null;
     }
 
     private void reports(List<Player> team,List<Need> result) {
@@ -99,8 +126,9 @@ record FieldSignals(Campaign c,BattleMap map,Army army,Front front,Dispatch mail
                         "Почта ищет другой адрес. После истечения срока остаётся лишь примерное место."));
         }
         for(var p:team)for(var spot:mail.published(post.address(p.id()),c.ticks())) {
-            if(!spot.target().startsWith("wagon:") || spot.expires()<=c.ticks() || !near(p,spot.x(),spot.z(),128))continue;
-            result.add(new Need(CONVOY,spot.id(),spot.x(),spot.z(),"Замечен вражеский обоз",
+            long wagon=FieldRequests.reportedWagon(spot,c.ticks());
+            if(wagon==0 || !near(p,spot.x(),spot.z(),128))continue;
+            result.add(new Need(CONVOY,wagon,spot.x(),spot.z(),"Замечен вражеский обоз",
                     "Перехватите груз или удержите рубеж. На карте последнее донесение.",
                     "Если обоз доберётся до места, враг получит его груз."));
         }

@@ -52,7 +52,9 @@ def smokeProfile = providers.gradleProperty('smoke').orNull
 // A test id isolates the world, screenshots and success marker as one run.
 def testId = providers.gradleProperty('lbTestId').orNull
 if (testId != null && !(testId ==~ /[0-9]{1,20}/)) throw new GradleException('Use a numeric lbTestId')
-def smokeDirectory = testId == null ? 'run/smoke' : "run/check-client-${testId}"
+def silentClient = smokeProfile != null || testId != null || project.hasProperty('lbSilent')
+def clientFolder = testId != null ? "run/check-client-${testId}" :
+        smokeProfile != null ? 'run/smoke' : silentClient ? 'run/silent' : 'run/client'
 if (smokeProfile != null) sourceSets.main.java.srcDir 'src/smoke/java'
 jar {
     exclude '**/SmokeAssault*.class', '**/SmokeBattleClient*.class', '**/SmokeClient*.class', '**/SmokeServer*.class', '**/WorldTests*.class'
@@ -91,10 +93,10 @@ neoForge {
         client {
             client()
             // Isolate automated clients from all physical audio outputs, even during startup.
-            if (smokeProfile != null || testId != null || project.hasProperty('lbSilent')) {
+            if (silentClient) {
                 environment 'ALSOFT_DRIVERS', 'null'
             }
-            gameDirectory = file(smokeProfile == null ? 'run/client' : smokeDirectory)
+            gameDirectory = file(clientFolder)
             if (smokeProfile != null) systemProperty 'lastbahmut.smoke', smokeProfile
             if (project.hasProperty('fastCheck')) systemProperty 'lastbahmut.fastCheck', 'true'
         }
@@ -135,15 +137,25 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 // NeoForge userdev starts without authentication. Keep the dev instance on this machine.
 def devProperties = layout.projectDirectory.file(serverFolder + '/server.properties')
+if (silentClient) {
+    def options = layout.projectDirectory.file("${clientFolder}/options.txt")
+    def defaults = 'soundCategory_master:0.0\nnarrator:0\n'
+    if (smokeProfile != null) defaults += 'onboardAccessibility:false\npauseOnLostFocus:false\ntutorialStep:none\n'
+    def prepareSilent = tasks.register('prepareSilentClient') {
+        doLast {
+            // Only initialise a new profile. OpenAL stays silent even if existing settings differ.
+            def file = options.asFile
+            file.parentFile.mkdirs()
+            if (file.createNewFile()) file.setText(defaults,'UTF-8')
+        }
+    }
+    tasks.named('runClient') { dependsOn prepareSilent }
+}
 if (smokeProfile != null) {
-    def marker = layout.projectDirectory.file("${smokeDirectory}/lb-smoke-result.txt")
+    def marker = layout.projectDirectory.file("${clientFolder}/lb-smoke-result.txt")
     tasks.named('runClient') {
         doFirst {
             if (!(smokeProfile in ['blitz','mill','assault','normal','long'])) throw new GradleException('Select -Psmoke=mill, -Psmoke=blitz, -Psmoke=normal, -Psmoke=long or -Psmoke=assault')
-            // Never rewrite options in an existing profile. The null driver also protects those runs.
-            marker.asFile.parentFile.mkdirs()
-            def options = new File(marker.asFile.parentFile,'options.txt')
-            if (options.createNewFile()) options.setText('soundCategory_master:0.0\nnarrator:0\n','UTF-8')
             marker.asFile.text = 'RUNNING'
         }
         doLast {

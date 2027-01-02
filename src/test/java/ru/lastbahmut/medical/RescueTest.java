@@ -40,6 +40,32 @@ class RescueTest {
     }
     private void dispatch(long id) { rescue.request(id,time,map,open,depot,events::add); }
 
+    @Test void localEvacuationOfferRequiresAnOpenFundedWardAndTimeForTheRoundTrip() {
+        var c=Campaign.start("long",1,3,452);
+        var winter=BattleMap.load("long");
+        var stores=c.logistics();
+        long first=casualties(1,0,500,1300)[0];
+        assertTrue(rescue.aid(first,"medic",true,0));
+        assertTrue(rescue.continueAid(rescue.dressings().getFirst(),true,60));
+        long deadline=rescue.patients().getFirst().deadline();
+        var before=stores.available(0);
+        assertTrue(rescue.canEvacuate(first,60,winter,true,true,stores));
+        assertFalse(rescue.canEvacuate(first,60,winter,true,false,stores));
+        assertFalse(rescue.canEvacuate(first,deadline-20,winter,true,true,stores));
+        assertEquals(before,stores.available(0));
+        assertEquals(0,rescue.staff());
+        long late=casualties(1,0,500,4200)[0];
+        assertTrue(rescue.aid(late,"medic",true,0));
+        assertTrue(rescue.continueAid(rescue.dressings().getFirst(),true,60));
+        assertFalse(rescue.canEvacuate(late,60,winter,true,true,stores));
+        assertFalse(rescue.canEvacuate(late,60,winter,false,true,stores));
+        var bill=new java.util.EnumMap<Depot.Item,Integer>(Depot.Item.class);
+        for(var item:List.of(Depot.Item.BANDAGE,Depot.Item.MATERIAL))if(before.getOrDefault(item,0)>0)
+            bill.put(item,before.get(item));
+        assertTrue(stores.withdraw(0,bill));
+        assertFalse(rescue.canEvacuate(first,60,winter,true,true,stores));
+    }
+
     @Test void healOnceAndRestoreRealManpowerEquipmentAndElapsedTime() {
         int reserve = depot.reserve(), kits = depot.get(Depot.Item.KIT);
         var ids = casualties(3,3,250,151);

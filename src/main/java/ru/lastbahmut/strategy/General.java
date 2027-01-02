@@ -37,11 +37,13 @@ public final class General {
     public void deployment(BiPredicate<Integer,Integer> safe) { safeMuster=safe; }
 
     /** Reinforcements arrive on the road behind a supplied post. No existing squad changes position. */
-    private BattleMap.Point muster(Front front,BattleMap map,Point objective,long time,boolean starting) {
+    private BattleMap.Point muster(Front front,BattleMap map,Point objective,long time,boolean starting,int lane) {
         var rear=map.spawn(false);
-        if(front.lost(Front.MOB)>0 || !front.flag((map.sectors()-1)*3+1).ready(time))return rear;
+        var home=front.flag((map.sectors()-1)*3+1);
+        boolean forward=front.lost(Front.MOB)==0 && home.ready(time);
         if(safeMuster!=null && map.id().equals("long")) {
-            for(int index=lane;index<(map.sectors()-1)*3;index+=3) {
+            if(home.owner()!=Front.MOB || !home.ready(time))return null;
+            if(forward)for(int index=lane;index<(map.sectors()-1)*3;index+=3) {
                 if(index/3==7 && time<passWatchedUntil)continue;
                 var post=front.flag(index);
                 if(post.owner()!=Front.MOB || !post.ready(time) || post.z<objective.z+300) continue;
@@ -49,8 +51,11 @@ public final class General {
                 int x=Grid.laneX(lane,map.width()),z=post.z+2;
                 if(safeMuster.test(x,z))return new BattleMap.Point(x,64,z);
             }
+            // The final courtyard is part of the battlefield too. A raid can close every exit.
+            if(!starting && forward && safeMuster.test(rear.x(),rear.z()-26))return rear.offset(0,0,-26);
+            return safeMuster.test(rear.x(),rear.z())?rear:null;
         }
-        return starting ? rear : rear.offset(0,0,-26);
+        return starting || !forward ? rear : rear.offset(0,0,-26);
     }
     public Crossing crossing() { return crossing; }
 
@@ -208,9 +213,18 @@ public final class General {
     public int plan(Army army, Front front, BattleMap map, Profile profile, int difficulty, int players,
                     int reserve, int equipment, long time, long seed, EnemyCommand command, Convoys supplies,
                     boolean siege, boolean relay) {
+        return plan(army,front,map,profile,difficulty,players,reserve,equipment,time,seed,command,supplies,
+                siege,relay,false);
+    }
+
+    public int plan(Army army, Front front, BattleMap map, Profile profile, int difficulty, int players,
+                    int reserve, int equipment, long time, long seed, EnemyCommand command, Convoys supplies,
+                    boolean siege, boolean relay, boolean evacuating) {
         if (command != null && !command.active()) return 0;
         int temperament = command == null ? 0 : command.temperament(seed);
-        if (time < nextOperation) return 0;
+        // A defeated force can still break off. Its rest starts now, not when the last cart arrives.
+        boolean hold=evacuating || time<nextOperation;
+        if (hold && !operating) return 0;
         List<Squad> mobile = new ArrayList<>();
         int size = 0;
         for (Squad s : army.squads()) if (!s.human && !s.guard()) {
@@ -224,11 +238,18 @@ public final class General {
             endOperation(mobile,army,front,map,profile,time,seed,Math.max(0,committed-size));
             return 0;
         }
+        if (hold) return 0;
         boolean starting = !operating;
         int available = Math.min(reserve+size,starting ? budget(profile,number+1,difficulty,players,equipment) : goal);
         int preferred = bestLane(front,map,time,available,equipment);
+        BattleMap.Point staging=null;
         if (starting) {
-            if (size == 0 && reserve < 3) return 0;
+            if (size == 0) {
+                var target=objective(front,preferred,profile.sectors);
+                if(reserve<3 || target==null)return 0;
+                staging=muster(front,map,target,time,true,preferred);
+                if(staging==null)return 0;
+            }
             if (preferred != lane) failures = 0;
             lane = preferred;
             bridgeAtStart = front.bridgeOpen();
@@ -256,8 +277,8 @@ public final class General {
             int wanted = Math.min(Math.min(reserve,goal-committed),cap);
             // Do not strand the last one or two soldiers in an unusable fragment.
             if (goal-committed-wanted < 3 && reserve >= goal-committed) wanted = goal-committed;
-            var rear=muster(front,map,target,time,starting);
-            while (wanted >= 3) {
+            var rear=staging!=null?staging:muster(front,map,target,time,starting,lane);
+            while (rear!=null && wanted >= 3) {
                 // Earlier squads may already have issued the last spare kits to skeleton archers.
                 if (supplies != null) wanted = supplies.available(wanted);
                 if (wanted < 3) break;

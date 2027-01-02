@@ -28,6 +28,12 @@ class ProductionPlanTest {
         }
     }
 
+    private FirstDelivery.View firstWood(FirstDelivery.Phase expected) {
+        var row=c.logistics().firstDeliveries(c::ready).stream().filter(r->r.type()==LUMBER).findFirst().orElseThrow();
+        assertEquals(expected,row.phase());
+        assertEquals("sawmill",row.site());
+        return row;
+    }
     private Depot.Progress wood() { return c.logistics().progress(LUMBER); }
     private int timber() { return c.logistics().available(0).getOrDefault(TIMBER,0); }
 
@@ -71,8 +77,10 @@ class ProductionPlanTest {
         run(1200,4);
         c=Campaign.load(c.save());
         assertEquals(60,wood().left());
+        assertEquals(60,firstWood(FirstDelivery.Phase.PRODUCTION).seconds());
         run(1200,4);
         assertEquals(1,wood().made());
+        assertEquals(0,firstWood(FirstDelivery.Phase.WAITING).trip());
         assertEquals(80,wood().waiting());
         assertEquals(0,wood().rear());
         assertEquals(600,wood().seconds());
@@ -81,6 +89,7 @@ class ProductionPlanTest {
         var outgoing=wood();
         assertTrue(outgoing.trip()>0);
         assertFalse(outgoing.loaded());
+        assertEquals(outgoing.trip(),firstWood(FirstDelivery.Phase.PICKUP).trip());
         assertEquals(reserve-1,c.reserve());
         assertEquals(80,c.logistics().incoming(0,TIMBER));
         assertFalse(ProductionPlan.shortage(c,MATERIAL).lock().isEmpty());
@@ -88,6 +97,7 @@ class ProductionPlanTest {
         c=Campaign.load(c.save());
         assertTrue(wood().loaded());
         assertEquals(outgoing.trip(),wood().trip());
+        assertEquals(outgoing.trip(),firstWood(FirstDelivery.Phase.HAUL).trip());
         var forged=JsonParser.parseString(c.save()).getAsJsonObject();
         var log=forged.getAsJsonObject("depot").getAsJsonObject("jobs").getAsJsonObject("LUMBER");
         log.addProperty("rear",1);
@@ -100,6 +110,9 @@ class ProductionPlanTest {
         assertEquals(woodStart+80,timber());
         assertEquals(1,wood().rear());
         assertEquals(timber(),wood().lastStock());
+        var receipt=firstWood(FirstDelivery.Phase.RECEIVED);
+        assertEquals(woodStart+80,receipt.freeAfter());
+        assertEquals(outgoing.trip(),receipt.trip());
         assertEquals(reserve,c.reserve());
         assertTrue(ProductionPlan.start(c,true,LUMBER,0).contains("Обновите"));
         var next=ProductionPlan.shortage(c,MATERIAL);
@@ -125,8 +138,46 @@ class ProductionPlanTest {
         assertTrue(c.spendMaterial(6));
         c=Campaign.load(c.save());
         assertEquals(34,c.materials());
+        assertEquals(receipt,firstWood(FirstDelivery.Phase.RECEIVED));
         assertEquals(40,c.logistics().progress(WORKSHOP).lastStock());
         assertEquals(woodStart+40,timber());
+    }
+
+    @Test void firstGrainReceiptFollowsTheChosenFarmOnBothFlanks() {
+        for(int lane:new int[]{0,2}) {
+            c=Campaign.start("long",1,1,7);
+            c.solo(HERO);
+            assertTrue(c.openFront(HERO,lane));
+            int flag=3+lane;
+            run(1950,flag);
+            var offer=c.firstShift(HERO);
+            assertNotNull(offer);
+            assertTrue(c.startShift(HERO,lane),offer.toString());
+            String site=lane==2?"farmEast":"farm";
+            var row=c.logistics().firstDeliveries(c::ready).getFirst();
+            assertEquals(site,row.site());
+            assertEquals(FARM,row.type());
+            assertEquals(FirstDelivery.Phase.PRODUCTION,row.phase());
+            for(int i=0;i<240 && row.phase()!=FirstDelivery.Phase.RECEIVED;i++) {
+                for(var f:c.units())if(!f.human() && f.z()<850)c.killed(f.id());
+                run(50,flag);
+                row=c.logistics().firstDeliveries(c::ready).getFirst();
+            }
+            assertEquals(FirstDelivery.Phase.RECEIVED,row.phase(),row.toString());
+            assertEquals(0,row.destination());
+            assertEquals(site,row.site());
+            assertEquals(c.logistics().available(0).get(GRAIN),row.freeAfter());
+            c=Campaign.load(c.save());
+            assertEquals(row,c.logistics().firstDeliveries(c::ready).getFirst());
+            var invalid=JsonParser.parseString(c.save()).getAsJsonObject();
+            var load=invalid.getAsJsonObject("traffic").getAsJsonObject("firstDelivery")
+                    .getAsJsonObject("shipments").getAsJsonObject("FARM");
+            load.addProperty("destination",99999);
+            assertThrows(IllegalArgumentException.class,()->Campaign.load(invalid.toString()));
+            load.addProperty("destination",0);
+            load.addProperty("z",map.length());
+            assertThrows(IllegalArgumentException.class,()->Campaign.load(invalid.toString()));
+        }
     }
 
     @Test void interceptionOnlyCountsTheLoadedBatchAndDoesNotInventCredit() {
@@ -134,13 +185,22 @@ class ProductionPlanTest {
         int start=timber();
         ProductionPlan.start(c,true,LUMBER,0);
         run(2700,4);
+        long empty=firstWood(FirstDelivery.Phase.PICKUP).trip();
         c.destroyConvoy(wood().trip());
+        c=Campaign.load(c.save());
+        assertEquals(0,firstWood(FirstDelivery.Phase.WAITING).trip());
         assertEquals(0,wood().lost());
         assertEquals(80,wood().waiting());
         run(2700,4);
         assertTrue(wood().loaded());
+        var cart=firstWood(FirstDelivery.Phase.HAUL);
+        assertNotEquals(empty,cart.trip());
         c.destroyConvoy(wood().trip());
         c=Campaign.load(c.save());
+        var lost=firstWood(FirstDelivery.Phase.LOST);
+        assertEquals(cart.trip(),lost.trip());
+        assertEquals(cart.x(),lost.x());
+        assertEquals(cart.z(),lost.z());
         assertEquals(1,wood().lost());
         assertEquals(0,wood().rear());
         assertEquals(0,wood().trip());

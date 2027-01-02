@@ -67,7 +67,7 @@ public final class WorldTests {
         var level=test.getLevel();
         int x=109,z=153;
         // A flat fixture in the disposable GameTest world, entirely away from the evacuation corridor.
-        for(int dx=-3;dx<=3;dx++)for(int dz=-3;dz<=66;dz++)for(int y=62;y<83;y++)
+        for(int dx=-3;dx<=3;dx++)for(int dz=-3;dz<=66;dz++)for(int y=61;y<83;y++)
             level.setBlock(new BlockPos(x+dx,y,z+dz),(y<64?Blocks.DIRT:Blocks.AIR).defaultBlockState(),2);
         for(int u=5;u<=8;u++)for(int v=8;v<=13;v++)level.getChunk(u,v);
         int materials=m.campaign.materials(),reserve=m.campaign.reserve();
@@ -79,8 +79,15 @@ public final class WorldTests {
         Orders.execute(level,player,m,cmd);
         test.assertTrue(m.campaign.materials()==materials-16 && m.s.works.queue(8).size()==1,
                 "Duplicate plan or denied approval: "+response);
-        Orders.execute(level,player,m,"plan ditch 107 164 2 4 0 1");
-        test.assertTrue(m.s.works.queue(8).size()==2,"Second section missing");
+        // The real front has a solid foundation. A hole below a deep cut must stop the order before payment.
+        var foundation=new BlockPos(107,61,164);
+        level.setBlock(foundation,Blocks.AIR.defaultBlockState(),2);
+        String unsupported=Orders.execute(level,player,m,"plan ditch 107 164 2 4 0 1");
+        test.assertTrue(unsupported.contains("опоры") && m.campaign.materials()==materials-16
+                && m.s.works.queue(8).size()==1,"Paid for unsupported work: "+unsupported);
+        level.setBlock(foundation,Blocks.DIRT.defaultBlockState(),2);
+        String secondPlan=Orders.execute(level,player,m,"plan ditch 107 164 2 4 0 1");
+        test.assertTrue(m.s.works.queue(8).size()==2,"Second section missing: "+secondPlan+" · "+m.s.works.queue(8));
         var previous=ally.position();
         int slot=ally.getInventory().selected;
         for(int i=0;i<9;i++)if(ally.getInventory().getItem(i).is(Items.IRON_AXE))ally.getInventory().selected=i;
@@ -137,6 +144,14 @@ public final class WorldTests {
                 "No firing step");
         var body=new net.minecraft.world.phys.AABB(109.2,63,164.2,109.8,64.8,164.8);
         test.assertTrue(level.noCollision(body),"Firing position does not fit a standing player");
+        ally.setPos(109.5,63,164.5);
+        var inside=Views.forPlayer(player,m).field().workshop().plots().stream()
+                .filter(p->p.ready() && p.plan().covers(109,164)).findFirst().orElseThrow();
+        test.assertTrue(inside.garrison().contains("Ally"),"Missing ally on the firing step: "+inside.garrison());
+        ally.setPos(previous);
+        test.assertTrue(Views.forPlayer(player,m).field().workshop().plots().stream()
+                .noneMatch(p->p.garrison().contains("Ally")),"Departed ally still on guard");
+        System.out.println("LB-GARRISON PASS enrolled ally entered and left trench");
         for(boolean raised:new boolean[]{false,true}) {
             var arrow=new net.minecraft.world.entity.projectile.Arrow(net.minecraft.world.entity.EntityType.ARROW,level);
             arrow.setPos(109.5,raised?64.52:63.52,raised?164.5:165.1);
@@ -168,6 +183,7 @@ public final class WorldTests {
             test.assertTrue(level.getBlockState(new BlockPos(j,y,176)).is(Blocks.DIRT),"Partial work did not roll back");
         test.assertTrue(m.s.works.queue(1).isEmpty(),"Cancelled site still queued");
         System.out.println("LB-STEPS PASS block-by-block + restore + undo");
+        stakeControls(test,m,player,ally);
         Orders.execute(level,player,m,"works crew 0");
         test.assertTrue(m.campaign.workersHired()==0,"Builders stuck after recall");
         m.campaign.skipPreparation();
@@ -190,6 +206,66 @@ public final class WorldTests {
                 "Duplicate shot, or cancellation lost");
         m.s.works.clear();
         System.out.println("LB-BUILD PASS authorization + payment + crew + restore + flight + smoke + cancellation");
+    }
+
+    private static void stakeControls(GameTestHelper test,Match m,FakePlayer player,FakePlayer other) {
+        var world=test.getLevel();
+        var hand=net.minecraft.world.InteractionHand.MAIN_HAND;
+        var off=net.minecraft.world.InteractionHand.OFF_HAND;
+        var held=player.getMainHandItem();
+        var accessory=player.getOffhandItem();
+        var previous=player.position();
+        var ground=player.onGround();
+        player.setItemInHand(hand,new ItemStack(Items.IRON_SHOVEL));
+        player.setItemInHand(off,ItemStack.EMPTY);
+        player.setOnGround(true);
+        player.setShiftKeyDown(true);
+        player.setPos(107.5,64,173.5);
+        player.setYRot(0);
+        player.setXRot((float)Math.toDegrees(Math.atan2(player.getEyeY()-64,3)));
+        int balance=m.campaign.materials();
+        String mark="works mark 107 63 176 ";
+        String first=Orders.execute(world,player,m,mark+"0");
+        var stake=Views.forPlayer(player,m).field().workshop().stake();
+        test.assertTrue(stake!=null && stake.x()==107 && stake.z()==176,"First shovel hit: "+first);
+        test.assertTrue(Views.forPlayer(other,m).field().workshop().stake()==null,"Another player's stake was shared");
+        Orders.execute(world,player,m,mark+"0");
+        Orders.execute(world,other,m,"works unmark "+stake.expires());
+        m.restore(m.bytes());
+        test.assertTrue(stake.equals(Views.forPlayer(player,m).field().workshop().stake())
+                && world.getBlockState(new BlockPos(107,63,176)).is(Blocks.DIRT),"Repeat dug a trench or lost first marker");
+        player.setPos(110.5,64,173.5);
+        String finish="works mark 110 63 176 "+stake.expires();
+        var barrier=new BlockPos(108,64,176);
+        world.setBlock(barrier,Blocks.STONE.defaultBlockState(),2);
+        Orders.execute(world,player,m,finish);
+        test.assertTrue(m.s.works.queue(2).isEmpty() && stake.equals(m.s.works.workshop(player,m).stake()),
+                "Blocked line lost first marker or was partially approved");
+        world.setBlock(barrier,Blocks.AIR.defaultBlockState(),2);
+        String approved=Orders.execute(world,player,m,finish);
+        Orders.execute(world,player,m,finish);
+        test.assertTrue(m.s.works.queue(2).size()==1 && m.s.works.workshop(player,m).stake()==null,"Bad line: "+approved);
+        Orders.execute(world,player,m,"works cancel");
+        m.campaign.tick(java.util.List.of(new Campaign.Player(Match.id(player),110,173,true)),java.util.List.of());
+        player.setPos(107.5,64,173.5);
+        Orders.execute(world,player,m,mark+"0");
+        Orders.execute(world,player,m,"works unmark "+stake.expires());
+        var next=m.s.works.workshop(player,m).stake();
+        test.assertTrue(next!=null,"Obsolete cancellation removed newer stake");
+        Orders.execute(world,player,m,"works unmark "+next.expires());
+        test.assertTrue(m.s.works.workshop(player,m).stake()==null,"Cannot cancel stake");
+        Orders.execute(world,player,m,mark+"0");
+        String dug=Orders.execute(world,player,m,mark+m.s.works.workshop(player,m).stake().expires());
+        test.assertTrue(world.getBlockState(new BlockPos(107,63,176)).is(Blocks.LADDER)
+                && FieldBlocks.part(world.getBlockState(new BlockPos(108,62,176)))==Blueprint.Material.FIRE_STEP
+                && world.getBlockState(new BlockPos(108,63,176)).isAir() && m.campaign.materials()==balance
+                && m.s.works.queue(1).isEmpty(),"Short cover failed: "+dug);
+        player.setShiftKeyDown(false);
+        player.setOnGround(ground);
+        player.setItemInHand(hand,held);
+        player.setItemInHand(off,accessory);
+        player.setPos(previous);
+        System.out.println("LB-STAKE PASS real shovel aim + reload + obstacle + retry + crew + cancel + short cover");
     }
 
     private static void fieldUse(GameTestHelper test,Match m,FakePlayer player) {
@@ -942,13 +1018,34 @@ public final class WorldTests {
         test.assertTrue(ranks.stream().anyMatch(r->r.id().equals("dismiss"+m.campaign.solo().escort())),
                 "Missing escort return action");
         test.assertTrue(Views.forPlayer(player,m).field().canOpenFront(),"Solo opening missing from board");
+        var level=test.getLevel();
+        var original=player.position();
+        player.setPos(450.5,64,419.5);
+        var reserve=m.campaign.reserve();
+        Orders.execute(level,player,m,"hamlet 0 mark-FIRST");
+        Orders.execute(level,player,m,"hamlet 1 mark-GRAIN");
+        Orders.execute(level,player,m,"hamlet 2 help");
+        var cart=Views.forPlayer(player,m).field().hamlet();
+        test.assertTrue(cart.marked()==9 && cart.aboard()==0 && m.campaign.reserve()==reserve-1,
+                "Sergeant should charge one driver for the selected cargo: "+cart);
+        for(int i=0;i<81;i++) {
+            m.campaign.tick(java.util.List.of(new Campaign.Player(id,450,419,true)),java.util.List.of());
+            m.s.hamlet.tick(level,m);
+        }
+        m.restore(m.bytes());
+        cart=Views.forPlayer(player,m).field().hamlet();
+        test.assertTrue(cart.marked()==8 && cart.aboard()==1 && m.campaign.reserve()==reserve-1,
+                "Lost the second selected load on restart: "+cart);
+        test.assertTrue(m.campaign.spendMaterial(m.campaign.materials()-2),"Failed to keep one hospital admission");
         Orders.execute(test.getLevel(),player,m,"advance 1");
         Orders.execute(test.getLevel(),player,m,"advance 0");
         var goal=m.campaign.solo().order();
         test.assertTrue(goal!=null && goal.x()==508 && goal.z()==750,"Lost selected lane");
         var present=java.util.List.of(new Campaign.Player(id,508,750,true));
+        player.setPos(508.5,64,750.5);
         for(int i=0;i<1960;i++) {
             m.campaign.tick(present,java.util.List.of());
+            m.s.hamlet.tick(level,m);
             if(i==699) {
                 var progress=m.campaign.captureNear(508,750);
                 Orders.execute(test.getLevel(),player,m,"pause on");
@@ -971,11 +1068,77 @@ public final class WorldTests {
         Orders.execute(test.getLevel(),player,m,"firstshift 1");
         Orders.execute(test.getLevel(),player,m,"firstshift 1");
         test.assertTrue(m.campaign.reserve()==people-4,"Shift charged twice");
-        for(int i=0;i<200;i++)m.campaign.tick(present,java.util.List.of());
+        for(int i=0;i<200;i++) {
+            m.campaign.tick(present,java.util.List.of());
+            m.s.hamlet.tick(level,m);
+        }
         test.assertTrue(m.campaign.logistics().shifts(m.campaign::ready).stream().anyMatch(row->
                 row.recipe()==ru.lastbahmut.economy.Depot.Recipe.LUMBER && row.workers()==4 && row.progress()>0),
                 "Sawmill did not start production");
         System.out.println("LB-SOLO PASS barracks + early offensive + village + sawmill production");
+        firstDelivery(test,player,m,present);
+        player.setPos(original);
+        m.s.hamlet.clear();
+        m.s.works.clear();
+    }
+
+    private static void firstDelivery(GameTestHelper test,FakePlayer player,Match m,java.util.List<Campaign.Player> party) {
+        var world=test.getLevel();
+        var lumber=ru.lastbahmut.economy.Depot.Recipe.LUMBER;
+        var workshop=ru.lastbahmut.economy.Depot.Recipe.WORKSHOP;
+        var before=m.campaign.logistics().available(0).getOrDefault(lumber.product,0);
+        long trip=0;
+        boolean loaded=false;
+        for(int i=0;i<10000;i++) {
+            // Model a defended line, including the physical road between village and rear.
+            if(i%20==0)for(var u:m.campaign.units())if(!u.human() && u.z()<820)m.campaign.killed(u.id());
+            m.campaign.tick(party,java.util.List.of());
+            m.s.hamlet.tick(world,m);
+            if(i%40!=0)continue;
+            var row=Views.forPlayer(player,m).field().deliveries().getFirst();
+            test.assertTrue(row.type()==lumber && row.site().equals("sawmill"),"Wrong workshop in the field guide");
+            if(row.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.PICKUP)trip=row.trip();
+            if(!loaded && row.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.HAUL) {
+                test.assertTrue(trip>0 && row.trip()==trip,"Shipment changed carts");
+                Orders.execute(world,player,m,"pause on");
+                m.restore(m.bytes());
+                var paused=Views.forPlayer(player,m).field();
+                test.assertTrue(paused.deliveries().getFirst().equals(row)
+                        && paused.briefing().stream().anyMatch(s->s.contains("Обоз №"+row.trip()+" · ")),
+                        "Loaded shipment missing at the break");
+                Orders.execute(world,player,m,"pause off");
+                loaded=true;
+            }
+            if(row.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.RECEIVED)break;
+        }
+        var state=Views.forPlayer(player,m).field();
+        var receipt=state.deliveries().getFirst();
+        test.assertTrue(loaded && receipt.trip()==trip && receipt.destination()==0 && receipt.freeAfter()==before+80
+                && m.campaign.logistics().available(0).getOrDefault(lumber.product,0)==before+80,
+                "No receipt for the first 80 timber: "+receipt);
+        test.assertTrue(state.hamlet().delivered()==9 && state.hamlet().waiting()==6 &&
+                state.hamlet().specialist().contains("10 с вместо 15 с"),"Lost smith or grain: "+state.hamlet());
+        test.assertTrue(m.campaign.materials()==0,"Hospital did not pay for treatment");
+        String started=Orders.execute(world,player,m,"store batch WORKSHOP 0");
+        Orders.execute(world,player,m,"store batch WORKSHOP 0");
+        for(int i=0;i<2500 && m.campaign.materials()==0;i++)m.campaign.tick(party,java.util.List.of());
+        test.assertTrue(m.campaign.materials()==40 && m.campaign.logistics().progress(workshop).rear()==1,
+                "Failed to make construction materials: "+started);
+        for(int x=400;x<=412;x++)for(int z=279;z<=291;z++)for(int y=61;y<=69;y++)
+            world.setBlock(new BlockPos(x,y,z),(y<64?Blocks.DIRT:Blocks.AIR).defaultBlockState(),2);
+        String plan=Orders.execute(world,player,m,"plan ditch 406 282 2 4 0 1");
+        Orders.execute(world,player,m,"works crew 2");
+        test.assertTrue(m.campaign.materials()==36 && m.s.works.queue(8).size()==1,"Unpaid ditch: "+plan);
+        for(int i=0;i<4600 && !m.s.works.queue(8).isEmpty();i++) {
+            m.s.works.tick(world,m);
+            m.campaign.tick(party,java.util.List.of());
+        }
+        var finalView=Views.forPlayer(player,m).field();
+        test.assertTrue(finalView.deliveries().getFirst().equals(receipt) && finalView.workshop().plots().stream()
+                .anyMatch(p->p.ready() && p.plan().kind()==Blueprint.Kind.DITCH && p.plan().covers(406,282)),
+                "Failed to build a trench from village timber: "+m.s.works.queue(8));
+        System.out.println("LB-EPISODE PASS smith + grain + village + loaded cart #"+trip+
+                " + restore + 80 timber + 40 materials + trench, remaining="+m.campaign.materials());
     }
 
     private static void trophyBattery(GameTestHelper test,Match m,FakePlayer engineer) {

@@ -75,6 +75,35 @@ class FieldRequestsTest {
         r.update(1941,List.of(need(CART,2)),List.of());
         assertEquals(3,r.view(1,"a",1941,null).id());
     }
+    @Test void transferToTheOnlyNearbyGroupKeepsTheOriginalRequestAndItsDeadline() {
+        var r=new FieldRequests();
+        var cart=need(CART,251);
+        r.update(10,List.of(cart),List.of());
+        var v=r.view(1,"a",10,null);
+        r.update(510,List.of(),List.of(cart));
+        assertNull(r.view(1,"a",510,null));
+        assertEquals(v,r.view(2,"b",510,null));
+        var copy=JSON.fromJson(JSON.toJson(r),FieldRequests.class);
+        copy.validate(MAP,510,true);
+        copy.update(1810,List.of(),List.of(cart));
+        assertNull(copy.view(2,"b",1810,null));
+        copy.update(1850,List.of(),List.of(need(CART,252)));
+        assertNull(copy.view(2,"b",1850,null));
+    }
+    @Test void mergingGroupsPreservesTheMostUrgentRequestWithoutRepeatingIt() {
+        var r=new FieldRequests();
+        var quiet=need(REST,2400);
+        var urgent=need(SERGEANT,100);
+        r.update(10,List.of(quiet),List.of(urgent));
+        var original=r.view(2,"b",10,null);
+        r.merge();
+        r.validate(MAP,10,false);
+        assertEquals(original,r.view(1,"b",10,null));
+        r.update(30,List.of(quiet,urgent),List.of());
+        assertEquals(original,r.view(1,"b",30,null));
+        r.update(50,List.of(quiet,need(SERGEANT,101)),List.of());
+        assertNull(r.view(1,"b",50,null));
+    }
     @Test void deliberateClosureAndAnAbsentRepairerCannotIssueARequest() {
         var c=winter();
         var mail=mail();
@@ -124,6 +153,7 @@ class FieldRequestsTest {
         second(c,500,100);
         var v=c.request("a");
         assertEquals(CONVOY,v.kind());
+        assertEquals(81,v.source());
         assertEquals(520,v.x());
         assertEquals(121,v.z());
         mail.record("a","wagon:81","Обоз",504,198,c.ticks());
@@ -135,6 +165,45 @@ class FieldRequestsTest {
         copy.evidence(mail,null,Set.of(),Set.of());
         assertEquals(v,copy.request("a"));
         assertNull(copy.request("b"));
+    }
+    @Test void twoPostsReportingTheSameWagonCannotIssueTwoJobsOrShareAPrivatePosition() {
+        var mail=mail();
+        var first=mail.record("a","wagon:81","Обоз",520,121,1);
+        assertEquals(0,FieldRequests.reportedWagon(first,1));
+        mail.dispatch("a",Set.of(first.id()),"",1,0,false);
+        mail.tick(2,true);
+        var published=mail.publish(2,Set.of(first.id())).getFirst();
+        assertEquals(81,FieldRequests.reportedWagon(published,2));
+        assertEquals(0,FieldRequests.reportedWagon(published,published.expires()));
+        var other=new Dispatch.Spot("b","Обоз",580,100,3,6003,4,91,"wagon:81","");
+        var earlier=need(CONVOY,FieldRequests.reportedWagon(published,4));
+        var later=need(CONVOY,FieldRequests.reportedWagon(other,4));
+        assertEquals(earlier.origin(),later.origin());
+        var r=new FieldRequests();
+        var report=new Need(CONVOY,earlier.source(),520,121,"Обоз","Осмотреть","Уйдёт");
+        r.update(4,List.of(report),List.of(later,need(REST,4400)));
+        assertNotNull(r.view(1,"a",4,mail));
+        assertEquals(REST,r.view(2,"b",4,mail).kind());
+        mail.office().bind("b",new PostOffice.Point(580,64,100));
+        assertNull(r.view(1,"b",4,mail));
+        var fake=new Dispatch.Spot("b","Обоз",580,100,3,6003,4,92,"wagon:fake","");
+        assertEquals(0,FieldRequests.reportedWagon(fake,4));
+    }
+    @Test void aWoundedVeteranAtHomeIsNotOnRetreatJustBecauseASeparateCartIsMoving() {
+        var c=winter();
+        c.recruit("a",6);
+        long squad=c.squads("a").getFirst();
+        long leader=c.units().stream().filter(u->u.squad()==squad && c.isCommander(u.id())).findFirst().orElseThrow().id();
+        second(c,500,100);
+        int target=c.logistics().create(540,125,100);
+        c.withdraw("a",("withdraw move 0 "+target+" 180 1 bridge 1 food").split(" "));
+        c.served(leader);
+        c.killed(leader);
+        c.evidence(null,null,Set.of("a"),Set.of());
+        second(c,500,100);
+        assertTrue(c.withdrawal().active());
+        assertTrue(c.rescue().veteranLeader(leader));
+        assertNull(c.request("a"));
     }
     @Test void veteranSergeantOnRetreatNeedsAnAvailableDressingAndRealCasualty() {
         var c=winter();
@@ -189,6 +258,33 @@ class FieldRequestsTest {
         assertNull(restored.request("a"));
         assertTrue(restored.withdrawal().breakdowns(restored.logistics()).isEmpty());
     }
+    @Test void aMissingDispatcherPreventsAnImpossibleCallUntilTheDeputyReturns() {
+        var c=winter();
+        second(c,500,100);
+        int target=c.logistics().create(540,125,100);
+        c.withdraw("a",("withdraw move 0 "+target+" 180 1 bridge 1 food").split(" "));
+        var wagon=c.withdrawal().wagons().getFirst();
+        c.withdrawal().impact(wagon.x(),wagon.z(),5,c.ticks(),t->{});
+        c.commanders("b","c");
+        second(c,(int)wagon.x(),(int)wagon.z());
+        assertNull(c.request("a"));
+        c.commanders("b","a");
+        second(c,(int)wagon.x(),(int)wagon.z());
+        assertEquals(CART,c.request("a").kind());
+    }
+    @Test void aHamletEvacuationAlsoKeepsReservesBackAcrossASave() {
+        var c=winter();
+        assertTrue(c.hamletCrew(true));
+        second(c,500,100);
+        assertTrue(c.evacuating());
+        assertTrue(c.commandReport().endsWith("операций 0"));
+        c=Campaign.load(c.save());
+        for(int i=0;i<15;i++)second(c,500,100);
+        assertTrue(c.commandReport().endsWith("операций 0"));
+        assertTrue(c.hamletCrew(false));
+        for(int i=0;i<15;i++)second(c,500,100);
+        assertTrue(c.commandReport().endsWith("операций 1"));
+    }
     @Test void anActualSecuredVillageGrantsOneQuietPeriod() {
         var c=winter();
         var flag=MAP.flags().get(4);
@@ -202,6 +298,14 @@ class FieldRequestsTest {
         assertTrue(v.source()>c.ticks());
         second(c,flag.x(),flag.z());
         assertEquals(v,c.request("a"));
+        var enemy=c.units().stream().filter(u->!u.human() && u.z()>4000).findFirst().orElseThrow();
+        var rear=MAP.flags().get(1);
+        var defenders=List.of(new Campaign.Player("a",flag.x(),flag.z(),true));
+        var raid=List.of(new Campaign.Presence(enemy.id(),rear.x(),rear.z(),20));
+        for(int i=0;i<20;i++)c.tick(defenders,raid);
+        assertTrue(c.respite());
+        assertEquals(1,c.defence().index());
+        assertNull(c.request("a"));
     }
     @Test void aWesternContactWaitsForThePatrolReportToArrive() {
         var c=winter();
@@ -230,6 +334,20 @@ class FieldRequestsTest {
         var v=c.request("a");
         assertEquals(ARROWS,v.kind());
         assertEquals(archer.squad(),v.source());
+    }
+    @Test void aDryStoreWithNoReliefCannotOfferAnImaginaryArrowConvoy() {
+        var c=winter();
+        var archer=c.units().stream().filter(u->u.human() && u.role().equals("archer")).findFirst().orElseThrow();
+        for(int i=0;i<19;i++)assertTrue(c.shoot(archer.id()));
+        var item=ru.lastbahmut.economy.Depot.Item.ARROWS;
+        int n=c.logistics().available(0).get(item);
+        assertTrue(c.logistics().withdraw(0,java.util.Map.of(item,n)));
+        second(c,500,100);
+        assertFalse(c.arrowDelivery(archer.squad()));
+        assertNull(c.request("a"));
+        assertTrue(c.logistics().deposit(0,java.util.Map.of(item,n)));
+        second(c,500,100);
+        assertEquals(ARROWS,c.request("a").kind());
     }
     @Test void onlyObservedEnemyBreachGetsAnOfferAndRepairsSpendRealStoresOnce() {
         var c=winter();

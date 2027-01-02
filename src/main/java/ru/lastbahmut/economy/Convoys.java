@@ -133,6 +133,7 @@ public final class Convoys {
     private long next = 1, arrivals, lost, enemyLost;
     private int weapons, energy, provisions, ordnance;
     private int bridgeKits;
+    private final FirstDelivery firstDelivery = new FirstDelivery();
     private final Map<Long, Trip> trips = new LinkedHashMap<>();
     private Map<Long,Wreckage> debris = new LinkedHashMap<>();
     private transient int players;
@@ -169,8 +170,12 @@ public final class Convoys {
         for(var t:trips.values())if(t.type==type && !t.returning)return true;
         return false;
     }
-    Collection collection(Recipe type) {
-        for(var t:trips.values())if(t.type==type && (!t.returning || t.loaded)) {
+    List<FirstDelivery.View> firstDeliveries(Depot depot,BattleMap map,Predicate<String> ready) {
+        return firstDelivery.view(depot,map,ready);
+    }
+    Collection collection(Recipe type) { return collection(type,0); }
+    Collection collection(Recipe type,long id) {
+        for(var t:trips.values())if((id==0 || t.id==id) && t.type==type && (!t.returning || t.loaded)) {
             double left=0,x=t.x,z=t.z;
             for(int i=t.leg;i<t.path.size();i++) {
                 var p=t.path.get(i);
@@ -510,6 +515,11 @@ public final class Convoys {
         }
     }
 
+    public boolean arrowDelivery(long squad) {
+        return trips.values().stream().anyMatch(t->t.route==Route.SUPPLY && t.human && !t.returning
+                && t.squad==squad && t.quantity>0);
+    }
+
     public void dispatch(BattleMap map, Depot depot, Army army, Predicate<String> available) {
         for (Recipe type : depot.production()) {
             if (!depot.waiting(type) || !available.test(depot.location(type))) continue;
@@ -577,7 +587,10 @@ public final class Convoys {
         if (network!=null && network.freight().destroy(id,network,message)) return;
         Trip t = trips.remove(id);
         if (t == null) return;
-        if(t.route==Route.COLLECTION && t.loaded)depot.intercepted(t.type);
+        if(t.route==Route.COLLECTION && t.loaded) {
+            depot.intercepted(t.type);
+            firstDelivery.finish(t.type,t.id,(int)t.x,(int)t.z,-1,0);
+        }
         spill(t);
         if (t.route == Route.SALVAGE) trophies.release(t.id);
         if (t.hasDriver()) depot.releaseDriver(false);
@@ -667,6 +680,7 @@ public final class Convoys {
                 case COLLECTION -> {
                     if (!t.returning) {
                         if (available.test(depot.location(t.type)) && depot.waiting(t.type)) {
+                            if(map.id().equals("long"))firstDelivery.loaded(depot,t.type,t.id);
                             depot.load(t.type);
                             t.loaded = true;
                             t.quantity = t.type.quantity;
@@ -678,6 +692,7 @@ public final class Convoys {
                     } else if (t.loaded) {
                         if(!credit(t,Map.of(t.type.product,t.quantity),available))continue;
                         depot.received(t.type,t.destination);
+                        firstDelivery.finish(t.type,t.id,(int)t.x,(int)t.z,t.destination,network.amount(t.destination,t.type.product));
                         message.accept("Доставлено · "+Logistics.name(t.type.product)+" +"+t.quantity+
                             " на склад №"+t.destination+" · свободно "+network.amount(t.destination,t.type.product));
                     }
@@ -807,6 +822,10 @@ public final class Convoys {
             }
             if (t.hasDriver()) count++;
         }
+        firstDelivery.validate(depot,map,next,(type,id)->{
+            var t=trips.get(id);
+            return t!=null && t.type==type && t.loaded && t.returning;
+        });
         for(var type:Recipe.values())depot.verifyLoads(type,loads.getOrDefault(type,0));
         if (count != depot.drivers()) throw new IllegalArgumentException("Не сходится число возниц");
     }

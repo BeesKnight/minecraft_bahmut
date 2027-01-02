@@ -76,7 +76,7 @@ public final class SmokeCompany {
     private static void start(ServerLevel level,Match m) {
         m.start();
         // Clear only the test gun emplacement and its adjacent trench.
-        for(int x=X-3;x<=X+4;x++)for(int z=Z-3;z<=Z+20;z++)for(int y=62;y<=68;y++)
+        for(int x=X-3;x<=X+4;x++)for(int z=Z-3;z<=Z+20;z++)for(int y=61;y<=68;y++)
             level.setBlock(new BlockPos(x,y,z),(y<64?Blocks.DIRT:Blocks.AIR).defaultBlockState(),2);
         String gun=issue(level,m,0,"plan gun "+X+" "+Z+" 2 1 0 2");
         check(m.s.works.queue(2).size()==1,"gun denied "+gun);

@@ -9,6 +9,7 @@ import static ru.lastbahmut.client.Ink.*;
 
 /** The buttons refer to the displayed arrangement, shared with every other player. */
 final class HamletPanel {
+    private static final HamletGuide.Loader loader=new HamletGuide.Loader();
     static void report(CommandPanel panel) {
         panel.key("Донесение · пост у ворот");
         panel.wrap("Дозоры вероятны у деревни и на восточном пути. Разведайте западный обход. Время и точные позиции неизвестны.",PAPER);
@@ -49,6 +50,38 @@ final class HamletPanel {
                 "Короткий путь к ферме от хутора. Идите по синим столбам.",SOFT);
     }
 
+    private static void manual(CommandPanel panel,String prefix,Hamlet.View cart) {
+        loader.choose(FrontClient.board.campaignId(),false);
+        if(cart.marked()!=0 || cart.phase()==Phase.LOADING)panel.send(prefix+"manual");
+    }
+
+    private static void loading(CommandPanel panel,Hamlet.View v,String prefix) {
+        var board=FrontClient.board;
+        var field=board.field();
+        var plan=field.operation();
+        boolean standby=HamletGuide.standby(field.solo(),field.workshop().preparation(),
+                plan==null?0:plan.total(),plan==null?java.util.List.of():plan.owners());
+        boolean assist=loader.assisted(board.campaignId(),v,standby);
+        panel.tile(0,2,"Сержант",assist?ACTIVE:DEFAULT,()->loader.choose(board.campaignId(),true));
+        panel.tile(1,2,"Я сам",assist?DEFAULT:ACTIVE,()->manual(panel,prefix,v));
+        panel.wrap(assist?"Отметьте груз. Сержант погрузит только отмеченное после подтверждения. По 4 с и 2 места на груз.":
+                "Берите груз сами. По 2 места на груз. Нажмите повторно, чтобы снять.",SOFT);
+        for(var item:Cargo.values())if(item.in(v.waiting()|v.aboard())) {
+            boolean aboard=item.in(v.aboard()),marked=item.in(v.marked());
+            String action=aboard?"Снять":marked?"Отмечено":assist?"Отметить":"Взять";
+            panel.tile(0,1,action+" · "+item.label,
+                    aboard || marked?ACTIVE:Integer.bitCount(v.chosen())==2?LOCKED:DEFAULT,
+                    ()->panel.send(prefix+(assist && !aboard?item.mark():item.name())));
+        }
+        if(v.chosen()!=0) {
+            panel.wrap("К отправке · "+list(v.chosen())+". Возница · 1 из резерва.",PAPER);
+            if(assist)panel.wrap((v.marked()==0?"Закрепить груз":"Погрузка")+" · "+v.loadingSeconds()+" с. «Я сам» снимет отметки и оставит погруженное.",SOFT);
+        }
+        panel.tile(0,1,assist?"Сержант · отправить":"Отправить",v.chosen()!=0?PRIMARY:LOCKED,
+                ()->panel.send(prefix+(assist?"help":"send")));
+        if(v.chosen()!=0)panel.cmd(0,1,"Отменить",prefix+"cancel");
+    }
+
     static void draw(CommandPanel panel,Hamlet.View v) {
         String prefix="hamlet "+v.version()+" ";
         if(v.phase()==Phase.FARM && !v.near() && v.version()==0) {
@@ -61,28 +94,20 @@ final class HamletPanel {
         if(v.phase()==Phase.DONE || v.phase()==Phase.LOST)panel.label(v.status(),GOLD);
         else panel.tile(0,1,v.status(),ACTIVE,()->panel.focus(v.x(),v.z()));
         if(v.phase()==Phase.FARM && v.near()) {
-            panel.wrap("По 2 места на груз. Нажмите ещё раз, чтобы снять.",SOFT);
-            for(var item:Cargo.values())if(item.in(v.waiting()|v.aboard())) {
-                boolean aboard=item.in(v.aboard());
-                panel.tile(0,1,(aboard?"Снять · ":"Взять · ")+item.label,
-                        aboard?ACTIVE:Integer.bitCount(v.aboard())==2?LOCKED:DEFAULT,
-                        ()->panel.send(prefix+item.name()));
-            }
-            panel.tile(0,2,"Отправить",v.aboard()!=0?PRIMARY:LOCKED,()->panel.send(prefix+"send"));
-            panel.tile(1,2,"Отменить",v.aboard()!=0?DEFAULT:LOCKED,()->panel.send(prefix+"cancel"));
-            if(Integer.bitCount(v.aboard())<2 && v.waiting()!=0) {
-                panel.primary("Сержант · догрузить и отправить",prefix+"help");
-                panel.wrap("Сначала раненые. По 4 с на груз.",SOFT);
-            }
+            loading(panel,v,prefix);
             if(Cargo.FIRST.in(v.waiting()|v.aboard()))
                 panel.wrap("Вылеченный Илья в резерве сократит ремонт повозок с 15 до 10 с.",SEA);
-            panel.wrap("Возница займёт 1 человека. Раненые едут в госпиталь, зерно на склад. Инструменты вдвое ускорят первый инженерный ремонт.",PAPER);
+            panel.wrap("Раненые едут в госпиталь, зерно на склад. Инструменты вдвое ускорят первый инженерный ремонт.",PAPER);
         } else {
             if(v.aboard()!=0)panel.wrap("На повозке · "+list(v.aboard()),PAPER);
-            if(v.waiting()!=0)panel.wrap("У руин · "+list(v.waiting()),SOFT);
-            if(v.phase()==Phase.LOADING && v.near()) {
-                panel.cmd(0,2,"Я сам",prefix+"manual");
-                panel.cmd(1,2,"Отменить",prefix+"cancel");
+            if(v.marked()!=0)panel.wrap("Отмечено · "+list(v.marked()),GOLD);
+            if((v.waiting()&~v.marked())!=0)panel.wrap("У руин · "+list(v.waiting()&~v.marked()),SOFT);
+            if(v.phase()==Phase.LOADING) {
+                if(v.near()) {
+                    panel.tile(0,2,"Я сам",DEFAULT,()->manual(panel,prefix,v));
+                    panel.cmd(1,2,"Отменить",prefix+"cancel");
+                    panel.wrap("«Я сам» оставит погруженное. Отмена вернёт всё к руинам.",SOFT);
+                } else panel.wrap("Остановить погрузку можно рядом с повозкой.",SOFT);
             }
             if(v.phase()==Phase.HOME)panel.primary("Повторный рейс · 1 чел.",prefix+"back");
             if(v.phase()==Phase.FARM && !v.near())panel.wrap("Чтобы грузить, подойдите к повозке.",SOFT);

@@ -26,6 +26,16 @@ class HamletSceneTest {
     }
     private int grain(){return campaign.logistics().available(0).getOrDefault(Depot.Item.GRAIN,0);}
 
+    @Test void showsShortageWhileFreeBedsCannotAcceptTheSmith() {
+        assertTrue(campaign.spendMaterial(campaign.materials()));
+        act("FIRST");act("send");
+        run(1500);
+        reload();
+        campaign.tick(java.util.List.of(new Campaign.Player("clerk",500,100,true)),java.util.List.of());
+        assertTrue(campaign.hamletSmith().contains(ru.lastbahmut.medical.Rescue.SHORTAGE),campaign.hamletSmith());
+        assertEquals(0,campaign.materials());
+    }
+
     @Test void onlyTheDeliveredBlacksmithShowsHospitalAndRepairStatusOnTheCard() {
         act("FIRST");act("send");
         assertTrue(wagon.view(false,"Илья").specialist().isEmpty());
@@ -54,7 +64,17 @@ class HamletSceneTest {
         assertEquals(1,campaign.rescue().wounded());
         act("back");run(1100);
         assertEquals(Hamlet.Phase.FARM,wagon.view(false).phase(),wagon.view(false).toString());
-        act("help");run(1600);
+        act("mark-FIRST");act("mark-TOOLS");
+        run(200);
+        assertEquals(reserve,campaign.reserve());
+        assertEquals(0,wagon.view(false).aboard());
+        act("help");
+        run(80);
+        reload();
+        assertEquals(reserve-1,campaign.reserve());
+        assertEquals(Hamlet.Cargo.FIRST.bit(),wagon.view(false).aboard());
+        assertEquals(Hamlet.Cargo.TOOLS.bit(),wagon.view(false).marked());
+        run(1520);
         reload();
         assertEquals(Hamlet.Phase.DONE,wagon.view(false).phase(),wagon.view(false).toString());
         assertEquals(2,campaign.rescue().wounded());

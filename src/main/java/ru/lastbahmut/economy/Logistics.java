@@ -83,6 +83,9 @@ public final class Logistics {
         if(players()==1 && map.id().equals("long"))depot.winterStart();
     }
     public void winterEnd() { depot.winterEnd(); }
+    public List<FirstDelivery.View> firstDeliveries(Predicate<String> ready) {
+        return traffic.firstDeliveries(depot,map,ready);
+    }
     public Depot.Progress progress(Recipe type) { return depot.progress(type); }
     Front.Point sector(String site) {
         var at=map.point(site);

@@ -131,7 +131,16 @@ public final class Rescue {
     public long availableSmith(VeteranReserve reserve) {
         return smithDischarged && reserve.contains(smith)?smith:0;
     }
-    public String smithStatus(Army army) {
+    public String smithStatus(Army army,boolean hospital,BattleMap.Point ward,Logistics stores) {
+        var patient=roster.get(smith);
+        if(patient!=null && patient.phase==Phase.QUEUED && !patient.atField) {
+            String name="Кузнец Илья №"+smith+" · ";
+            if(!hospital)return name+"госпиталь потерян";
+            if(!stocked(ward,stores))return name+SHORTAGE;
+        }
+        return smithStatus(army);
+    }
+    String smithStatus(Army army) {
         if(!hasSmith())return "";
         String name="Кузнец Илья №"+smith+" · ";
         var patient=roster.get(smith);
@@ -271,13 +280,7 @@ public final class Rescue {
         wound.deadline=time+MedicalStation.EVACUATION_TICKS;
     }
 
-    public String request(long id, long now, BattleMap map, boolean bridge, Depot depot, Consumer<String> message) {
-        if (trips.size() >= FLEET) return "Обе санитарные повозки в рейсе";
-        var candidates = roster.values().stream().filter(Wound::available)
-                .sorted(Comparator.comparingLong((Wound w) -> w.deadline).thenComparingLong(w -> w.id)).toList();
-        var first = id == 0 && !candidates.isEmpty() ? candidates.getFirst() : roster.get(id);
-        if (first == null || !first.available()) return "Нет свободной заявки на эвакуацию";
-        if (!depot.enlist(3,false)) return "Нужны два носильщика и возница из резерва";
+    private Trip outbound(Wound first,BattleMap map) {
         var trip = new Trip();
         trip.id = trips.isEmpty() || trips.getFirst().id != 1 ? 1 : 2;
         trip.x = map.point("hospital").x() + (trip.id == 1 ? -2 : 2);
@@ -287,6 +290,43 @@ public final class Rescue {
         double river = map.point("bridge").z();
         trip.stop = Math.abs(first.z - river) > map.riverRadius()+2 ? first.z
                 : river + (first.z <= river ? -1 : 1) * (map.riverRadius()+3);
+        return trip;
+    }
+
+    private static int firstTripSeconds(Trip trip,Wound first,BattleMap map,boolean bridge,Field field) {
+        double road=map.point("bridge").x(),river=map.point("bridge").z();
+        double homeX=field==null?trip.x:field.x+(trip.id==1?-2:2);
+        double homeZ=field==null?trip.z:field.z-3;
+        double distance=Math.abs(trip.x-road)+Math.abs(trip.z-trip.stop)
+                +Math.abs(homeX-road)+Math.abs(homeZ-trip.stop);
+        if(!bridge) {
+            double detour=2*(road-map.point("westA").x());
+            if((trip.z>river)!=(trip.stop>river))distance+=detour;
+            if((homeZ>river)!=(trip.stop>river))distance+=detour;
+        }
+        double foot=Math.hypot(road-first.x,trip.stop-first.z);
+        return (int)Math.ceil(distance/6+foot/4+foot/2.5+12);
+    }
+
+    /** A local request cannot promise a trip that already misses the evacuation deadline. */
+    public boolean canEvacuate(long id,long now,BattleMap map,boolean bridge,boolean hospital,Logistics stores) {
+        var first=roster.get(id);
+        if(first==null || !first.available() || first.phase!=Phase.STABLE || trips.size()>=FLEET)return false;
+        boolean local=useField(hospital,stores,map,now);
+        if(!local && (!hospital || !stocked(map.point("hospital"),stores)))return false;
+        var trip=outbound(first,map);
+        return now+20L*firstTripSeconds(trip,first,map,bridge,local?field:null)<first.deadline;
+    }
+
+    public String request(long id, long now, BattleMap map, boolean bridge, Depot depot, Consumer<String> message) {
+        if (trips.size() >= FLEET) return "Обе санитарные повозки в рейсе";
+        var candidates = roster.values().stream().filter(Wound::available)
+                .sorted(Comparator.comparingLong((Wound w) -> w.deadline).thenComparingLong(w -> w.id)).toList();
+        var first = id == 0 && !candidates.isEmpty() ? candidates.getFirst() : roster.get(id);
+        if (first == null || !first.available()) return "Нет свободной заявки на эвакуацию";
+        if (!depot.enlist(3,false)) return "Нужны два носильщика и возница из резерва";
+        var trip=outbound(first,map);
+        double river=map.point("bridge").z();
         trips.add(trip);
         trip.pickups.add(first.id);
         first.cart = trip.id;
@@ -298,11 +338,7 @@ public final class Rescue {
                 w.cart = trip.id;
             }
         }
-        double road = map.point("bridge").x();
-        int extra = !bridge && trip.stop > river ? 2*(int)(road-map.point("westA").x()) : 0;
-        double distance = Math.abs(trip.x-road) + Math.abs(trip.z-trip.stop) + extra;
-        double foot = Math.hypot(road-first.x,trip.stop-first.z);
-        int eta = (int)Math.ceil(distance/3 + foot/4 + foot/2.5 + 12);
+        int eta=firstTripSeconds(trip,first,map,bridge,null);
         String order = "Санитарная повозка " + trip.id + " выехала за " + trip.pickups
                 + " • первый рейс от " + eta + " с"
                 + (now + eta*20 > first.deadline ? first.phase == Phase.BLEEDING

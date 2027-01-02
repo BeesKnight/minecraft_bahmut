@@ -11,6 +11,26 @@ class HamletGuideTest {
     private final HamletGuide guide=new HamletGuide();
     private final Hamlet.View cart=new Hamlet().view(false);
 
+    @Test void volunteerTakesPriorityAndSoloCanAlwaysChooseManualLoading() {
+        var free=List.of("Саша","","Вера");
+        assertTrue(HamletGuide.standby(true,true,1,List.of()));
+        for(int party=2;party<=12;party++)
+            assertEquals(party>=3 && party<=6,HamletGuide.standby(false,true,party,free));
+        assertFalse(HamletGuide.standby(false,true,3,List.of("","Саша","")));
+        assertFalse(HamletGuide.standby(false,false,3,free));
+        assertFalse(HamletGuide.standby(false,true,3,List.of()));
+        var loader=new HamletGuide.Loader();
+        assertTrue(loader.assisted("a",cart,true));
+        loader.choose("a",false);
+        assertFalse(loader.assisted("a",cart,true));
+        var pending=new Hamlet.View(1,Hamlet.Phase.FARM,0,15,0,0,450,419,true,"",false,"",8);
+        assertTrue(loader.assisted("a",pending,false));
+        assertTrue(loader.assisted("b",cart,true));
+        loader.choose("b",true);
+        assertTrue(loader.assisted("b",cart,false));
+        assertFalse(loader.assisted("c",cart,false));
+    }
+
     @Test void onlyTheServerOfferedHamletRideIsShownInPreparation() {
         var home=new TransportView.Option("ride home","Домой","",true,0,0,500,100);
         var stop=new TransportView.Option("ride front -1","К хутору","",true,500,100,500,410);
@@ -56,7 +76,7 @@ class HamletGuideTest {
 
     @Test void cartLeavingEndsTheLocalRouteEvenWhenSomeCargoRemains() {
         guide.choose("a",HamletGuide.Choice.CART);
-        var left=new Hamlet.View(2,Hamlet.Phase.OUT,1,14,0,0,451,419,false,"",false,"");
+        var left=new Hamlet.View(2,Hamlet.Phase.OUT,1,14,0,0,451,419,false,"",false,"",0);
         assertNull(guide.current("a",left,true,500,false,500,250));
         assertNull(guide.current("a",cart,true,510,false,500,250));
     }

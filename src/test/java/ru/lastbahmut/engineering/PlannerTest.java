@@ -28,6 +28,32 @@ class PlannerTest {
         var exit=field(hospital.x(),hospital.z()+10,hospital.x(),hospital.z()+10,2);
         assertEquals(0,preview(exit,0,List.of()).accepted());
     }
+    @Test void aMarkedLineRechecksBothEndsAndRejectsAGapBeforeAnyWork() {
+        var stake=new Stake(105,153,1200);
+        assertTrue(stake.hint(105,153,false,0).contains("2 блока"));
+        assertTrue(stake.hint(116,153,true,1).contains("12 м"));
+        assertTrue(stake.hint(116,153,true,0).contains("строителя"));
+        assertTrue(stake.hint(116,153,false,1).contains("офицер"));
+        assertTrue(stake.hint(116,154,true,1).contains("прямая"));
+        var line=field(stake.x(),stake.z(),116,153,2);
+        for(int blocked:List.of(105,111,116))
+            assertFalse(line.accessible((x,z)->x!=blocked));
+        assertTrue(line.accessible((x,z)->z==153));
+        var gap=quote(line,MAP,List.of(),100,20,b->b.covers(111,153)?"Отрезано":null);
+        assertEquals(2,gap.accepted(),"The HQ can still approve individual parts");
+        assertEquals("Отрезано",gap.fieldError());
+        assertEquals("Отрезано. Линия не принята.",gap.refusal(true));
+        assertEquals("",gap.refusal(false));
+        var unsupported=quote(line,MAP,List.of(),100,20,b->"Под укрытием нет опоры.");
+        assertEquals("Под укрытием нет опоры. Секции не приняты.",unsupported.refusal(false));
+        assertEquals("Под укрытием нет опоры. Линия не принята.",unsupported.refusal(true));
+        var shared=new Plot(line.plans().get(1),15,0,40,false);
+        var connected=preview(line,100,List.of(shared));
+        assertEquals(2,connected.accepted());
+        assertTrue(connected.fieldError().isEmpty());
+        assertEquals(8*40,connected.ticks());
+    }
+
     @Test void quoteIncludesLabourDistanceAndEligibleTrips() {
         var q=preview(LINE,20,List.of());
         var near=q.estimate(3,105,153);

@@ -23,6 +23,7 @@ final class Views {
         var cards=new LinkedHashMap<Long,List<String>>();
         var arrows=new ArrayList<Board.Arrow>();
         var post=Board.Post.EMPTY;
+        var workshop=member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY;
         var rescue=new ArrayList<String>();
         int limit=20;
         boolean broken=false, closed=false;
@@ -159,7 +160,7 @@ final class Views {
                 }
             }
             for (int i=s.history.size()-1;i>=0;i--) journal.add(s.history.get(i));
-            s.works.marks(marks,p.getBlockX(),p.getBlockZ(),m.campaign);
+            s.works.marks(marks,p.getBlockX(),p.getBlockZ(),m.campaign,workshop);
             var plotted = new HashSet<Long>();
             for (var unit : c.units()) if (unit.human() && plotted.size()<40 && plotted.add(unit.squad()))
                 marks.add(new Mark((int)unit.x(),(int)unit.z(),"Отряд "+unit.squad(),0xff68cdec,"squad"));
@@ -227,10 +228,11 @@ final class Views {
                 rows,width,length,marks,squads,member?me.channel:"",s.paused,ledger,journal,jobs,
                 new Board.Briefing(broken,closed,limit,wagons,forecast,post,rescue,cards,arrows,
                         s.team.values().stream().map(t->t.name).toList(),name(m,s.leader),name(m,s.deputy),
-                        member && m.campaign!=null?s.works.workshop(p,m):Board.Workshop.EMPTY,
+                        workshop,
                         member && m.campaign!=null?m.campaign.commands(id,lead,k->name(m,k)):Map.of(),
                         member && m.campaign!=null?m.campaign.recruitment(id):null,
-                        enabled && m.campaign.canOpenFront(id),firstShift,solo,
+                        enabled && m.campaign.canOpenFront(id),firstShift,
+                        member && m.campaign!=null?m.campaign.logistics().firstDeliveries(m.campaign::ready):List.of(),solo,
                         enabled?m.campaign.directions(id):List.of(),
                         enabled?m.campaign.captureNear(p.getX(),p.getZ()):null,transport,
                         enabled && s.profile.equals("long")?SoloFront.industry(m.campaign):"",
@@ -281,6 +283,12 @@ final class Views {
         m.s.transport.briefing(m,lines);
         if(h!=null && (h.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.OUT || h.phase()==ru.lastbahmut.evacuation.Hamlet.Phase.BACK))
             lines.add("Хутор · "+h.status());
+        for(var batch:m.campaign.logistics().firstDeliveries(m.campaign::ready)) {
+            if(batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.HAUL
+                    || batch.phase()==ru.lastbahmut.economy.FirstDelivery.Phase.PICKUP)
+                lines.add("Обоз №"+batch.trip()+" · "+ru.lastbahmut.economy.Logistics.name(batch.type().product)+
+                        " · "+batch.x()+" / "+batch.z()+" · склад №"+batch.destination());
+        }
         lines.add(before,"Рейсы · "+(lines.size()-before));
         var last=post.contacts().stream().max(java.util.Comparator.comparingLong(c->c.seen())).orElse(null);
         lines.add(last==null?"Свежих публикаций нет":"Последнее письмо · "+last.label()+" · "+

@@ -47,6 +47,40 @@ class GeneralTest {
         assertTrue(army.fighters().stream().anyMatch(f->f.z>=3500 && f.z<4000));
     }
 
+    @Test void evacuationBlocksNewOperationsAndReinforcementsButDefeatStillStartsTheRestClock() {
+        assertEquals(0,general.plan(army,front,map,Profile.BLITZ,1,6,48,40,0,7,null,null,true,true,true));
+        assertEquals(0,general.operation());
+        assertEquals(4,plan(300));
+        assertEquals(0,general.plan(army,front,map,Profile.BLITZ,1,6,48,40,900,7,null,null,true,true,true));
+        assertEquals(4,army.count(false));
+        for(var f:List.copyOf(army.fighters()))army.kill(f.id,910,msg->{});
+        assertEquals(0,general.plan(army,front,map,Profile.BLITZ,1,6,48,40,1200,7,null,null,true,true,true));
+        long due=general.nextOperation();
+        assertTrue(due>=1200+Profile.BLITZ.minPause);
+        assertEquals(0,plan(due-1));
+        assertEquals(0,general.plan(army,front,map,Profile.BLITZ,1,6,48,40,due,7,null,null,true,true,true));
+        assertEquals(1,general.operation());
+        assertTrue(plan(due+300)>0);
+        assertEquals(2,general.operation());
+    }
+    @Test void aBlockedRearDoesNotSpawnReservesOnTopOfTheRaidersOrCountAPhantomOperation() {
+        var winter=BattleMap.load("long");
+        var line=new Front(true,winter);
+        for(var f:winter.flags())line.addFlag(f.x(),f.z(),f.z()<4500?Front.HUMAN:Front.MOB);
+        line.supply();
+        general.deployment((x,z)->false);
+        assertEquals(0,general.plan(army,line,winter,Profile.LONG,1,3,200,100,100,41));
+        assertEquals(0,general.operation());
+        assertEquals(0,army.count(false));
+        general.deployment((x,z)->true);
+        int cost=general.plan(army,line,winter,Profile.LONG,1,3,200,100,400,41);
+        assertTrue(cost>0);
+        assertEquals(1,general.operation());
+        assertEquals(cost,army.count(false));
+        general.deployment((x,z)->false);
+        assertEquals(0,general.plan(army,line,winter,Profile.LONG,1,3,200,100,1000,41));
+        assertEquals(cost,army.count(false));
+    }
     @Test void regroupDelaysTheNextWaveWithoutErasingTheExistingPatrol() {
         assertEquals(4,plan(0));
         general.regroup(100,Profile.LONG);

@@ -5,6 +5,8 @@ import java.util.HashSet;
 import ru.lastbahmut.engineering.WorkOrder;
 import ru.lastbahmut.engineering.ConstructionStock;
 import ru.lastbahmut.engineering.Planner;
+import ru.lastbahmut.engineering.Planner.Stake;
+import ru.lastbahmut.engineering.FortGarrison;
 import ru.lastbahmut.api.Board;
 import net.minecraft.world.item.Items;
 import java.util.List;
@@ -50,8 +52,7 @@ final class FieldWorks {
     private final List<Shell> shells = new ArrayList<>();
     private final List<WorkOrder> jobs = new ArrayList<>();
     private final ConstructionStock stock=new ConstructionStock();
-    private record Stake(int x,int z,long expires) {}
-    private final transient java.util.Map<String,Stake> stakes=new java.util.HashMap<>();
+    private final java.util.Map<String,Stake> stakes=new java.util.HashMap<>();
 
 
     private final ConstructionCrew crew=new ConstructionCrew();
@@ -127,14 +128,17 @@ final class FieldWorks {
             default -> false;
         };
     }
-    private List<Planner.Plot> plots() {
+    private List<Planner.Plot> plots() {return plots(null);}
+
+    private List<Planner.Plot> plots(FortGarrison defenders) {
         var active=new java.util.HashMap<Integer,WorkOrder>();
         for(var job:jobs)active.put(job.site,job);
         var plots=new ArrayList<Planner.Plot>();
         for(int i=0;i<sites.size();i++) {
             Site site=sites.get(i);
             WorkOrder job=active.get(i);
-            plots.add(new Planner.Plot(site.plan,job==null?0:job.id,site.health,job==null?100:job.percent(),site.complete));
+            String who=defenders!=null && site.complete && site.health>0?defenders.describe(site.plan):"";
+            plots.add(new Planner.Plot(site.plan,job==null?0:job.id,site.health,job==null?100:job.percent(),site.complete,who));
         }
         return plots;
     }
@@ -172,8 +176,22 @@ final class FieldWorks {
             var flag=m.map.flags().get(i);
             if(c.friendlyAt(flag.x(),flag.z()))control|=1<<i;
         }
-        return new Board.Workshop(plots(),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
-                siege.report(m.time()),siege.batteries(p,m,sites),nearby(p,m));
+        var stake=stakes.get(Match.id(p));
+        if(stake!=null && stake.expires()<=m.time())stake=null;
+        FortGarrison defenders=null;
+        if(!sites.isEmpty()) {
+            var allies=new ArrayList<FortGarrison.Ally>();
+            var level=p.serverLevel();
+            for(var ally:level.players()) {
+                if(!available(level,ally,m) || ally.isPassenger() || m.s.transport.aboard(ally)
+                        || !Participants.enrolled(ally))continue;
+                var member=m.s.team.get(Match.id(ally));
+                if(!member.needsRestore)allies.add(new FortGarrison.Ally(member.name,ally.getX(),ally.getY(),ally.getZ()));
+            }
+            defenders=new FortGarrison(c.guardsAtWorks(),allies);
+        }
+        return new Board.Workshop(plots(defenders),stores,crew.size(),c.reserve(),control,designer(p,m),c.preparationLeft()>0,
+                siege.report(m.time()),siege.batteries(p,m,sites),nearby(p,m),stake);
     }
     private String stock(ServerPlayer p,Match m,String[] args) {
         if(args.length!=4 || !designer(p,m))return "Пополнение склада доступно командиру или инженеру.";
@@ -186,7 +204,7 @@ final class FieldWorks {
         int order=l.order(Logistics.Mode.ONCE,0,store,item,5,5,2,Transport.PORTER,0,Logistics.Path.AUTO,null,15,"");
         return order<0?"Очередь снабжения заполнена.":"Заявка №"+order+" · носильщик доставит 5 ед. на склад №"+store;
     }
-    private String approve(ServerLevel level,ServerPlayer p,Match m,String[] args) {
+    private String approve(ServerLevel level,ServerPlayer p,Match m,String[] args,boolean field) {
         if(!designer(p,m))return "Утверждает ведущий, офицер или инженер.";
         Planner.Stroke stroke=Planner.parse(args);
         int priority=Integer.parseInt(args[7]);
@@ -194,6 +212,8 @@ final class FieldWorks {
         var c=m.campaign;
         var l=c.logistics();
         if(!l.supplied(depot))return "Склад закрыт или отрезан.";
+        if(field && !stroke.accessible((x,z)->c.friendlyAt(x,z) && !c.withdrawal().closed(x,z)))
+            return "Проверьте снабжение и контроль по всей линии.";
         var source=l.available(depot);
         var quote=Planner.quote(stroke,m.map,plots(),source.getOrDefault(Item.MATERIAL,0),
                 source.getOrDefault(Item.REINFORCED,0),plan->{
@@ -203,7 +223,8 @@ final class FieldWorks {
             if(!c.friendlyAt(plan.x(),plan.z()))return "Нужен контроль участка и снабжение";
             return blocked(level,plan);
         });
-        if(quote.accepted()==0)return quote.reason()+". Секции не приняты.";
+        String refusal=quote.refusal(field);
+        if(!refusal.isEmpty())return refusal;
         if(sites.size()+quote.accepted()>CAP)return "Достигнут предел полевых объектов.";
         var bill=new java.util.EnumMap<Item,Integer>(Item.class);
         if(quote.basic()>0)bill.put(Item.MATERIAL,quote.basic());
@@ -225,18 +246,20 @@ final class FieldWorks {
         return report+(quote.reason().isBlank()?"":" "+quote.reason());
     }
 
-    void marks(List<ru.lastbahmut.api.Board.Mark> out,int x,int z,ru.lastbahmut.campaign.Campaign campaign) {
+    void marks(List<Board.Mark> out,int x,int z,ru.lastbahmut.campaign.Campaign campaign,Board.Workshop workshop) {
         siege.marks(out,x,z,campaign);
         for(var cargo:stock.returns().stream().limit(12).toList())out.add(new Board.Mark((int)cargo.x(),(int)cargo.z(),
                 cargo.title(),0xffe6b874,"work"));
         if(crew.wagon.running())out.add(new ru.lastbahmut.api.Board.Mark((int)crew.wagon.x(),(int)crew.wagon.z(),
                 "Строительная повозка · "+crew.wagon.status(),0xffe6b874,"work"));
-        sites.stream().filter(s->s.plan!=null).sorted(java.util.Comparator.comparingDouble(s ->
-                Math.hypot(s.plan.x()-x,s.plan.z()-z))).limit(36).forEach(s -> {
-            var plan=s.plan;
-            String label=plan.kind().title+(s.complete?" · "+s.health+" прочн.":" · план");
-            out.add(new ru.lastbahmut.api.Board.Mark(plan.x(),plan.z(),label,
-                    s.complete?0xff86d3d5:0xfff3cf80,"work"));
+        var first=workshop.stake();
+        if(first!=null)out.add(new Board.Mark(first.x(),first.z(),"Начало окопа",0xfff3cf80,"work"));
+        workshop.plots().stream().sorted(java.util.Comparator.comparingDouble(s ->
+                Math.hypot(s.plan().x()-x,s.plan().z()-z))).limit(36).forEach(s -> {
+            var plan=s.plan();
+            String label=plan.kind().title+(s.ready()?" · "+s.health()+" прочн.":" · план");
+            if(!s.garrison().isEmpty())label+=" · "+s.garrison();
+            out.add(new Board.Mark(plan.x(),plan.z(),label,s.ready()?0xff86d3d5:0xfff3cf80,"work"));
         });
     }
 
@@ -250,7 +273,7 @@ final class FieldWorks {
         try {
             return switch(args[0]) {
                 case "build" -> build(level,player,m,args,kit);
-                case "plan" -> approve(level,player,m,args);
+                case "plan" -> approve(level,player,m,args,false);
                 case "works" -> manage(level,player,m,args);
                 case "fire" -> siege.execute(level,player,m,args,sites);
                 case "repair" -> args.length==1 ? repair(player,m,kit) : "Встаньте рядом с местом ремонта.";
@@ -302,6 +325,14 @@ final class FieldWorks {
     }
 
     private String manage(ServerLevel level,ServerPlayer p,Match m,String[] args) {
+        if(args.length==3 && args[1].equals("unmark")) {
+            String id=Match.id(p);
+            var first=stakes.get(id);
+            if(first==null || first.expires()<=m.time() || first.expires()!=Long.parseLong(args[2]))
+                return "Метка изменилась. Проверьте карту.";
+            stakes.remove(id);
+            return "Начало окопа снято.";
+        }
         if(args.length>1 && (args[1].equals("mark") || args[1].equals("dig")))
             return stake(level,p,m,args);
         if(args.length==3 && args[1].equals("crew")) {
@@ -385,8 +416,9 @@ final class FieldWorks {
 
     private String stake(ServerLevel level,ServerPlayer p,Match m,String[] args) {
         boolean mark=args[1].equals("mark");
-        if((mark?args.length!=5:args.length!=2) || !p.getMainHandItem().is(Items.IRON_SHOVEL)
-                || p.isUsingItem() || p.isPassenger() || !p.onGround() || Math.abs(p.getY()-64)>.5)
+        if((mark?args.length!=6:args.length!=2) || !p.getMainHandItem().is(Items.IRON_SHOVEL)
+                || FieldUse.busy(p) || p.isPassenger() || m.s.transport.aboard(p)
+                || !p.onGround() || Math.abs(p.getY()-64)>.5)
             return "Встаньте на поверхность с железной лопатой.";
         var ray=p.pick(p.blockInteractionRange(),1,false);
         if(!(ray instanceof net.minecraft.world.phys.BlockHitResult hit)
@@ -401,20 +433,24 @@ final class FieldWorks {
                 || !m.campaign.friendlyAt(x,z) || m.campaign.withdrawal().closed(x,z))
             return "Выберите снабжаемый участок своего фронта.";
         String player=Match.id(p);
-        stakes.entrySet().removeIf(e->e.getValue().expires<=m.time() || !m.s.team.containsKey(e.getKey()));
+        stakes.entrySet().removeIf(e->e.getValue().expires()<=m.time() || !m.s.team.containsKey(e.getKey()));
         var first=stakes.get(player);
+        if(mark && Long.parseLong(args[5])!=(first==null?0:first.expires()))
+            return "Метка изменилась. Укажите точку заново.";
         if(mark && first==null) {
             stakes.put(player,new Stake(x,z,m.time()+1200));
             return "Начало "+x+" / "+z+" · повторите здесь для укрытия или на конце прямой линии.";
         }
-        stakes.remove(player);
-        boolean quick=!mark || first.x==x && first.z==z;
+        boolean quick=!mark || first.x()==x && first.z()==z;
         int turn=Math.floorMod(p.getDirection().get2DDataValue()+2,4);
-        var stroke=Planner.field(quick?x:first.x,quick?z:first.z,x,z,turn);
+        var stroke=Planner.field(quick?x:first.x(),quick?z:first.z(),x,z,turn);
         if(!quick) {
             if(!designer(p,m))return "Запрос бригаде отдаёт командир, офицер или инженер.";
             if(crew.size()==0)return "Сначала назначьте бригаду в штабе.";
-            return approve(level,p,m,stroke.command(3).split(" "));
+            int before=jobs.size();
+            String reply=approve(level,p,m,stroke.command(3).split(" "),true);
+            if(jobs.size()>before)stakes.remove(player);
+            return reply;
         }
         if(sites.size()>=CAP)return "Достигнут предел полевых объектов.";
         var plan=stroke.plans().getFirst();
@@ -434,6 +470,7 @@ final class FieldWorks {
         site.health=plan.kind().maxHealth;
         sites.add(site);
         Construction.project(level,site,sites);
+        stakes.remove(player);
         return "Укрытие готово · "+x+" / "+z;
     }
 
@@ -523,8 +560,12 @@ final class FieldWorks {
             }
             if(!ground.is(Blocks.GRASS_BLOCK) && !ground.is(Blocks.DIRT) && !ground.is(Blocks.SNOW_BLOCK) && !ground.is(Blocks.PODZOL)
                     && !ground.is(Blocks.COARSE_DIRT)) return "Выберите свободный участок грунта.";
-            if(b.kind().cut() && !level.getBlockState(pos.below()).is(Blocks.DIRT))
-                return "Грунт уже вскрыт или укреплён.";
+            if(b.kind().cut()) {
+                var foot=pos.below(2);
+                if(!level.getBlockState(pos.below()).is(Blocks.DIRT))return "Грунт уже вскрыт или укреплён.";
+                if(!level.getBlockState(foot).isSolid() || !level.getFluidState(foot).isEmpty()
+                        || level.getBlockEntity(foot)!=null)return "Под укрытием нет опоры.";
+            }
             for(int y=1;y<=5;y++) if (!level.getBlockState(pos.above(y)).isAir())
                 return "На участке есть препятствие.";
         }

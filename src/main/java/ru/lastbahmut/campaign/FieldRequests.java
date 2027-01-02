@@ -17,19 +17,30 @@ public final class FieldRequests {
         View show(long id){return new View(id,kind,source,x,z,title,action,ignored);}
     }
     private static final long SHOW=90L*Profile.SECOND;
+    private record Handoff(Origin origin,long id,long until) {}
     private static final class Slot {
         Kind last;
         View current;
         long until;
         void clear() {current=null;until=0;}
-        void update(List<Need> nearby,Set<Origin> used,FieldRequests ledger,long now) {
+        Handoff leave(List<Need> nearby,long now) {
+            if(current==null)return null;
+            if(until<=now){clear();return null;}
+            var origin=new Origin(current.kind,current.source);
+            if(nearby.stream().anyMatch(n->n.origin().equals(origin)))return null;
+            var out=new Handoff(origin,current.id,until);
+            clear();
+            return out;
+        }
+        void update(List<Need> nearby,Set<Origin> used,FieldRequests ledger,long now,Handoff incoming) {
             // A nearby casualty can interrupt a quiet-period suggestion.
-            var offer=nearby.stream().filter(n->n.kind()!=last && !used.contains(n.origin()))
+            var offer=nearby.stream().filter(n->n.kind()!=last && (!used.contains(n.origin())
+                            || incoming!=null && incoming.origin.equals(n.origin())))
                     .min(java.util.Comparator.comparing(Need::kind)).orElse(null);
             if(current!=null) {
                 var live=nearby.stream().filter(n->n.kind==current.kind && n.source==current.source)
                         .findFirst().orElse(null);
-                if(now>=until || live==null || offer!=null && offer.kind.ordinal()<last.ordinal())clear();
+                if(offer!=null && offer.kind.ordinal()<last.ordinal())clear();
                 else {
                     current=live.show(current.id);
                     return;
@@ -38,8 +49,9 @@ public final class FieldRequests {
             if(offer==null)return;
             used.add(offer.origin());
             last=offer.kind;
-            current=offer.show(++ledger.sequence);
-            until=now+SHOW;
+            boolean transfer=incoming!=null && incoming.origin.equals(offer.origin());
+            current=offer.show(transfer?incoming.id:++ledger.sequence);
+            until=transfer?incoming.until:now+SHOW;
         }
     }
     private final Slot first=new Slot(),second=new Slot();
@@ -51,10 +63,30 @@ public final class FieldRequests {
         for(var n:a)live.add(n.origin());
         for(var n:b)live.add(n.origin());
         used.retainAll(live);
-        first.update(a,used,this,now);
-        second.update(b,used,this,now);
+        var left=first.leave(a,now);
+        var right=second.leave(b,now);
+        first.update(a,used,this,now,right);
+        second.update(b,used,this,now,left);
     }
-    void merge() {second.clear();}
+    void merge() {
+        if(second.current!=null && first.last!=second.last
+                && (first.current==null || first.last.ordinal()>second.last.ordinal())) {
+            first.current=second.current;
+            first.last=second.last;
+            first.until=second.until;
+        }
+        second.clear();
+    }
+    static long reportedWagon(Dispatch.Spot spot,long now) {
+        if(!"Обоз".equals(spot.label()) || spot.seen()<0 || spot.arrival()<spot.seen()
+                || spot.arrival()>now || spot.expires()<=now || !spot.target().startsWith("wagon:"))return 0;
+        try {
+            long number=Long.parseLong(spot.target().substring(6));
+            return number>0 && spot.target().equals("wagon:"+number)?number:0;
+        } catch(NumberFormatException ignored) {
+            return 0;
+        }
+    }
     View view(int number,String id,long now,Dispatch mail) {
         var slot=number==1?first:second;
         var current=slot.current;
@@ -62,7 +94,7 @@ public final class FieldRequests {
         // A report must still be public on this recipient's own HQ map, even after re-binding.
         if(current.kind()==Kind.CONVOY && (mail==null ||
                 mail.published(mail.office().address(id),now).stream().noneMatch(s->
-                    s.id()==current.source && s.expires()>now && s.target().startsWith("wagon:")
+                    reportedWagon(s,now)==current.source
                             && s.x()==current.x && s.z()==current.z)))return null;
         return current;
     }

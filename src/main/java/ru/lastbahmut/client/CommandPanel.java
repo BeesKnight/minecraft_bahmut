@@ -64,7 +64,7 @@ final class CommandPanel {
     void tile(int i,int n,String name,int type,Runnable click) {
         int u=x+(w+4)*i/n, tw=x+(w+4)*(i+1)/n-4-u;
         boolean over=false;
-        if(y>=start && y+20<=bottom && type!=LOCKED)over=screen.area(u,y,tw,20,len(name)>tw-8?name:"",click);
+        if(y>=start && y+20<=bottom && type!=LOCKED)over=screen.area(u,y,tw,20,len(name)>tw-8?name:"",name,click);
         int bg=switch(type){
             case PRIMARY -> over?0xffffda96:GOLD;
             case ACTIVE -> over?0xff35564f:0xff25473f;
@@ -725,6 +725,14 @@ final class CommandPanel {
         }
         var state=board.field().workshop();
         var draft=screen.map.draft;
+        var stake=state.stake();
+        if(page!=2 && stake!=null)
+            cmd(0,1,"Снять начало окопа · "+stake.x()+" / "+stake.z(),"works unmark "+stake.expires());
+        if(page!=2 && screen.map.tx>=0)for(var plot:state.plots()) {
+            if(!plot.ready() || !plot.plan().covers(screen.map.tx,screen.map.tz) || plot.garrison().isBlank())continue;
+            wrap(plot.plan().kind().title+" · "+plot.garrison(),SEA);
+            break;
+        }
         if(page==2){
             var gun=draft.gun();
             if(gun==null)wrap("Постройте орудие на вкладке «Чертёж».",GOLD);

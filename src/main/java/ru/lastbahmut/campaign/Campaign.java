@@ -259,7 +259,7 @@ public final class Campaign {
             logistics().preferredLane(plan.supplyLane());
         }
     }
-    private boolean headquarters(String id) {return id.equals(chief) || id.equals(deputy);}
+    boolean headquarters(String id) {return id.equals(chief) || id.equals(deputy);}
     public Wing wing(String id) {
         if(plan==null || !plan.split() || !plan.member(id))return null;
         return plan.wing(id,front,headquarters(id),reserve(),headquarters(id)?logistics().shortage():"");
@@ -446,7 +446,7 @@ public final class Campaign {
         general.sight(npc,player);
     }
     public ru.lastbahmut.economy.Logistics logistics() { return traffic.logistics(map,depot).repairCrew(rescue,army.veterans()); }
-    public String hamletSmith() { return rescue.smithStatus(army); }
+    public String hamletSmith() { return rescue.smithStatus(army,ready("hospital"),map.point("hospital"),logistics()); }
     public Withdrawal withdrawal() { return withdrawal; }
     public String withdraw(String player,String[] a) {
         return accepting() ? withdrawal.execute(player,a,time,map,front,army,depot,logistics(),rescue,this::message)
@@ -546,6 +546,13 @@ public final class Campaign {
     public void served(long id) { var f=army.fighter(id); if(f!=null)f.service++; }
     public boolean isGeneral(long fighterId) { return command.commands(fighterId); }
     public boolean isOfficer(long fighterId) { return command.officer(fighterId); }
+    public List<ru.lastbahmut.engineering.FortGarrison.Guard> guardsAtWorks() {
+        return army.fighters().stream().filter(f->f.human && f.health>0 && f.post!=null
+                && f.shelterUntil<=time && army.squad(f.squad).pinned()
+                && (passengers==null || !passengers.contains(f.id)))
+                .map(f->new ru.lastbahmut.engineering.FortGarrison.Guard(f.id,f.squad,f.dutyX,f.dutyZ,
+                        f.post.x(),f.post.z(),f.post.role(),f.x,f.z)).toList();
+    }
     public boolean atPost(long id) { var f=army.fighter(id); return f!=null && f.post!=null; }
     public boolean engineeringAt(int x,int z) { return CommandPlan.engineeringAt(army,x,z,time); }
     public boolean holdPosition(long fighterId) {
@@ -727,8 +734,9 @@ public final class Campaign {
         return damage.mend(id,time,garrison,traffic::spendBridgeKits);
     }
 
+    boolean arrowDelivery(long squad) { return traffic.arrowDelivery(squad); }
     boolean evacuating() {
-        return withdrawal.active() || rescue.wagons().stream().anyMatch(w->w.aboard()>0 || w.reserved()>0);
+        return hamletDriver || withdrawal.active() || rescue.wagons().stream().anyMatch(w->w.aboard()>0 || w.reserved()>0);
     }
     public boolean respite() {return !finished() && time>=battleAt && general.pauseLeft(time)>0;}
     public List<String> council() {
@@ -1478,9 +1486,9 @@ public final class Campaign {
             boolean depotOpen = ready("enemyStore",MOB);
             boolean workshop = ready(map.points().containsKey("siege") ? "siege" : "foundry",MOB);
             general.deployment((x,z)->clearMuster(online,x,z));
-            int allocated = evacuating()?0:general.plan(army, front, map, profile, difficulty, players,
+            int allocated = general.plan(army, front, map, profile, difficulty, players,
                 depotOpen ? traffic.available(strength==null?potential:strength.available()) : 0, traffic.weapons(), time, seed,
-                command,traffic,workshop,ready("crossingTower2",MOB));
+                command,traffic,workshop,ready("crossingTower2",MOB),evacuating());
             if(allocated>0 && pendingForecast!=null) {
                 ru.lastbahmut.core.Playtest.log(pendingForecast.result(general.lane(),time));
                 pendingForecast=null;
