@@ -101,6 +101,7 @@ final class WinterTerrain {
         trails.landmarks();
         WinterBuildings.build(plan,map,rng);
         milestones();
+        approach();
         for(int i=0;i<map.terrain().fieldCount();i++) {
             int x=rng.nextInt(22,map.width()-22),z=rng.nextInt(24,map.length()-24);
             if (!plan.free(x,z,12) || !plan.level(x,z,12)) continue;
@@ -117,6 +118,109 @@ final class WinterTerrain {
         forest();
         wayfinding();
         battlefield();
+    }
+
+    /** The gate road and its two shoulders are shared by the scene and the playable map.
+     * Reserve them after the signal posts, before fields, woods and roadside signs. */
+    private void approach() {
+        int gate=map.point("fort").z()+34;
+        plan.reserveRoute(centre-9,gate+11,centre+6,gate+231);
+        plan.cover(PACKED_MUD,centre-6,gate+11,centre-4,gate+231);
+        plan.cover(COARSE_DIRT,centre-9,gate+11,centre-8,gate+231);
+        // Keep the crossing and both hospital and depot access tracks open.
+        for(int z=gate+14;z<gate+230;z+=7) {
+            if(Math.abs(z-depth/2)<=4 || Math.abs(z-185)<=4 || Math.abs(z-187)<=4)continue;
+            plan.set(ANDESITE,centre-6,plan.feet(centre-6,z)-1,z);
+            plan.set(MUD,centre-4,plan.feet(centre-4,z)-1,z+1);
+        }
+
+        burnedHouse(centre-20,gate+87);
+        abandonedGun(centre+18,gate+146);
+        for(int[] tree:new int[][]{
+                {-18,206,12},{-25,215,10},{-16,221,9},{-29,197,14},
+                {16,210,13},{22,201,11},{27,214,10},{31,199,12},
+                {-17,157,11},{-24,149,14},{-17,141,10},{-29,160,9},
+                {18,166,10},{26,159,13},{30,170,11},{24,178,9},
+                {17,78,12},{24,85,10},{18,94,11},{29,76,13},
+                {-17,64,10},{-23,72,13},{-16,51,9}
+        }) {
+            int x=centre+tree[0],z=gate+tree[1];
+            if(!plan.free(x,z,3) || !plan.level(x,z,3))continue;
+            plan.reserve(x,z,3);
+            spruce(x,z,tree[2]);
+        }
+        // Split trunks and gouges in the snow frame the approach on both sides.
+        for(int side:new int[]{-1,1}) {
+            int x=centre+side*13;
+            for(int z:new int[]{gate+67,gate+148,gate+187}) {
+                if(!plan.free(x,z,2) || !plan.level(x,z,2))continue;
+                plan.reserve(x,z,2);
+                plan.cover(COARSE_DIRT,x-1,z-2,x+1,z+2);
+                plan.box(BASALT,x,64,z,x,65,z);
+                plan.set(STRIPPED_SPRUCE_LOG,x,66,z);
+                plan.box(SPRUCE_BEAM_Z,x+side,64,z-2,x+side,64,z+1);
+                plan.set(WHITE_CARPET,x+side,65,z-2);
+            }
+        }
+    }
+
+    private void abandonedGun(int x,int z) {
+        if(!plan.free(x,z,4) || !plan.level(x,z,4))return;
+        plan.reserve(x,z,4);
+        plan.cover(GRAVEL,x-3,z-2,x+3,z+2);
+        // Broken axle, one standing wheel and a fallen rim. The trail points away from the road.
+        plan.box(SPRUCE_BEAM_Z,x,64,z-1,x,64,z+1);
+        plan.box(STRIPPED_BEAM_X,x,64,z,x+3,64,z);
+        plan.set(IRON_BLOCK,x+3,64,z);
+        plan.box(POLISHED_DEEPSLATE,x,65,z-1,x,65,z+1);
+        plan.box(BASALT_X,x-2,66,z,x+1,66,z);
+        plan.set(IRON_BLOCK,x-2,66,z);
+        plan.set(POLISHED_BLACKSTONE_SLAB,x-2,67,z);
+        plan.set(WEATHERED_COPPER,x+1,66,z);
+        plan.box(DARK_OAK_PLANKS,x-1,64,z-2,x+1,64,z-2);
+        plan.box(DARK_OAK_PLANKS,x-1,66,z-2,x+1,66,z-2);
+        for(int side:new int[]{-1,1}) {
+            plan.set(DARK_OAK_PLANKS,x+side,65,z-2);
+            plan.set(SPRUCE_BEAM_X,x+side,64,z+2);
+            plan.set(DARK_OAK_PLANKS,x+side,64,z+3);
+        }
+        plan.set(IRON_BLOCK,x,65,z-2);
+        plan.set(IRON_BARS,x,64,z+2);
+        plan.set(IRON_GRILLE_Z,x,64,z+3);
+        plan.set(WHITE_CARPET,x-1,67,z-2);
+        plan.set(WEATHERED_COPPER,x+2,64,z+1);
+    }
+
+    private void burnedHouse(int x,int z) {
+        if(!plan.free(x,z,6) || !plan.level(x,z,6))return;
+        plan.reserve(x,z,6);
+        plan.cover(COBBLESTONE,x-4,z-4,x+4,z+4);
+        plan.cover(COARSE_DIRT,x-3,z-3,x+3,z+3);
+        for(int side:new int[]{-1,1}) {
+            plan.box(CRACKED_STONE_BRICKS,x-4,64,z+side*4,x+4,64,z+side*4);
+            plan.box(DARK_OAK_PLANKS,x-3,65,z+side*4,x+3,65,z+side*4);
+            plan.box(BASALT,x-4,64,z+side*4,x-4,68,z+side*4);
+            plan.box(BASALT,x+4,64,z+side*4,x+4,66+side,z+side*4);
+            plan.box(STRIPPED_BEAM_X,x-4,68,z+side*4,x+1,68,z+side*4);
+        }
+        plan.box(DARK_OAK_PLANKS,x-4,64,z-3,x-4,67,z+3);
+        plan.box(AIR,x-4,65,z-1,x-4,66,z+1);
+        plan.box(BASALT_Z,x-4,68,z-4,x-4,68,z+4);
+        plan.box(BASALT_Z,x-2,69,z-4,x-2,69,z+1);
+        plan.box(COAL_BLOCK,x-2,64,z+1,x+1,64,z+1);
+        plan.set(COAL_BLOCK,x,63,z);
+        plan.set(BASALT_X,x+1,64,z);
+        plan.set(BASALT_Z,x-1,64,z);
+        plan.box(BRICKS,x-3,64,z+2,x-2,70,z+3);
+        plan.box(CRACKED_STONE_BRICKS,x-3,71,z+2,x-2,71,z+3);
+        plan.set(COAL_BLOCK,x-2,72,z+2);
+        plan.set(WHITE_CARPET,x-3,72,z+3);
+        plan.box(CRACKED_STONE_BRICKS,x+4,64,z-3,x+4,64,z+3);
+        plan.box(AIR,x+4,64,z-1,x+4,64,z+1);
+        plan.box(BASALT_Z,x+3,64,z-4,x+3,64,z-2);
+        plan.set(DARK_OAK_SLAB,x+2,64,z-3);
+        plan.set(WHITE_CARPET,x+3,65,z-4);
+        plan.set(COAL_BLOCK,x+2,64,z+3);
     }
 
     private void milestones() {
