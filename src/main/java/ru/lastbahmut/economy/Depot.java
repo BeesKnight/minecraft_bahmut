@@ -69,7 +69,7 @@ public final class Depot {
     }
 
     private int reserve, rationSeconds, drivers, lostDrivers, builders;
-    private int availableDrivers, storekeepers;
+    private int availableDrivers, storekeepers, openingBuilders;
     private final Map<Long,Long> driverTrips=new java.util.LinkedHashMap<>();
     private final java.util.Set<Long> permanentDrivers=new java.util.LinkedHashSet<>();
     private transient Army staff;
@@ -144,6 +144,7 @@ public final class Depot {
         var shifts=openingShifts(workers);
         reserve-=builders+drivers+workers;
         this.builders+=builders;
+        openingBuilders=builders;
         this.drivers+=drivers;
         availableDrivers=drivers;
         storekeepers=workers;
@@ -173,13 +174,15 @@ public final class Depot {
         };
     }
     public int builders() { return builders; }
+    public int openingBuilders() { return openingBuilders; }
+    public int constructionWorkers() { return builders-openingBuilders; }
     public boolean hire(int count) {
         if (count>hireable() || !enlist(count,false)) return false;
         builders += count;
         return true;
     }
     public void releaseBuilders(int count) {
-        if (count < 0 || count > builders) throw new IllegalArgumentException("Число строителей");
+        if (count < 0 || count > constructionWorkers()) throw new IllegalArgumentException("Число строителей");
         if (count == 0) return;
         releaseStaff(count);
         builders -= count;
@@ -590,6 +593,7 @@ public final class Depot {
     public void validate() {
         upgradeShifts();
         if(availableDrivers<0 || availableDrivers>drivers || storekeepers<0 || storekeepers>16
+                || openingBuilders<0 || openingBuilders>builders || !openingPaid && openingBuilders!=0
                 || protectedPeople<0 || protectedBandages<0 || protectedMaterials<0
                 || !openingPaid && (availableDrivers+storekeepers+protectedPeople+protectedBandages+protectedMaterials)!=0)
             throw new IllegalArgumentException("Повреждён стартовый состав");

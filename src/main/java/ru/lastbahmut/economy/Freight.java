@@ -313,7 +313,12 @@ public final class Freight {
         Plan best=null;
         Transport vehicle=null;
         var end=l.point(o.target);
+        if(nav!=null && nav.floor(end.x()+.5,end.z()+.5)<=0) {
+            o.status="Склад №"+o.target+" · нет опоры у погрузочной площадки";
+            return;
+        }
         boolean hasGoods=false;
+        int blockedSource=-1;
         for (int id:l.ids()) {
             if (id==o.target || o.source>=0 && o.source!=id || !l.supplied(id)) continue;
             int units=Logistics.units(o.item);
@@ -324,6 +329,10 @@ public final class Freight {
             if (supply==0) continue;
             hasGoods=true;
             var p=l.point(id);
+            if(nav!=null && nav.floor(p.x()+.5,p.z()+.5)<=0) {
+                blockedSource=id;
+                continue;
+            }
             int requested=Math.min(space,Math.min(need,supply));
             var type=o.type!=null?o.type:auto(Math.ceilDiv(requested,units),Math.hypot(p.x()-end.x(),p.z()-end.z()));
             if (o.type==null && requested<=20*units && parked(id)>0) type=Transport.WAGON;
@@ -349,7 +358,9 @@ public final class Freight {
             from=id; vehicle=type; qty=payload; best=candidate;
         }
         if (best==null) {
-            o.status=hasGoods?"Мост закрыт":"Нет доступного запаса";
+            o.status=!hasGoods?"Нет доступного запаса":blockedSource>=0
+                    ?"Склад №"+blockedSource+" · нет опоры у погрузочной площадки":
+                    o.path==Path.BRIDGE && !l.traffic().open()?"Мост закрыт":"Нет проходимого маршрута";
             if(!hasGoods)for(var other:vehicles.values())if(other.item==o.item && other.count>0 && !other.returning
                     && other.target!=o.target && (o.source<0 || o.source==other.source)) {
                 o.status="Задержка · груз идёт на склад №"+other.target;

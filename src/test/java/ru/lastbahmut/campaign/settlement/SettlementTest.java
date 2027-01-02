@@ -137,6 +137,33 @@ class SettlementTest {
         assertEquals(roster, saved.settlement().staff());
     }
 
+    @Test void aLostPatrolCanBeInvestigatedAtItsLastPositionWithoutReissuingTheEvent() {
+        var scene = new Scene();
+        var home = MAP.spawn(true);
+        var squad = scene.army.form("leader", 1, home.x(), home.z(), false);
+        var scout = scene.army.lead(squad);
+        squad.issue("patrol", home.x(), home.z() + 40, scout);
+        var front = new ru.lastbahmut.front.Front(true, MAP);
+        for (var flag : MAP.flags()) front.addFlag(flag.x(), flag.z(), ru.lastbahmut.front.Front.HUMAN);
+        var withdrawal = new ru.lastbahmut.evacuation.Withdrawal();
+        var log = new ru.lastbahmut.campaign.Chronicle();
+        log.snapshot(0, List.of(), List.of());
+        scene.town.observe(20, MAP, scene.army, front, scene.depot, scene.rescue, scene.stores,
+                withdrawal, null, List.of(), log, List.of(), scene.navigation, null);
+        scene.army.kill(scout.id, 21, scene.alarms::add);
+        scene.town.observe(40, MAP, scene.army, front, scene.depot, scene.rescue, scene.stores,
+                withdrawal, null, List.of(), log, List.of(), scene.navigation, null);
+        assertEquals(Incidents.Kind.PATROL, scene.town.incidents().active().getFirst().cause().kind());
+        var online = List.of(new Campaign.Player("player", home.x() + .5, home.z() + .5, true));
+        for (int time : List.of(60, 80)) {
+            scene.town.observe(time, MAP, scene.army, front, scene.depot, scene.rescue, scene.stores,
+                    withdrawal, null, List.of(), log, online, scene.navigation, null);
+        }
+        assertTrue(scene.town.incidents().active().isEmpty());
+        assertEquals(Incidents.Result.CLEARED, scene.town.incidents().history().getFirst().result());
+        assertEquals(1, log.replay().changes().size());
+    }
+
     @Test void eachWarehouseCrewHandlesOnlyOneLoadAndCancellationReleasesItsWorker() {
         var scene = new Scene();
         for (long trip = 1; trip <= 5; trip++) assertFalse(scene.town.unload(trip, 0, 3));

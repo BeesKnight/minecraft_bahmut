@@ -12,6 +12,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.damagesource.DamageContainer.Reduction;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import ru.lastbahmut.api.FieldCue;
@@ -132,6 +133,8 @@ final class Skirmish {
         var src=event.getSource();
         var m=match(who,src);
         if(m==null)return;
+        if(who instanceof ServerPlayer player && event.getReduction(Reduction.ARMOR)>0)
+            notice(player,FieldCue.ARMOR);
         if(who.getTags().contains(Actors.ENEMY) && src.getEntity() instanceof ServerPlayer attacker)
             m.returns.action(m,m.s.team.get(Match.id(attacker)),ru.lastbahmut.core.ReturnWatch.Action.HIT);
         if(who instanceof ServerPlayer p && p.getHealth()>0 && p.getHealth()<=p.getMaxHealth()*.35f) {

@@ -12,7 +12,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -20,6 +19,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import ru.lastbahmut.LastBahmut;
 import ru.lastbahmut.campaign.Campaign;
 import ru.lastbahmut.maps.BattleMap;
+import ru.lastbahmut.platform.map.ChunkFixture;
 
 /** Exercise projected mobs in the disposable GameTest dimension and compare their survival to the model. */
 @GameTestHolder(LastBahmut.ID)
@@ -27,9 +27,8 @@ import ru.lastbahmut.maps.BattleMap;
 public final class ArmyCombatTest {
     private static final int PAIRS=30, TICKS=160;
     private static final AABB ARENA=new AABB(240,60,150,261,80,171);
-    private static final BlockPos CENTRE=new BlockPos(250,64,160);
 
-    @GameTest(template="stand",batch="army",timeoutTicks=200)
+    @GameTest(template="stand",batch="army",timeoutTicks=2400)
     public static void combat(GameTestHelper test) {
         var level=test.getLevel();
         if(!(level.getServer() instanceof GameTestServer)) {
@@ -40,17 +39,28 @@ public final class ArmyCombatTest {
         for(int x=15;x<=16;x++)for(int z=9;z<=10;z++) {
             if(level.setChunkForced(x,z,true))forced.add(new BlockPos(x,0,z));
         }
-        test.runAfterDelay(40,()->{
-            try {
-                test.assertTrue(level.isPositionEntityTicking(CENTRE),"Combat arena is not ticking");
-                for(int x=240;x<=260;x++)for(int z=150;z<=170;z++)
-                    level.setBlock(new BlockPos(x,63,z),Blocks.STONE.defaultBlockState(),2);
-                run(test,level);
-                test.succeed();
-            } finally {
-                for(var chunk:forced)level.setChunkForced(chunk.getX(),chunk.getZ(),false);
-            }
-        });
+        waitForArena(test,forced,0);
+    }
+
+    private static void waitForArena(GameTestHelper test,List<BlockPos> forced,int elapsed) {
+        var level=test.getLevel();
+        boolean ready=true;
+        for(int x=15;x<=16;x++)for(int z=9;z<=10;z++) {
+            if(!level.isPositionEntityTicking(new BlockPos(x*16+8,64,z*16+8)))ready=false;
+        }
+        if(!ready && elapsed<2300) {
+            test.runAfterDelay(5,()->waitForArena(test,forced,elapsed+5));
+            return;
+        }
+        try {
+            test.assertTrue(ready,"Combat arena is not ticking after "+elapsed+" ticks");
+            var map=BattleMap.load("blitz");
+            for(int x=15;x<=16;x++)for(int z=9;z<=10;z++)ChunkFixture.paint(level,map,x,z);
+            run(test,level);
+            test.succeed();
+        } finally {
+            for(var chunk:forced)level.setChunkForced(chunk.getX(),chunk.getZ(),false);
+        }
     }
 
     private static void run(GameTestHelper test,ServerLevel level) {

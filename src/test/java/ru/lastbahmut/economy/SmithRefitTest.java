@@ -27,7 +27,8 @@ class SmithRefitTest {
         assertEquals(1,c.wrecks().size());
         assertTrue(c.hamletPatient(patient));
         assertFalse(c.hamletPatient(patient));
-        run(c,wait);
+        // Admission happens on the next tick, and only then does the stay begin.
+        run(c,wait+1);
         return Campaign.load(c.save());
     }
 

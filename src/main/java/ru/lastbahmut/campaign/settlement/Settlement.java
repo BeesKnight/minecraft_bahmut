@@ -163,7 +163,8 @@ public final class Settlement {
 
     public void observe(long time, BattleMap map, Army army, Front front, Depot depot, Rescue rescue,
                         Logistics stores, Withdrawal withdrawal, Dispatch mail, List<Campaign.Wreck> wrecks,
-                        Chronicle chronicle) {
+                        Chronicle chronicle, List<Campaign.Player> online, Navigation navigation,
+                        Winter.Forecast weather) {
         if (!opened) return;
         this.chronicle = chronicle;
         var causes = new ArrayList<Incidents.Cause>();
@@ -173,8 +174,9 @@ public final class Settlement {
             return false;
         });
         missing.entrySet().removeIf(entry -> {
-            if (entry.getValue() > time) {
-                causes.add(patrols.get(entry.getKey()));
+            var report = patrols.get(entry.getKey());
+            if (entry.getValue() > time && !investigated(report, army, online, navigation)) {
+                causes.add(report);
                 return false;
             }
             patrols.remove(entry.getKey());
@@ -202,7 +204,7 @@ public final class Settlement {
             causes.add(new Incidents.Cause(Incidents.Kind.BANDAGES, 1, ward.x(), ward.z()));
         for (var cargo : wrecks) if (cargo.human() && cargo.boxes() > 0)
             causes.add(new Incidents.Cause(Incidents.Kind.CARGO, cargo.id(), (int)cargo.x(), (int)cargo.z()));
-        if (map.id().equals("long") && Winter.at(time).now() == Winter.Weather.BLIZZARD) {
+        if (weather != null && weather.now() == Winter.Weather.BLIZZARD) {
             var home = map.spawn(true);
             causes.add(new Incidents.Cause(Incidents.Kind.BLIZZARD, 1, home.x(), home.z()));
         }
@@ -212,7 +214,24 @@ public final class Settlement {
             causes.add(new Incidents.Cause(Incidents.Kind.WORKSHOP, shift.recipe().ordinal() + 1,
                     plant.x(), plant.z()));
         }
-        incidents.observe(time, causes);
+        for (var event : incidents.observe(time, causes)) {
+            if (chronicle != null) chronicle.incident(time, event);
+        }
+    }
+
+    private static boolean investigated(Incidents.Cause report, Army army, List<Campaign.Player> online,
+                                        Navigation navigation) {
+        double x = report.x() + .5, z = report.z() + .5;
+        for (var player : online) {
+            if (player.active() && Math.hypot(x - player.x(), z - player.z()) <= 8
+                    && navigation.visible(player.x(), player.z(), x, z)) return true;
+        }
+        for (var squad : army.squads()) {
+            if (!squad.human || squad.leader == 0) continue;
+            var scout = army.lead(squad);
+            if (scout.distance2(x, z) <= 64 && navigation.visible(scout.x, scout.z, x, z)) return true;
+        }
+        return false;
     }
 
     /** Commit the paid manifest once. All people enter at the actual unloading positions. */
@@ -366,7 +385,7 @@ public final class Settlement {
                 if (site.equals("coal") && !map.points().containsKey(site)) site = "mine";
                 required.merge(site, shift.workers(), Integer::sum);
             }
-        int builders = depot.builders();
+        int builders = depot.openingBuilders();
         var retired = new ArrayList<Long>();
         for (var person : people.values()) {
             if (person.duty.equals("driver")) {

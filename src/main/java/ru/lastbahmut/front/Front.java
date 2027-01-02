@@ -3,7 +3,11 @@ package ru.lastbahmut.front;
 import ru.lastbahmut.maps.Grid;
 import ru.lastbahmut.maps.MagnetRoom;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.IntStream;
 import java.util.function.Consumer;
 
 /** Capture progress uses campaign ticks exclusively. Index order matches BattleMap.flags(). */
@@ -120,7 +124,9 @@ public final class Front {
 
     private final List<Point> flags = new ArrayList<>(), magnets = new ArrayList<>();
     private boolean bridgeOpen = true, decisive;
-    private int crossing;
+    private final int crossing;
+    private final Set<Integer> blocked = new LinkedHashSet<>();
+    private transient SupplyGraph graph;
     private int winner, humanGains, mobGains;
     public int gains(boolean human) { return human?humanGains:mobGains; }
     private final boolean humanPriority;
@@ -139,7 +145,7 @@ public final class Front {
     }
 
     public Front(boolean humanPriority, ru.lastbahmut.maps.BattleMap map) {
-        this(humanPriority,map.point("bridge").z(),Grid.depth(map.length()));
+        this(humanPriority,map.point("bridge").z());
         this.map=map;
     }
 
@@ -148,15 +154,12 @@ public final class Front {
     }
 
     public Front(boolean humanPriority, int bridgeZ) {
-        this(humanPriority,bridgeZ,200);
-    }
-
-    private Front(boolean humanPriority, int bridgeZ,int depth) {
         this.humanPriority = humanPriority;
-        this.crossing = (bridgeZ + depth/2) / depth;
+        this.crossing = bridgeZ;
     }
 
     public void addFlag(int x, int z, int owner) {
+        graph = null;
         flags.add(new Point("flag" + flags.size(), x, z, false, owner));
     }
 
@@ -235,26 +238,107 @@ public final class Front {
 
     private static void clear(Point p) { p.human = p.mob = p.attackHuman = p.attackMob = 0; }
 
-    private boolean linked(int i,int j) {
-        if(j<0 || j>=flags.size() || Math.abs(i-j)==1 && i/3!=j/3)return false;
-        return bridgeOpen || i/3==j/3 || Math.max(i,j)/3!=crossing || i%3==0;
+    public record Link(int first, int second, boolean bridge, boolean open) {}
+    private record Edge(int target, boolean bridge) {}
+    private record SupplyGraph(List<List<Edge>> adjacent, List<Integer> human, List<Integer> mob) {}
+
+    /** Sector order follows the line between the army depots. The bypass is the road crossing off the bridge. */
+    private SupplyGraph graph() {
+        if (graph != null) return graph;
+        int n = flags.size();
+        var adjacent = new ArrayList<List<Edge>>(n);
+        for (int i = 0; i < n; i++) adjacent.add(new ArrayList<>());
+        if (n == 0) return graph = new SupplyGraph(adjacent,List.of(),List.of());
+        if (n % 3 != 0) throw new IllegalStateException("Incomplete sector");
+        var home = map == null ? null : map.spawn(true);
+        var rear = map == null ? null : map.spawn(false);
+        double dx = map == null ? 0 : rear.x()-home.x();
+        double dz = map == null ? 1 : rear.z()-home.z();
+        var along = Comparator.<Integer>comparingDouble(i -> flag(i).x*dx+flag(i).z*dz);
+        var across = Comparator.<Integer>comparingDouble(i -> flag(i).x*dz-flag(i).z*dx);
+        var ordered = IntStream.range(0,n).boxed().sorted(along).toList();
+        var rows = new ArrayList<List<Integer>>();
+        for (int i = 0; i < n; i += 3) {
+            var row = ordered.subList(i,i+3).stream().sorted(across).toList();
+            connect(adjacent,row.get(0),row.get(1),false);
+            connect(adjacent,row.get(1),row.get(2),false);
+            rows.add(row);
+        }
+        var bridge = map == null ? null : map.point("bridge");
+        var bypass = map == null ? null : map.point("westA");
+        double border = map == null ? crossing : bridge.x()*dx+bridge.z()*dz;
+        double ford = map == null ? 0 : bypass.x()*dz-bypass.z()*dx;
+        for (int i = 1; i < rows.size(); i++) {
+            var previous = rows.get(i-1);
+            var row = rows.get(i);
+            int openLane = 0;
+            double nearest = Double.POSITIVE_INFINITY;
+            for (int lane = 0; lane < row.size(); lane++) {
+                var p = flag(row.get(lane));
+                double distance = Math.abs(p.x*dz-p.z*dx-ford);
+                if (distance < nearest) {
+                    nearest = distance;
+                    openLane = lane;
+                }
+            }
+            for (int lane = 0; lane < row.size(); lane++) {
+                int from = previous.get(lane), to = row.get(lane);
+                var a = flag(from);
+                var b = flag(to);
+                boolean crosses = a.x*dx+a.z*dz < border && b.x*dx+b.z*dz >= border;
+                connect(adjacent,from,to,crosses && lane != openLane);
+            }
+        }
+        return graph = new SupplyGraph(adjacent,rows.getFirst(),rows.getLast());
+    }
+
+    private static void connect(List<List<Edge>> adjacent, int a, int b, boolean bridge) {
+        adjacent.get(a).add(new Edge(b,bridge));
+        adjacent.get(b).add(new Edge(a,bridge));
+    }
+
+    private int key(int a,int b) {
+        return Math.min(a,b)*flags.size()+Math.max(a,b);
+    }
+
+    private boolean linked(int from,Edge edge) {
+        return (!edge.bridge || bridgeOpen) && !blocked.contains(key(from,edge.target));
+    }
+
+    public List<Link> links() {
+        var result = new ArrayList<Link>();
+        for (int i = 0; i < flags.size(); i++) {
+            for (var edge : graph().adjacent.get(i))
+                if (i < edge.target) result.add(new Link(i,edge.target,edge.bridge,linked(i,edge)));
+        }
+        return List.copyOf(result);
+    }
+
+    /** A confirmed change of passability does not alter ownership or move any goods. */
+    public boolean supplyLink(int first, int second, boolean open) {
+        if (first < 0 || first >= flags.size() || graph().adjacent.get(first).stream()
+                .noneMatch(e -> e.target == second)) return false;
+        int id = key(first,second);
+        boolean changed = open ? blocked.remove(id) : blocked.add(id);
+        if (changed) supply();
+        return changed;
     }
 
     public boolean connects(int index) {
-        if(index<3)return true;
-        for(int j:new int[]{index-3,index-1,index+1,index+3})
-            if(linked(index,j) && flag(j).owner==HUMAN && flag(j).supplied)return true;
+        if (graph().human.contains(index)) return true;
+        for (var edge : graph().adjacent.get(index))
+            if (linked(index,edge) && flag(edge.target).owner==HUMAN && flag(edge.target).supplied) return true;
         return false;
     }
 
     /** Flood from each rear entry. Losing a road never changes the flag or deletes stock. */
     public void supply() {
         for (Point p : flags) p.supplied = false;
+        var network = graph();
         for (int side : new int[]{HUMAN, MOB}) {
             int[] queue = new int[flags.size()];
             int first = 0, last = 0;
-            int base = side == HUMAN ? 0 : flags.size() - 3;
-            for (int i = base; i < base + 3; i++) {
+            for (int i : side == HUMAN ? network.human : network.mob) {
                 if (flags.get(i).owner == side) {
                     flags.get(i).supplied = true;
                     queue[last++] = i;
@@ -262,12 +346,12 @@ public final class Front {
             }
             while (first < last) {
                 int i = queue[first++];
-                for (int j : new int[]{i-3, i-1, i+1, i+3}) {
-                    if (!linked(i,j))continue;
-                    Point to = flags.get(j);
+                for (var edge : network.adjacent.get(i)) {
+                    if (!linked(i,edge)) continue;
+                    Point to = flags.get(edge.target);
                     if (to.owner != side || to.supplied) continue;
                     to.supplied = true;
-                    queue[last++] = j;
+                    queue[last++] = edge.target;
                 }
             }
         }
@@ -275,6 +359,7 @@ public final class Front {
 
     public void validate(Front geometry, long now) {
         this.map=geometry.map;
+        this.graph=null;
         if (humanPriority != geometry.humanPriority || crossing != geometry.crossing
                 || flags.size() != geometry.flags.size() || magnets.size() != 6
                 || winner < -1 || winner > 1)
@@ -286,6 +371,9 @@ public final class Front {
         if ((winner == HUMAN && lost(MOB) < 3) || (winner == MOB && lost(HUMAN) < 3)
             || (winner == NEUTRAL && (lost(MOB) == 3 || lost(HUMAN) == 3)))
             throw new IllegalArgumentException("Неверный исход");
+        if (blocked == null || blocked.stream().anyMatch(id -> id == null || links().stream()
+                .noneMatch(link -> id == key(link.first,link.second))))
+            throw new IllegalArgumentException("Неверная связь снабжения");
         supply();
     }
 }

@@ -51,9 +51,39 @@ class OpeningLedgerTest {
         d.releaseDriver(18,false);
         assertTrue(d.driverTrips().isEmpty());
         assertFalse(army.staff(id,"driver"));
+        assertEquals(ru.lastbahmut.military.ServiceRecord.State.DEAD,army.serviceRecord(id).state());
         assertEquals(1,d.lostDrivers());
         assertEquals(0,d.drivers());
         assertEquals(reserve,d.reserve());
+        d.validate();
+    }
+
+    @Test void winterPreparationCannotCreatePhantomMaterialAfterLanding() {
+        var d=new Depot(Profile.LONG,1,3);
+        int initial=d.get(STONE);
+        assertTrue(initial<Depot.Recipe.WORKSHOP.inputs().get(STONE));
+        assertTrue(d.opening(2,1,4,4,1,20));
+        d.winterStart();
+        assertEquals(initial,d.get(STONE));
+        assertFalse(d.fundRepair(d.get(MATERIAL)-20+1,1));
+        assertTrue(d.fundRepair(d.get(MATERIAL)-20,1));
+        assertEquals(20,d.get(MATERIAL));
+    }
+
+    @Test void externalCrewCannotDemobilizeGateRepairStaff() {
+        var d=new Depot(Profile.LONG,1,3);
+        assertTrue(d.opening(2,1,4,4,1,20));
+        assertEquals(2,d.openingBuilders());
+        assertEquals(0,d.constructionWorkers());
+        assertThrows(IllegalArgumentException.class,()->d.releaseBuilders(1));
+        int reserve=d.reserve();
+        assertTrue(d.hire(3));
+        assertEquals(5,d.builders());
+        assertEquals(3,d.constructionWorkers());
+        assertThrows(IllegalArgumentException.class,()->d.releaseBuilders(4));
+        d.releaseBuilders(3);
+        assertEquals(reserve,d.reserve());
+        assertEquals(2,d.builders());
         d.validate();
     }
 

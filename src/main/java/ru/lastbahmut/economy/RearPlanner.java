@@ -169,16 +169,24 @@ public final class RearPlanner {
     }
 
     public void tick(Campaign c) {
-        if(mode==Mode.MANUAL || c.paused() || c.finished())return;
+        if(c.paused() || c.finished())return;
         for(var request:queue()) {
             if(!squadPresent(c,request)) {
                 drop(request.goal);
                 continue;
             }
+            if(mode==Mode.MANUAL)continue;
             var quote=quote(c,request);
             if(mode==Mode.MIXED && (quote.next!=request.goal.recipe || request.goal!=Goal.HOSPITAL
                     && request.goal!=Goal.ARROWS))continue;
-            if(start(c,quote))break;
+            if(start(c,quote))return;
+        }
+        if(mode==Mode.MANUAL || c.muster()==null || c.muster().state()!=ru.lastbahmut.campaign.opening.Muster.State.LANDED)
+            return;
+        var depot=c.logistics().depot();
+        if(!requests.containsKey(Goal.HOSPITAL) && depot.get(Item.BANDAGE)<depot.protectedStock(Item.BANDAGE)) {
+            var quote=quote(c,new Request(Goal.HOSPITAL,0,1,6));
+            if(mode==Mode.AUTO || quote.next()==Recipe.BANDAGE)start(c,quote);
         }
     }
 

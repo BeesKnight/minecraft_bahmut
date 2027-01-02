@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import ru.lastbahmut.campaign.settlement.Incidents;
 
 /** Match-owned outcomes. Observes committed transitions and grants no items, experience or score. */
 public final class Chronicle {
@@ -94,6 +95,12 @@ public final class Chronicle {
 
     public void receipt(long tick, long trip, int destination, int boxes) {
         if (trip > 0 && boxes > 0) append(tick, Change.DELIVERY, trip, destination, null, boxes, null);
+    }
+
+    public void incident(long tick, Incidents.Event event) {
+        if (event.result() == Incidents.Result.OPEN) return;
+        append(tick, Change.INCIDENT, event.id(), event.cause().source(), null,
+                event.result() == Incidents.Result.CLEARED ? 1 : -1, null);
     }
 
     public void finish(Campaign.Outcome result) {

@@ -135,6 +135,8 @@ public final class Campaign {
     private transient BiPredicate<Integer,Integer> breach;
     private transient BiPredicate<Long,Long> sight;
     private boolean manualPause, emptyPause;
+    private Winter.Mode weatherMode = Winter.Mode.DYNAMIC;
+    private boolean settingsApplied;
     private long time, nextBriefing, battleAt;
     private int potential, spentLives, hamletMask;
     private boolean hamletDriver, sawyer;
@@ -454,6 +456,29 @@ public final class Campaign {
         settlement.open(map,staff,positions);
     }
 
+    public Winter.Mode weatherMode() { return weatherMode; }
+    public Winter.Forecast weather() { return Winter.at(time,weatherMode); }
+
+    /** Apply the signed rules before the first simulation tick. Repeated delivery cannot reset later orders. */
+    public boolean settings(String weather, String quartermaster) {
+        if (time != 0 || finished() || weather == null || quartermaster == null) return false;
+        var mode = Winter.Mode.parse(weather);
+        var rear = switch (quartermaster) {
+            case "auto" -> ru.lastbahmut.economy.RearPlanner.Mode.AUTO;
+            case "manual" -> ru.lastbahmut.economy.RearPlanner.Mode.MANUAL;
+            default -> null;
+        };
+        if (mode == null || rear == null) return false;
+        if (settingsApplied) return mode == weatherMode && logistics().planner().mode() == rear;
+        weatherMode = mode;
+        logistics().planner().mode(rear);
+        settingsApplied = true;
+        applyWeather();
+        return true;
+    }
+
+    private void applyWeather() { march.weather(Winter.phase(time,weatherMode)); }
+
     public void pause(boolean paused) {
         if (finished()) return;
         manualPause=paused;
@@ -760,6 +785,7 @@ public final class Campaign {
     public int materials() { return depot.get(Item.MATERIAL); }
     public int reinforced() { return depot.get(Item.REINFORCED); }
     public int workersHired() { return depot.builders(); }
+    public int constructionWorkers() { return depot.constructionWorkers(); }
     public boolean fundWork(int basic,int reinforced) { return accepting() && depot.fund(basic,reinforced); }
     public void refundWork(int basic,int reinforced) { depot.refund(basic,reinforced); }
     public boolean hireWorkers(int count) { return accepting() && depot.hire(count); }
@@ -771,6 +797,11 @@ public final class Campaign {
     }
     public boolean decisiveTick() { return front.decisiveTick(); }
     public boolean bridgeOpen() { return front.bridgeOpen(); }
+    public List<Front.Link> supplyLinks() { return front.links(); }
+    public boolean supplyLink(int first,int second,long revision,boolean open) {
+        return !finished() && !waitingForLanding() && first < second && revision == navigation().revision()
+                && front.supplyLink(first,second,open);
+    }
     public ru.lastbahmut.simulation.Navigation navigation() { return march.navigation(); }
     /** World actors are checked by the building tool. Include virtual army members, not work crews. */
     public boolean occupied(Blueprint plan) {
@@ -1042,7 +1073,7 @@ public final class Campaign {
         if(at==null || at.x()!=report.x() || at.z()!=report.z())return;
         if(site.equals("passWest") || site.equals("passEast")) {
             if(!"Башня перевала".equals(report.label()))return;
-            int range=Winter.at(report.seen()).sight(96);
+            int range=Winter.at(report.seen(),weatherMode).sight(96);
             long until=Math.min(report.expires(),report.seen()+range*25L);
             if(general.watchPass(time,until))
                 message("Штаб · перевал под наблюдением ещё "+Math.ceilDiv(until-time,SECOND)
@@ -1436,7 +1467,7 @@ public final class Campaign {
         if (!accepting() || preparationLeft() == 0) return false;
         if(plan!=null)plan.cancel();
         time = battleAt - 1;
-        march.weather(time);
+        applyWeather();
         command.tick(army,map,front,time);
         return true;
     }
@@ -1943,7 +1974,7 @@ public final class Campaign {
             if(time==battleAt)plan.cancel();
             if(time>=battleAt && time%SECOND==0)reinforcePosts();
         }
-        march.weather(time);
+        applyWeather();
         traffic.witnesses(online,navigation());
         synchronize(visible);
         signals.update(this);
@@ -2030,9 +2061,10 @@ public final class Campaign {
         }
         if(plan!=null && time%SECOND==0) {
             var signals=new FieldSignals(this,map,army,front,mail,fieldDamage,bandages,repairers,general);
+            settlement.observe(time,map,army,front,depot,rescue,logistics(),withdrawal,mail,wrecks(),chronicle,
+                    online,navigation(),weather());
             requests.updateWithIncidents(time,signals.near(online,plan,1),
                     plan.split()?signals.near(online,plan,2):List.of(),online,plan,this);
-            settlement.observe(time,map,army,front,depot,rescue,logistics(),withdrawal,mail,wrecks(),chronicle);
         }
         if (time % 300 == 0) {
             if(strength!=null && time%(3*MINUTE)==0 && ready("enemyBarracks",MOB)
@@ -2082,7 +2114,7 @@ public final class Campaign {
     }
 
     private void validate() {
-        if (schema != SCHEMA || time < 0 || time > Long.MAX_VALUE-100000 || nextBriefing < 0
+        if (schema != SCHEMA || weatherMode == null || time < 0 || time > Long.MAX_VALUE-100000 || nextBriefing < 0
                 || battleAt<1 || battleAt>profile.preparation
                 || battleAt!=profile.preparation && (profile!=Profile.LONG || battleAt>time+1)
                 || nextBriefing > time+MINUTE || potential < 0 || spentLives < 0)
@@ -2092,7 +2124,7 @@ public final class Campaign {
         if (map.version() != mapVersion || events.size() > 64 || events.stream().anyMatch(Objects::isNull)
             || officers.stream().anyMatch(p -> !validPlayer(p))) throw new IllegalArgumentException("Версия карты или игроки");
         march = new March(map);
-        march.weather(time);
+        applyWeather();
         if(captures==null)captures=new java.util.HashMap<>();
         if(guardsOnRoad==null)guardsOnRoad=new ru.lastbahmut.strategy.GuardRecovery();
         guardsOnRoad.validate(army,time);

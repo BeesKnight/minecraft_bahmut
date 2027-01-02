@@ -83,9 +83,9 @@ public final class FieldRequests {
         var offers = new java.util.ArrayList<>(original);
         for (var event : campaign.settlement().incidents().active()) {
             var cause = event.cause();
-            if (online.stream().noneMatch(p -> p.active() && plan.member(p.id()) && plan.number(p.id()) == number
+            if (online.stream().noneMatch(p -> p.active() && plan.connected(p.id()) && plan.number(p.id()) == number
                     && Math.hypot(p.x() - cause.x(), p.z() - cause.z()) <= 128)) continue;
-            boolean command = online.stream().anyMatch(p -> p.active() && plan.member(p.id())
+            boolean command = online.stream().anyMatch(p -> p.active() && plan.connected(p.id())
                     && campaign.headquarters(p.id()));
             Need choice = switch (cause.kind()) {
                 case PATROL -> prompt(event, MISSING, "Дозор №" + cause.source() + " не вернулся",

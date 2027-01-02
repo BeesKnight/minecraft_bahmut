@@ -30,8 +30,9 @@ public final class Incidents {
     public List<Event> history() { return List.copyOf(history); }
 
     /** Observations must be a complete snapshot, including problems nobody has taken. */
-    public void observe(long time, List<Cause> observations) {
+    public List<Event> observe(long time, List<Cause> observations) {
         var seen = new LinkedHashMap<Origin, Cause>();
+        var closedEvents = new ArrayList<Event>();
         for (var cause : observations) seen.put(cause.origin(), cause);
         for (var e : List.copyOf(current.values())) {
             var cause = seen.remove(e.cause.origin());
@@ -43,6 +44,7 @@ public final class Incidents {
                         time >= e.until ? Result.EXPIRED : Result.CLEARED);
                 if (history.size() == CAPACITY) history.removeFirst();
                 history.add(closed);
+                closedEvents.add(closed);
                 current.put(e.id, closed);
             }
             if (!live) current.remove(e.id);
@@ -51,6 +53,7 @@ public final class Incidents {
             var event = new Event(++sequence, cause, time, time + DURATION, Result.OPEN);
             current.put(event.id, event);
         }
+        return List.copyOf(closedEvents);
     }
 
     void validate(long time) {
